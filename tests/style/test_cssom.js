@@ -34,7 +34,7 @@ assert(rules[1] instanceof CSSMediaRule && rules[1].media.mediaText === '(min-wi
 assert(rules[1].cssRules[0].selectorText === '.b', 'media rule children');
 assert(rules[2] instanceof CSSKeyframesRule && rules[2].name === 'spin' && rules[2].cssRules.length === 2,
        'CSSKeyframesRule');
-assert(rules[2].cssRules[1].keyText === 'to', 'keyText');
+assert(rules[2].cssRules[1].keyText === '100%', 'keyText ' + rules[2].cssRules[1].keyText);
 assert(rules[3] instanceof CSSFontFaceRule && rules[3].style.getPropertyValue('font-family') === 'X',
        'CSSFontFaceRule');
 

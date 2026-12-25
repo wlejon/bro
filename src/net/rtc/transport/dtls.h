@@ -40,7 +40,10 @@ struct CertFingerprint {
 /// A key made here and a certificate it signed for itself, good for 30 days.
 class Certificate {
 public:
+    /// ECDSA with P-256.
     static std::shared_ptr<const Certificate> make();
+    /// RSA with a key of so many bits; 0 for ECDSA. Null when there is no such key.
+    static std::shared_ptr<const Certificate> make(int rsaBits);
     ~Certificate();
     Certificate(const Certificate&) = delete;
     Certificate& operator=(const Certificate&) = delete;
@@ -85,9 +88,14 @@ public:
     void tick(Micros now);
     Micros wake() const;
     void close();
+    /// As if it had just been made, for another peer. This one is not told,
+    /// nor is the owner. Not from inside a callback.
+    void reset();
 
     DtlsState state() const { return state_; }
     const std::string& error() const { return error_; }  // why it Failed
+    /// The peer's certificate as DER; empty before there is one.
+    ByteBuffer peerCertificate() const;
     /// Of the SRTP that was agreed on; nullopt when there is none.
     std::optional<SrtpProfile> srtpProfile() const;
     /// Our key for sending, and the peer's.

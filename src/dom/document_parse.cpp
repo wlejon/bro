@@ -7,14 +7,17 @@
 // translation units to. Style resolution, generated content and node ownership
 // are the other three halves and live beside this file.
 
+#include "dom/custom_registry.h"
 #include "dom/document.h"
 #include "dom/document_internal.h"
+#include "dom/node_iterator.h"
 #include "dom/range.h"
 #include "dom/selection.h"
 #include "dom/css_transitions.h"
 #include "dom/layout_node_adapter.h"
 #include "css/parser.h"
 #include "html/parser.h"
+#include <algorithm>
 #include <functional>
 #include <string>
 #include <vector>
@@ -43,9 +46,10 @@ void Document::parse(const std::string& html, const std::vector<AuthorSheet>& au
     root_ = nullptr;
     documentElement_ = nullptr;
     doctype_ = nullptr;
-    body_ = nullptr;
+    documentNode_.editChildren().clear();
     focusedElement_ = nullptr;   // ownedNodes_.clear() bypasses freeNode's scrub
     topLayer_.clear();           // likewise
+    fullscreen_.clear();
     idMap_.clear();
     // LayoutRoot points into ownedNodes_ via raw Element*; clear it first so
     // we don't hold dangling pointers when ownedNodes_ drops its unique_ptrs.
@@ -66,6 +70,7 @@ void Document::parse(const std::string& html, const std::vector<AuthorSheet>& au
     // entries while the keys are still alive to be compared.
     if (transitionManager_) transitionManager_->forgetDocument(this);
     if (animationManager_) animationManager_->forgetDocument(this);
+    IteratorPosition::onDocumentGone(this);
     for (auto& [n, _] : ownedNodes_) {
         if (n) {
             for (NodeObserver obs : nodeFreedObservers_) obs(this, n);
@@ -81,6 +86,7 @@ void Document::parse(const std::string& html, const std::vector<AuthorSheet>& au
     ownedNodes_.clear();
     cascade_.clear();
     retainedSheets_.clear();
+    linkHrefs_.clear();
 
     // Add UA default styles (lowest priority — author styles always win)
     if (!uaCss.empty()) {
@@ -94,8 +100,13 @@ void Document::parse(const std::string& html, const std::vector<AuthorSheet>& au
 
     // Add author CSS (app stylesheets), each its own sheet with its own base
     // so its relative URLs (@import, @font-face src) resolve against it.
-    for (const auto& as : authorSheets) {
+    // The i-th is the i-th link's, an empty one a link whose sheet is empty
+    // or could not be read.
+    std::vector<size_t> linkOf;
+    for (size_t i = 0; i < authorSheets.size(); ++i) {
+        const AuthorSheet& as = authorSheets[i];
         if (as.css.empty()) continue;
+        linkOf.push_back(i);
         auto sheet = htmlayout::css::parse(as.css);
         sheet.baseUrl = as.baseUrl;
         sheet.file = as.file;
@@ -105,56 +116,78 @@ void Document::parse(const std::string& html, const std::vector<AuthorSheet>& au
     }
 
     namespace html_ns = htmlayout::html;
-    const html_ns::Tree tree = html_ns::parse(html);
-    for (const html_ns::Node* n = tree.root->firstChild; n; n = n->next) {
+    // An XHTML or SVG page: setXml before parse().
+    html_ns::Tree tree;
+    if (xml_) parseXml(html);
+    else tree = html_ns::parse(html);
+    for (const html_ns::Node* n = xml_ ? nullptr : tree.root->firstChild; n; n = n->next) {
         if (n->type == html_ns::NodeType::Doctype) {
             doctype_ = createDocumentType(n->name, n->publicId, n->systemId);
+            documentNode_.editChildren().push_back(doctype_);
+        } else if (n->type == html_ns::NodeType::Comment) {
+            documentNode_.editChildren().push_back(createComment(n->text));
+        } else if (n->type == html_ns::NodeType::ProcessingInstruction) {
+            documentNode_.editChildren().push_back(createProcessingInstruction(n->name, n->text));
         } else if (n->type == html_ns::NodeType::Element) {
             auto* rootElem = allocateNode<Element>(n->name);
             rootElem->setDocument(this);
             for (const auto& attr : n->attrs) rootElem->setAttribute(attr.name, attr.value);
             root_ = rootElem;
             documentElement_ = rootElem;
+            documentNode_.editChildren().push_back(rootElem);
             appendParsed(*n, rootElem);
         }
     }
 
-    // Find <body> and extract <style> elements
+    // Register the ids and extract <style> elements
     if (documentElement_) {
         std::vector<Element*> allElems;
         collectElements(root_, allElems);
         size_t htmlAt = 0;
 
         for (auto* elem : allElems) {
-            // Find body
-            if (!body_ && elem->tagName() == "BODY") {
-                body_ = elem;
-            }
-
             // Register IDs
             registerElementId(elem->id(), elem);
 
             // Extract <style> elements and add their CSS to the cascade
-            if (elem->tagName() == "STYLE") {
+            if (isCssStyleElement(elem)) {
                 std::string css = elem->textContent();
-                if (!css.empty()) {
-                    addSheetToCascade(parseStyleElement(elem, css, &html, &htmlAt));
-                    retainedSheets_.back().owner = elem;
-                    retainedSheets_.back().source = std::move(css);
-                    elem->setStyleSheetAdded(true);
-                }
+                addSheetToCascade(css.empty() ? htmlayout::css::Stylesheet{}
+                                              : parseStyleElement(elem, css, &html, &htmlAt));
+                retainedSheets_.back().owner = elem;
+                retainedSheets_.back().source = std::move(css);
+                elem->setStyleSheetAdded(true);
             }
         }
         // The linked sheets parse() was given are the <link rel=stylesheet>
         // elements' (AppLoader read them in document order): each becomes
         // its element's sheet (element.sheet, document.styleSheets), and the
         // sheets take their elements' place in tree order among the <style>s.
+        // Those an XML page's <?xml-stylesheet?> instructions name come first
+        // and have no element.
         std::vector<Element*> links;
-        for (auto* elem : allElems)
-            if (elem->tagName() == "LINK" && isStylesheetLink(elem)) links.push_back(elem);
+        if (xml_) {
+            for (Node* n : topLevelNodes()) {
+                if (n == documentElement_) break;
+                if (!isProcessingInstruction(n) || n->nodeName() != "xml-stylesheet") continue;
+                const std::string& data = static_cast<const CommentNode*>(n)->data();
+                if (data.find("href") != std::string::npos && data.find("alternate=\"yes\"") == std::string::npos)
+                    links.push_back(nullptr);
+            }
+        }
+        for (auto* elem : allElems) {
+            if (elem->tagName() != "LINK" || !isStylesheetLink(elem)) continue;
+            const std::string& href = elem->getAttribute("href");
+            if (href.find_first_not_of(" \t\r\n\f") == std::string::npos) continue;
+            links.push_back(elem);
+            linkHrefs_.emplace(elem, href);  // loaded (or not) already
+        }
         size_t li = 0;
-        for (auto& rs : retainedSheets_)
-            if (rs.linked && li < links.size()) rs.owner = links[li++];
+        for (auto& rs : retainedSheets_) {
+            if (!rs.linked || li >= linkOf.size()) continue;
+            const size_t at = linkOf[li++];
+            if (at < links.size()) rs.owner = links[at];
+        }
         orderSheets(allElems);
         rebuildCascade();
     }
@@ -182,7 +215,14 @@ void Document::appendParsed(const htmlayout::html::Node& from, Element* to) {
                     elem->setNs(Element::Namespace::MathML);
                 }
                 for (const auto& attr : child->attrs) elem->setAttribute(attr.name, attr.value);
-                if (child->tag == Tag::Script) elem->setScriptStarted(true);
+                inheritRegistry(to, elem);
+                if (child->tag == Tag::Script) {
+                    // A template's are inert, not started: its clones run.
+                    const Node* top = to;
+                    while (top->parentNode()) top = top->parentNode();
+                    elem->setScriptStarted(top->nodeType() != dom::NodeType::DocumentFragment);
+                    elem->setScriptForceAsync(false);
+                }
                 to->appendChild(elem);
                 if (child->content) {
                     // A template's children go into a separate DocumentFragment,
@@ -198,9 +238,7 @@ void Document::appendParsed(const htmlayout::html::Node& from, Element* to) {
             case NodeType::Text: to->appendChild(allocateNode<TextNode>(child->text)); break;
             case NodeType::Comment: to->appendChild(allocateNode<CommentNode>(child->text)); break;
             case NodeType::ProcessingInstruction:
-                // The DOM has no node of its own for one: a comment, `?` first.
-                to->appendChild(allocateNode<CommentNode>(
-                    "?" + child->name + (child->text.empty() ? "" : " " + child->text)));
+                to->appendChild(createProcessingInstruction(child->name, child->text));
                 break;
             default: break;
         }
@@ -252,7 +290,7 @@ void Document::parseInnerHTML(Element* parent, const std::string& html) {
             collectElements(child, newElems);
     }
     for (auto* elem : newElems) {
-        if (inDocumentTree && elem->tagName() == "STYLE") {
+        if (inDocumentTree && isCssStyleElement(elem)) {
             std::string css = elem->textContent();
             if (!css.empty()) {
                 addSheetToCascade(parseStyleElement(elem, css));
@@ -264,6 +302,7 @@ void Document::parseInnerHTML(Element* parent, const std::string& html) {
                 // Mark added so the post-mutation reconcile (armed by the
                 // markStructureDirty below) doesn't add these rules a second time.
                 elem->setStyleSheetAdded(true);
+                if (s_sheetLoader) s_sheetLoader(elem);
             }
         }
         registerElementId(elem->id(), elem);
@@ -292,6 +331,16 @@ void Document::releaseChildrenPreservingElements(Node* parent, std::vector<Node*
     std::vector<Node*> oldKids = parent->childNodes();
     for (Node* child : oldKids) notifyNodeRemoved(child);
     parent->releaseChildren();
+    if (!oldKids.empty()) {
+        const bool hadSlots = std::any_of(oldKids.begin(), oldKids.end(), [](Node* n) { return ShadowRoot::containsSlot(n); });
+        if (parent->nodeType() == NodeType::Element) {
+            auto* el = static_cast<Element*>(parent);
+            if (ShadowRoot* sr = el->shadowRoot()) sr->invalidateSlots();
+            if (ShadowRoot* sr = el->containingShadowRoot()) sr->shadowChildChanged(el, nullptr, hadSlots);
+        } else if (auto* sr = dynamic_cast<ShadowRoot*>(parent)) {
+            sr->shadowChildChanged(sr, nullptr, hadSlots);
+        }
+    }
     for (Node* child : oldKids) {
         if (child->nodeType() == NodeType::Element) {
             unregisterSubtreeIds(*this, child);

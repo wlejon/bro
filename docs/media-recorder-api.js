@@ -6,12 +6,14 @@
  * The web's MediaRecorder over the web's media streams.
  *
  * Where a stream comes from:
- *   - `canvas.captureStream(frameRate?)`: a 2D or WebGL canvas. A 3D scene's
- *     canvas is a NotSupportedError; `VideoEncoder.addViewportFrame()`
+ *   - `canvas.captureStream(frameRate?)`: a canvas of any kind. A 3D scene's
+ *     gives each frame drawn of it, at the size it is rendered at and without
+ *     the 2D nodes over it; `VideoEncoder.addViewportFrame()`
  *     (docs/video-api.js) records the whole window.
  *   - `videoOrAudio.captureStream()`: what the element plays, its picture and
  *     its sound. `volume` and `muted` change nothing in it.
- *   - `navigator.mediaDevices.getUserMedia({ audio: true })`: the microphone
+ *   - `navigator.mediaDevices.getUserMedia({ audio: true })`: a microphone
+ *     (docs/media-devices-api.js)
  *   - `audioContext.createMediaStreamDestination().stream`: what is connected
  *     to that node (docs/audio-api.js)
  *   - an RTCPeerConnection's `track` event (docs/webrtc-api.js)

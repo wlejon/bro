@@ -119,6 +119,7 @@ void installSteamRealm(engine::Engine*) {
 void installNetWorker() {
     setNetPollHooks(&pollNetPackImpl, &releaseNetStatePackImpl);
     installNetSyncModule();
+    installRtcTransforms(/*worker=*/true);
     ev::GlobalValue broG = ev::globalValue("bro");
     if (broG.found && ev::isObject(broG.value)) {
         ev::Persistent broRoot(broG.value);
@@ -134,7 +135,7 @@ const PackExtension* netExtension() {
         .installRealm = &installNetRealm,
         .installSecondary = &installSteamRealm,
         .installWorker = &installNetWorker,
-        .tickWorker = nullptr,
+        .tickWorker = &tickRtcTransforms,
         .shutdownWorker = &releaseNetStatePackImpl,
         .shutdownForReload = &resetRtcModule,
     };

@@ -3,6 +3,7 @@
 // time, and a call when their time has come. It sleeps in between.
 
 #include "net/rtc/transport/peer_transport.h"
+#include "net/rtc/transport/server_stream.h"
 #include "net/udp_socket.h"
 
 #include <functional>
@@ -35,6 +36,11 @@ public:
     private:
         friend class TransportHost;
         std::unique_ptr<UdpSocket> socket;
+        struct Stream {  // to a TURN server that is not over UDP
+            IceServer server;  // with its real address
+            std::unique_ptr<ServerStream> stream;
+        };
+        std::vector<Stream> streams;
         bool gone = false;
     };
 
@@ -60,6 +66,8 @@ public:
 private:
     void run();
     void receive(Peer& peer);
+    void send(Peer& peer, const NetAddress& to, ByteView datagram);
+    void open(Peer& peer, size_t stream);
 
     std::mutex mutex_;  // guards the two below
     std::vector<std::function<void(Micros)>> work_;

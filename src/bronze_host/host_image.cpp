@@ -108,11 +108,6 @@ bool decodeHostImageBytes(const uint8_t* bytes, size_t len,
     return true;
 }
 
-void loadHostImage(dom::Element* el, const std::string& src) {
-    if (!el) return;
-    layout::loadImageElement(el, src);
-}
-
 // ---------------------------------------------------------------------------
 // Settling decodes on the main thread
 // ---------------------------------------------------------------------------
@@ -148,6 +143,12 @@ void installHostImagePump(engine::Engine& engine) {
     // headless advanceTime); one whose next frame is due repaints every
     // document, and painting it again schedules the frame after.
     render::setImageAnimationClockSource([&engine] { return engine.clock().now(); });
+    // What an <img> shows is chosen again at the microtask checkpoint after a
+    // change (HTML's "update the image data").
+    dom::setImageNotice([](dom::Element* img) {
+        if (onHostImageMainThread() && layout::queueImageUpdate(img))
+            ev::atCheckpoint([](void*) { layout::runImageUpdates(); }, nullptr);
+    });
     engine.addFramePump([&engine] {
         pumpHostImageDecodes();
         const double now = engine.clock().now();
@@ -157,6 +158,7 @@ void installHostImagePump(engine::Engine& engine) {
     });
     // The pending callbacks hold rooted promises: they go before the runtime.
     engine.addShutdownHook([] {
+        dom::setImageNotice(nullptr);
         pendingDecodes().clear();
         render::setImageAnimationClockSource(nullptr);
     });
@@ -172,6 +174,9 @@ void whenHostDecodeSettles(std::shared_ptr<render::ImageRequest> req, std::funct
 }
 
 void pumpHostImageDecodes() {
+    layout::checkImages([](dom::Document* doc) {
+        if (engine::Engine* eng = hostEngine(); eng && doc) eng->flushLayoutForRead(doc);
+    });
     layout::pumpImageLoads();
     auto& list = pendingDecodes();
     if (list.empty()) return;

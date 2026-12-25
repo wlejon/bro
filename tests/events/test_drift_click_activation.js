@@ -103,7 +103,7 @@ det.addEventListener('toggle', function () { toggles++; });
 assert(det.hasAttribute('open') === false, 'the details starts closed');
 document.getElementById('sm').click();
 assert(det.hasAttribute('open') === true, 'click() on the summary opens the details');
-assert(toggles === 1, 'opening fired toggle');
+assert(toggles === 0 && waitUntil(() => toggles === 1), 'opening fired toggle, in a task');
 document.getElementById('sm').click();
 assert(det.hasAttribute('open') === false, 'a second click() closes it');
 

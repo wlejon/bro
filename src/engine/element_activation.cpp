@@ -1,20 +1,24 @@
 #include "engine/element_activation.h"
 
 #include "engine/host_runtime_bridge.h"
+#include "dom/control_state.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/element_internals.h"
 #include "dom/event.h"
 #include "dom/event_dispatch.h"
 #include "dom/node_handle.h"
-#include "layout/el_select.h"
+#include "dom/shadow_root.h"
 #include "layout/form_control.h"
 #include "layout/form_validation.h"
 #include "platform/dialogs.h"
 
+#include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <string>
+#include <system_error>
+#include <utility>
 #include <vector>
 
 namespace bro::engine {
@@ -33,19 +37,6 @@ std::string lowered(const std::string& s) {
     return out;
 }
 
-dom::Element* formOwnerFor(dom::Element* el) {
-    if (!el) return nullptr;
-    const std::string& attrForm = el->getAttribute("form");
-    if (!attrForm.empty() && el->document()) {
-        dom::Element* o = el->document()->getElementById(attrForm);
-        return (o && tagIs(o, "form", "FORM")) ? o : nullptr;
-    }
-    for (auto* p = el->parentElement(); p; p = p->parentElement()) {
-        if (tagIs(p, "form", "FORM")) return p;
-    }
-    return nullptr;
-}
-
 // A disabled control has no activation behaviour, and neither does anything
 // inside a disabled <fieldset>.
 bool activationDisabled(dom::Element* el) {
@@ -56,30 +47,35 @@ bool activationDisabled(dom::Element* el) {
     return false;
 }
 
-// <input type=file>: open the native picker and report the pick. Returns true
-// when this element IS a file input (whether or not anything was picked), so
-// the caller knows the activation was consumed.
-bool runFilePickerActivation(dom::Element* el) {
-    if (!tagIs(el, "input", "INPUT")) return false;
-    if (lowered(el->getAttribute("type")) != "file") return false;
-    if (el->hasAttribute("disabled")) return false;
+std::string utf8(const std::filesystem::path& p) {
+    const std::u8string u = p.generic_u8string();
+    return std::string(u.begin(), u.end());
+}
 
-    std::vector<std::string> picked =
-        platform::Dialogs::pickFiles(el->getAttribute("accept"),
-                                     el->hasAttribute("multiple"));
-    if (picked.empty()) return true;   // cancelled: no events, per spec
-
-    el->setSelectedFiles(picked);
-    std::string first = std::filesystem::path(picked.front()).filename().string();
-    el->setAttribute("value", "C:\\fakepath\\" + first);
-
-    dom::InputEvent inputEvt("input");
-    inputEvt.setIsTrusted(true);
-    dom::dispatchDomEvent(el, inputEvt);
-    dom::Event changeEvt("change", true, false);
-    changeEvt.setIsTrusted(true);
-    dom::dispatchDomEvent(el, changeEvt);
-    return true;
+// Every file under the folders picked, in name order, and each one's path from
+// the folder that holds its folder ("photos/2026/a.jpg"): webkitRelativePath.
+void filesOfFolders(const std::vector<std::string>& folders, std::vector<std::string>& files,
+                    std::vector<std::string>& relative) {
+    namespace fs = std::filesystem;
+    for (const std::string& folder : folders) {
+        fs::path root(std::u8string(folder.begin(), folder.end()));
+        if (!root.has_filename()) root = root.parent_path();  // "photos/"
+        std::vector<std::pair<std::string, std::string>> found;
+        std::error_code ec;
+        fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
+        for (; !ec && it != end; it.increment(ec)) {
+            std::error_code kind;
+            if (!it->is_regular_file(kind) || kind) continue;
+            const std::u8string path = it->path().u8string();
+            found.emplace_back(utf8(root.filename() / it->path().lexically_relative(root)),
+                               std::string(path.begin(), path.end()));
+        }
+        std::sort(found.begin(), found.end());
+        for (auto& [name, path] : found) {
+            relative.push_back(std::move(name));
+            files.push_back(std::move(path));
+        }
+    }
 }
 
 // The <details> whose disclosure handle `el` is: the first <summary> child of
@@ -94,14 +90,10 @@ dom::Element* detailsOfSummary(dom::Element* el) {
     return nullptr;
 }
 
+// (Its `toggle` follows from the attribute: dom/details_group.h.)
 void toggleDetails(dom::Element* details) {
-    const bool wasOpen = details->hasAttribute("open");
-    if (wasOpen) details->removeAttribute("open");
-    else         details->setAttribute("open", "");
-    dom::ToggleEvent toggleEvt("toggle", false);
-    toggleEvt.setStates(wasOpen ? "open" : "closed", wasOpen ? "closed" : "open");
-    toggleEvt.setIsTrusted(true);
-    dom::dispatchDomEvent(details, toggleEvt);
+    if (details->hasAttribute("open")) details->removeAttribute("open");
+    else                               details->setAttribute("open", "");
 }
 
 std::string inputTypeOf(const dom::Element* el) {
@@ -121,11 +113,22 @@ bool hasActivationBehavior(dom::Element* el) {
     return detailsOfSummary(el) != nullptr;
 }
 
+// The next step out on an event's path: the slot a node is assigned to, a
+// shadow root's host (for a composed event), else the parent.
+dom::Node* pathParent(dom::Node* n, bool composed) {
+    if (auto* root = dynamic_cast<dom::ShadowRoot*>(n)) return composed ? root->host() : nullptr;
+    if (dom::Element* parent = n->parentElement(); parent && parent->hasShadow() && parent->shadowRoot()) {
+        if (dom::Element* slot = parent->shadowRoot()->assignedSlot(n)) return slot;
+    }
+    return n->parentNode();
+}
+
 // What a checkbox or radio's legacy-pre-activation behaviour changed, for
 // its legacy-canceled-activation behaviour to put back.
 struct PreActivation {
     bool checkable = false;
     bool wasChecked = false;
+    bool wasIndeterminate = false;
     dom::ElementHandle previousRadio;
 };
 
@@ -134,26 +137,26 @@ PreActivation legacyPreActivation(dom::Element* el) {
     const std::string t = inputTypeOf(el);
     if (t != "checkbox" && t != "radio") return pre;
     pre.checkable = true;
-    pre.wasChecked = el->hasAttribute("checked");
+    pre.wasChecked = dom::isChecked(el);
     if (t == "checkbox") {
-        if (pre.wasChecked) el->removeAttribute("checked");
-        else                el->setAttribute("checked", "");
+        pre.wasIndeterminate = dom::isIndeterminate(el);
+        dom::setIndeterminate(el, false);
+        dom::setChecked(el, !pre.wasChecked);
     } else if (!pre.wasChecked) {
         pre.previousRadio.assign(el->document(), layout::checkedRadioInGroup(el));
-        layout::clearRadioGroup(el);
-        el->setAttribute("checked", "");
+        dom::setChecked(el, true);
     }
     return pre;
 }
 
 void legacyCanceledActivation(dom::Element* el, const PreActivation& pre) {
     if (inputTypeOf(el) == "checkbox") {
-        if (pre.wasChecked) el->setAttribute("checked", "");
-        else                el->removeAttribute("checked");
+        dom::setChecked(el, pre.wasChecked);
+        dom::setIndeterminate(el, pre.wasIndeterminate);
     } else if (!pre.wasChecked) {
-        el->removeAttribute("checked");
+        dom::setChecked(el, false);
         // Back to the member that held the check; none if it has since gone.
-        if (dom::Element* prev = pre.previousRadio.get()) prev->setAttribute("checked", "");
+        if (dom::Element* prev = pre.previousRadio.get()) dom::setChecked(prev, true);
     }
 }
 
@@ -161,12 +164,12 @@ void legacyCanceledActivation(dom::Element* el, const PreActivation& pre) {
 // unless the click came from the control itself or from other interactive
 // content inside the label (a button or a link beside a checkbox must not
 // tick it). The forwarded click carries the original's coordinates and
-// trust.
-void labelActivation(dom::Element* label, const dom::MouseEvent& click) {
+// trust. `clicked` is where it was dispatched: the event's own target is
+// retargeted, or cleared, by the dispatch.
+void labelActivation(dom::Element* label, const dom::MouseEvent& click, dom::Element* clicked) {
     dom::Element* control = layout::findLabeledControl(label);
     if (!control || activationDisabled(control)) return;
-    auto* target = static_cast<dom::Element*>(click.target());
-    for (auto* el = target; el && el != label; el = el->parentElement()) {
+    for (auto* el = clicked; el && el != label; el = el->parentElement()) {
         if (el == control || layout::isInteractiveContent(el)) return;
     }
     // Focused through element.focus()'s steps, so the engine knows (Space
@@ -184,14 +187,16 @@ void labelActivation(dom::Element* label, const dom::MouseEvent& click) {
     dispatchActivatingClick(control, forwarded);
 }
 
-// The activation behaviour of `el`, its click dispatched and not cancelled.
-void runActivationBehavior(dom::Element* el, const dom::MouseEvent& click) {
+// The activation behaviour of `el`, its click, at `clicked`, dispatched and not
+// cancelled.
+void runActivationBehavior(dom::Element* el, const dom::MouseEvent& click, dom::Element* clicked) {
     const std::string t = inputTypeOf(el);
     if (t == "button") {
         if (!activationDisabled(el)) hostRuntimeBridge().runButtonCommand(el);
         return;
     }
     if (t == "checkbox" || t == "radio") {
+        if (!dom::isConnected(el)) return;
         dom::InputEvent inputEvt("input");
         inputEvt.setIsTrusted(true);
         dom::dispatchDomEvent(el, inputEvt);
@@ -202,18 +207,17 @@ void runActivationBehavior(dom::Element* el, const dom::MouseEvent& click) {
     }
     if (activationDisabled(el)) return;
     if (tagIs(el, "button", "BUTTON") || t == "submit" || t == "reset" || t == "image") {
-        std::string type = lowered(el->getAttribute("type"));
-        if (tagIs(el, "button", "BUTTON") && type != "reset" && type != "button") type = "submit";
-        if (type == "image") type = "submit";
-        if (type != "reset" && (type != "submit" || !formOwnerFor(el)) && hostRuntimeBridge().runButtonCommand(el)) return;
-        if (type == "submit") {
-            if (dom::Element* owner = formOwnerFor(el)) requestFormSubmit(owner, el);
-        } else if (type == "reset") {
-            if (dom::Element* owner = formOwnerFor(el)) resetForm(owner);
-        }
+        const dom::ButtonKind kind = dom::buttonKindOf(el);
+        dom::Element* owner = dom::formOwner(el);
+        if (owner && kind == dom::ButtonKind::Submit) requestFormSubmit(owner, el);
+        else if (owner && kind == dom::ButtonKind::Reset) resetForm(owner);
+        // One with a command in a form does it only when its type says so:
+        // it might as well have been meant to submit.
+        else if (!owner || lowered(el->getAttribute("type")) == "button")
+            hostRuntimeBridge().runButtonCommand(el);
         return;
     }
-    if (runFilePickerActivation(el)) return;
+    if (runFilePicker(el)) return;
     if (tagIs(el, "a", "A") || tagIs(el, "area", "AREA")) {
         // <a download>: save the link's bytes. Building a Blob, minting an
         // object URL and calling link.click() is how every "Export" button on
@@ -223,7 +227,7 @@ void runActivationBehavior(dom::Element* el, const dom::MouseEvent& click) {
         return;
     }
     if (tagIs(el, "label", "LABEL")) {
-        labelActivation(el, click);
+        labelActivation(el, click, clicked);
         return;
     }
     if (dom::Element* details = detailsOfSummary(el)) toggleDetails(details);
@@ -231,18 +235,63 @@ void runActivationBehavior(dom::Element* el, const dom::MouseEvent& click) {
 
 }  // namespace
 
-void dispatchActivatingClick(dom::Element* target, dom::MouseEvent& click) {
+static std::function<bool(dom::Element*)> s_filePickerHook;
+
+void setFilePickerHook(std::function<bool(dom::Element* el)> hook) { s_filePickerHook = std::move(hook); }
+
+bool runFilePicker(dom::Element* el) {
+    if (!tagIs(el, "input", "INPUT")) return false;
+    if (lowered(el->getAttribute("type")) != "file") return false;
+    if (activationDisabled(el)) return false;
+    if (s_filePickerHook && s_filePickerHook(el)) return true;
+
+    dom::ElementHandle field(el->document(), el);
+    const bool multiple = el->hasAttribute("multiple");
+    std::vector<std::string> picked, relative;
+    if (el->hasAttribute("webkitdirectory")) {
+        std::vector<std::string> folders;
+        std::string refusal;
+        if (!platform::Dialogs::showOpenFolderDialog("", multiple, folders, refusal) || folders.empty()) return true;
+        filesOfFolders(folders, picked, relative);
+    } else {
+        picked = platform::Dialogs::pickFiles(el->getAttribute("accept"), multiple);
+        if (picked.empty()) return true;  // cancelled: no events, per spec
+    }
+    el = field.get();
+    if (!el) return true;
+
+    el->setSelectedFiles(std::move(picked), std::move(relative));
+    dom::noteControlChange(el);
+
+    dom::InputEvent inputEvt("input");
+    inputEvt.setIsTrusted(true);
+    dom::dispatchDomEvent(el, inputEvt);
+    el = field.get();
+    if (!el) return true;
+    dom::Event changeEvt("change", true, false);
+    changeEvt.setIsTrusted(true);
+    dom::dispatchDomEvent(el, changeEvt);
+    return true;
+}
+
+void dispatchActivatingClick(dom::Node* target, dom::MouseEvent& click) {
     if (!target) return;
-    // The activation target: the target, else the nearest ancestor on the
-    // event's path with activation behaviour (a <span> in a link or a label).
+    // The activation target: the target, else, for a click that bubbles, the
+    // nearest ancestor on the event's path with activation behaviour (a <span>
+    // in a link or a label).
+    dom::Element* const clicked = target->nodeType() == dom::NodeType::Element
+                                      ? static_cast<dom::Element*>(target) : target->parentElement();
     dom::Element* activation = nullptr;
-    for (auto* el = target; el; el = el->parentElement()) {
+    for (dom::Node* n = target; n; n = click.bubbles() ? pathParent(n, click.composed()) : nullptr) {
+        if (n->nodeType() != dom::NodeType::Element) continue;
+        auto* el = static_cast<dom::Element*>(n);
         if (hasActivationBehavior(el)) { activation = el; break; }
     }
     dom::ElementHandle activationHandle(target->document(), activation);
+    dom::ElementHandle clickedHandle(target->document(), clicked);
     PreActivation pre;
     if (activation) pre = legacyPreActivation(activation);
-    dom::dispatchDomEvent(target, click);
+    dom::dispatchDomEventAtNode(target, click);
     activation = activationHandle.get();
     if (!activation) return;
     if (click.defaultPrevented()) {
@@ -251,7 +300,7 @@ void dispatchActivatingClick(dom::Element* target, dom::MouseEvent& click) {
     }
     // A radio that was already checked changes nothing: no input, no change.
     if (pre.checkable && inputTypeOf(activation) == "radio" && pre.wasChecked) return;
-    runActivationBehavior(activation, click);
+    runActivationBehavior(activation, click, clickedHandle.get());
 }
 
 void clickElement(dom::Element* el) {
@@ -295,18 +344,13 @@ bool checkable(dom::Element* el) {
 
 bool implicitSubmission(dom::Element* field) {
     if (!field || !tagIs(field, "input", "INPUT")) return false;
-    dom::Element* form = formOwnerFor(field);
+    dom::Element* form = dom::formOwner(field);
     if (!form) return false;
     std::vector<dom::Element*> items;
     layout::collectFormElements(form, items);
     // The form's default button: its first submit button in tree order.
     for (dom::Element* c : items) {
-        const std::string t = inputTypeOf(c);
-        const bool submitButton = (tagIs(c, "button", "BUTTON") &&
-                                   lowered(c->getAttribute("type")) != "reset" &&
-                                   lowered(c->getAttribute("type")) != "button") ||
-                                  t == "submit" || t == "image";
-        if (!submitButton) continue;
+        if (dom::buttonKindOf(c) != dom::ButtonKind::Submit) continue;
         if (!activationDisabled(c)) keyboardClick(c);
         return true;
     }
@@ -330,8 +374,7 @@ bool checkFormValidity(dom::Element* form) {
     layout::collectFormElements(form, items);
     bool allValid = true;
     for (dom::Element* c : items) {
-        layout::ValidityReport r = layout::computeValidity(c);
-        if (r.valid()) continue;
+        if (!layout::willValidate(c) || layout::computeValidity(c).valid()) continue;
         allValid = false;
         dom::Event evt("invalid", false, true);
         evt.setIsTrusted(true);
@@ -340,33 +383,63 @@ bool checkFormValidity(dom::Element* form) {
     return allValid;
 }
 
-void requestFormSubmit(dom::Element* form, dom::Element* submitter) {
-    if (!form) return;
-    std::vector<dom::Element*> tried;
-    layout::collectFormElements(form, tried);
-    for (dom::Element* c : tried) c->setUserTouched(true);
-    const bool noValidate = form->hasAttribute("novalidate") ||
-                            (submitter && submitter->hasAttribute("formnovalidate"));
-    if (!noValidate && !checkFormValidity(form)) return;
+namespace {
 
-    dom::SubmitEvent evt("submit", true, true);
-    evt.setIsTrusted(true);
-    evt.setSubmitter(submitter);
-    dom::dispatchDomEvent(form, evt);
-    if (evt.defaultPrevented()) return;
-    // method=dialog closes the dialog it is in, with the button's value. Any
-    // other form has no default here: bro does not navigate, the app owns it.
-    const bool own = submitter && submitter->hasAttribute("formmethod");
-    if (lowered(own ? submitter->getAttribute("formmethod") : form->getAttribute("method")) != "dialog") return;
-    for (dom::Element* p = form->parentElement(); p; p = p->parentElement()) {
-        if (!tagIs(p, "dialog", "DIALOG")) continue;
-        hostRuntimeBridge().closeDialog(p, submitter);
-        return;
+// The forms whose submission or reset events are being heard: a listener that
+// asks for the same again is not answered.
+class BusyForm {
+public:
+    BusyForm(std::vector<uint64_t>& busy, const dom::Element* form) : busy_(busy), id_(form->nodeId()) {
+        entered_ = std::find(busy_.begin(), busy_.end(), id_) == busy_.end();
+        if (entered_) busy_.push_back(id_);
     }
+    ~BusyForm() {
+        if (entered_) std::erase(busy_, id_);
+    }
+    BusyForm(const BusyForm&) = delete;
+    BusyForm& operator=(const BusyForm&) = delete;
+    bool entered() const { return entered_; }
+
+private:
+    std::vector<uint64_t>& busy_;
+    uint64_t id_;
+    bool entered_ = false;
+};
+
+std::vector<uint64_t> s_submitting, s_resetting;
+
+}  // namespace
+
+void requestFormSubmit(dom::Element* form, dom::Element* submitter) {
+    if (!form || !dom::isConnected(form)) return;
+    // Listeners may free either.
+    const dom::ElementHandle formHandle(form->document(), form);
+    const dom::ElementHandle submitterHandle(form->document(), submitter);
+    {
+        const BusyForm busy(s_submitting, form);
+        if (!busy.entered()) return;
+        std::vector<dom::Element*> tried;
+        layout::collectFormElements(form, tried);
+        for (dom::Element* c : tried) c->setUserTouched(true);
+        const bool noValidate = form->hasAttribute("novalidate") ||
+                                (submitter && submitter->hasAttribute("formnovalidate"));
+        if (!noValidate && !checkFormValidity(form)) return;
+        form = formHandle.get();
+        if (!form) return;
+
+        dom::SubmitEvent evt("submit", true, true);
+        evt.setIsTrusted(true);
+        evt.setSubmitter(submitterHandle.get());
+        dom::dispatchDomEvent(form, evt);
+        if (evt.defaultPrevented()) return;
+    }
+    if (dom::Element* left = formHandle.get()) hostRuntimeBridge().submitForm(left, submitterHandle.get());
 }
 
 void resetForm(dom::Element* form) {
     if (!form) return;
+    const BusyForm busy(s_resetting, form);
+    if (!busy.entered()) return;
     dom::Event resetEvt("reset", true, true);
     resetEvt.setIsTrusted(true);
     dom::dispatchDomEvent(form, resetEvt);
@@ -374,27 +447,21 @@ void resetForm(dom::Element* form) {
 
     std::vector<dom::Element*> items;
     layout::collectFormElements(form, items);
-    std::vector<dom::ElementHandle> customs;
-    for (dom::Element* c : items) {
-        c->setUserTouched(false);
-        if (dom::isFormAssociatedCustom(c)) customs.emplace_back(c->document(), c);
-        if (tagIs(c, "select", "SELECT")) {
-            // Back to the option carrying `selected`, or the first one.
-            int idx = 0, found = -1;
-            for (auto* child : c->children()) {
-                if (!tagIs(child, "option", "OPTION")) continue;
-                if (child->hasAttribute("selected") && found < 0) found = idx;
-                ++idx;
-            }
-            layout::setSelectedIndex(c, found >= 0 ? found : 0);
+    // Held by handle: an output's reset replaces what is in it, and a custom
+    // control's runs script.
+    std::vector<dom::ElementHandle> controls, customs;
+    for (dom::Element* c : items)
+        (dom::isFormAssociatedCustom(c) ? customs : controls).emplace_back(c->document(), c);
+    for (const dom::ElementHandle& h : controls)
+        if (dom::Element* c = h.get()) {
+            c->setUserTouched(false);
+            dom::resetControlState(c);
         }
-        // Inputs and textareas: this DOM stores the live value in the same
-        // `value` attribute that carries the default, so there is no
-        // defaultValue to go back to. Left alone rather than cleared, which
-        // would be worse than doing nothing.
-    }
     for (const dom::ElementHandle& h : customs)
-        if (dom::Element* c = h.get()) hostRuntimeBridge().resetCustomControl(c);
+        if (dom::Element* c = h.get()) {
+            c->setUserTouched(false);
+            hostRuntimeBridge().resetCustomControl(c);
+        }
 }
 
 }  // namespace bro::engine

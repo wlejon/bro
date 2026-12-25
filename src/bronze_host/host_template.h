@@ -2,6 +2,8 @@
 
 #include "bronze_host/host_class.h"
 
+#include <string>
+
 namespace bro::engine { class Engine; }
 
 namespace bro::dom { class Element; }
@@ -16,5 +18,7 @@ void decorateDialogProto(ObjectBuilder& b);
 void installDialogHooks(engine::Engine& engine);
 /// Closes `dialog` answered with `button` (null: with nothing), as a form of method=dialog does.
 void closeDialogWith(dom::Element* dialog, dom::Element* button);
+/// Does what `button` with a `command` of show-modal, close or request-close asks of it.
+void runDialogCommand(dom::Element* dialog, dom::Element* button, const std::string& command);
 
 }  // namespace bro::bronze_host

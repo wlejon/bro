@@ -5,13 +5,17 @@
 #include "bronze_host/host_element_internals.h"
 
 #include "bronze_host/host_builder.h"
+#include "bronze_host/host_custom_elements.h"
 #include "bronze_host/host_dom_lists.h"
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_js_modules.h"
+#include "bronze_host/host_node.h"
 #include "bronze_host/host_shadow_dom.h"
+#include "bronze_host/host_validity_state.h"
 #include "bronze_host/host_values.h"
 
+#include "dom/control_state.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/element_internals.h"
@@ -30,6 +34,27 @@ extern "C" void bro_element_internals_main();
 namespace bro::bronze_host {
 
 namespace {
+
+// The controls whose form or whose being disabled something far from them can
+// change: one with a `form` attribute, and one in a <legend> of a <fieldset>.
+std::vector<dom::ElementHandle>& watched() {
+    static thread_local auto* list = new std::vector<dom::ElementHandle>();
+    return *list;
+}
+
+bool dependsOnOthers(const dom::Element* el) {
+    if (el->hasAttribute("form")) return true;
+    for (const dom::Element* p = el->parentElement(); p; p = p->parentElement())
+        if (dom::isHtmlTag(p, "LEGEND") && dom::isHtmlTag(p->parentElement(), "FIELDSET")) return true;
+    return false;
+}
+
+void watch(dom::Element* el) {
+    if (!dependsOnOthers(el)) return;
+    for (const dom::ElementHandle& h : watched())
+        if (h.get() == el) return;
+    watched().emplace_back(el->document(), el);
+}
 
 void tellUnder(dom::Element* root) {
     std::vector<dom::ElementHandle> parts;
@@ -81,7 +106,8 @@ Value setValidity(Value, std::span<const Value> a) {
 }
 
 Value validityOf(Value, std::span<const Value> a) {
-    return makeValidityObject(layout::computeValidity(hostElementOf(argAt(a, 0))));
+    HostNodeState* st = hostNodeStateOfValue(argAt(a, 0));
+    return st ? validityStateOf(st) : ev::undefined();
 }
 
 Value messageOf(Value, std::span<const Value> a) {
@@ -144,6 +170,7 @@ Value setLabelledBy(Value, std::span<const Value> a) {
 
 void tellFormState(dom::Element* el) {
     if (!dom::isFormAssociatedCustom(el)) return;
+    watch(el);
     const dom::ElementHandle self(el->document(), el);
     {
         dom::ElementInternalsData& d = el->ensureInternals();
@@ -164,7 +191,19 @@ void tellFormState(dom::Element* el) {
     callCustomElement(el, "formDisabledCallback", std::span<const Value>(&arg, 1));
 }
 
+void noteDistantFormChange() {
+    if (watched().empty()) return;
+    std::erase_if(watched(), [](const dom::ElementHandle& h) {
+        const dom::Element* el = h.get();
+        return !el || !dependsOnOthers(el);
+    });
+    const std::vector<dom::ElementHandle> all = watched();  // (a callback may add to it)
+    for (const dom::ElementHandle& h : all)
+        if (dom::Element* el = h.get()) tellFormState(el);
+}
+
 void noteFormAttribute(dom::Element* el, const std::string& name) {
+    if (name == "id") noteDistantFormChange();
     const bool disabled = name == "disabled";
     if (!disabled && name != "form") return;
     if (dom::isFormAssociatedCustom(el)) {
@@ -176,7 +215,9 @@ void noteFormAttribute(dom::Element* el, const std::string& name) {
 }
 
 void resetCustomControl(dom::Element* el) {
-    if (dom::isFormAssociatedCustom(el)) callCustomElement(el, "formResetCallback");
+    if (!dom::isFormAssociatedCustom(el)) return;
+    queueCustomElementCall(el, CustomCallback::FormReset);
+    queueHostMicrotask([] { runCustomElementReactions(); });
 }
 
 void installElementInternalsModule() {

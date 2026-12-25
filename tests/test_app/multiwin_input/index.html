@@ -88,17 +88,12 @@
       light('p6', e.data === 'ok');
     });
 
-    // v1 refusal: pointer lock is main-window only. A host realm asking for it
-    // gets a clean throw, not a silent half-lock. Reaching the catch is what
-    // the parent asserts (the window keeps rendering afterwards).
-    try {
-      document.getElementById('btn').requestPointerLock();
-      // No throw = the refusal regressed. Flood the page background red so the
-      // parent's pixel probes cannot miss it.
+    // Pointer lock is the main window's only: here it is refused, not half
+    // done. A lock granted floods the page background red, so the parent's
+    // pixel probes cannot miss it.
+    document.getElementById('btn').requestPointerLock().then(function () {
       document.body.style.background = '#ff0000';
-    } catch (err) {
-      /* expected */
-    }
+    }, function () {});
   </script>
 </body>
 </html>

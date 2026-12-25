@@ -11,9 +11,27 @@ namespace bro::gfx {
 
 namespace {
 
+class OnCanvas final : public GlyphLayers {
+public:
+    explicit OnCanvas(Canvas& canvas) : canvas_(canvas) {}
+    void save() override { canvas_.save(); }
+    void restore() override { canvas_.restore(); }
+    void concat(const Matrix& m) override { canvas_.concat(m); }
+    void clipPath(const Path& p) override { canvas_.clipPath(p); }
+    void clipRect(const Rect& r) override { canvas_.clipRect(r); }
+    void fill(const Paint& p) override { canvas_.drawAll(p); }
+    void drawImage(const ImageRef& image, const Rect& dst) override {
+        canvas_.drawImage(image, {0, 0, float(image->width()), float(image->height())}, dst, {Sampling::Filter::Linear, true}, {});
+    }
+    void beginGroup() override { canvas_.saveLayer(1.0f); }
+    void endGroup(Blend b) override { canvas_.restoreAs(b); }
+
+private:
+    Canvas& canvas_;
+};
+
 struct Painter {
-    Canvas& canvas;
-    const Font& font;
+    GlyphLayers& to;
     bool drew = false;
 };
 Painter& of(void* p) { return *static_cast<Painter*>(p); }
@@ -46,7 +64,7 @@ Line lineOf(hb_color_line_t* line) {
 void fillWith(void* p, ShaderRef shader) {
     Paint paint;
     paint.shader = std::move(shader);
-    of(p).canvas.drawAll(paint);
+    of(p).to.fill(paint);
     of(p).drew = true;
 }
 
@@ -119,36 +137,36 @@ hb_paint_funcs_t* paintFuncs() {
         hb_paint_funcs_set_push_transform_func(
             f,
             [](hb_paint_funcs_t*, void* p, float xx, float yx, float xy, float yy, float dx, float dy, void*) {
-                of(p).canvas.save();
-                of(p).canvas.concat({xx, yx, xy, yy, dx, dy});
+                of(p).to.save();
+                of(p).to.concat({xx, yx, xy, yy, dx, dy});
             },
             nullptr, nullptr);
         hb_paint_funcs_set_pop_transform_func(
-            f, [](hb_paint_funcs_t*, void* p, void*) { of(p).canvas.restore(); }, nullptr, nullptr);
+            f, [](hb_paint_funcs_t*, void* p, void*) { of(p).to.restore(); }, nullptr, nullptr);
         hb_paint_funcs_set_push_clip_glyph_func(
             f,
             [](hb_paint_funcs_t*, void* p, hb_codepoint_t glyph, hb_font_t* font, void*) {
                 Path outline;
                 hb_font_draw_glyph(font, glyph, drawFuncs(), &outline);
-                of(p).canvas.save();
-                of(p).canvas.clipPath(outline);
+                of(p).to.save();
+                of(p).to.clipPath(outline);
             },
             nullptr, nullptr);
         hb_paint_funcs_set_push_clip_rectangle_func(
             f,
             [](hb_paint_funcs_t*, void* p, float l, float t, float r, float b, void*) {
-                of(p).canvas.save();
-                of(p).canvas.clipRect(Rect{l, t, r, b}.sorted());
+                of(p).to.save();
+                of(p).to.clipRect(Rect{l, t, r, b}.sorted());
             },
             nullptr, nullptr);
         hb_paint_funcs_set_pop_clip_func(
-            f, [](hb_paint_funcs_t*, void* p, void*) { of(p).canvas.restore(); }, nullptr, nullptr);
+            f, [](hb_paint_funcs_t*, void* p, void*) { of(p).to.restore(); }, nullptr, nullptr);
         hb_paint_funcs_set_color_func(
             f,
             [](hb_paint_funcs_t*, void* p, hb_bool_t, hb_color_t c, void*) {
                 Paint paint;
                 paint.color = colorOf(c);
-                of(p).canvas.drawAll(paint);
+                of(p).to.fill(paint);
                 of(p).drew = true;
             },
             nullptr, nullptr);
@@ -161,11 +179,10 @@ hb_paint_funcs_t* paintFuncs() {
                 const char* data = hb_blob_get_data(blob, &size);
                 const ImageRef image = decodeImage(data, size);
                 if (!image) return false;
-                Canvas& c = of(p).canvas;
+                GlyphLayers& c = of(p).to;
                 c.save();
                 c.concat({1, 0, 0, -1, float(e->x_bearing), float(e->y_bearing)});
-                c.drawImage(image, {0, 0, float(image->width()), float(image->height())},
-                            {0, 0, float(e->width), -float(e->height)}, {Sampling::Filter::Linear, true}, {});
+                c.drawImage(image, {0, 0, float(e->width), -float(e->height)});
                 c.restore();
                 of(p).drew = true;
                 return true;
@@ -204,11 +221,11 @@ hb_paint_funcs_t* paintFuncs() {
             },
             nullptr, nullptr);
         hb_paint_funcs_set_push_group_func(
-            f, [](hb_paint_funcs_t*, void* p, void*) { of(p).canvas.saveLayer(1.0f); }, nullptr, nullptr);
+            f, [](hb_paint_funcs_t*, void* p, void*) { of(p).to.beginGroup(); }, nullptr, nullptr);
         hb_paint_funcs_set_pop_group_func(
             f,
             [](hb_paint_funcs_t*, void* p, hb_paint_composite_mode_t mode, void*) {
-                of(p).canvas.restoreAs(blendOf(mode));
+                of(p).to.endGroup(blendOf(mode));
             },
             nullptr, nullptr);
         hb_paint_funcs_make_immutable(f);
@@ -240,24 +257,33 @@ bool drawPicture(Canvas& canvas, const Font& font, uint16_t glyph, const Color& 
 bool drawColorGlyph(Canvas& canvas, const Font& font, uint16_t glyph, const Color& text) {
     if (!font.face || !font.face->colored()) return false;
     if (font.face->drawsColor(glyph)) return drawPicture(canvas, font, glyph, text);
+    OnCanvas on(canvas);
+    const int count = canvas.saveCount();
+    const bool drawn = drawGlyphLayers(on, font, glyph, text, font.size * canvas.toPixels().maxScale());
+    canvas.restoreToCount(count);
+    return drawn;
+}
+
+bool drawGlyphLayers(GlyphLayers& to, const Font& font, uint16_t glyph, const Color& text, float pixels) {
+    if (!font.face || !font.face->colored() || font.face->drawsColor(glyph)) return false;
     const int units = font.face->unitsPerEm();
     hb_font_t* hb = hb_font_create(font.face->harfbuzz());
     hb_font_set_scale(hb, units, units);
-    const unsigned pixels = unsigned(std::clamp(font.size * canvas.toPixels().maxScale(), 1.0f, 2000.0f));
-    hb_font_set_ppem(hb, pixels, pixels);
+    const unsigned ppem = unsigned(std::clamp(pixels, 1.0f, 2000.0f));
+    hb_font_set_ppem(hb, ppem, ppem);
     const std::vector<std::pair<uint32_t, float>> axes = font.face->axes();
     std::vector<hb_variation_t> at;
     for (const auto& [tag, value] : axes) at.push_back({tag, value});
     if (!at.empty()) hb_font_set_variations(hb, at.data(), unsigned(at.size()));
 
-    const int count = canvas.save();
+    to.save();
     const float k = font.size / float(units);
-    canvas.concat({k * font.scaleX, 0, -k * font.skewX, -k, 0, 0});
-    Painter painter{canvas, font};
+    to.concat({k * font.scaleX, 0, -k * font.skewX, -k, 0, 0});
+    Painter painter{to};
     auto v = [](float c) { return uint8_t(std::clamp(c, 0.0f, 1.0f) * 255 + 0.5f); };
     const bool drawn = hb_font_paint_glyph_or_fail(hb, glyph, paintFuncs(), &painter, 0,
                                                    HB_COLOR(v(text.b), v(text.g), v(text.r), v(text.a)));
-    canvas.restoreToCount(count);
+    to.restore();
     hb_font_destroy(hb);
     return drawn && painter.drew;
 }

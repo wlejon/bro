@@ -160,6 +160,20 @@ void CanvasScene::replayOne(CanvasCmd& cmd) {
         c.drawImage(drawable(cmd.img), 0, 0, replacing());
         c.restore();
         break;
+    case CanvasCmd::kDrawVector: {
+        const int count = c.saveCount();
+        if (cmd.paint.color.a < 1.0f || cmd.paint.blend != gfx::Blend::SrcOver) {
+            gfx::Layer layer;
+            layer.alpha = cmd.paint.color.a;
+            layer.blend = cmd.paint.blend;
+            c.saveLayer(layer);
+        } else {
+            c.save();
+        }
+        (*cmd.vector)(c);
+        c.restoreToCount(count);
+        break;
+    }
     case CanvasCmd::kSave:    c.save(); break;
     case CanvasCmd::kRestore:
         // Never below the drawing state's own level (see startCanvas). A
@@ -249,10 +263,13 @@ void CanvasScene::keep(CanvasCmd&& cmd) {
     constexpr uint64_t kMostPixels = 1 << 23;
     const bool clears = cmd.type == CanvasCmd::kClearRect;
     if (cmd.type == CanvasCmd::kReset) {
+        clipped_ = false;
         forgetKept(true);
         return;
     }
-    if (cmd.type == CanvasCmd::kPutImageData || cmd.type == CanvasCmd::kAdoptImage) {
+    // One made inside a save goes with its restore.
+    if (cmd.type == CanvasCmd::kClipPath && canvas_->saveCount() == 2) clipped_ = true;
+    if (cmd.type == CanvasCmd::kPutImageData || cmd.type == CanvasCmd::kAdoptImage || cmd.type == CanvasCmd::kDrawVector) {
         forgetKept(false);
         return;
     }
@@ -262,7 +279,7 @@ void CanvasScene::keep(CanvasCmd&& cmd) {
         // Over all of it, with no save or clip open, what was there is gone.
         const gfx::IRect all{0, 0, surfWidth_, surfHeight_};
         const gfx::Matrix& m = canvas_->matrix();
-        if (canvas_->saveCount() == 2 && canvas_->clipBounds() == all && m.keepsRects() &&
+        if (canvas_->saveCount() == 2 && !clipped_ && m.keepsRects() &&
             m.map(gfx::Rect::xywh(cmd.p[0], cmd.p[1], cmd.p[2], cmd.p[3]).sorted()).contains(gfx::Rect::of(all))) {
             forgetKept(true);
             CanvasCmd at;

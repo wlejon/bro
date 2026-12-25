@@ -237,9 +237,40 @@ void CocoaWindow::mouseMoved(NSEvent* ns) {
             e.dy = static_cast<float>(p.y - m_pointer.y);
         }
         m_pointer = p;
+        penReport(ns, p);
     }
     cocoa::post(std::move(e));
     if (m_clickThrough) followPointer();
+}
+
+// A tablet's pen moves the mouse; its events carry what the pen measured. Told
+// ahead of the event itself, and once when the mouse takes over again.
+void CocoaWindow::penReport(NSEvent* ns, NSPoint at) {
+    // Only mouse events have a subtype; another type raises.
+    const bool mouse = ns.type == NSEventTypeMouseMoved || (NSEventMaskFromType(ns.type) &
+        (NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged |
+         NSEventMaskRightMouseDown | NSEventMaskRightMouseUp | NSEventMaskRightMouseDragged |
+         NSEventMaskOtherMouseDown | NSEventMaskOtherMouseUp | NSEventMaskOtherMouseDragged));
+    if (!mouse) return;
+    const bool pen = ns.subtype == NSEventSubtypeTabletPoint;
+    if (!pen && !m_pen) return;
+    m_pen = pen;
+    PointerSample s;
+    s.x = static_cast<float>(at.x);
+    s.y = static_cast<float>(at.y);
+    if (pen) {
+        s.device = PointerSample::Device::Pen;
+        s.pressure = ns.pressure;
+        // -1..1 of a right angle, y up.
+        s.tiltX = static_cast<float>(ns.tilt.x * 90.0);
+        s.tiltY = static_cast<float>(-ns.tilt.y * 90.0);
+        const double turn = std::fmod(ns.rotation, 360.0);
+        s.twist = static_cast<float>(turn < 0 ? turn + 360.0 : turn);
+        s.tangentialPressure = ns.tangentialPressure;
+    }
+    cocoa::Event e = event(Kind::PointerSamples);
+    e.samples.push_back(s);
+    cocoa::post(std::move(e));
 }
 
 // AppKit sends a drag's events to the view it began in, so one is followed
@@ -253,6 +284,7 @@ void CocoaWindow::mouseButton(int button, bool down, NSEvent* ns) {
     if (!down && !(m_buttons & bit)) return;  // pressed elsewhere, or a drag's
     m_buttons = down ? m_buttons | bit : m_buttons & ~bit;
     if (!m_relativeApplied) m_pointer = [m_view convertPoint:ns.locationInWindow fromView:nil];
+    penReport(ns, m_pointer);
     cocoa::Event e = event(down ? Kind::MouseDown : Kind::MouseUp);
     e.a = button;
     e.x = static_cast<float>(m_pointer.x);

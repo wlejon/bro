@@ -124,13 +124,10 @@ void Engine::Impl::recordAppLayers(render::CommandBuffer& outBuffer,
         if (!promotedOnly) {
             drawSelectionHighlight(recordingRenderer_.get(), -scrollY);
 
-            if (inspector_->visible()) {
-                dom::Element* highlight = inspector_->highlighted();
-                if (highlight) {
-                    drawInspectorHighlight(recordingRenderer_.get(), highlight, scrollY,
-                                           /*insetLeft=*/0, /*insetTop=*/0,
-                                           contentW, contentH);
-                }
+            if (dom::Element* highlight = inspector_->outlined()) {
+                drawInspectorHighlight(recordingRenderer_.get(), highlight, scrollY,
+                                       /*insetLeft=*/0, /*insetTop=*/0,
+                                       contentW, contentH);
             }
         }
     }
@@ -178,7 +175,7 @@ bool Engine::Impl::absorbLayerScroll(dom::Element* e, float scrollLeft, float sc
     // highlight or caret, the inspector's highlight, an overlay.
     const auto& sel = input_.selectionSnapshot;
     if (!sel.rects.empty() || sel.hasCaret || !sel.compUnderlines.empty()) return false;
-    if (inspector_->visible() || overlayMgr_->hasActive()) return false;
+    if (inspector_->visible() || inspector_->outlined() || overlayMgr_->hasActive()) return false;
     return raster_.baseScrollLayers.scrollTo(e, scrollLeft, scrollTop, deviceScale_.render);
 }
 
@@ -544,7 +541,13 @@ void Engine::Impl::replaySystemPanelLayers(render::SurfaceRenderer* renderer,
 // break callbacks are already cleared and won't fire on the sub-doc traversal.
 void Engine::Impl::recordIframeLayers() {
     if (iframes_->empty() || !recordingRenderer_ || !drawTraversal_) return;
-    for (auto& d : iframes_->docs()) {
+    // By index: a resize listener may load another frame (Iframes::ensure).
+    for (size_t i = 0; i < iframes_->docs().size(); ++i) {
+        IframeDoc* const d = iframes_->docs()[i].get();
+        // A frame in a frame, or in a secondary window, is recorded with the
+        // document it is in.
+        const dom::Element* frameEl = d->element.get();
+        if (!frameEl || frameEl->document() != document_.get()) continue;
         // Refresh the box from the host <iframe> element's current layout, so a
         // resized preview re-lays-out (and re-rasterizes) at the new size instead
         // of stretching a stale-size texture. The element was laid out by the
@@ -553,8 +556,7 @@ void Engine::Impl::recordIframeLayers() {
         // too, and @media / matchMedia follow the size.
         iframes_->syncBox(*d);
         if (d->document && d->document->isDirty()) noteHoverRecheck();  // laid out again
-        recordSubDoc(d->subDoc(), recordingRenderer_.get(), drawTraversal_.get(),
-                     *textMetrics_);
+        recordHostedDoc(d->subDoc());
     }
 }
 
@@ -563,7 +565,8 @@ void Engine::Impl::recordIframeLayers() {
 // app compositor to draw at the <iframe> element's box.
 void Engine::Impl::replayIframeLayers(render::SurfaceRenderer* renderer) {
     if (!renderer) return;
-    for (auto& d : iframes_->docs()) replaySubDoc(d->subDoc(), renderer);
+    for (auto& d : iframes_->docs())
+        if (!d->recorded.nested) replaySubDoc(d->subDoc(), renderer);
 }
 
 // Main thread: record each secondary window host's document, exactly like an
@@ -582,8 +585,7 @@ void Engine::Impl::recordWindowHostLayers() {
             h->renderScale = h->window->getPixelDensity();
         windowHosts_->syncBox(*h);
         if (h->document->isDirty()) noteHoverRecheck();  // laid out again
-        recordSubDoc(h->subDoc(), recordingRenderer_.get(),
-                     drawTraversal_.get(), *textMetrics_);
+        recordHostedDoc(h->subDoc());
     }
 }
 
@@ -620,7 +622,10 @@ std::vector<uint8_t> Engine::captureIframe(dom::Element* el, int& outW, int& out
 
     impl_->quiesceRasterForCapture();
     impl_->iframes_->processPendingReloads();
+    if (impl_->sceneRenderPending_) beginReadFrame();
+    renderPendingScenes();
     impl_->recordIframeLayers();
+    if (el->document() != impl_->document_.get()) impl_->recordWindowHostLayers();  // it may be in one
 
     IframeDoc* d = impl_->iframes_->forElement(el);
     if (!d) return {};
@@ -642,8 +647,9 @@ std::vector<uint8_t> Engine::captureWindowHost(uint64_t id, int& outW, int& outH
 
     impl_->quiesceRasterForCapture();
     impl_->windowHosts_->syncBox(*h);
-    recordSubDoc(h->subDoc(), impl_->recordingRenderer_.get(),
-                 impl_->drawTraversal_.get(), *impl_->textMetrics_);
+    if (impl_->sceneRenderPending_) beginReadFrame();
+    renderPendingScenes();
+    impl_->recordHostedDoc(h->subDoc());
     return captureSubDoc(h->subDoc(), surfaces, outW, outH);
 }
 

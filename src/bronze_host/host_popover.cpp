@@ -11,14 +11,21 @@
 
 #include "bronze_host/host_popover.h"
 
+#include "bronze_host/host_attr_elements.h"
 #include "bronze_host/host_builder.h"
+#include "bronze_host/host_document.h"
 #include "bronze_host/host_element.h"
+#include "bronze_host/host_focus_delegate.h"
 #include "bronze_host/host_node.h"
 #include "bronze_host/host_runtime.h"
+#include "bronze_host/host_template.h"
+#include "bronze_host/host_toggle_events.h"
 #include "bronze_host/host_values.h"
+#include "dom/control_state.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/event.h"
+#include "dom/shadow_root.h"
 #include "engine/engine.h"
 #include "bronze_host/host_events.h"
 
@@ -50,8 +57,15 @@ const Entry* entryOf(const dom::Element* el) {
     return nullptr;
 }
 
-bool contains(const dom::Element* outer, const dom::Element* inner) {
-    for (; inner; inner = inner->parentElement()) if (inner == outer) return true;
+// The parent, or the host of the shadow tree it is at the top of.
+const dom::Element* outer(const dom::Element* el) {
+    if (const dom::Element* parent = el->parentElement()) return parent;
+    const auto* root = dynamic_cast<const dom::ShadowRoot*>(el->parentNode());
+    return root ? root->host() : nullptr;
+}
+
+bool contains(const dom::Element* around, const dom::Element* inner) {
+    for (; inner; inner = outer(inner)) if (inner == around) return true;
     return false;
 }
 
@@ -68,20 +82,14 @@ bool isWithin(const dom::Element* popover, const dom::Element* el, int depth = 0
     return false;
 }
 
-bool fire(const ev::Persistent& wrapper, const char* type, bool opening, bool cancelable) {
-    HostNodeState* st = hostNodeStateOfValue(wrapper.get());
-    engine::Engine* eng = hostEngine();
-    if (!st || !st->el || !eng) return true;
-    dom::ToggleEvent evt(type, cancelable);
-    evt.setStates(opening ? "closed" : "open", opening ? "open" : "closed");
-    evt.setIsTrusted(true);
-    eng->dispatchElementEvent(st->el, evt);
-    return !evt.defaultPrevented();
+// `source` is the wrapper of the button that did it, or null.
+bool fire(const ev::Persistent& wrapper, const ev::Persistent& source, const char* type, bool opening, bool cancelable) {
+    return fireToggleEvent(hostElementOf(wrapper.get()), type, !opening, opening, cancelable, source);
 }
 
-void hide(dom::Element* el, bool giveFocusBack) {
+void hide(dom::Element* el, bool giveFocusBack, dom::Element* button = nullptr) {
     if (!entryOf(el)) return;
-    ev::Persistent wrapper(hostElementValue(el));
+    ev::Persistent wrapper(hostElementValue(el)), source(hostElementValue(button));
     dom::Document* doc = el->document();
     // The ones opened from inside it go first.
     if (kindOf(el) == "auto") {
@@ -90,15 +98,15 @@ void hide(dom::Element* el, bool giveFocusBack) {
             if (e.popover && e.element != el && kindOf(e.element) != "manual" && isWithin(el, e.element)) inner.push_back(e.element);
         for (auto it = inner.rbegin(); it != inner.rend(); ++it) if (doc->ownsNode(*it)) hide(*it, false);
     }
-    fire(wrapper, "beforetoggle", false, false);
+    fire(wrapper, source, "beforetoggle", false, false);
     const Entry* e = doc->ownsNode(el) ? entryOf(el) : nullptr;
     if (!e) return;
     dom::Element* back = e->focusBefore;
     // Focus goes back only when it is in what closes.
     const bool inside = contains(el, doc->activeElement());
     doc->removeFromTopLayer(el);
+    queueToggleEvent(el, ToggleKind::Popover, true, false, source);
     if (giveFocusBack && inside && back && doc->ownsNode(back)) hostFocusElement(back);
-    postHostTask([wrapper] { fire(wrapper, "toggle", false, false); });
 }
 
 // Every auto (and hint) popover but those `keep` is inside.
@@ -112,33 +120,26 @@ void hideOthers(dom::Document* doc, const dom::Element* keep, const dom::Element
     }
 }
 
-dom::Element* autofocusIn(dom::Element* el) {
-    if (el->hasAttribute("autofocus")) return el;
-    for (dom::Element* c : el->children())
-        if (dom::Element* f = autofocusIn(c)) return f;
-    return nullptr;
-}
-
-bool connected(const dom::Element* el) {
-    return el->document() && el->document()->documentElement() && contains(el->document()->documentElement(), el);
-}
-
 // "" when it is shown or nothing stands in the way of trying again.
 std::string show(dom::Element* el, dom::Element* invoker) {
     const std::string kind = kindOf(el);
     if (kind.empty()) return "NotSupportedError";
     if (entryOf(el)) return {};
-    if (!connected(el) || el->document()->isInTopLayer(el)) return "InvalidStateError";
-    ev::Persistent wrapper(hostElementValue(el));
+    if (!dom::isConnected(el) || isParsedDocument(el->document()) || el->document()->isInTopLayer(el)) return "InvalidStateError";
+    ev::Persistent wrapper(hostElementValue(el)), source(hostElementValue(invoker));
     dom::Document* doc = el->document();
-    if (!fire(wrapper, "beforetoggle", true, true)) return {};
-    if (!doc->ownsNode(el) || !connected(el) || kindOf(el).empty() || entryOf(el)) return {};
+    if (!fire(wrapper, source, "beforetoggle", true, true)) return {};
+    if (!doc->ownsNode(el) || !dom::isConnected(el) || kindOf(el).empty() || entryOf(el)) return {};
     if (kind != "manual") hideOthers(doc, el, invoker, false);
     if (!doc->ownsNode(el) || entryOf(el)) return {};
     dom::Element* focused = doc->activeElement();
     doc->addPopover(el, invoker, focused == doc->body() ? nullptr : focused);
-    if (dom::Element* f = autofocusIn(el)) hostFocusElement(f);
-    postHostTask([wrapper] { fire(wrapper, "toggle", true, false); });
+    queueToggleEvent(el, ToggleKind::Popover, false, true, source);
+    // One that is a dialog too takes focus as a dialog does.
+    dom::Element* f = el->hasAttribute("autofocus") ? el
+                    : dom::isHtmlTag(el, "DIALOG") ? focusDelegateOf(el) : autofocusDelegateOf(el);
+    if (!f && dom::isHtmlTag(el, "DIALOG")) f = el;
+    if (f) hostFocusElement(f);
     return {};
 }
 
@@ -152,40 +153,62 @@ dom::Element* sourceIn(Value options) {
     return ev::isObject(options) ? hostElementOf(ev::getProperty(options, "source")) : nullptr;
 }
 
-dom::Element* byId(dom::Element* button, const char* attribute) {
-    const std::string id = button->getAttribute(attribute);
-    return id.empty() || !button->document() ? nullptr : button->document()->getElementById(id);
+// A button's command, for the element its commandfor names. False when that
+// is no command for such an element, which then hears of none.
+bool runCommand(dom::Element* button, dom::Element* target) {
+    const std::string command = buttonCommand(button);
+    const bool custom = command.rfind("--", 0) == 0;
+    const bool popover = command == "show-popover" || command == "toggle-popover" || command == "hide-popover";
+    if (command.empty()) return false;
+    if (popover && target->ns() != dom::Element::Namespace::HTML) return false;
+    if (!custom && !popover && !dom::isHtmlTag(target, "DIALOG")) return false;
+
+    ev::Persistent wrapper(hostElementValue(target)), source(hostElementValue(button));
+    dom::CommandEvent evt("command");
+    evt.setCommand(command);
+    evt.setSource(button);
+    evt.setIsTrusted(true);
+    if (engine::Engine* eng = hostEngine()) eng->dispatchElementEvent(target, evt);
+
+    target = hostElementOf(wrapper.get());
+    button = hostElementOf(source.get());
+    if (custom || evt.defaultPrevented() || !target || !button || !dom::isConnected(target)) return true;
+    if (popover) {
+        if (entryOf(target)) {
+            if (command != "show-popover") hide(target, true, button);
+        } else if (command != "hide-popover") {
+            show(target, button);
+        }
+        return true;
+    }
+    runDialogCommand(target, button, command);
+    return true;
 }
 
 }  // namespace
 
+std::string buttonCommand(const dom::Element* button) {
+    const std::string command = button ? button->getAttribute("command") : std::string();
+    if (command.rfind("--", 0) == 0) return command;
+    const std::string known = lowered(command);
+    for (const char* word : {"show-popover", "toggle-popover", "hide-popover", "show-modal", "close", "request-close"})
+        if (known == word) return known;
+    return {};
+}
+
 bool runButtonCommand(dom::Element* button) {
-    if (dom::Element* target = byId(button, "commandfor")) {
-        const std::string command = button->getAttribute("command"), known = lowered(command);
-        if (command.empty()) return false;
-        ev::Persistent wrapper(hostElementValue(target)), source(hostElementValue(button));
-        dom::CommandEvent evt("command");
-        evt.setCommand(command, button);
-        evt.setIsTrusted(true);
-        if (engine::Engine* eng = hostEngine()) eng->dispatchElementEvent(target, evt);
-        HostNodeState* st = hostNodeStateOfValue(wrapper.get());
-        if (evt.defaultPrevented() || !st || !st->el) return true;
-        if (known == "show-popover" || known == "toggle-popover" || known == "hide-popover") {
-            if (entryOf(st->el)) { if (known != "show-popover") hide(st->el, true); }
-            else if (known != "hide-popover") show(st->el, button);
-        } else if (st->el->tagName() == "DIALOG") {
-            const char* method = known == "show-modal" ? "showModal" : known == "close" ? "close"
-                               : known == "request-close" ? "requestClose" : nullptr;
-            if (method) ev::call(ev::getProperty(wrapper.get(), method), wrapper.get(), {});
-        }
-        return true;
-    }
-    dom::Element* target = byId(button, "popovertarget");
+    if (dom::isHtmlTag(button, "BUTTON"))
+        if (dom::Element* target = attrElement(button, "commandfor")) return runCommand(button, target);
+    dom::Element* target = attrElement(button, "popovertarget");
     if (!target || kindOf(target).empty()) return false;
     const std::string action = lowered(button->getAttribute("popovertargetaction"));
-    if (entryOf(target)) { if (action != "show") hide(target, true); }
+    if (entryOf(target)) { if (action != "show") hide(target, true, button); }
     else if (action != "hide") show(target, button);
     return true;
+}
+
+void hidePopoversOutside(dom::Element* dialog) {
+    if (dialog && dialog->document()) hideOthers(dialog->document(), dialog, nullptr, false);
 }
 
 void dismissPopovers(dom::Document* doc, dom::Element* pressed) {
@@ -240,7 +263,7 @@ void decorateElementPopover(ObjectBuilder& b) {
         const bool open = entryOf(st->el) != nullptr;
         const Value force = ev::isObject(v) ? ev::getProperty(v, "force") : v;
         const bool want = ev::isUndefined(force) ? !open : ev::toBool(force);
-        if (open && !want) hide(st->el, true);
+        if (open && !want) hide(st->el, true, sourceIn(v));
         else if (!open && want) {
             if (const std::string error = show(st->el, sourceIn(v)); !error.empty()) return answer(error, "togglePopover");
         }

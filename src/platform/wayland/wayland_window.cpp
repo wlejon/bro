@@ -86,9 +86,17 @@ WaylandWindow::~WaylandWindow() {
     }
     conn_.removeWindow(this);
     keepAwake_.reset();
+    askedAwake_.reset();
     frame_.reset();
     window_.reset();
     conn_.display().flush();
+}
+
+bool WaylandWindow::setKeepAwake(bool on) {
+    if (on == (askedAwake_ != nullptr)) return true;
+    askedAwake_ = on ? conn_.display().create_idle_inhibitor(window_->wl_surface_ptr()) : nullptr;
+    conn_.display().flush();
+    return !on || askedAwake_ != nullptr;
 }
 
 void WaylandWindow::waitForConfigure() {

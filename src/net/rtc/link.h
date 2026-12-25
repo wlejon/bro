@@ -6,8 +6,7 @@
 // Micros and in milliseconds, and have a type each for candidates and
 // fingerprints. They are converted here and nowhere else.
 
-#include "net/rtc/rtp_payload.h"
-#include "net/rtc/send_rate.h"
+#include "net/rtc/media/call_media.h"
 #include "net/rtc/session/data_transport.h"
 #include "net/rtc/session/jsep.h"
 #include "net/rtc/transport/rtp_session.h"
@@ -37,20 +36,18 @@ Candidate toTransport(const IceCandidate& c);
 Fingerprint toSession(const CertFingerprint& f);
 CertFingerprint toTransport(const Fingerprint& f);
 
-/// One entry of getStats().
-struct StatRow {
-    using Value = std::variant<double, bool, std::string>;
-    std::string type, id;
-    std::vector<std::pair<std::string, Value>> values;
-    void add(std::string name, double v) { values.emplace_back(std::move(name), v); }
-    void addText(std::string name, std::string v) { values.emplace_back(std::move(name), std::move(v)); }
-    void addFlag(std::string name, bool v) { values.emplace_back(std::move(name), v); }
-};
-
 /// The bytes a channel was given and has not sent, counted from both sides.
 struct ChannelCount {
     std::atomic<int64_t> amount{0};
     std::atomic<int64_t> threshold{0};
+};
+
+/// The pair of candidates that is used.
+struct IceRoute {
+    NetAddress remote;
+    Candidate::Type type = Candidate::Type::PeerReflexive;  // of the remote one
+    uint32_t priority = 0;
+    bool relayed = false;  // the local one is a relay's
 };
 
 struct RtcEvent {
@@ -58,8 +55,9 @@ struct RtcEvent {
         Servers,       // `servers` are the addresses of the STUN and TURN servers
         Candidate,     // of transport `id`
         Gathering,     // `state` is an IceGathering
-        Ice,           // `state` is an IceState
-        Transport,     // `state` is a TransportState, `text` an error
+        Ice,           // `state` is an IceState, `flag` for the controlling end, `route` what is used
+        Transport,     // `state` is a TransportState, `text` an error, `data` the other end's certificate
+        Association,   // data channels can open: `flag` for the DTLS client, `state` streams, `streams` of which channel
         Channel,       // the other end made channel `id`
         Open,          // `state` is the stream
         Message,       // `flag` for text
@@ -81,6 +79,8 @@ struct RtcEvent {
     std::shared_ptr<ChannelCount> count;
     std::vector<IceServer> servers;
     std::vector<StatRow> rows;
+    std::optional<IceRoute> route;
+    std::vector<std::pair<uint32_t, uint16_t>> streams;  // by channel
 };
 
 /// From the network's thread to the page's.
@@ -94,48 +94,6 @@ private:
     std::mutex mutex_;
     std::vector<RtcEvent> events_;
     std::function<void()> wake_;
-};
-
-/// What takes the packets of one receiver, on the network's thread.
-class MediaSink {
-public:
-    virtual ~MediaSink() = default;
-    virtual void packet(const RtpCodec& codec, const RtpPacket& packet, Micros now) = 0;
-    virtual void tick(Micros now) = 0;
-    virtual Micros wake() const = 0;
-    /// Whether to ask the sender for a whole picture now.
-    virtual bool wantsKeyFrame(Micros) { return false; }
-    virtual void stats(StatRow&) const {}
-};
-
-struct EncodedFrame {
-    std::string codec;  // "opus", "VP8", "VP9"
-    ByteBuffer bytes;
-    int64_t timestampUs = 0;
-    bool key = false;
-};
-
-/// What the network says to one sender's encoder.
-struct SendAdvice {
-    std::atomic<bool> ready{false};     // connected, and the other end wants it
-    std::atomic<bool> keyFrame{false};  // taken with exchange()
-    std::atomic<int> kbps{static_cast<int>(SendRate::kFirst)};
-    std::atomic<int> mostKbps{2500};
-};
-
-/// One transceiver as the link should have it now.
-struct LinkMedia {
-    uint32_t transceiver = 0;
-    std::string mid;
-    MediaKind kind = MediaKind::Audio;
-    Direction direction = Direction::Inactive;
-    std::vector<RtpCodec> sendCodecs, receiveCodecs;
-    uint8_t midExtension = 0;  // 0 for none
-    uint32_t ssrc = 0;
-    std::vector<uint32_t> remoteSsrcs;
-    std::string cname;
-    std::shared_ptr<MediaSink> sink;
-    std::shared_ptr<SendAdvice> advice;
 };
 
 struct LinkChannel {
@@ -153,6 +111,9 @@ public:
     PeerTransport::Callbacks callbacks(std::function<void(const std::string& name)> resolve);
     void attach(PeerTransport& transport) { transport_ = &transport; }
     void setDtlsRole(DtlsRole ours) { client_ = ours == DtlsRole::Client; }
+    /// Another peer from now on: open channels close, those not yet open are
+    /// for it, and setMedia() and setData() have to be called again.
+    void renew(DtlsRole ours, std::vector<CertFingerprint> peer, Micros now);
 
     void setMedia(std::vector<LinkMedia> media, Micros now);
     void setData(const SctpPlan& plan, size_t mostReceived, Micros now);
@@ -160,6 +121,7 @@ public:
     void sendMessage(uint32_t channel, bool text, Buffer data, Micros now);
     void closeChannel(uint32_t channel, Micros now);
     void sendFrame(uint32_t transceiver, EncodedFrame frame, Micros now);
+    void playTone(uint32_t transceiver, uint8_t key, Micros lasts, Micros now);
     void stats(std::vector<StatRow>& rows, Micros now) const;
     void close(Micros now);
 
@@ -180,32 +142,15 @@ private:
         bool close;
         Buffer data;
     };
-    struct Stream {
-        LinkMedia media;
-        uint32_t ssrc = 0;  // 0 before anything is sent
-        uint32_t base = 0;  // of the timestamps
-        uint16_t picture = 0;
-        bool needKey = true;
-        uint64_t frames = 0, keyFrames = 0;
-        std::optional<uint32_t> from;  // the source it receives
-        std::string received;          // the codec
-    };
-    struct Paced {
-        uint32_t transceiver, ssrc, timestamp;
-        uint8_t payloadType;
-        bool marker;
-        ByteBuffer payload;
-    };
 
     void stateChanged(TransportState state);
     void tell(Candidate candidate);
-    void makeRtp(const std::string& cname);
-    void received(const RtpPacket& packet, Micros now);
-    Stream* streamOf(const RtpPacket& packet);
-    void heardReport(ByteView packet, Micros now);
-    void shareRate();
-    void pace(Micros now);
-    std::vector<RtpExtension> extensionsOf(const Stream& stream) const;
+    void tellIce();
+    void tellAssociation();
+    bool usable() const {
+        return state_ == TransportState::Connected || (wasConnected_ && state_ == TransportState::Disconnected);
+    }
+    void lookAtRoute(Micros now);
 
     void startData(Micros now);
     void deliver(uint32_t channel, bool text, Buffer data, bool mayWait, Micros now);
@@ -223,6 +168,9 @@ private:
     TransportState state_ = TransportState::New;
     bool wasConnected_ = false;
     bool client_ = false;  // of DTLS
+    IceState iceState_ = IceState::New;     // as told last
+    std::optional<NetAddress> toldRemote_;  // of the pair the page knows of
+    bool toldRelayed_ = false;
 
     std::unique_ptr<DataTransport> data_;
     std::optional<SctpPlan> plan_;
@@ -231,15 +179,8 @@ private:
     std::map<uint32_t, Channel> channels_;
     std::deque<Waiting> waiting_;
 
-    std::unique_ptr<RtpSession> rtp_;
-    std::map<uint32_t, Stream> streams_;       // by transceiver
-    std::map<uint32_t, uint32_t> bySource_;    // SSRC to transceiver
-    std::deque<Paced> paced_;
-    size_t pacedBytes_ = 0;
-    Micros paceAt_ = 0;
-    SendRate rate_;
-    Micros reportedAt_ = 0;
-    uint64_t bytesThen_ = 0;
+    std::unique_ptr<CallMedia> media_;  // once there is sound or pictures
+    std::optional<NetAddress> route_;   // where the peer was reached last
 };
 
 }  // namespace bro::net::rtc

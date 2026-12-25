@@ -283,11 +283,20 @@
         }
         stop() { endTrack(ownTrack(this), false); }
         getSettings() { return Object.assign({ deviceId: '' }, ownTrack(this).source.settings()); }
-        getCapabilities() { return this.getSettings(); }
+        getCapabilities() {
+            const { source } = ownTrack(this);
+            return source.capabilities ? source.capabilities() : this.getSettings();
+        }
         getConstraints() { return Object.assign({}, ownTrack(this).constraints); }
         applyConstraints(constraints) {
-            // What a source gives is what it has: none of them can be asked for another size or rate.
-            ownTrack(this).constraints = missing(constraints) ? {} : Object.assign({}, constraints);
+            const t = ownTrack(this);
+            // What most sources give is what they have; a microphone's processing can be switched.
+            try {
+                if (t.live && t.source.constrain) t.source.constrain(constraints);
+            } catch (e) {
+                return Promise.reject(e);
+            }
+            t.constraints = missing(constraints) ? {} : Object.assign({}, constraints);
             return Promise.resolve();
         }
     }

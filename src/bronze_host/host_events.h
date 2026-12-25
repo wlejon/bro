@@ -17,6 +17,7 @@ namespace bro::dom {
 class Document;
 class Element;
 class Event;
+class Node;
 class ShadowRoot;
 }  // namespace bro::dom
 
@@ -67,28 +68,58 @@ void dispatchHostEvent(ev::Persistent target, const std::string& type);
 // DOM events (host_dom_events.cpp)
 // ---------------------------------------------------------------------------
 
-// addEventListener / removeEventListener / dispatchEvent on a host object
-// whose real identity is a dom::Element, wired to the ENGINE's listener
-// registry (dom::Element::addEventListener) rather than to a list of this
-// layer's own. That is the whole point: the engine already runs one dispatch
-// walk that dispatches listeners in registration order
-// (dom/event_dispatch.cpp), so a compiled listener registered here fires from
-// a real click, in the right phase, beside the page's own listeners — instead
-// of from a second dispatch system that nothing would ever call.
-//
-// `source` is resolved at each call rather than captured as a pointer: the
-// document's element target is documentElement, which does not exist yet when
-// the globals are registered. `what` names the object in diagnostics.
-using ElementSource = std::function<dom::Element*()>;
-void installElementEventTarget(ObjectBuilder& b, ElementSource source,
-                               const char* what);
-dom::ListenerOptions readOptions(Value optV);
+// What an event is dispatched at and listened for on: one of an element, a
+// shadow root, a document, the window of a document, or another node (text,
+// comment, fragment).
+struct EventTargetRef {
+    dom::Element* el = nullptr;
+    dom::ShadowRoot* root = nullptr;
+    dom::Document* doc = nullptr;
+    dom::Document* window = nullptr;
+    dom::Node* node = nullptr;
+    explicit operator bool() const { return el || root || doc || window || node; }
+};
+// The target a receiver stands for, resolved at each call.
+using EventTargetSource = std::function<EventTargetRef(Value self)>;
+
+// addEventListener / removeEventListener / dispatchEvent wired to the ENGINE's
+// listener lists, not to one of this layer's own: the engine runs one dispatch
+// walk that calls listeners in registration order (dom/event_dispatch.cpp), so
+// a compiled listener registered here fires from a real click, in the right
+// phase, beside native ones. A null `source` reads the receiver, a node's
+// wrapper, so one copy on Node.prototype serves every node. `what` names the
+// object in diagnostics.
+void installEventTarget(ObjectBuilder& b, EventTargetSource source, const char* what);
+
+// dispatchEvent(event) at `target`: `event` is an Event, or a plain
+// `{type, bubbles, cancelable, detail}` descriptor. Answers `!defaultPrevented`.
+// Throws a TypeError for anything else, an InvalidStateError for an event
+// being dispatched or not initialized. `trusted`: the event comes from the
+// user agent, not the page, so `isTrusted` is true.
+Value hostDispatchEvent(const EventTargetRef& target, const char* what, Value desc, bool trusted = false);
+
+// The runtime's hooks for what a page's events need of the host (the clock,
+// uncaught exceptions, window.event, composedPath).
+void installEventHooks();
 
 // The event handler attributes (`onload`, `onresize`, `onkeydown`, ...) of the
-// window and of a document whose listeners go on `root`
-// (host_event_handlers.cpp).
+// window and of the document `source` answers (host_event_handlers.cpp).
+using DocumentSource = std::function<dom::Document*()>;
 void installWindowEventHandlers(ObjectBuilder& window);
-void installDocumentEventHandlers(ObjectBuilder& document, const ElementSource& root);
+void installDocumentEventHandlers(ObjectBuilder& document, const DocumentSource& source);
+// The handlers <body> and <frameset> have for their window (`body.onload` is
+// `window.onload`), and whether script set the window's for `type`.
+void decorateWindowReflectingProto(ObjectBuilder& b);
+bool windowHandlerSet(dom::Document* doc, const std::string& type);
+// The function of an element's `on<type>` content attribute, null with none
+// (host_element.cpp).
+Value attributeHandlerValue(Value element, const std::string& type);
+// on<type> set to null: the content attribute is not heard until it is
+// written again (host_element.cpp).
+void silenceAttributeHandler(dom::Element* el, const std::string& type);
+// Whether the user agent's own dispatch of `type` at a window reads and calls
+// window.on<type> itself (host_event_handlers.cpp).
+bool windowDispatchReads(const std::string& type);
 // `location` and `history` on the window, registered as globals
 // (host_location.cpp).
 void installLocationAndHistory(ObjectBuilder& window);
@@ -99,16 +130,18 @@ void installLocationAndHistory(ObjectBuilder& window);
 std::string documentUrl(dom::Document* doc);
 std::string documentBaseUrl(dom::Document* doc);
 
-// Hand `evt` to one compiled listener as PLAIN DATA — a fresh object carrying
-// the fields for the event's kind (coordinates, key, button, deltas, the
-// string detail of a CustomEvent), the target identity, and the three
-// propagation methods, which write through to the live dom::Event for the
-// duration of this call and refuse afterwards. Nothing from either heap
-// crosses; every field is copied. A throw out of the listener is reported
-// through reportBronzeError under `origin` and dispatch continues.
+// Hand `evt` to one compiled listener, as the one event object of its dispatch
+// (host_dom_events_internal.h JsEvent), current for this listener. A throw out
+// of the listener is reported through reportBronzeError under `origin` and
+// dispatch continues. A Handler is an event handler attribute's: called only
+// when it is a function, and its `false` cancels the event. A WindowError is
+// the window's onerror: given an ErrorEvent it is called with the message, the
+// file, the line, the column and the error, and its `true` cancels.
+enum class ListenerCall { Listener, Handler, WindowError };
 void callBronzeListener(const ev::Persistent& fn, const ev::Persistent& thisObj,
                         dom::Event& evt, const char* origin,
-                        dom::Document* docOverride = nullptr);
+                        dom::Document* docOverride = nullptr,
+                        ListenerCall how = ListenerCall::Listener);
 // window.event: the event whose listener is running in the current
 // compartment, undefined outside one and for a listener in a shadow tree
 // (DOM 2.9 "inner invoke", the global's current event).
@@ -117,14 +150,7 @@ Value hostCurrentWindowEvent();
 // document lives, else null (the target's).
 dom::Document* listenerRealm(const ListenerRef& ref);
 
-// `dispatchEvent(desc)` from compiled code, where `desc` is a plain
-// `{type, bubbles, cancelable, detail}` object rather than a `new
-// CustomEvent(...)`: the documented channel, which compiled code speaks. Answers
-// `!defaultPrevented`, as the web's dispatchEvent does, or a pending
-// TypeError for a descriptor without a string `type`.
-Value hostDispatchToElement(ElementSource source, const char* what, Value desc);
-// shadowRoot.dispatchEvent(event): the root is the target (host_dom_events.cpp).
-Value hostDispatchToShadowRoot(dom::ShadowRoot* root, Value desc);
+// hostDispatchEvent at the running realm's window.
 Value hostDispatchToWindow(Value desc, bool trusted = false);
 // element.focus()'s steps (host_element_interaction.cpp): focus, blur,
 // focusin, focusout. A no-op for an inert element (outside a modal dialog).
@@ -133,9 +159,8 @@ void hostFocusElement(dom::Element* el);
 // against the document's base URL, navigated to as location.href = url
 // would; a target other than _self/_parent/_top opens as window.open.
 void hostFollowHyperlink(dom::Element* anchor);
-// The same at one document's window — a secondary window's, an iframe's.
-// `trusted`: the event comes from the user agent, not the page (a storage
-// change, a navigation, a cross-window message), so `isTrusted` is true.
+// hostDispatchEvent at one document's window — a secondary window's, an
+// iframe's.
 Value hostDispatchToWindowOf(dom::Document* doc, Value desc, bool trusted = false);
 // A real event of the page's class `className` (StorageEvent,
 // MediaQueryListEvent, ...): `new className(type, init)`, so it answers the

@@ -44,6 +44,11 @@ canvas::CanvasScene* Engine::createCanvasContext(dom::Element* canvas) {
     const std::string hAttr = canvas->getAttribute("height");
     if (!wAttr.empty()) canvasScene->setIntrinsicWidth(std::atoi(wAttr.c_str()));
     if (!hAttr.empty()) canvasScene->setIntrinsicHeight(std::atoi(hAttr.c_str()));
+    return impl_->bindCanvasScene(canvas, std::move(canvasScene));
+}
+
+canvas::CanvasScene* Engine::Impl::bindCanvasScene(dom::Element* canvas,
+                                                   std::unique_ptr<canvas::CanvasScene> canvasScene) {
     canvasScene->setLayoutCallback([](void* ud, float& ox, float& oy, float& ow, float& oh) {
         auto* elem = static_cast<dom::Element*>(ud);
         if (!elem->parentNode()) {
@@ -78,19 +83,19 @@ canvas::CanvasScene* Engine::createCanvasContext(dom::Element* canvas) {
         auto parkInSubDoc = [&](std::vector<std::unique_ptr<canvas::CanvasScene>>& list) {
             list.push_back(std::move(canvasScene));
         };
-        for (auto& h : impl_->windowHosts_->all()) {
+        for (auto& h : windowHosts_->all()) {
             if (h && h->document.get() == doc) {
                 parkInSubDoc(h->canvasScenes);
                 return csPtr;
             }
         }
-        for (auto& d : impl_->iframes_->docs()) {
+        for (auto& d : iframes_->docs()) {
             if (d && d->document.get() == doc) {
                 parkInSubDoc(d->canvasScenes);
                 return csPtr;
             }
         }
-        for (auto& s : impl_->systemPanels_->docs()) {
+        for (auto& s : systemPanels_->docs()) {
             if (s.document.get() == doc) {
                 parkInSubDoc(s.canvasScenes);
                 return csPtr;
@@ -101,7 +106,7 @@ canvas::CanvasScene* Engine::createCanvasContext(dom::Element* canvas) {
     // The main document: the one path that registers a scene the compositor
     // rasterizes (CanvasScenes::add); the scene-context factory below goes
     // through it too.
-    impl_->canvasScenes_.add(std::move(canvasScene));
+    canvasScenes_.add(std::move(canvasScene));
     return csPtr;
 }
 
@@ -113,29 +118,7 @@ scene::SceneGraph* Engine::createSceneContext(dom::Element* canvas) {
     // A CanvasScene for `canvas` — the 2D layer a graph's sprites and shapes
     // draw into — registered with the compositor and linked to the element.
     auto bindSceneCanvas = [this](dom::Element* canvas) -> canvas::CanvasScene* {
-        auto canvasScene = std::make_unique<canvas::CanvasScene>(impl_->renderer_.get());
-        canvasScene->setLayoutCallback([](void* ud, float& ox, float& oy, float& ow, float& oh) {
-            auto* elem = static_cast<dom::Element*>(ud);
-            if (!elem->parentNode()) {
-                ox = oy = ow = oh = 0;
-                return;
-            }
-            dom::AbsoluteRect r = dom::absoluteContentBox(elem);
-            ox = r.x; oy = r.y; ow = r.width; oh = r.height;
-        }, canvas);
-        canvasScene->setDetachedCallback([](void* ud) -> bool {
-            auto* n = static_cast<dom::Element*>(ud);
-            while (n->parentNode()) n = static_cast<dom::Element*>(n->parentNode());
-            return n->tagName() != "html" && n->tagName() != "HTML";
-        }, canvas);
-        canvasScene->setLiveCheck([](void* doc, void* node) -> bool {
-            return static_cast<dom::Document*>(doc)->isNodeLive(
-                static_cast<dom::Element*>(node));
-        }, canvas->document());
-        auto* csPtr = canvasScene.get();
-        canvas->setCanvasScene(csPtr, &canvas::CanvasScene::onBackingElementDestroyed);
-        impl_->canvasScenes_.add(std::move(canvasScene));
-        return csPtr;
+        return impl_->bindCanvasScene(canvas, std::make_unique<canvas::CanvasScene>(impl_->renderer_.get()));
     };
 
     if (canvas && canvas->sceneGraph()) {
@@ -186,9 +169,14 @@ scene::SceneGraph* Engine::createSceneContext(dom::Element* canvas) {
         if (box.contentRect.height > 0) ch = static_cast<int>(box.contentRect.height);
         graphPtr->setCanvasSize(cw, ch);
         target->setSceneGraph(graphPtr);
-        graphPtr->setLayerCallback([target](const render::LayerImage& layer) {
-            target->setSceneLayerReady(static_cast<bool>(layer));
+        const bool hosted = target->document() != impl_->document_.get();
+        graphPtr->setLayerCallback([target, hosted](const render::LayerImage& layer) {
+            const bool ready = static_cast<bool>(layer);
+            // A frame's or a window's document records again to take the layer in.
+            if (hosted && ready != target->sceneLayerReady()) target->markPaintDirty();
+            target->setSceneLayerReady(ready);
         });
+        target->markPaintDirty();
         it->element = target;
         it->document = target->document();
         it->elementId = target->nodeId();
@@ -196,7 +184,7 @@ scene::SceneGraph* Engine::createSceneContext(dom::Element* canvas) {
         return true;
     });
     graph->renderer().setHdrOutput(impl_->hdrOutput_);
-    impl_->sceneGraphs_.push_back({std::move(graph), nullptr, nullptr, 0});
+    impl_->sceneGraphs_.push_back({std::move(graph), nullptr, nullptr, 0, canvas->document()});
     graphPtr->setParked(true);
     graphPtr->rebindCanvas(canvas);
     return graphPtr;
@@ -254,6 +242,20 @@ void Engine::Impl::pruneDetachedSceneGraphs() {
 void Engine::Impl::clearSceneGraphs() {
     for (auto& sg : sceneGraphs_) severSceneGraphLink(liveElementOf(sg));
     sceneGraphs_.clear();
+}
+
+void Engine::Impl::releaseCanvasesOf(dom::Document* doc) {
+    if (!doc) return;
+    // Another document's graph shown here is parked if it asked to be kept
+    // (SceneGraph.keepAlive), as when its canvas leaves the page.
+    for (auto& sg : sceneGraphs_)
+        if (sg.graph && sg.document == doc && sg.home != doc && sg.graph->keepAlive()) sg.graph->rebindCanvas(nullptr);
+    std::erase_if(sceneGraphs_, [&](SceneGraphEntry& sg) {
+        if (sg.home != doc && sg.document != doc) return false;
+        severSceneGraphLink(liveElementOf(sg));
+        return true;
+    });
+    if (gpuCanvases_) gpuCanvases_->release(doc);
 }
 
 dom::ListenerHandle Engine::addWindowEventListener(const std::string& type,

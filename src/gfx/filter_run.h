@@ -40,6 +40,35 @@ private:
     float gradient_[4][kEntries][2];
 };
 
+/// Filter::Kind::Convolve in pixels. Its steps are whole ones, at least one.
+struct Convolution {
+    int wide, high, atX, atY, stepX, stepY;
+    IRect edge;
+    Tile tile;
+    bool valid;
+
+    Convolution(const Filter& f, const Matrix& space)
+        : wide(int(f.p[0])), high(int(f.p[1])), atX(int(f.p[2])), atY(int(f.p[3])),
+          stepX(std::max(1, int(std::lround(std::hypot(space.a, space.b))))),
+          stepY(std::max(1, int(std::lround(std::hypot(space.c, space.d))))),
+          edge(space.map(f.from).roundOut()), tile(f.tile),
+          valid(wide > 0 && high > 0 && f.values.size() >= size_t(wide) * size_t(high) && (tile == Tile::None || !edge.empty())) {}
+
+    /// Where it draws, given a picture that covers `in`.
+    IRect reach(const IRect& in) const {
+        if (in.empty()) return {};
+        return {in.left - (wide - 1 - atX) * stepX, in.top - (high - 1 - atY) * stepY, in.right + atX * stepX,
+                in.bottom + atY * stepY};
+    }
+    /// `v` within [lo, hi) by the edge's rule: held at it, or come round.
+    int place(int v, int lo, int hi) const {
+        if (tile == Tile::None) return v;
+        if (tile == Tile::Clamp) return std::clamp(v, lo, hi - 1);
+        const int n = hi - lo;
+        return lo + (((v - lo) % n) + n) % n;
+    }
+};
+
 /// The frequency nearest `f` that fits a whole number of times into `size`.
 float stitched(float f, float size);
 

@@ -7,6 +7,7 @@
 #include "dom/anchor_follow.h"
 #include "dom/text_node.h"
 #include "css/font_features.h"
+#include "layout/text_case.h"
 
 #include <algorithm>
 #include <cctype>
@@ -14,45 +15,38 @@
 
 namespace bro::layout {
 
-// Apply text-transform to a string
 std::string DrawTraversal::applyTextTransform(const std::string& text,
-                                              const std::string& transform) {
-    if (transform == "uppercase") {
-        std::string r = text;
-        for (auto& c : r) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-        return r;
+                                              const std::string& transform,
+                                              const dom::Element* in) {
+    if (transform.empty() || transform == "none") return text;
+    htmlayout::layout::TransformContext context;
+    for (; in && context.lang.empty(); in = in->parentElement()) {
+        const std::string& lang = in->getAttribute("lang");
+        context.lang = lang.substr(0, lang.find('-'));
     }
-    if (transform == "lowercase") {
-        std::string r = text;
-        for (auto& c : r) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        return r;
-    }
-    if (transform == "capitalize") {
-        std::string r = text;
-        bool nextCap = true;
-        for (auto& c : r) {
-            if (std::isspace(static_cast<unsigned char>(c))) { nextCap = true; }
-            else if (nextCap) { c = static_cast<char>(std::toupper(static_cast<unsigned char>(c))); nextCap = false; }
-        }
-        return r;
-    }
-    return text;
+    for (char& c : context.lang) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return htmlayout::layout::transformText(text, transform, context).text;
 }
 
 // The OpenType features a style selects (font-variant-numeric,
-// font-feature-settings, font-kerning), resolved and interned by htmlayout — the same
+// font-feature-settings, font-kerning, math-depth), resolved and interned by htmlayout — the same
 // string layout measured the text with, so paint and measurement agree.
 static std::string_view styleFontFeatures(const htmlayout::css::ComputedStyle& style) {
     auto numIt = style.find("font-variant-numeric");
     auto ffsIt = style.find("font-feature-settings");
     auto kernIt = style.find("font-kerning");
     auto tabIt = style.find("tab-size");
-    if (numIt == style.end() && ffsIt == style.end() && kernIt == style.end() && tabIt == style.end()) return {};
+    auto depthIt = style.find("math-depth");
+    auto spaceIt = style.find("text-autospace");
+    auto trimIt = style.find("text-spacing-trim");
     return htmlayout::css::internFontFeatures(
         numIt != style.end() ? std::string_view(numIt->second) : std::string_view{},
         ffsIt != style.end() ? std::string_view(ffsIt->second) : std::string_view{},
         kernIt != style.end() ? std::string_view(kernIt->second) : std::string_view{},
-        tabIt != style.end() ? std::string_view(tabIt->second) : std::string_view{});
+        tabIt != style.end() ? std::string_view(tabIt->second) : std::string_view{},
+        depthIt != style.end() ? std::string_view(depthIt->second) : std::string_view{},
+        htmlayout::css::cjkSpacing(spaceIt != style.end() ? std::string_view(spaceIt->second) : std::string_view{},
+                                   trimIt != style.end() ? std::string_view(trimIt->second) : std::string_view{}));
 }
 
 // Parse text-shadow: a list of `offsetX offsetY [blur] [color]`, each colour
@@ -126,6 +120,7 @@ void DrawTraversal::drawText(dom::Node* textNode, dom::Element* parent,
     if (auto visIt = style.find("visibility");
         visIt != style.end() && (visIt->second == "hidden" || visIt->second == "collapse"))
         return;
+    const SubjectScope subject(*this, textNode);
 
     // Collapse whitespace to match the CSS white-space property that the layout
     // measured. Without this, raw newlines/tabs render as tofu glyphs and the
@@ -169,7 +164,7 @@ void DrawTraversal::drawText(dom::Node* textNode, dom::Element* parent,
 
     // Apply text-transform
     auto ttIt = style.find("text-transform");
-    if (ttIt != style.end()) text = DrawTraversal::applyTextTransform(text, ttIt->second);
+    if (ttIt != style.end()) text = DrawTraversal::applyTextTransform(text, ttIt->second, parent);
 
     // Get text color
     bromath::Color color = cfromColor8({0, 0, 0, 255});
@@ -303,8 +298,6 @@ void DrawTraversal::drawText(dom::Node* textNode, dom::Element* parent,
     // with the layout — and therefore with selection highlights and hit tests.
     const auto& runs = tbox.textRuns;
     if (!runs.empty()) {
-        std::string transform;
-        if (ttIt != style.end()) transform = ttIt->second;
         htmlayout::css::ComputedStyle partStyle;   // of the runs ::first-letter / ::first-line style
         int partStyleOf = 0;
         for (const auto& run : runs) {
@@ -318,15 +311,9 @@ void DrawTraversal::drawText(dom::Node* textNode, dom::Element* parent,
                 drawPartRun(run, partStyle, parent, lx, offsetY + run.y);
                 continue;
             }
-            // The rest of a word cut between two lines starts no word.
-            const std::string& source = tn->data();
-            const bool insideWord = run.srcStart > 0 && static_cast<size_t>(run.srcStart) < source.size() &&
-                                    !std::isspace(static_cast<unsigned char>(source[run.srcStart - 1]));
-            std::string line = transform.empty() || (insideWord && transform == "capitalize")
-                ? run.text
-                : applyTextTransform(run.text, transform);
+            // Layout has already put the run through text-transform.
             float ly = offsetY + run.y + ascent;
-            place(line, lx, ly, run.height, run.srcStart, run.srcEnd);
+            place(run.text, lx, ly, run.height, run.srcStart, run.srcEnd);
         }
         drawMarked();
         return;
@@ -366,6 +353,7 @@ void DrawTraversal::drawPseudo(dom::Element* host, const std::string& which,
     auto& style = host->pseudoStyle(which);
     auto& pbox = host->pseudoBox(which);
     if (dom::anchorHides(pbox)) return;
+    const SubjectScope subject(*this, host, which);
     const dom::AbsolutePoint drawn = dom::anchorOffset(pbox);
     offsetX += drawn.x;
     offsetY += drawn.y;

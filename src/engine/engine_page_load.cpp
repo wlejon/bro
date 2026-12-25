@@ -2,6 +2,7 @@
 #include "engine/engine_impl.h"
 #include "engine/app_runtime.h"
 #include "engine/default_styles.h"
+#include "engine/page_source.h"
 #include "engine/replaced_elements.h"
 
 #include "a11y/a11y_bridge.h"
@@ -11,6 +12,7 @@
 #include "dom/element.h"
 #include "dom/event.h"
 #include "dom/event_dispatch.h"
+#include "dom/selected_content.h"
 #include "layout/draw_traversal.h"
 #include "layout/element_ref_adapter.h"
 #include "layout/shaped_text_metrics.h"
@@ -19,6 +21,7 @@
 #include "util/asset_path.h"
 #include "util/boot_trace.h"
 #include "util/log.h"
+#include "util/object_url.h"
 #include "util/subresource_access.h"
 
 #include <broaudio/engine.h>
@@ -65,11 +68,8 @@ void Engine::Impl::initAppRealm() {
     for (auto& cssPath : manifest_.stylePaths) {
         std::optional<std::string> fetched = AppLoader::readFile(cssPath);
         if (!fetched) failedSheets_.push_back(cssPath);
-        std::string css = fetched.value_or(std::string());
-        if (!css.empty()) {
-            authorStyles.push_back(
-                {std::move(css), std::filesystem::path(cssPath).parent_path().string(), cssPath});
-        }
+        // (An empty one too: the i-th is the i-th link's.)
+        authorStyles.push_back({fetched.value_or(std::string()), AppLoader::folderOf(cssPath), cssPath});
     }
 
     // <template> elements parse like everything else: the tree
@@ -102,10 +102,11 @@ void Engine::Impl::initAppRealm() {
         // Relative to the importing sheet (its directory), else the document.
         std::string path = AppLoader::resolvePath(
             base.empty() ? document_->basePath() : base, url, &assetMounts_);
-        importedBase = std::filesystem::path(path).parent_path().string();
+        importedBase = AppLoader::folderOf(path);
         // The sheet named the file or URL: the host's access gate decides
         // whether it may be read or fetched (util/subresource_access.h).
-        if (const std::string refused = util::subresourceRefusal(path); !refused.empty()) {
+        if (const std::string refused = util::isInlineURL(path) ? std::string() : util::subresourceRefusal(path);
+            !refused.empty()) {
             LOG_WARN("@import: %s", refused.c_str());
             return std::string();
         }
@@ -114,11 +115,15 @@ void Engine::Impl::initAppRealm() {
             LOG_WARN("@import: failed to load '%s' (resolved to '%s')",
                      url.c_str(), path.c_str());
         }
-        importedBase = std::filesystem::path(path).parent_path().string();
         return css;
     });
+    if (const std::string type = xmlPageType(manifest_.htmlPath); appHtmlOverride_.empty() && !type.empty()) {
+        document_->setXml(true);
+        document_->setContentType(type);
+    }
     document_->parse(html, authorStyles, kDefaultStyles);
     dom::attachDeclarativeShadowRoots(document_.get());
+    dom::fillSelectedContents(document_.get());
     document_->setReadyState("loading");
     document_->setUrl(pageUrl_);
 
@@ -148,7 +153,6 @@ void Engine::Impl::initAppRealm() {
         document_->performLayout(static_cast<float>(engine_.contentWidth()),
                                  static_cast<float>(engine_.contentHeight()), *textMetrics_);
         updateDocumentHeight();
-        if (aotBuildDir_.empty()) iframes_->sync();
         util::bootMark("page laid out");
         a11yBridge_ = std::make_unique<a11y::AccessibilityBridge>();
         void* a11yNativeWin = nullptr;
@@ -182,7 +186,7 @@ void Engine::Impl::initAppRealm() {
             // deferred on the web, run before DOMContentLoaded.
             for (const auto& unit : units) {
                 if (!unit.classicScripts.empty()) {
-                    runClassicScripts(unit.classicScripts, unit.code, unit.name);
+                    runClassicScripts(unit.code, unit.name);
                     continue;
                 }
                 if (document_) dom::advanceDocumentReadiness(document_.get(), "interactive");
@@ -250,11 +254,16 @@ void Engine::Impl::beginAudioWarmup() {
 
 // Each <link rel=stylesheet> of the page fires `load`, or `error` when its
 // sheet could not be read or fetched (refused included), as HTML fires them
-// once the fetch is over; the page goes on without the sheet.
+// once the fetch is over; the page goes on without the sheet. Each <style>
+// that has a sheet fires `load`.
 void Engine::Impl::fireLinkedSheetEvents() {
     if (!document_) return;
     std::vector<dom::ElementHandle> links;
-    for (dom::Element* el : document_->querySelectorAll("link[href]")) {
+    for (dom::Element* el : document_->querySelectorAll("link[href], style")) {
+        if (el->tagName() == "STYLE") {
+            if (document_->hasOwnedSheet(el)) links.emplace_back(document_.get(), el);
+            continue;
+        }
         std::string rel = " " + el->getAttribute("rel") + " ";
         for (char& c : rel) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         for (char& c : rel) if (c == '\t' || c == '\n' || c == '\r' || c == '\f') c = ' ';
@@ -266,7 +275,7 @@ void Engine::Impl::fireLinkedSheetEvents() {
         if (!el) continue;
         const std::string path = AppLoader::resolvePath(manifest_.basePath, el->getAttribute("href"), &assetMounts_);
         const bool failed = std::find(failedSheets_.begin(), failedSheets_.end(), path) != failedSheets_.end();
-        const bool linked = failed ||
+        const bool linked = failed || el->tagName() == "STYLE" ||
             std::find(manifest_.stylePaths.begin(), manifest_.stylePaths.end(), path) != manifest_.stylePaths.end();
         if (!linked) continue;
         dom::Event evt(failed ? "error" : "load", false, false);
@@ -282,7 +291,9 @@ const std::string& Engine::documentReadyState() const {
 
 void Engine::dispatchDocumentReadyEvents() {
     if (!impl_->document_ || impl_->document_->readyState() == "complete") return;
-    dom::completeDocumentLoad(impl_->document_.get());
+    dom::completeDocumentLoad(impl_->document_.get(), [this] {
+        if (impl_->aotBuildDir_.empty()) impl_->iframes_->syncDocument(impl_->document_.get());
+    });
     noteDocumentLoaded();  // the next presented frame is the page's first
 
     impl_->mediaEventsArmed_ = true;

@@ -116,11 +116,10 @@ bool demote(SweepGroup& g) {
     for (uint32_t m = 0; m < g.members.size(); ++m) {
         HostNodeState* st = g.members[m];
         for (ev::Persistent* p : {&st->styleObj, &st->classListObj, &st->datasetObj,
-                                  &st->computedObj, &st->childNodesObj, &st->childrenObj}) {
+                                  &st->childNodesObj, &st->childrenObj, &st->membersObj}) {
             if (!ev::isUndefined(p->get())) g.slots.push_back({p, m});
         }
-        if (!st->el) continue;
-        forEachElementListenerRef(st->el, [&](const std::shared_ptr<ListenerRef>& ref) {
+        forEachListenerRef(st->node, [&](const std::shared_ptr<ListenerRef>& ref) {
             if (!ref) return;
             g.refs.push_back(ref);
             g.slots.push_back({&ref->fn, m});
@@ -130,6 +129,12 @@ bool demote(SweepGroup& g) {
     for (dom::Document* doc : g.docs) {
         ev::Persistent* ds = hostDocumentWrapperSlot(doc);
         if (ds && !ev::isUndefined(ds->get())) g.docSlots.push_back({ds, doc});
+        forEachDocumentListenerRef(doc, [&](const std::shared_ptr<ListenerRef>& ref) {
+            if (!ref) return;
+            g.refs.push_back(ref);
+            g.docSlots.push_back({&ref->fn, doc, false});
+            g.docSlots.push_back({&ref->self, doc, false});
+        });
     }
     uint32_t i = 0;
     for (const SweepGroup::Slot& slot : g.slots) k.set(ev::setElement(k.get(), i++, slot.p->get()));
@@ -143,7 +148,7 @@ bool demote(SweepGroup& g) {
     }
     if (ok) {
         for (const SweepGroup::DocSlot& ds : g.docSlots) {
-            if (!defineLink(ds.p->get(), desc.get())) {
+            if (ds.link && !defineLink(ds.p->get(), desc.get())) {
                 ok = false;
                 break;
             }

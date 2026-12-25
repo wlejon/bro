@@ -1,6 +1,7 @@
-// The part of WebRTC that is no connection yet: its errors and events,
-// descriptions, candidates, certificates, and what a configuration comes to.
-// js/rtc.js has them from `__bro_rtc.objects`.
+// What the rest of WebRTC's JavaScript is written with: the state behind the
+// objects a page holds, how they are told of things, errors, events, and
+// descriptions. The other js/rtc_*.js have them from `__bro_rtc.objects`,
+// to which each adds its own.
 (function () {
     'use strict';
 
@@ -21,6 +22,23 @@
     const define = (object, values) => {
         for (const key of Object.keys(values)) Object.defineProperty(object, key, { value: values[key], enumerable: true });
     };
+
+    // An event of ours, never sent from within a call of the page's. What
+    // it leads to, promises too, is done before the next one: a page may
+    // wait for one after the other.
+    function tell(target, event) {
+        target.dispatchEvent(event);
+        N.checkpoint();
+    }
+    const fire = (target, type) => tell(target, new Event(type));
+
+    // What a promise of ours comes to, in a task of its own: never before the
+    // call that gave the promise is long over.
+    const inTask = (fn) => new Promise((resolve, reject) => {
+        g.setTimeout(() => {
+            try { resolve(fn()); } catch (e) { reject(e); }
+        }, 0);
+    });
 
     // ---- errors and events -------------------------------------------------
 
@@ -87,7 +105,7 @@
     tag(RTCDataChannelEvent, 'RTCDataChannelEvent');
     tag(RTCTrackEvent, 'RTCTrackEvent');
 
-    // ---- descriptions and candidates ---------------------------------------
+    // ---- descriptions ------------------------------------------------------
 
     const TYPES = ['offer', 'pranswer', 'answer', 'rollback'];
 
@@ -101,114 +119,11 @@
     }
     tag(RTCSessionDescription, 'RTCSessionDescription');
 
-    function partsOf(text) {
-        const parts = {
-            foundation: null, component: null, priority: null, address: null, protocol: null, port: null, type: null,
-            tcpType: null, relatedAddress: null, relatedPort: null,
-        };
-        const words = text.replace(/^(a=)?candidate:/, '').trim().split(/\s+/);
-        if (words.length < 8 || words[6] !== 'typ') return parts;
-        parts.foundation = words[0];
-        parts.component = words[1] === '2' ? 'rtcp' : 'rtp';
-        parts.protocol = words[2].toLowerCase();
-        parts.priority = Number(words[3]);
-        parts.address = words[4];
-        parts.port = Number(words[5]);
-        parts.type = words[7];
-        for (let i = 8; i + 1 < words.length; i += 2) {
-            if (words[i] === 'raddr') parts.relatedAddress = words[i + 1];
-            else if (words[i] === 'rport') parts.relatedPort = Number(words[i + 1]);
-            else if (words[i] === 'tcptype') parts.tcpType = words[i + 1];
-            else if (words[i] === 'ufrag') parts.ufrag = words[i + 1];
-        }
-        return parts;
-    }
-
-    class RTCIceCandidate {
-        constructor(init) {
-            const from = init || {};
-            if (missing(from.sdpMid) && missing(from.sdpMLineIndex)) {
-                throw new TypeError('RTCIceCandidate: needs an sdpMid or an sdpMLineIndex');
-            }
-            const candidate = missing(from.candidate) ? '' : String(from.candidate);
-            const { ufrag, ...parts } = partsOf(candidate);
-            define(this, {
-                candidate,
-                sdpMid: missing(from.sdpMid) ? null : String(from.sdpMid),
-                sdpMLineIndex: missing(from.sdpMLineIndex) ? null : Number(from.sdpMLineIndex),
-                usernameFragment: missing(from.usernameFragment) ? ufrag || null : String(from.usernameFragment),
-                ...parts,
-            });
-        }
-        toJSON() {
-            const { candidate, sdpMid, sdpMLineIndex, usernameFragment } = this;
-            return { candidate, sdpMid, sdpMLineIndex, usernameFragment };
-        }
-    }
-    tag(RTCIceCandidate, 'RTCIceCandidate');
-
-    // ---- certificates and configuration ------------------------------------
-
-    const MONTH = 30 * 24 * 3600 * 1000;   // as long as one is good
-
-    class RTCCertificate {
-        constructor(key, lasts) {
-            guard(key);
-            state.set(this, { native: N.certificate() });
-            define(this, { expires: Date.now() + Math.min(lasts, MONTH) });
-        }
-        getFingerprints() {
-            const [algorithm, value] = own(this, RTCCertificate).native.print().split(' ');
-            return [{ algorithm, value: value.toLowerCase() }];
-        }
-    }
-    tag(RTCCertificate, 'RTCCertificate');
-
-    function configured(config) {
-        const c = config || {};
-        const shown = {
-            iceServers: [], iceTransportPolicy: 'all', bundlePolicy: 'balanced', rtcpMuxPolicy: 'require',
-            certificates: [], iceCandidatePoolSize: 0,
-        };
-        const among = (key, values) => {
-            if (c[key] === undefined) return;
-            if (!values.includes(c[key])) throw new TypeError(key + ": '" + c[key] + "' is none of " + values.join(', '));
-            shown[key] = c[key];
-        };
-        among('iceTransportPolicy', ['all', 'relay']);
-        among('bundlePolicy', ['balanced', 'max-compat', 'max-bundle']);
-        among('rtcpMuxPolicy', ['require', 'negotiate']);
-        if (shown.rtcpMuxPolicy === 'negotiate') throw domError('NotSupportedError', 'rtcpMuxPolicy: only "require"');
-        if (c.iceCandidatePoolSize !== undefined) shown.iceCandidatePoolSize = Number(c.iceCandidatePoolSize) & 255;
-        for (const cert of c.certificates || []) {
-            own(cert, RTCCertificate);
-            if (cert.expires <= Date.now()) throw domError('InvalidAccessError', 'a certificate has expired');
-            shown.certificates.push(cert);
-        }
-        const servers = [];
-        for (const server of c.iceServers || []) {
-            if (missing(server.urls)) throw new TypeError('iceServers: a server needs its urls');
-            const urls = Array.isArray(server.urls) ? server.urls.map(String) : [String(server.urls)];
-            if (!urls.length) throw domError('SyntaxError', 'iceServers: a server needs its urls');
-            for (const url of urls) {
-                const kind = N.server(url);
-                if (kind === 0) throw domError('SyntaxError', "iceServers: '" + url + "' is no STUN or TURN URL");
-                if (kind === 2 && (missing(server.username) || missing(server.credential))) {
-                    throw domError('InvalidAccessError', 'iceServers: a TURN server needs a username and a credential');
-                }
-                servers.push({ url, user: server.username, password: server.credential });
-            }
-            shown.iceServers.push(Object.assign({}, server, { urls: Array.isArray(server.urls) ? urls : urls[0] }));
-        }
-        return { shown, servers, relayOnly: shown.iceTransportPolicy === 'relay' };
-    }
-
     N.objects = {
-        state, own, inside, guard, define, checked, TYPES, MONTH, configured, RTCError, RTCErrorEvent, RTCPeerConnectionIceEvent,
-        RTCDataChannelEvent, RTCTrackEvent, RTCSessionDescription, RTCIceCandidate, RTCCertificate,
+        state, own, inside, guard, define, tell, fire, inTask, checked, TYPES, RTCError, RTCErrorEvent, RTCPeerConnectionIceEvent,
+        RTCDataChannelEvent, RTCTrackEvent, RTCSessionDescription,
     };
     Object.assign(g, {
         RTCError, RTCErrorEvent, RTCPeerConnectionIceEvent, RTCDataChannelEvent, RTCTrackEvent, RTCSessionDescription,
-        RTCIceCandidate, RTCCertificate,
     });
 })();

@@ -44,6 +44,7 @@ public:
     std::shared_ptr<Range> sharedRangeAt(int index);
     // Make `r` the selection's range, by reference (addRange).
     void addSharedRange(std::shared_ptr<Range> r);
+    Direction    direction() const { return hasRange_ ? direction_ : None; }
     std::string  type() const; // "None" | "Caret" | "Range"
     std::string  toString() const;
 

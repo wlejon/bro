@@ -8,6 +8,7 @@
 
 #include "bronze_host/host_url_reflect.h"
 #include "bronze_host/host_element_video.h"
+#include "bronze_host/host_compartment.h"
 #include "bronze_host/host_video_picture.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
@@ -62,14 +63,19 @@ static void fireMediaEvent(dom::Element* el, const char* type) {
     dom::dispatchDomEvent(el, evt);
 }
 
-} // namespace
+using Ranges = std::vector<std::pair<double, double>>;
 
-Value makeTimeRanges(std::vector<std::pair<double, double>> ranges) {
-    ObjectBuilder obj;
-    obj.set("length", ev::fromDouble(static_cast<double>(ranges.size())));
-    const auto all = std::make_shared<const std::vector<std::pair<double, double>>>(std::move(ranges));
+HostClass g_timeRangesClass;
+
+void decorateTimeRanges(ObjectBuilder& b) {
+    b.accessor("length", [](Value self, std::span<const Value>) -> Value {
+        const auto* all = static_cast<const Ranges*>(g_timeRangesClass.unwrap(self));
+        return all ? ev::fromDouble(static_cast<double>(all->size())) : ev::undefined();
+    });
     const auto side = [&](const char* name, bool end) {
-        obj.def(name, 1, [all, end](Value, std::span<const Value> a) -> Value {
+        b.def(name, 1, [end](Value self, std::span<const Value> a) -> Value {
+            const auto* all = static_cast<const Ranges*>(g_timeRangesClass.unwrap(self));
+            if (!all) return ev::throwTypeError("Illegal invocation");
             const double at = a.empty() || !ev::isNumber(a[0]) ? -1.0 : ev::toDouble(a[0]);
             if (!(at >= 0.0 && at < static_cast<double>(all->size())))
                 return ev::throwValue(hostMakeDomError("IndexSizeError", "Index is out of range."));
@@ -79,7 +85,17 @@ Value makeTimeRanges(std::vector<std::pair<double, double>> ranges) {
     };
     side("start", false);
     side("end", true);
-    return obj.get();
+}
+
+} // namespace
+
+void installTimeRangesClass() {
+    if (firstInRealm(&g_timeRangesClass)) g_timeRangesClass.install("TimeRanges", 0, nullptr, decorateTimeRanges);
+}
+
+Value makeTimeRanges(std::vector<std::pair<double, double>> ranges) {
+    installTimeRangesClass();
+    return g_timeRangesClass.createInstance(std::make_unique<Ranges>(std::move(ranges)));
 }
 
 std::shared_ptr<broaudio::MediaElementOutput> mediaElementOutputOf(Value element) {
@@ -331,19 +347,6 @@ void decorateMediaProto(ObjectBuilder& b) {
             return ev::undefined();
         });
 
-    b.accessor("defaultMuted",
-        [](Value self, std::span<const Value>) -> Value {
-            auto* el = getElement(self);
-            return ev::fromBool(el && el->hasAttribute("muted"));
-        },
-        [](Value self, std::span<const Value> a) -> Value {
-            auto* el = getElement(self);
-            if (!el || a.empty()) return ev::undefined();
-            if (ev::toBool(a[0])) el->setAttribute("muted", "");
-            else el->removeAttribute("muted");
-            return ev::undefined();
-        });
-
     b.accessor("playbackRate",
         [](Value self, std::span<const Value>) -> Value {
             auto* el = getElement(self);
@@ -389,46 +392,6 @@ void decorateMediaProto(ObjectBuilder& b) {
             if (b) el->setAttribute("loop", "");
             else el->removeAttribute("loop");
             if (auto* v = el->videoControl()) v->setLoopEnabled(b);
-            return ev::undefined();
-        });
-
-    b.accessor("autoplay",
-        [](Value self, std::span<const Value>) -> Value {
-            auto* el = getElement(self);
-            return ev::fromBool(el && el->hasAttribute("autoplay"));
-        },
-        [](Value self, std::span<const Value> a) -> Value {
-            auto* el = getElement(self);
-            if (!el || a.empty()) return ev::undefined();
-            if (ev::toBool(a[0])) el->setAttribute("autoplay", "");
-            else el->removeAttribute("autoplay");
-            return ev::undefined();
-        });
-
-    b.accessor("controls",
-        [](Value self, std::span<const Value>) -> Value {
-            auto* el = getElement(self);
-            return ev::fromBool(el && el->hasAttribute("controls"));
-        },
-        [](Value self, std::span<const Value> a) -> Value {
-            auto* el = getElement(self);
-            if (!el || a.empty()) return ev::undefined();
-            if (ev::toBool(a[0])) el->setAttribute("controls", "");
-            else el->removeAttribute("controls");
-            return ev::undefined();
-        });
-
-    b.accessor("preload",
-        [](Value self, std::span<const Value>) -> Value {
-            auto* el = getElement(self);
-            if (!el) return ev::fromUtf8("metadata");
-            std::string p = el->getAttribute("preload");
-            return ev::fromUtf8(p.empty() ? "metadata" : p);
-        },
-        [](Value self, std::span<const Value> a) -> Value {
-            auto* el = getElement(self);
-            if (!el || a.empty()) return ev::undefined();
-            el->setAttribute("preload", ev::toUtf8(a[0]));
             return ev::undefined();
         });
 
@@ -493,45 +456,6 @@ void decorateVideoProto(ObjectBuilder& b) {
             }
             return ev::fromDouble(r);
         }, nullptr);
-
-    b.accessor("width",
-        [](Value self, std::span<const Value>) -> Value {
-            auto* el = getElement(self);
-            if (!el || !el->hasAttribute("width")) return ev::fromDouble(0);
-            return ev::fromDouble(std::atoi(el->getAttribute("width").c_str()));
-        },
-        [](Value self, std::span<const Value> a) -> Value {
-            auto* el = getElement(self);
-            if (el && !a.empty()) {
-                el->setAttribute("width", std::to_string(satCast<int>(ev::toDouble(a[0]))));
-            }
-            return ev::undefined();
-        });
-
-    b.accessor("height",
-        [](Value self, std::span<const Value>) -> Value {
-            auto* el = getElement(self);
-            if (!el || !el->hasAttribute("height")) return ev::fromDouble(0);
-            return ev::fromDouble(std::atoi(el->getAttribute("height").c_str()));
-        },
-        [](Value self, std::span<const Value> a) -> Value {
-            auto* el = getElement(self);
-            if (el && !a.empty()) {
-                el->setAttribute("height", std::to_string(satCast<int>(ev::toDouble(a[0]))));
-            }
-            return ev::undefined();
-        });
-
-    b.accessor("poster",
-        [](Value self, std::span<const Value>) -> Value {
-            auto* el = getElement(self);
-            return el ? ev::fromUtf8(el->getAttribute("poster")) : ev::fromUtf8("");
-        },
-        [](Value self, std::span<const Value> a) -> Value {
-            auto* el = getElement(self);
-            if (el && !a.empty()) el->setAttribute("poster", ev::toUtf8(a[0]));
-            return ev::undefined();
-        });
 
     // fastSeek(t): HTMLMediaElement's approximate seek, to the keyframe at or
     // before `t` (bro's currentTime setter is exact, decoding on from there).

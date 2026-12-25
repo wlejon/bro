@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <map>
+#include <deque>
 #include <utility>
 
 namespace bro::video {
@@ -42,12 +42,12 @@ private:
 
 class AudioEncode final : public CodecWork {
 public:
-    AudioEncode(int rate, int channels, int bitrate) : rate_(rate), channels_(channels), bitrate_(bitrate) {}
+    explicit AudioEncode(const OpusSettings& s) : settings_(s) {}
     bool run(CodecJob& job, const CodecSink& sink, std::string& error) override {
-        if (!encoder_ && !(encoder_ = OpusStream::create(rate_, channels_, bitrate_, error))) return false;
+        if (!encoder_ && !(encoder_ = OpusStream::create(settings_, error))) return false;
         std::vector<EncodedPacket> packets;
         if (job.kind == CodecJob::Kind::Sound) {
-            const size_t frames = job.samples.size() / static_cast<size_t>(channels_);
+            const size_t frames = job.samples.size() / static_cast<size_t>(settings_.channels);
             if (!encoder_->put(job.samples.data(), frames, job.timestampUs, packets, error)) return false;
         } else if (job.kind == CodecJob::Kind::Flush) {
             if (!encoder_->finish(packets, error)) return false;
@@ -62,7 +62,7 @@ public:
     }
 
 private:
-    int rate_, channels_, bitrate_;
+    OpusSettings settings_;
     bool described_ = false;
     std::unique_ptr<OpusStream> encoder_;
 };
@@ -73,18 +73,11 @@ PictureRef pictureOfFrame(const VideoFrame& f) {
     auto p = std::make_shared<Picture>();
     p->width = static_cast<int>(f.width);
     p->height = static_cast<int>(f.height);
-    if (f.colour.depth > 8 || f.colour.transfer != util::YuvColour::Transfer::Sdr) {
-        p->format = PictureFormat::RGBA;
-        p->bytes.resize(pictureBytes(p->format, p->width, p->height));
-        util::i420ToRgba(f.y, f.u, f.v, f.strideY, f.strideU, f.strideV, p->width, p->height, p->bytes.data(),
-                         p->width * 4, f.colour);
-        return p;
-    }
     p->format = PictureFormat::I420;
     p->colour = f.colour;
-    p->bytes.resize(pictureBytes(p->format, p->width, p->height));
+    p->bytes.resize(pictureBytes(p->format, p->width, p->height, p->colour.depth));
     PicturePlane planes[4];
-    picturePlanes(p->format, p->width, p->height, planes);
+    picturePlanes(p->format, p->width, p->height, planes, p->colour.depth);
     const uint8_t* from[3] = {f.y, f.u, f.v};
     const int stride[3] = {f.strideY, f.strideU, f.strideV};
     for (int i = 0; i < 3; ++i)
@@ -105,13 +98,17 @@ public:
             return false;
         }
         if (job.kind == CodecJob::Kind::Chunk) {
-            lengths_[job.timestampUs] = job.durationUs;
-            if (lengths_.size() > 256) lengths_.erase(lengths_.begin());
+            if (job.bytes.empty()) {
+                error = "a chunk is empty";
+                return false;
+            }
+            lengths_.push_back({job.timestampUs, job.durationUs});
+            if (lengths_.size() > 256) lengths_.pop_front();
             MediaPacket packet;
             packet.codec = track_.codec;
             packet.keyframe = job.key;
             packet.pts = job.timestampUs * 1000;
-            packet.duration = job.durationUs * 1000;
+            packet.duration = std::max<int64_t>(job.durationUs, 0) * 1000;
             packet.data = std::make_shared<std::vector<uint8_t>>(std::move(job.bytes));
             if (!decoder_->decode(packet)) {
                 error = "a chunk could not be decoded";
@@ -135,7 +132,10 @@ private:
             out.kind = CodecOutput::Kind::Picture;
             out.picture = pictureOfFrame(f);
             out.timestampUs = f.pts / 1000;
-            if (const auto it = lengths_.find(out.timestampUs); it != lengths_.end()) {
+            out.durationUs = -1;
+            const auto it = std::find_if(lengths_.begin(), lengths_.end(),
+                                         [&](const auto& l) { return l.first == out.timestampUs; });
+            if (it != lengths_.end()) {
                 out.durationUs = it->second;
                 lengths_.erase(it);
             }
@@ -145,12 +145,13 @@ private:
 
     TrackInfo track_;
     std::unique_ptr<VideoDecoder> decoder_;
-    std::map<int64_t, int64_t> lengths_;   // of the chunks still inside, by their time
+    std::deque<std::pair<int64_t, int64_t>> lengths_;   // the chunks still inside: their times, and how long
 };
 
 class AudioDecode final : public CodecWork {
 public:
     explicit AudioDecode(TrackInfo track) : track_(std::move(track)) {}
+    explicit AudioDecode(std::unique_ptr<AudioDecoder> decoder) : decoder_(std::move(decoder)) {}
     bool run(CodecJob& job, const CodecSink& sink, std::string& error) override {
         if (!decoder_ && !(decoder_ = createAudioDecoder(track_))) {
             error = "nothing here decodes this codec";
@@ -158,12 +159,16 @@ public:
         }
         if (job.kind == CodecJob::Kind::Flush) decoder_->flush();
         if (job.kind != CodecJob::Kind::Chunk) return true;
+        if (job.bytes.empty()) {
+            error = "a chunk is empty";
+            return false;
+        }
         MediaPacket packet;
         packet.codec = track_.codec;
         packet.kind = TrackKind::Audio;
         packet.keyframe = true;
         packet.pts = job.timestampUs * 1000;
-        packet.duration = job.durationUs * 1000;
+        packet.duration = std::max<int64_t>(job.durationUs, 0) * 1000;
         packet.data = std::make_shared<std::vector<uint8_t>>(std::move(job.bytes));
         AudioFrame frame;
         if (!decoder_->decode(packet, frame)) {
@@ -269,11 +274,12 @@ private:
 } // namespace
 
 std::unique_ptr<CodecWork> videoEncodeWork(const VpxSettings& settings) { return std::make_unique<VideoEncode>(settings); }
-std::unique_ptr<CodecWork> audioEncodeWork(int rate, int channels, int bitrate) {
-    return std::make_unique<AudioEncode>(rate, channels, bitrate);
-}
+std::unique_ptr<CodecWork> audioEncodeWork(const OpusSettings& settings) { return std::make_unique<AudioEncode>(settings); }
 std::unique_ptr<CodecWork> videoDecodeWork(TrackInfo track) { return std::make_unique<VideoDecode>(std::move(track)); }
 std::unique_ptr<CodecWork> audioDecodeWork(TrackInfo track) { return std::make_unique<AudioDecode>(std::move(track)); }
+std::unique_ptr<CodecWork> audioDecodeWork(std::unique_ptr<AudioDecoder> decoder) {
+    return std::make_unique<AudioDecode>(std::move(decoder));
+}
 std::unique_ptr<CodecWork> fileSoundWork(std::string path, std::shared_ptr<const void> keep) {
     return std::make_unique<FileSound>(std::move(path), std::move(keep));
 }

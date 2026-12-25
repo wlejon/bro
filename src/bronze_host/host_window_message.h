@@ -39,7 +39,8 @@ struct PostMessageTarget {
     ev::Persistent transfer;
     bool deliver = true;
 };
-// Throws a SyntaxError DOMException for a bad targetOrigin.
+// Throws a SyntaxError DOMException for a bad targetOrigin, a TypeError for a
+// transfer list that is not iterable. `out.transfer` is an array or undefined.
 void parsePostMessageArgs(std::span<const Value> args, const char* what,
                           bool legacyTransferArray, PostMessageTarget& out);
 // structuredClone `message` with `transfer`; the MessagePorts in the list come

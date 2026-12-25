@@ -24,6 +24,7 @@
 #include "bronze_host/host_headless.h"
 #include "bronze_host/host_runtime_bridge.h"
 #include "bronze_host/unread_options.h"
+#include "cdp/cdp.h"
 #include "render/vulkan_debug.h"
 #include "platform/desktop_notifications.h"
 #include <optional>
@@ -36,6 +37,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #ifdef _WIN32
@@ -246,6 +248,10 @@ static void printUsage() {
         "  --grant <cap>[,<cap>...] Grant the app these capabilities for this run, as a\n"
         "                          host does (development and tests; logged loudly).\n"
         "                          `declared` is every capability its bro.json declares.\n"
+        "  --remote-debugging-port=N\n"
+        "                          Serve the Chrome DevTools Protocol on 127.0.0.1:N, for\n"
+        "                          Puppeteer, Playwright and DevTools (0: any free port;\n"
+        "                          docs/devtools-protocol.md).\n"
         "\n"
         "Additional bro.json options:\n"
         "  vsync (bool), resizable (bool), maxFps (number),\n"
@@ -361,6 +367,10 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
     // whose arguments are all the app's.
     std::vector<std::string> cliGrants;
     bool expectGrant = false;
+    // Not for an app's own executable either: whoever connects runs code as
+    // the app.
+    int devToolsPort = -1;
+    constexpr std::string_view kDevToolsOption = "--remote-debugging-port=";
     bool dashDash = false;
     for (const std::string& a : args) {
         if (expectNotificationArgs) { cliNotification = a; expectNotificationArgs = false; continue; }
@@ -387,6 +397,14 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
             if (a == "--notification") { expectNotificationArgs = true; continue; }
             if (a == "--scheduled") { expectScheduled = true; continue; }
             if (!exe && a == "--grant") { expectGrant = true; continue; }
+            if (!exe && a.rfind(kDevToolsOption, 0) == 0) {
+                if (!bro::cdp::parsePort(a.substr(kDevToolsOption.size()), devToolsPort)) {
+                    attachParentConsole();
+                    fprintf(stderr, "bro: %s takes a port from 0 to 65535\n", a.c_str());
+                    return 1;
+                }
+                continue;
+            }
             if (a == "--notification-activated") { cliNotificationCom = true; continue; }
             if (cliNotificationCom && (a == "-Embedding" || a == "/Embedding")) continue;
         }
@@ -589,7 +607,9 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
     int exitCode = 0;
     bool fatal = false;
     try {
+        if (devToolsPort >= 0) bro::cdp::request();
         bro::engine::Engine engine(config);
+        if (devToolsPort >= 0) bro::cdp::start(engine, devToolsPort);
         engine.run();
         // An app that tests itself in a real window (tests/windowed) reports
         // the way a headless test does: a failed assert() exits 1, a

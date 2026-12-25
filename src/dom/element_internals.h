@@ -35,7 +35,8 @@ struct ElementInternalsData {
     bool toldDisabled = false;
 };
 
-/// A custom element that takes part in forms as a control does.
+/// A custom element that takes part in forms as a control does, which it does
+/// once its class has made it one: not during an upgrade's constructor.
 bool isFormAssociatedCustom(const Element* el);
 
 /// Whether a form control is disabled: by its own attribute, or by a

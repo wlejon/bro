@@ -15,13 +15,17 @@ namespace bro::video {
 /// Picture jobs into Chunks.
 std::unique_ptr<CodecWork> videoEncodeWork(const VpxSettings& settings);
 /// Sound jobs into Chunks of Opus.
-std::unique_ptr<CodecWork> audioEncodeWork(int rate, int channels, int bitrate);
-/// Chunk jobs into Pictures, and into Sound.
+std::unique_ptr<CodecWork> audioEncodeWork(const OpusSettings& settings);
+/// Chunk jobs into Pictures, and into Sound. A picture's durationUs is its
+/// chunk's; -1 when that was, or none came with its time.
 std::unique_ptr<CodecWork> videoDecodeWork(TrackInfo track);
 std::unique_ptr<CodecWork> audioDecodeWork(TrackInfo track);
+/// The same by a decoder that is made already.
+class AudioDecoder;
+std::unique_ptr<CodecWork> audioDecodeWork(std::unique_ptr<AudioDecoder> decoder);
 
 struct VideoFrame;
-/// A decoder's frame as ours: its planes, or RGBA of one deeper than eight bits.
+/// A decoder's frame as ours: its planes.
 PictureRef pictureOfFrame(const VideoFrame& frame);
 
 /// A file's sound, by stretches: a Sound job without samples asks for what is

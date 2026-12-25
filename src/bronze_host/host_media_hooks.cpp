@@ -1,30 +1,35 @@
 // `__bro_media`: the codecs as sessions, each on a thread of its own
 // (video/codec_session.h), for the classes in js/.
 //   videoEncoder({vp8, width, height, fps, bitrate, constant, realtime})
-//   audioEncoder(rate, channels, bitrate)
+//   audioEncoder(rate, channels, bitrate, {constant, and AudioEncoder's `opus` options})
 //   videoDecoder(codec, width, height, description, colorSpace)
-//   audioDecoder(codec, rate, channels, description)
+//   audioDecoder(codec, rate, channels, description)   "opus", "mp4a.*", "adts", "mp3", "flac", "ulaw", "alaw", "pcm-*"
 //   recorder({video, vp8, videoBitrate, audio, audioBitrate})
 //   images(bytes)                      -> a session
+//   trust(event)                       isTrusted is true from here on (dispatchEvent() begins by making it false)
 //   decodes(codec)                     whether this machine has a decoder for "vp9", "h264", "mp4a.40.2"...
 // A session: picture(frame, timestamp, duration, key), sound(samples, timestamp, rate, channels),
 // stretch(media, length, timestamp, speed), chunk(bytes, timestamp, duration, key), frame(index, token),
 // flush(token, last, timestamp), busy(), poll() for what came since (null once closed), close(). Times are
-// in microseconds. The modules put videoEncoderOf, extendMediaStream, resetCodecs and resetCapture on it.
+// in microseconds; a duration of -1 is one that was not said. The modules put videoEncoderOf, packMedia,
+// unpackMedia, closeMedia, extendMediaStream, resetCodecs and resetCapture on it.
 
 #include "bronze_host/host_media_hooks.h"
 
 #include "bronze_host/host_js_modules.h"
+#include "bronze_host/host_media_devices.h"
 #include "bronze_host/host_natives.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_video_frame.h"
 #include "broimage/codec.h"
+#include "embed/embed_events.h"
 #include "engine/engine.h"
 #include "render/image_codecs.h"
 #include "video/audio_decoder.h"
 #include "video/codec_works.h"
 #include "video/media_support.h"
+#include "video/packet_decoders.h"
 
 #include <algorithm>
 #include <memory>
@@ -33,11 +38,17 @@
 #include <utility>
 #include <vector>
 
-extern "C" void bro_webcodecs_main();
+extern "C" void bro_webcodecs_data_main();
+extern "C" void bro_codecs_main();
+extern "C" void bro_image_decoder_main();
 extern "C" void bro_media_capture_main();
 extern "C" void bro_media_recorder_main();
 extern "C" void bro_media_play_main();
 extern "C" void bro_media_source_main();
+extern "C" void bro_media_devices_main();
+extern "C" void bro_webvtt_main();
+extern "C" void bro_text_tracks_main();
+extern "C" void bro_cue_display_main();
 
 namespace bro::bronze_host {
 
@@ -146,7 +157,7 @@ Value outputValue(CodecOutput& out) {
             o.set("kind", "picture");
             o.set("token", ev::fromDouble(out.token));
             std::optional<int64_t> lasts;
-            if (out.durationUs > 0) lasts = out.durationUs;
+            if (out.durationUs >= 0) lasts = out.durationUs;
             o.set("frame", makeVideoFrame(std::move(out.picture), out.timestampUs, lasts));
             break;
         }
@@ -307,6 +318,10 @@ video::PictureColour colourSaid(Value space) {
 }
 
 void addCodecHooks(ObjectBuilder& b) {
+    b.def("trust", 1, [](Value, std::span<const Value> a) {
+        if (const Value event = argAt(a, 0); ev::isEvent(event)) ev::setEventFlags(event, ev::EventFlag::Trusted, true);
+        return ev::undefined();
+    });
     b.def("videoEncoder", 1, [](Value, std::span<const Value> a) {
         const Value c = argAt(a, 0);
         if (!ev::isObject(c)) return ev::throwTypeError("needs a config");
@@ -321,8 +336,28 @@ void addCodecHooks(ObjectBuilder& b) {
         return makeCodecSession(video::videoEncodeWork(s));
     });
     b.def("audioEncoder", 3, [](Value, std::span<const Value> a) {
-        return makeCodecSession(
-            video::audioEncodeWork(satCast<int>(numAt(a, 0)), satCast<int>(numAt(a, 1)), satCast<int>(numAt(a, 2))));
+        video::OpusSettings s;
+        s.rate = satCast<int>(numAt(a, 0));
+        s.channels = satCast<int>(numAt(a, 1));
+        s.bitrate = satCast<int>(numAt(a, 2));
+        if (const ev::Persistent how(argAt(a, 3)); ev::isObject(how.get())) {
+            s.constantRate = boolOf(how.get(), "constant");
+            if (const int us = intOf(how.get(), "frameDuration"); us > 0) s.packetUs = us;
+            if (!ev::isUndefined(ev::getProperty(how.get(), "complexity"))) s.complexity = intOf(how.get(), "complexity");
+            s.lossPercent = intOf(how.get(), "packetlossperc");
+            s.repair = boolOf(how.get(), "useinbandfec");
+            s.skipSilence = boolOf(how.get(), "usedtx");
+            const auto is = [&](const char* key, const char* name) {
+                const Value v = ev::getProperty(how.get(), key);
+                return ev::isString(v) && ev::toUtf8(v) == name;
+            };
+            using Opus = video::OpusSettings;
+            if (is("application", "voip")) s.application = Opus::For::Voip;
+            if (is("application", "lowdelay")) s.application = Opus::For::LowDelay;
+            if (is("signal", "music")) s.signal = Opus::Signal::Music;
+            if (is("signal", "voice")) s.signal = Opus::Signal::Voice;
+        }
+        return makeCodecSession(video::audioEncodeWork(s));
     });
     b.def("videoDecoder", 5, [](Value, std::span<const Value> a) {
         video::TrackInfo t;
@@ -341,7 +376,21 @@ void addCodecHooks(ObjectBuilder& b) {
         t.sampleRate = u32At(a, 1);
         t.channels = u32At(a, 2);
         t.codecPrivate = bytesOf(argAt(a, 3));
-        t.codec = ev::toUtf8(argAt(a, 0)) == "opus" ? video::Codec::Opus : video::Codec::AAC;
+        const std::string name = ev::toUtf8(argAt(a, 0));
+        if (name == "adts") return makeCodecSession(video::audioDecodeWork(video::createAdtsDecoder()));
+        if (name == "mp3") return makeCodecSession(video::audioDecodeWork(video::createMp3Decoder()));
+        if (name == "flac") return makeCodecSession(video::audioDecodeWork(video::createFlacDecoder(t.codecPrivate)));
+        if (name == "ulaw" || name == "alaw")
+            return makeCodecSession(video::audioDecodeWork(video::createG711Decoder(name == "alaw", t.sampleRate, t.channels)));
+        t.codec = name == "opus" ? video::Codec::Opus : video::Codec::AAC;
+        if (name.starts_with("pcm-")) {
+            video::PcmFormat pcm;
+            pcm.bits = name == "pcm-u8" ? 8 : name == "pcm-s16" ? 16 : name == "pcm-s24" ? 24 : 32;
+            pcm.floats = name == "pcm-f32";
+            pcm.offset = name == "pcm-u8";
+            t.codec = video::Codec::PCM;
+            t.codecPrivate = pcm.bytes();
+        }
         if (t.codec == video::Codec::Opus) {
             // Opus decodes to any of its own rates, whatever it was made from.
             const uint32_t r = t.sampleRate;
@@ -408,11 +457,15 @@ void installWebCodecsModule() {
     addCodecHooks(b);
     if (!onWorkerThread()) {
         addCaptureHooks(b);
+        addDeviceHooks(b);
         addPlayHooks(b);
         addMediaSourceHooks(b);
+        addTextTrackHooks(b);
     }
     ev::registerGlobal("__bro_media", b.get());
-    ev::runEntry(bro_webcodecs_main);
+    ev::runEntry(bro_webcodecs_data_main);
+    ev::runEntry(bro_codecs_main);
+    ev::runEntry(bro_image_decoder_main);
     for (const char* name : {"VideoColorSpace", "EncodedVideoChunk", "EncodedAudioChunk", "AudioData", "VideoDecoder",
                              "AudioDecoder", "AudioEncoder", "ImageDecoder", "ImageTrack", "ImageTrackList"})
         adoptGlobalProperty(name);
@@ -423,8 +476,15 @@ void installMediaCaptureModule() {
     ev::runEntry(bro_media_recorder_main);
     ev::runEntry(bro_media_play_main);
     ev::runEntry(bro_media_source_main);
+    ev::runEntry(bro_media_devices_main);
+    ev::runEntry(bro_webvtt_main);
+    ev::runEntry(bro_text_tracks_main);
+    ev::runEntry(bro_cue_display_main);
     for (const char* name : {"MediaStreamTrack", "CanvasCaptureMediaStreamTrack", "MediaStreamTrackEvent",
-                             "MediaRecorder", "BlobEvent", "MediaSource", "SourceBuffer", "SourceBufferList"})
+                             "MediaRecorder", "BlobEvent", "MediaSource", "SourceBuffer", "SourceBufferList",
+                             "ManagedMediaSource", "ManagedSourceBuffer", "BufferedChangeEvent",
+                             "MediaDevices", "MediaDeviceInfo", "InputDeviceInfo", "OverconstrainedError",
+                             "TextTrack", "TextTrackList", "TextTrackCue", "TextTrackCueList", "VTTCue", "VTTRegion"})
         adoptGlobalProperty(name);
 
     static engine::Engine* s_hooked = nullptr;
@@ -452,8 +512,11 @@ void extendMediaStream() {
 
 void shutdownMediaHooks() {
     // The modules outlive the page: what they were waiting for is forgotten.
-    for (const char* name : {"resetCodecs", "resetPlay", "resetCapture", "resetMediaSource"})
+    for (const char* name : {"resetCodecs", "resetPlay", "resetCapture", "resetMediaSource", "resetDevices",
+                             "resetTracks"})
         if (const ev::CallResult r = callMediaHook(name, ev::undefined()); r.thrown) reportBronzeError(name, r.value);
+    // (The microphones first: they feed the sounds.)
+    closeInputs();
     closeLiveSounds();
     closeMicrophones();
     closeSessions();

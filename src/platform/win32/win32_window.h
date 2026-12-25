@@ -63,6 +63,7 @@ public:
     bool isAlwaysOnTop() const override { return m_alwaysOnTop; }
     void setFullscreen(bool fullscreen) override;
     bool isFullscreen() const override { return m_fullscreen; }
+    bool setKeepAwake(bool on) override;
     void minimize() override;
     void maximize() override;
     void restore() override;
@@ -131,6 +132,8 @@ private:
     void releaseMissedButtons(WPARAM keys);
     void rawMotion(HRAWINPUT input);
     bool pointerMessage(UINT msg, WPARAM wp);
+    void penReports(UINT32 pointerId);
+    void mouseReports(POINT p);
     void wheel(float dx, float dy, LPARAM lp);
     void focusChanged(bool focused);
 
@@ -154,6 +157,7 @@ private:
     bool m_exactSize = false;  // our own SetWindowPos: the size is not Windows' to limit
     int m_showCommand = SW_SHOW;  // how a hidden window comes up (minimize / maximize meanwhile)
     HICON m_iconBig = nullptr, m_iconSmall = nullptr;
+    HANDLE m_awake = nullptr;  // the power request, while setKeepAwake is on
 
     // Pointer
     bool m_pointerIn = false, m_relative = false, m_relativeApplied = false;
@@ -162,6 +166,8 @@ private:
     POINT m_lastAbsolute{-1, -1}; // a raw device that reports absolute positions
     CursorShape m_cursorShape = CursorShape::Default;
     std::map<uint32_t, uint64_t> m_touches;  // pointer id -> finger id
+    bool m_pen = false;           // the engine was last told of a pen
+    DWORD m_reported = 0;         // the message time mouse reports are told up to
 
     // Text
     bool m_textOn = false, m_composing = false;

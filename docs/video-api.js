@@ -9,7 +9,8 @@
 //      QuickTime. Video is VP8, VP9 or AV1 (CPU), or H.264 or H.265 (the
 //      GPU's decoder on Windows and Linux, macOS's own there); audio is Opus,
 //      AAC (LC, HE, HE v2) or PCM. HDR (PQ, HLG) is shown as SDR. See the
-//      "<video> playback" section at the bottom of this file.
+//      "<video> playback" section at the bottom of this file. Subtitles,
+//      captions and other text tracks are in docs/text-track-api.js.
 //   2. VideoEncoder / GifEncoder, RGBA frames in, .webm / .mp4 / .gif file out.
 //
 // Both reach files as `fs` would (docs/apps.md, Permissions): a <video> src
@@ -451,7 +452,7 @@ v.pause();
 //                          reads duration 0 and ended true at position 0,
 //                          which is what the spec says about a resource whose
 //                          end is its beginning.
-// v.buffered, v.seekable, TimeRanges-shaped objects ({length, start(i),
+// v.buffered, v.seekable, each a TimeRanges ({length, start(i),
 //                          end(i)}) covering one run [0, duration]: local
 //                          files decode sequentially with no gaps. Of a
 //                          MediaSource, `buffered` is what was appended.
@@ -527,7 +528,10 @@ v.stepFrame(-1);                        // back to where you were, exactly
 //                          { mediaTime, width, height, presentedFrames,
 //                          presentationTime, expectedDisplayTime }: the
 //                          picture's own time in seconds, and `now` for the
-//                          last two. Ask again from fn for the next. Paused,
+//                          last two. presentedFrames counts this video's
+//                          pictures that callbacks were called for; every
+//                          callback of one picture gets the same number.
+//                          Ask again from fn for the next. Paused,
 //                          only a seek brings one. Returns a number for
 // v.cancelVideoFrameCallback(id).
 

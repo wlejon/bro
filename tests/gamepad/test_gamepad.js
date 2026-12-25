@@ -152,7 +152,9 @@ let effectResult = null;
 pad.vibrationActuator.playEffect('dual-rumble', {
     duration: 100, strongMagnitude: 1.0, weakMagnitude: 0.5,
 }).then((r) => { effectResult = r; });
-flush(); // run microtasks
+flush();
+assert(effectResult === null, 'not before it has played');
+assert(waitUntil(() => effectResult), 'playEffect resolves');
 assert(effectResult === 'complete', 'playEffect resolves "complete", got ' + effectResult);
 
 // Trigger rumble — an advertised second effect;
@@ -164,17 +166,42 @@ let triggerResult = null;
 pad.vibrationActuator.playEffect('trigger-rumble', {
     duration: 100, leftTrigger: 1.0, rightTrigger: 0.25,
 }).then((r) => { triggerResult = r; });
-flush();
+assert(waitUntil(() => triggerResult), 'trigger-rumble playEffect resolves');
 assert(triggerResult === 'complete', 'trigger-rumble playEffect resolves "complete"');
 
-let badEffect = null;
-try { pad.vibrationActuator.playEffect('nope', {}); } catch (e) { badEffect = e; }
-assert(badEffect !== null, 'unknown effect type throws');
+const actuator = pad.vibrationActuator;
+assert(actuator instanceof GamepadHapticActuator, 'the actuator is a GamepadHapticActuator');
+for (const [type, params, what] of [
+    ['nope', {}, 'an unknown effect'],
+    ['dual-rumble', { strongMagnitude: 1.5 }, 'a magnitude over 1'],
+    ['dual-rumble', { weakMagnitude: -0.1 }, 'a negative magnitude'],
+    ['dual-rumble', { duration: 4000, startDelay: 2000 }, 'more than 5 seconds'],
+]) {
+    let error = null;
+    actuator.playEffect(type, params).catch((e) => { error = e; });
+    assert(waitUntil(() => error) && error instanceof TypeError, what + ' is a TypeError');
+}
 
+const results = [];
+actuator.playEffect('dual-rumble', { duration: 1000 }).then((r) => results.push('first ' + r));
+actuator.playEffect('dual-rumble', { duration: 1000, startDelay: 500 }).then((r) => results.push('second ' + r));
 let resetResult = null;
-pad.vibrationActuator.reset().then((r) => { resetResult = r; });
-flush();
+actuator.reset().then((r) => { resetResult = r; });
+assert(waitUntil(() => resetResult && results.length === 2), 'all three settle');
 assert(resetResult === 'complete', 'reset resolves "complete"');
+assert(results.join() === 'first preempted,second preempted', 'the effects it ended: ' + results.join());
+
+// GamepadEvent is an Event a page can make and dispatch.
+const made = new GamepadEvent('gamepadconnected', { gamepad: pad, cancelable: true });
+let madeHeard = null;
+const target = new EventTarget();
+target.addEventListener('gamepadconnected', (e) => { madeHeard = e; e.preventDefault(); });
+assert(target.dispatchEvent(made) === false, 'dispatched, and canceled');
+assert(madeHeard === made && made instanceof Event && made.gamepad === pad && !made.bubbles, 'the event');
+let wrongPad = null;
+try { new GamepadEvent('x', { gamepad: {} }); } catch (e) { wrongPad = e; }
+assert(wrongPad instanceof TypeError, 'a gamepad that is none');
+assert(Array.isArray(pad.touches) && pad.touches.length === 0, 'touches');
 
 // =========================================================================
 // Disconnect — event, null slot, slot reuse

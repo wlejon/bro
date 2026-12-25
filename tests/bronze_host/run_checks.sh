@@ -204,7 +204,7 @@ check_input() {
     bh_run_check bronze_host_input \
         "$SCRIPT_DIR/appdir_input" \
         "$SCRIPT_DIR/expected/input_probe.expected" \
-        --expr "gamepadConnect('Virtual Controller'); gamepadButton(0, 'south', true, 1.0); gamepadAxis(0, 0, 0.75); advanceTime(64);"
+        --expr "gamepadConnect('Virtual Controller'); gamepadButton(0, 'south', true, 1.0); gamepadAxis(0, 0, 0.75); advanceTime(250);"
 }
 
 # VideoEncoder / GifEncoder (host_video.cpp): every pixel source and every

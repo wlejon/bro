@@ -7,10 +7,10 @@ add_library(bro_platform STATIC
     # headless: windows in this process alone
     offscreen/offscreen_window_system.cpp preferred_locales.cpp
     # desktop integration
-    desktop_platform.cpp desktop_bell.cpp desktop_progress.cpp
+    desktop_platform.cpp desktop_bell.cpp desktop_progress.cpp desktop_badge.cpp
     desktop_notifications.cpp desktop_tray.cpp desktop_hotkeys.cpp
     desktop_single_instance.cpp control_socket.cpp permission_prompts.cpp
-    reveal_path.cpp broadcast_stream.cpp desktop_now_playing.cpp)
+    reveal_path.cpp broadcast_stream.cpp desktop_now_playing.cpp speech.cpp)
 target_include_directories(bro_platform PUBLIC ${bro_SOURCE_DIR}/src)
 if(WIN32)
     # The Win32 window system.
@@ -19,10 +19,12 @@ if(WIN32)
         win32/win32_ime.cpp win32/win32_keys.cpp win32/win32_event_loop.cpp
         win32/win32_displays.cpp win32/win32_clipboard.cpp win32/win32_dialogs.cpp
         win32/win32_drag.cpp win32/win32_drop.cpp win32/win32_click_through.cpp
-        win32/win32_gamepads.cpp)
-    target_link_libraries(bro_platform PRIVATE imm32 winmm)
+        win32/win32_gamepads.cpp win32/win32_printing.cpp)
+    target_link_libraries(bro_platform PRIVATE imm32 winmm wtsapi32 comdlg32 gdi32)
     # Toasts under the app's AppUserModelID (WinRT, runtimeobject).
     target_sources(bro_platform PRIVATE desktop_notifications_win.cpp desktop_tray_win.cpp)
+    # The media controls (SystemMediaTransportControls).
+    target_sources(bro_platform PRIVATE desktop_now_playing_win.cpp)
     # The session's screen and input for a bro that is the OS shell (desktop_session.h).
     target_sources(bro_platform PRIVATE desktop_session_win.cpp)
     # The desktop's pixels (screen_grab.h): DXGI duplication, GDI fallback; one
@@ -35,6 +37,17 @@ if(WIN32)
     # Its keyboard: hotkeys through a low-level hook (desktop_hotkeys.h).
     target_sources(bro_platform PRIVATE desktop_shell_keyboard_win.cpp)
     target_link_libraries(bro_platform PRIVATE shell32 ole32 uuid runtimeobject)
+    # The system's voices (speech.h): SAPI.
+    target_sources(bro_platform PRIVATE speech_win.cpp)
+    # Serial, HID, MIDI and Bluetooth devices (devices/backend.h).
+    target_sources(bro_platform PRIVATE
+        devices/win_device.cpp devices/win_serial.cpp devices/win_hid.cpp
+        devices/win_midi.cpp devices/win_bluetooth.cpp)
+    target_link_libraries(bro_platform PRIVATE setupapi cfgmgr32 hid windowsapp)
+    # One program holds one version of C++/WinRT: the headers libremidi
+    # generates in the build folder, where it is in the build.
+    set_source_files_properties(devices/win_bluetooth.cpp PROPERTIES
+        INCLUDE_DIRECTORIES "${CMAKE_BINARY_DIR}/cppwinrt")
     # The adapter driving a window's monitor (Win32Window::displayAdapterLuid).
     target_link_libraries(bro_platform PRIVATE dxgi)
 elseif(APPLE)
@@ -52,9 +65,9 @@ elseif(APPLE)
     # UNUserNotificationCenter (notifications from a bundled bro).
     target_sources(bro_platform PRIVATE desktop_notifications_mac.mm desktop_tray_mac.mm
                                                 desktop_hotkeys_mac.mm desktop_progress_mac.mm
-                                                desktop_now_playing_mac.mm)
+                                                desktop_now_playing_mac.mm desktop_badge_mac.mm)
     set_source_files_properties(desktop_notifications_mac.mm desktop_tray_mac.mm desktop_hotkeys_mac.mm
-                                desktop_progress_mac.mm desktop_now_playing_mac.mm
+                                desktop_progress_mac.mm desktop_now_playing_mac.mm desktop_badge_mac.mm
                                 PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     target_link_libraries(bro_platform PRIVATE "-framework AppKit" "-framework UserNotifications"
         "-framework MediaPlayer")
@@ -62,9 +75,21 @@ elseif(APPLE)
     target_sources(bro_platform PRIVATE screen_grab_mac.mm)
     set_source_files_properties(screen_grab_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     target_link_libraries(bro_platform PRIVATE "-framework ScreenCaptureKit" "-framework CoreGraphics")
+    # The system's voices (speech.h): AVSpeechSynthesizer.
+    target_sources(bro_platform PRIVATE speech_mac.mm)
+    set_source_files_properties(speech_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(bro_platform PRIVATE "-framework AVFoundation" "-framework Foundation")
     # Scheduled launches (app_schedule.h): launchd user agents.
     target_sources(bro_platform PRIVATE app_schedule_launchd.cpp)
+    # Serial, HID, MIDI and Bluetooth devices (devices/backend.h).
+    target_sources(bro_platform PRIVATE
+        devices/unix_serial.cpp devices/mac_devices.cpp devices/mac_midi.cpp devices/mac_bluetooth.mm)
+    set_source_files_properties(devices/mac_bluetooth.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(bro_platform PRIVATE "-framework CoreMIDI" "-framework CoreBluetooth")
 endif()
+# The devices' other half, and those a program makes (devices/devices.h).
+target_sources(bro_platform PRIVATE
+    devices/hub.cpp devices/loopback.cpp devices/hid_descriptor.cpp)
 # The agent control channel's transport (control_socket.cpp, control_protocol.h)
 # and the shell's permission prompts (permission_prompts.cpp).
 target_link_libraries(bro_platform PUBLIC brolink)
@@ -114,7 +139,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         wayland/window_frame.cpp wayland/title_bar.cpp
         linux/linux_system_info.cpp linux/linux_gamepads.cpp linux/linux_dialogs.cpp
         linux/portal_theme.cpp
-        screen_grab_wayland.cpp)
+        screen_grab_wayland.cpp speech_linux.cpp)
     target_link_libraries(bro_platform PRIVATE browl)
     # File dialogs, the theme, scheduled launches (app_schedule.h) and desktop
     # notifications over D-Bus.
@@ -123,10 +148,26 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_sources(bro_platform PRIVATE app_schedule_systemd.cpp desktop_tray_linux.cpp)
         target_link_libraries(bro_platform PRIVATE brodbus::brodbus)
         set(_bro_have_brodbus 1)
+        # The media controls (MPRIS).
+        target_sources(bro_platform PRIVATE desktop_now_playing_linux.cpp)
     else()
         target_sources(bro_platform PRIVATE app_schedule_none.cpp)
     endif()
     target_compile_definitions(bro_platform PRIVATE BRO_HAVE_BRODBUS=${_bro_have_brodbus})
+    # Serial, HID, MIDI (ALSA) and Bluetooth (BlueZ, over D-Bus) devices
+    # (devices/backend.h).
+    target_sources(bro_platform PRIVATE
+        devices/unix_serial.cpp devices/linux_speed.cpp devices/linux_devices.cpp
+        devices/linux_midi.cpp devices/linux_bluetooth.cpp)
+    if(PKG_CONFIG_FOUND)
+        pkg_check_modules(ALSA QUIET IMPORTED_TARGET alsa)
+        if(TARGET PkgConfig::ALSA)
+            target_link_libraries(bro_platform PRIVATE PkgConfig::ALSA)
+            target_compile_definitions(bro_platform PRIVATE BRO_HAVE_ALSA=1)
+        else()
+            message(STATUS "bro: alsa not found; MIDI devices are unavailable")
+        endif()
+    endif()
 endif()
 
 if(BRO_BUILD_TESTS)

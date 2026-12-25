@@ -226,6 +226,17 @@ public:
             return false;
         }
     }
+
+    std::optional<UserActivity> userActivity() override {
+        UserActivity now;
+        now.idleMs = 1000.0 * CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState,
+                                                                     kCGAnyInputEventType);
+        @autoreleasepool {
+            NSDictionary* session = CFBridgingRelease(CGSessionCopyCurrentDictionary());
+            now.locked = [session[@"CGSSessionScreenIsLocked"] boolValue];
+        }
+        return now;
+    }
 };
 
 class CocoaWindowSystem final : public WindowSystem {

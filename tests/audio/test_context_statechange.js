@@ -10,14 +10,16 @@ assert(typeof ctx.removeEventListener === 'function', 'removeEventListener exist
 assert(typeof ctx.dispatchEvent === 'function', 'dispatchEvent exists');
 assert(ctx.onstatechange === null, 'onstatechange starts null');
 
+assert(waitUntil(() => ctx.state === 'running'), 'it starts');
+advanceTime(20);
 const seen = [];
 const listener = (e) => seen.push('listener:' + e.type + ':' + ctx.state);
 ctx.addEventListener('statechange', listener);
 ctx.onstatechange = (e) => seen.push('handler:' + e.type);
 
 ctx.suspend();
-assert(ctx.state === 'suspended', 'suspend() suspends');
 assert(seen.length === 0, 'statechange is queued, not fired inside suspend()');
+assert(waitUntil(() => ctx.state === 'suspended'), 'suspend() suspends');
 advanceTime(20);
 assert(seen.join() === 'handler:statechange,listener:statechange:suspended',
        'statechange fires on the tick, got ' + seen.join());

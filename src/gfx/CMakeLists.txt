@@ -18,9 +18,11 @@ add_library(bro_gfx STATIC
     font.cpp
     font_color.cpp
     image_file.cpp
+    woff.cpp
+    woff_pack.cpp
 )
 target_include_directories(bro_gfx PUBLIC ${bro_SOURCE_DIR}/src)
-target_link_libraries(bro_gfx PRIVATE bro_harfbuzz broimage::broimage bro_util)
+target_link_libraries(bro_gfx PRIVATE bro_harfbuzz broimage::broimage bro_util brokit_compress)
 
 # The system's fonts.
 if(WIN32)

@@ -135,7 +135,7 @@
                 }
             }
             this.#anchor = bits ? anchor || null : null;
-            native.setValidity(this.#el, bits, bits ? String(message) : '');
+            native.setValidity(this.#el, bits, bits ? String(message).replace(/\r\n?/g, '\n') : '');
         }
         checkValidity() {
             this.#needForm('checkValidity');
@@ -189,9 +189,9 @@
         get [Symbol.toStringTag]() { return 'ElementInternals'; }
     }
 
-    // Shadow-including.
+    // Whether `node` is `el` or in it, shadow trees included.
     function holds(el, node) {
-        for (let n = node; n; n = n.parentNode || n.host) if (n === el) return n !== node;
+        for (let n = node; n; n = n.parentNode || n.host) if (n === el) return true;
         return false;
     }
 

@@ -32,7 +32,7 @@ enum class HostSlot : uint8_t {
     Menu,            // host_menu.cpp
     MatchMedia,      // host_matchmedia.cpp
     Parser,          // host_parser.cpp
-    CustomElements,  // host_custom_elements.cpp
+    CustomElements,  // host_custom_element_registry.cpp
     WindowOpen,      // host_window_open.cpp
     Storage,         // dom_storage.cpp
     ObserverHooks,   // host_observer_hooks.cpp
@@ -54,7 +54,6 @@ struct HostContext {
     engine::Engine* coreApisEngine = nullptr;
     engine::Engine* tilesReportingEngine = nullptr;
     bool installed = false;
-    dom::Element* fullscreenElement = nullptr;
     int hdrOutputHolds = 0;
     int errorDispatchDepth = 0;
     std::vector<std::string> baselineGlobalProps;

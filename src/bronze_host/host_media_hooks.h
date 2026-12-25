@@ -1,7 +1,8 @@
 #pragma once
 
-// WebCodecs, the media streams and MediaRecorder: JavaScript (js/webcodecs.js,
-// js/media_capture.js, js/media_recorder.js, js/media_play.js) over
+// WebCodecs, the media streams and MediaRecorder: JavaScript
+// (js/webcodecs_data.js, js/codecs.js, js/image_decoder.js, js/media_capture.js,
+// js/media_recorder.js, js/media_play.js) over
 // `__bro_media` (host_media_hooks.cpp, host_media_capture.cpp,
 // host_media_play.cpp).
 
@@ -39,6 +40,8 @@ void addPlayHooks(ObjectBuilder& b);
 void closeLiveSounds();
 /// And about MediaSource (host_media_source.cpp).
 void addMediaSourceHooks(ObjectBuilder& b);
+/// And about text tracks and the cues they show (host_text_tracks.cpp).
+void addTextTrackHooks(ObjectBuilder& b);
 /// What a `playSound` of `__bro_media` is; null for anything else.
 std::shared_ptr<layout::LiveSound> liveSoundOf(Value v);
 /// What createMediaStreamSource's node writes its level to; null when it is the microphone's own stream.

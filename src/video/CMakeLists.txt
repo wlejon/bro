@@ -37,10 +37,14 @@ add_library(bro_video STATIC
     media_analysis.cpp
     frame_reader.cpp
     picture.cpp
+    picture_shape.cpp
+    packet_decoders.cpp
     codec_session.cpp
     live_encoders.cpp
     codec_works.cpp
     call_codecs.cpp
+    call_sound_encoder.cpp
+    layered_encoder.cpp
     recorder_work.cpp
 )
 target_include_directories(bro_video PUBLIC ${bro_SOURCE_DIR}/src)
@@ -78,6 +82,8 @@ target_link_libraries(bro_video PUBLIC brovideo)
 # AAC, resampling, and the files of sound alone (WAV, FLAC, MP3, Ogg) that no
 # media backend opens.
 target_link_libraries(bro_video PRIVATE broaudio)
+# Its dr_mp3 and dr_flac, packet by packet (packet_decoders).
+target_include_directories(bro_video PRIVATE $<TARGET_PROPERTY:broaudio,SOURCE_DIR>/third_party/dr_libs)
 
 # libvpx comes from bro's overlay port (cmake/vcpkg-ports/libvpx), built
 # without /GL: upstream's /GL made every link that took vpx.lib a

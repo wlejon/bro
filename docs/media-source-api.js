@@ -12,7 +12,11 @@
  *   - 'video/mp4', 'audio/mp4', in fragments (an init segment, then moof and
  *     mdat pairs): AV1, VP9, H.264 and H.265 where this machine decodes them,
  *     Opus, AAC. An MP4 file that is not in fragments is refused as damaged.
- *   `MediaSource.isTypeSupported(type)` answers for this machine.
+ *   - 'audio/aac': AAC in ADTS frames, without a `codecs` parameter. It says no
+ *     times, so its mode is 'sequence'.
+ *   `MediaSource.isTypeSupported(type)` answers for this machine. WebM needs its
+ *   `codecs` there; addSourceBuffer() also takes 'video/webm' alone. MP3 and
+ *   Vorbis are not read.
  *
  * What to know:
  *   - Pieces may be cut anywhere; a WebM cluster is read as it comes, an MP4
@@ -29,6 +33,10 @@
  *   - A piece in another resolution, or with another codec after changeType(),
  *     plays on without a gap. The element keeps the size it began with.
  *   - Encrypted media is refused.
+ *   - One element has a source at a time: a second one given a URL of it fails
+ *     with MediaError code 4. Each createObjectURL() gives another URL.
+ *   - When the element is given something else the source is closed at once, its
+ *     buffers gone; `sourceclose` follows. Another element then finds it empty.
  *
  * Pages only, not Workers.
  *
@@ -109,9 +117,21 @@ class MediaSource extends EventTarget {
    * append or a remove() opens the source again.
    *
    * @param {'network'|'decode'} [error] Fails the element with MediaError code
-   *   2 or 3 instead.
+   *   2 or 3 instead; with 4 when it had no tracks yet, which closes the source.
    */
   endOfStream(error) {}
+
+  /**
+   * Keeps a range for a stream with no end. The element's `seekable` does not
+   * show it. InvalidStateError unless the source is open.
+   *
+   * @param {number} start
+   * @param {number} end
+   */
+  setLiveSeekableRange(start, end) {}
+
+  /** Forget that range. */
+  clearLiveSeekableRange() {}
 
   /**
    * @param {string} type
@@ -140,7 +160,8 @@ class SourceBuffer extends EventTarget {
 
   /**
    * 'segments': frames go where their own times say. 'sequence': each piece
-   * goes after the one before it.
+   * goes after the one before it. An InvalidStateError while a segment is half
+   * appended, as setting `timestampOffset` is.
    * @type {string}
    */
   mode;
@@ -202,6 +223,57 @@ class SourceBuffer extends EventTarget {
    * @param {string} type
    */
   changeType(type) {}
+
+}
+
+/**
+ * A MediaSource that says when to fetch. Its buffers are ManagedSourceBuffers.
+ *
+ * Events: `startstreaming` when less than 10 seconds are there from the
+ * position on, `endstreaming` once 30 are, or all there will be. Each has its
+ * `on` attribute.
+ */
+class ManagedMediaSource extends MediaSource {
+
+  constructor() {}
+
+  /**
+   * Whether it wants more.
+   * @readonly
+   * @type {boolean}
+   */
+  streaming;
+
+}
+
+/**
+ * Event: `bufferedchange`, a BufferedChangeEvent, when an append, a remove() or
+ * endOfStream() changed what is there. Not constructible.
+ */
+class ManagedSourceBuffer extends SourceBuffer {}
+
+/**
+ * What came and what went.
+ */
+class BufferedChangeEvent extends Event {
+
+  /**
+   * @param {string} type
+   * @param {{addedRanges?: TimeRanges, removedRanges?: TimeRanges}} [init]
+   */
+  constructor(type, init) {}
+
+  /**
+   * @readonly
+   * @type {TimeRanges}
+   */
+  addedRanges;
+
+  /**
+   * @readonly
+   * @type {TimeRanges}
+   */
+  removedRanges;
 
 }
 

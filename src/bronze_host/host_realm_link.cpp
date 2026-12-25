@@ -1,8 +1,12 @@
 #include "bronze_host/host_realm_link.h"
 
+#include "bronze_host/host_broadcast_channel.h"
 #include "bronze_host/host_compartment.h"
+#include "bronze_host/host_cookies.h"
 #include "bronze_host/host_extensions.h"
 #include "bronze_host/host_message_ports.h"
+#include "bronze_host/host_permission_status.h"
+#include "bronze_host/host_presence.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_service_worker.h"
 #include "bronze_host/host_shared_worker.h"
@@ -12,6 +16,8 @@
 #include "engine/app_runtime.h"
 #include "engine/engine.h"
 #include "util/log.h"
+
+#include "api/api.h"  // brokit::api::setIndexedDBWaker
 
 #include <atomic>
 #include <filesystem>
@@ -143,6 +149,12 @@ void postToRealm(const RealmLink& link, std::function<void()> body) {
     });
 }
 
+void wakeNextIndexedDB() {
+    brokit::api::setIndexedDBWaker([link = currentRealmLink()](std::function<void()> pump) {
+        postToRealm(link, std::move(pump));
+    });
+}
+
 // ---- hooks ------------------------------------------------------------------
 
 void setRealmHook(const std::string& name, Value fn) {
@@ -207,6 +219,10 @@ void endRealmSharing() {
     releaseRealmLocks(link);
     releaseSharedWorkers(link);
     endServiceWorkerClient(link);
+    closeRealmBroadcasts(link);
+    forgetRealmCookies(link);
+    forgetRealmPermissionStatuses(link);
+    releaseRealmWakeLocks(link);
 }
 
 void endPageSharing() {

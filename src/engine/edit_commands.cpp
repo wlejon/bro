@@ -450,6 +450,22 @@ bool Engine::queryCommandState(const std::string& name) {
     return impl_->editState(lower(name), false) == "true";
 }
 
+bool Engine::queryCommandIndeterm(const std::string& name) {
+    if (!impl_->document_) return false;
+    const std::string command = lower(name);
+    const edit::Format* f = edit::formatOf(command);
+    if (!f) return false;
+    flushLayoutForRead(impl_->document_.get());
+    const EditCaret c = editCaretOf(impl_->document_.get(), true);
+    if (!c || c.sel->isCollapsed()) return false;
+    Span s = spanOf(c);
+    const std::vector<dom::Node*> leaves = edit::leavesOf(c.host, s.from, s.to, false);
+    return std::any_of(leaves.begin(), leaves.end(), [&](dom::Node* n) {
+        if (f->off) return edit::hasFormat(*f, n, c.host) != edit::hasFormat(*f, leaves.front(), c.host);
+        return edit::formatValue(*f, n, c.host) != edit::formatValue(*f, leaves.front(), c.host);
+    });
+}
+
 std::string Engine::queryCommandValue(const std::string& name) {
     if (!impl_->document_) return "";
     const std::string cmd = lower(name);
@@ -495,17 +511,11 @@ bool Engine::execCommand(const std::string& name, bool /*showUI*/, const std::st
     if (cmd == "undo") return impl_->editHistoryStep(/*redo=*/false);
     if (cmd == "redo") return impl_->editHistoryStep(/*redo=*/true);
     if (cmd == "selectall") return impl_->editSelectAll();
-    if (cmd == "copy") {
-        const std::string text = simulateCopy();
-        return !text.empty() && platform::setClipboardText(text);
-    }
-    if (cmd == "cut") {
+    if (cmd == "copy" || cmd == "cut") {
         bool stored = false;
-        const std::string text = simulateCut([&](const std::string& t) {
-            stored = platform::setClipboardText(t);
-            return stored;
-        });
-        return !text.empty() && stored;
+        if (cmd == "copy") simulateCopy(&stored);
+        else simulateCut(&stored);
+        return stored;
     }
     if (cmd == "paste") {
         const std::string text = platform::getClipboardText();

@@ -30,7 +30,8 @@ struct AppManifest {
 
 class AppLoader {
 public:
-    /// Read the entire contents of a file into a string.
+    /// Read the entire contents of a file into a string: a path, an http(s)
+    /// URL, or a blob: or data: URL's bytes.
     static std::string loadFile(const std::string& path);
     /// The same read, telling a failure (missing, refused, unreachable)
     /// from an empty file: nullopt, with the reason logged.
@@ -48,6 +49,16 @@ public:
     static std::string resolvePath(const std::string& base,
                                    const std::string& path,
                                    const util::AssetMounts* mounts = nullptr);
+
+    /// The folder a file's own relative URLs resolve against. Empty for a
+    /// blob: or data: URL, which lies in none.
+    static std::string folderOf(const std::string& path);
+
+    /// What a page given as text loads: its scripts, stylesheets and import
+    /// map, resolved against `basePath` (or its <base href>). `xml` for an
+    /// XHTML or SVG page. It has no htmlPath.
+    static AppManifest pageManifest(const std::string& html, const std::string& basePath, bool xml,
+                                    const util::AssetMounts* mounts = nullptr);
 
     /// Load an application from a directory.
     /// Looks for index.html, extracts stylesheet and script references.

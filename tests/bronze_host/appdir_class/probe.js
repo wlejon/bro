@@ -83,7 +83,7 @@ say('img.ownKeys', Object.keys(img).sort().join(','));
 // methods that unwrapped to nothing. A getter answering its default rather
 // than throwing is exactly what that would look like, so read a value only the
 // payload can supply.
-say('img.completeInitially', img.complete === false);
+say('img.completeInitially', img.complete === true);
 say('img.widthInitially', img.width === 0);
 
 // createElement takes the same path, so it is an instance too.
@@ -311,7 +311,7 @@ function report(fired) {
     say('load.srcRoundTrips', img.src === PNG_1X1);
     // The other instance is untouched: state is per instance even though the
     // accessor that writes it is shared.
-    say('load.otherUntouched', other.complete === false && other.naturalWidth === 0);
+    say('load.otherUntouched', other.src === '' && other.naturalWidth === 0);
 }
 
 // addEventListener is the inherited one; the handler's receiver must still be

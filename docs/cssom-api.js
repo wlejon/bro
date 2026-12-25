@@ -1,5 +1,5 @@
 /**
- * CSSOM: the page's style sheets as objects (src/bronze_host/js/cssom.js over
+ * CSSOM: the page's style sheets as objects (src/bronze_host/js/cssom_*.js over
  * dom/document_cssom.cpp).
  *
  * - `document.styleSheets` / `shadowRoot.styleSheets`: a StyleSheetList of the
@@ -8,14 +8,27 @@
  *   has none), with `ownerNode`, `href` (absolute, for a <link>), `media`,
  *   `disabled`, `cssRules`, `insertRule(text, index = 0)`, `deleteRule(index)`,
  *   and the legacy `rules` / `addRule` / `removeRule`.
- * - Rules: CSSStyleRule (`selectorText`, `style`, `cssText`), CSSMediaRule
- *   (`media`, `conditionText`, `cssRules`, `insertRule`, `deleteRule`),
- *   CSSSupportsRule, CSSKeyframesRule (`name`, `cssRules`, `findRule`,
- *   `appendRule`, `deleteRule`) of CSSKeyframeRule (`keyText`, `style`),
- *   CSSFontFaceRule (`style`), CSSImportRule (`href`, `media`); @layer,
- *   @container and @scope blocks are CSSGroupingRules; any other at-rule is a
- *   CSSRule carrying its `cssText`. `CSSRule.STYLE_RULE` and the other type
+ * - Rules with rules in them (`cssRules`, `insertRule`, `deleteRule`):
+ *   CSSStyleRule (`selectorText`, `style`), CSSMediaRule (`media`,
+ *   `conditionText`, `matches`), CSSSupportsRule (`conditionText`, `matches`),
+ *   CSSContainerRule (`containerName`, `containerQuery`), CSSScopeRule
+ *   (`start`, `end`), CSSLayerBlockRule (`name`), CSSStartingStyleRule,
+ *   CSSPageRule (`selectorText`, `style`) of CSSMarginRule. Declarations that
+ *   stand after a nested rule are a CSSNestedDeclarations (`style`).
+ * - Others: CSSKeyframesRule (`name`, `cssRules`, indexes, `findRule`,
+ *   `appendRule`, `deleteRule`) of CSSKeyframeRule (`keyText`, in percentages;
+ *   `style`), CSSFontFaceRule (`style`), CSSImportRule (`href`, `media`,
+ *   `layerName`, `supportsText`, `styleSheet`), CSSNamespaceRule (`prefix`,
+ *   `namespaceURI`), CSSLayerStatementRule (`nameList`), CSSPropertyRule
+ *   (`name`, `syntax`, `inherits`, `initialValue`), CSSCounterStyleRule,
+ *   CSSFontPaletteValuesRule, CSSPositionTryRule, CSSViewTransitionRule, and
+ *   CSSFontFeatureValuesRule with a map for each of its blocks. An @function is
+ *   a CSSRule carrying its `cssText`. `CSSRule.STYLE_RULE` and the other type
  *   constants are there.
+ * - A rule that is not valid is not in `cssRules`. insertRule throws a
+ *   SyntaxError for one, an IndexSizeError for an index past the end, and a
+ *   HierarchyRequestError where that rule may not stand (an @import after a
+ *   style rule, any @import in an @media).
  * - A rule's `style` is a CSSStyleDeclaration: `getPropertyValue`,
  *   `getPropertyPriority`, `setProperty(name, value, 'important')`,
  *   `removeProperty`, `cssText`, `length` / `item(i)`, and camelCase or dashed
@@ -35,10 +48,41 @@
  * Every change restyles: insertRule, deleteRule, a rule's selectorText or
  * style, replaceSync, `disabled`, and adoptedStyleSheets rebuild the cascade
  * from the sheet's new text. An element's own text is left as written (as in
- * a browser), and a <style> whose sheet was edited through the CSSOM keeps the
- * edited rules if its text changes later. Removing a <style> or <link> takes
- * its rules with it; inserting one before another puts its rules before them.
- * Values serialize as written (`.a { color: red; }`), not normalised.
+ * a browser). When that text changes the element has a new sheet of it, without
+ * the edits; the old sheet object belongs to nothing (`ownerNode` null).
+ * Removing a <style> or <link> takes its rules with it; inserting one before
+ * another puts its rules before them. A sheet's text is written back in one
+ * shape (`.a { color: red; }`): selectors and values in the CSSOM's form,
+ * declarations that no property takes left out.
+ *
+ * Custom properties: `CSS.registerProperty({ name, syntax = '*', inherits,
+ * initialValue })` does for the running document what an @property rule does in
+ * a sheet. A registered property computes to its initial value where nothing
+ * valid is set, and transitions and animations blend it by its syntax, with
+ * everything that reads it through var() following. A TypeError without a name
+ * or `inherits`, an InvalidModificationError for a name registered already, a
+ * SyntaxError for a bad name, syntax or initial value.
+ *
+ * `getComputedStyle(el, pseudo)` is a new, live, read-only declaration at each
+ * call (writing throws a NoModificationAllowedError) that lists every longhand
+ * and the element's custom properties. Lengths are in px, and `top`, `right`,
+ * `bottom` and `left` of a positioned box are the used ones. An element with no
+ * box answers its computed values, one in no document `""`. `pseudo` is any
+ * pseudo-element ("::before", "::highlight(name)"); text after a colon that is
+ * not one gives a declaration of length 0, text without a colon the element's.
+ *
+ * Sizes and zoom: under `zoom`, `getBoundingClientRect()` is in page pixels,
+ * while `getComputedStyle()`, `offset*`, `client*` and `scroll*` are in the
+ * element's own; `element.currentCSSZoom` is the factor between them.
+ * `field-sizing: content` makes an input, textarea or select as large as what
+ * is in it. `calc-size(auto, size / 2)` computes with a content size, and
+ * `interpolate-size: allow-keywords` lets width and height transition to and
+ * from `auto`, `min-content`, `max-content` and `fit-content`.
+ *
+ * Leaving the top layer: with `transition: opacity .2s, display .2s
+ * allow-discrete, overlay .2s allow-discrete` a dialog or popover stays shown,
+ * above the page, until its closing transition is over. `@starting-style` gives
+ * what it opens from.
  *
  * Shadow trees are encapsulated: a document sheet's rules do not match inside
  * a shadow tree, and a shadow root's sheets (its <style> children, its
@@ -48,6 +92,12 @@
  * - A @font-face rule's font is loaded in the style pass that first sees the
  *   rule, whether the page came with it or a script added its sheet later, and
  *   text already laid out is laid out again.
+ * - A font file is TrueType, OpenType, WOFF or WOFF2 (of a WOFF2 collection, the
+ *   first font). `src` names files, http(s) URLs (kept in the remote cache),
+ *   `data:` and `blob:` URLs, and the first that can be read is the face;
+ *   `local()` is skipped, and so is what `format()` or `tech()` says is of a
+ *   kind there is no reader for (`embedded-opentype`, `svg`, `color-svg`,
+ *   `features-graphite`, `incremental-*`).
  * - `new FontFace(family, source, { weight, style })`: `source` a font file's
  *   bytes (ArrayBuffer or a view; loaded at once, `status` 'loaded' or 'error')
  *   or `url(...)`, read by `load()`. `loaded` is a Promise of the face, rejected

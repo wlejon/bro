@@ -4,6 +4,8 @@
 // EventLoop serves every window: window-scoped events carry the window's id
 // (Window::windowId) first. Keys are in the model of platform/keys.h.
 
+#include "platform/pointer_sample.h"
+
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -101,6 +103,13 @@ public:
     std::function<void(uint32_t windowId, uint64_t fingerId, float x, float y, float pressure)> onFingerMove;
     std::function<void(uint32_t windowId, uint64_t fingerId, float x, float y)> onFingerUp;
     std::function<void(uint32_t windowId, uint64_t fingerId, float x, float y)> onFingerCancel;
+    // The device's own reports behind the mouse or finger event that follows,
+    // oldest first: every one since the last event, which the OS merges into
+    // one, the last being the event's own. `fingerId` 0 is the mouse or a pen
+    // (a pen drives the mouse handlers); which of the two it is holds until
+    // samples say otherwise.
+    std::function<void(uint32_t windowId, uint64_t fingerId, const std::vector<PointerSample>& samples)>
+        onPointerSamples;
 
     /// Dispatch every pending event to the handlers. Call once per frame.
     virtual void pollEvents() = 0;

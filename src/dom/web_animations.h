@@ -34,6 +34,7 @@
 #include <css/cascade.h>
 
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <set>
@@ -48,14 +49,28 @@ namespace bro::dom {
 
 class AnimationManager;
 
+// How an effect's (or a keyframe's) value goes with what is under it in the
+// stack (Web Animations §5.4.4). Auto, on a keyframe: as its effect does.
+enum class WebAnimComposite : uint8_t { Auto, Replace, Add, Accumulate };
+
 // One keyframe: computed offset in [0,1], optional per-keyframe easing
 // (applies to the segment from this keyframe to the next), and the declared
 // properties (kebab-case name → CSS value string).
 struct WebAnimKeyframe {
-    float offset = 0.0f;
+    double offset = 0.0;
+    // `offset` as script gave it, NaN where it was computed (getKeyframes).
+    double specifiedOffset = std::numeric_limits<double>::quiet_NaN();
+    WebAnimComposite composite = WebAnimComposite::Auto;
     TimingFunction easing;  // linear
     bool hasEasing = false;
+    // Longhands, which is what is animated.
     std::vector<std::pair<std::string, std::string>> props;
+    // What script gave, shorthands whole (getKeyframes); empty where `props`
+    // is the whole of it.
+    std::vector<std::pair<std::string, std::string>> declared;
+    // Which longhands `props` sets depends on the element: a shorthand holding
+    // var(), or a side named by the text direction (bindKeyframes).
+    bool bound = false;
     // A place on the animation's view timeline ("entry 25%"): `offset` follows
     // it at each sample. `placed` is false while it has none, on any other
     // timeline, and the keyframe then takes no part.
@@ -94,6 +109,12 @@ enum WebAnimTimingField : uint32_t {
     kTimingTimeline = 1u << 7,
     kTimingRangeStart = 1u << 8,
     kTimingRangeEnd = 1u << 9,
+    // effect.setKeyframes(): the @keyframes rule no longer applies.
+    kTimingKeyframes = 1u << 10,
+    // effect.composite, over animation-composition.
+    kTimingComposite = 1u << 11,
+    // anim.effect = another: none of its markup's timing or keyframes do.
+    kTimingEffect = 0x7fu | kTimingKeyframes | kTimingComposite,
 };
 
 // The effect's times as they run: as specified on the document timeline; on a
@@ -105,9 +126,13 @@ struct WebAnimTimes {
     double endDelay = 0;
 };
 
-struct WebAnimation {
-    uint64_t id = 0;
+// What waits for the next tick (Web Animations §4.4.7): a play or a pause that
+// takes hold there, at the time it was asked for.
+enum class WebAnimPending : uint8_t { None, Play, Pause };
 
+// The effect of an animation: what it animates, its keyframes and its timing.
+// A KeyframeEffect that belongs to no animation is one alone.
+struct WebAnimEffect {
     // Target element — resolve via WebAnimationManager::resolveElement()
     // before ANY dereference. Raw pointers here may dangle.
     dom::Element* elem = nullptr;
@@ -121,27 +146,48 @@ struct WebAnimation {
     double delay = 0;        // ms
     double endDelay = 0;     // ms
     double iterations = 1.0; // may be INFINITY
+    double iterationStart = 0.0;
     WebAnimDirection direction = WebAnimDirection::Normal;
     WebAnimFill fill = WebAnimFill::None;
+    bool fillAuto = true;      // `fill` is None because it is "auto"
+    bool durationAuto = true;  // `duration` is 0 because it is "auto"
+    WebAnimComposite composite = WebAnimComposite::Replace;
+    bool accumulateIterations = false;  // iterationComposite: "accumulate"
     TimingFunction easing;   // whole-iteration; WAAPI default linear
     // Easing of the 0% / 100% keyframes synthesized for a property no
     // explicit end keyframe names: linear for script animations, the
     // animation-timing-function for CSS ones.
     TimingFunction implicitKeyframeEasing;
+};
 
-    // Playback state (simplified spec model: exactly one of startTime /
-    // holdTime resolves currentTime; holdTime wins).
+struct WebAnimation : WebAnimEffect {
+    uint64_t id = 0;
+
+    // Whether it has an effect at all: `new Animation()` and `anim.effect =
+    // null` have none, and end where they start.
+    bool hasEffect = true;
+
+    // Playback state (Web Animations §4.4): holdTime, where there is one, is
+    // the current time; else startTime and the clock are. A finished
+    // animation has both. `state` follows from them (updateFinishedState).
     double playbackRate = 1.0;
     WebAnimState state = WebAnimState::Running;
     bool hasStartTime = false;
     double startTime = 0;    // engine ms at which currentTime was 0 (rate-adjusted)
     bool hasHoldTime = false;
-    double holdTime = 0;     // frozen currentTime (paused / finished / rate 0)
+    double holdTime = 0;     // frozen currentTime (pending / paused / finished / rate 0)
+    // The current time when the finished state was last updated.
+    bool hasPreviousTime = false;
+    double previousTime = 0;
+    WebAnimPending pending = WebAnimPending::None;
+    double pendingSince = 0;  // engine ms the play or pause was asked for at
+    // `anim.timeline = null`: nothing moves it, and what is pending stays so.
+    bool noTimeline = false;
+    // originTime of the DocumentTimeline it runs on.
+    double timelineOrigin = 0;
     // A pending playback rate (reverse(), updatePlaybackRate() on a running
-    // animation): `playbackRate` still answers the old rate, the current time
-    // is held, and the next tick applies the rate and starts the clock from
-    // the held time (the animation is `pending` until then, its `ready`
-    // promise unresolved), as Chromium's pending play task does.
+    // animation): `playbackRate` still answers the old rate until the pending
+    // play takes hold.
     bool hasPendingRate = false;
     double pendingRate = 1.0;
     WebAnimReplaceState replaceState = WebAnimReplaceState::Active;
@@ -205,6 +251,13 @@ struct WebAnimation {
     // Phase at `now`; `iteration` is the current iteration index when
     // Active, and `localTime` the current time (both untouched when Idle).
     WebAnimPhase phaseAt(double now, double& iteration, double& localTime) const;
+    double effectiveRate() const { return hasPendingRate ? pendingRate : playbackRate; }
+    // The engine time its current time is `local` at; -infinity while it has
+    // no start time (an event with no scheduled time goes before the others).
+    double scheduledAt(double local) const {
+        if (!hasStartTime || timeline || playbackRate == 0) return -std::numeric_limits<double>::infinity();
+        return startTime + local / playbackRate;
+    }
     bool fillsForwards() const {
         return fill == WebAnimFill::Forwards || fill == WebAnimFill::Both;
     }
@@ -212,6 +265,17 @@ struct WebAnimation {
         return fill == WebAnimFill::Backwards || fill == WebAnimFill::Both;
     }
 };
+
+// The effect at a current time (Web Animations §4.8-4.10).
+struct WebAnimProgress {
+    double overall = 0;    // iterations gone, the start's included
+    double iteration = 0;  // the current one; may be INFINITY
+    double progress = 0;   // through it, direction and effect easing applied
+    bool beforeFlag = false;
+};
+// False when the effect is not in effect (outside its active interval with no
+// fill there).
+bool effectProgress(const WebAnimation& a, double localTime, WebAnimProgress& out);
 
 class WebAnimationManager {
 public:
@@ -232,6 +296,8 @@ public:
     WebAnimation* find(uint64_t id);
     const WebAnimation* find(uint64_t id) const;
 
+    bool hasRecords() const { return !records_.empty(); }
+
     // Drop a record outright (its owner is done with it and nothing wraps it).
     void erase(uint64_t id);
 
@@ -244,22 +310,32 @@ public:
     // CSS animation its markup still owns.
     void releaseFromWrapper(uint64_t id);
 
-    // --- playback control (main thread, layout idle) ---------------------
-    void play(WebAnimation& a, double now);
-    void pause(WebAnimation& a, double now);
+    // --- playback control (web_animations_playback.cpp; main thread, layout
+    // idle) ---------------------------------------------------------------
+    // play(), pause() and reverse() answer false, changing nothing, where the
+    // animation would have to seek to an end it does not have (an
+    // InvalidStateError to script).
+    bool play(WebAnimation& a, double now, bool autoRewind = true);
+    bool pause(WebAnimation& a, double now);
     void cancelOp(WebAnimation& a);                 // → Idle, applies nothing
-    void finishOp(WebAnimation& a);                 // seek to boundary, → Finished
-    void reverse(WebAnimation& a, double now);      // pending flipped rate + play
+    void finishOp(WebAnimation& a, double now);     // seek to boundary, → Finished
+    bool reverse(WebAnimation& a, double now);      // pending flipped rate + play
     // updatePlaybackRate(): pending on a running animation, else at once.
     void updateRate(WebAnimation& a, double rate, double now);
-    void seek(WebAnimation& a, double t, double now);
     void setRate(WebAnimation& a, double rate, double now);
-    void setStartTime(WebAnimation& a, double st, double now);
+    void setStartTime(WebAnimation& a, std::optional<double> st, double now);
     void setCurrentTime(WebAnimation& a, double ct, double now);
     // The effect's timing changed (updateTiming, or a CSS animation's
     // longhands): a finished animation whose end moved past its current time
     // runs again.
-    void timingChanged(WebAnimation& a, double now);
+    void timingChanged(WebAnimation& a, double now) { updateFinishedState(a, now, false); }
+    // Web Animations §4.4.12: hold the current time at an end it has passed,
+    // let go of it where it no longer has, and set `state`.
+    static void updateFinishedState(WebAnimation& a, double now, bool didSeek);
+    // No timeline, or the document's again.
+    void setNoTimeline(WebAnimation& a, bool none, double now);
+    // The effect moves to another element (or to none).
+    void setTarget(WebAnimation& a, dom::Element* elem, PseudoId pseudo);
 
     // --- progress timelines (web_animations_timeline.cpp) ------------------
     // Move `a` to `timeline` (null: the document's), keeping how far along it
@@ -307,18 +383,38 @@ public:
     // keep pumping frames).
     bool tick(double now);
 
+    // A document whose SVG animations (dom/svg_animation.h) run with this
+    // manager's: while one has something to change tick() answers true, and
+    // its events are delivered with deliverSvgEvents(). Documents say so
+    // themselves, at each style resolve.
+    void attachSvg(dom::Document* doc);
+    // Mark the documents whose SVG animations are running for another pass
+    // (a sub-document, whose passes come from being dirty).
+    void markSvgAnimating();
+    void deliverSvgEvents();
+
     // Inject interpolated values into a computed style, after the CSS
     // transition overrides. Composite order: CSS animations first, in
     // animation-name order, then script animations in creation order, so a
     // later one wins per property.
     void applyOverrides(dom::Element* elem, htmlayout::css::ComputedStyle& style,
                         double now, PseudoId pseudo = PseudoId::None) const;
+    // The custom properties among what applyOverrides() wrote into `style`,
+    // with their values: the element's var()s are substituted again with them.
+    std::vector<std::pair<std::string, std::string>> customValues(
+        const dom::Element* elem, const htmlayout::css::ComputedStyle& style) const;
 
-    // What `a` alone contributes on top of `base` right now (commitStyles):
-    // false when its effect is not in effect.
+    // What `a` alone contributes on top of `base` right now: false when its
+    // effect is not in effect.
     bool effectValues(const WebAnimation& a, const htmlayout::css::ComputedStyle& base,
                       double now,
                       std::vector<std::pair<std::string, std::string>>& out) const;
+    // What commitStyles() writes: the values of the properties `a` animates
+    // with everything under it in its element's stack applied first, and its
+    // own effect, held at its end once past it, on top.
+    bool stackValues(const WebAnimation& a, const htmlayout::css::ComputedStyle& base,
+                     double now,
+                     std::vector<std::pair<std::string, std::string>>& out) const;
 
     // Element has ≥1 running (not paused/finished/idle) animation — drives the
     // per-frame re-resolve (animatingSelf) and compositor promotion.
@@ -356,7 +452,7 @@ public:
     // Animation ids relevant to `elem` (running/paused, or finished while
     // holding a forwards fill), composite order, its pseudo-elements' left
     // out. For getAnimations().
-    std::vector<uint64_t> animationsFor(const dom::Element* elem, double now) const;
+    std::vector<uint64_t> animationsFor(const dom::Element* elem, double now, PseudoId pseudo = PseudoId::None) const;
     // Every relevant animation, in document composite order: CSS transitions,
     // then CSS animations, each by the tree order of their elements, then
     // script animations by creation.
@@ -372,6 +468,7 @@ public:
     // Whole-document teardown — Element*/Document* keys are about to dangle.
     void clearAll() {
         records_.clear();
+        svgDocs_.clear();
         onTimeline_.clear();
         byElem_.clear();
         activeThisTick_.clear();
@@ -390,14 +487,17 @@ private:
     // Records on `elem`, composite order.
     std::vector<const WebAnimation*> stackFor(const dom::Element* elem, bool checkNode, PseudoId pseudo) const;
     void removeReplaced();
-    // Apply a pending rate now: a running animation's clock starts from
-    // the held time at `now`.
-    static void applyPendingRate(WebAnimation& a, double now);
+    static void applyPendingRate(WebAnimation& a);
+    // The pending play or pause takes hold.
+    static void resolvePending(WebAnimation& a);
+    static void setCurrentTimeSilently(WebAnimation& a, double t, double now);
     // Fit a record on a progress timeline to the timeline's last sample:
     // its range, its keyframes placed by name, its start time. True when
     // that moved it.
     static bool syncToTimeline(WebAnimation& a);
 
+    bool svgAnimating();
+    std::vector<dom::Document*> svgDocs_;   // checked live before use
     std::unordered_map<uint64_t, WebAnimation> records_;
     std::set<uint64_t> onTimeline_;  // the records on a progress timeline
     // Element* used purely as a hash key (never dereferenced); entries carry a
@@ -434,6 +534,15 @@ inline std::vector<dom::Element*> WebAnimationManager::resolveTicked(const std::
     }
     return out;
 }
+
+// A node's position in shadow-including tree order: compared as lists, the
+// paths of two nodes are in the order of the nodes.
+std::vector<int> treePath(const dom::Node* n);
+
+// The style the rules give `elem` (or its pseudo-element), with no animation or
+// transition laid over it. Resolved anew at each call: its computedStyle()
+// holds the animated one.
+htmlayout::css::ComputedStyle styleUnderAnimations(dom::Element* elem, PseudoId pseudo = PseudoId::None);
 
 // Composite order of two records on one element: CSS transitions the markup
 // owns first (by generation, then property name), then CSS animations it owns

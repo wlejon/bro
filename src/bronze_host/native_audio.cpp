@@ -4,6 +4,7 @@
 
 #include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_builder.h"
+#include "bronze_host/host_media_devices.h"
 #include "bronze_host/host_runtime.h"
 #include "engine/audio_timeline.h"
 #include "engine/engine.h"
@@ -203,6 +204,7 @@ void installWorldAudioApi() {
     installWorldAudioGpuApi(audioObj);
     installWorldAudioAcousticsApi(audioObj);
     installAudioOutputApi(audioObj);
+    installAudioInputApi(audioObj);
     installAudioCaptionsApi(audioObj);
 
     broObj.set(ev::setProperty(broObj.get(), "audio", audioObj.get()));

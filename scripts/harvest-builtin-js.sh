@@ -107,7 +107,7 @@ TRAIN_SCRIPTS=(
     "tests/dom/test_dom_events.js"
     "tests/dom/test_mutation_observer.js"
     "tests/dom/test_geometry.js"
-    "tests/dom/test_cssom.js"
+    "tests/style/test_cssom.js"
     "tests/dom/test_intl.js"
     "tests/dom/test_clipboard.js"
     "tests/scene/test_scene_basic.js"

@@ -98,6 +98,10 @@ void setImageAnimationClockSource(std::function<double()> source);
 void setImageAnimationClock(double nowMs);
 double imageAnimationClock();
 
+// Another picture that moves by itself and was just painted (an SVG image with
+// animations) wants repainting at `dueMs`. `who` is only told apart from others.
+void scheduleImageRepaint(const void* who, double dueMs);
+
 // When the earliest painted animation wants its next frame (on the clock),
 // or +infinity when none does.
 double nextImageAnimationDueMs();

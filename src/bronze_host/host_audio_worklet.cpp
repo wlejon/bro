@@ -185,7 +185,9 @@ public:
     }
 
     void report(Value thrown, const char* where) override {
-        LOG_ERROR("[%s] uncaught %s", where, thrownValueText(thrown).c_str());
+        ev::Persistent error(thrown);
+        if (hostDispatchUncaughtError(error.get())) return;  // a listener took it
+        LOG_ERROR("[%s] uncaught %s", where, thrownValueText(error.get()).c_str());
     }
 
     void wake() override { util::wakeMainLoop(); }

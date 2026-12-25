@@ -1,8 +1,14 @@
 #pragma once
 
+#include "render/layer_source.h"
 #include "render/surface.h"
 
+#include <cstdint>
+#include <memory>
 #include <mutex>
+#include <vector>
+
+namespace bro::render { class CommandBuffer; }
 
 namespace bro::engine {
 
@@ -48,9 +54,23 @@ private:
 /// it published stands. Written by the main thread at record time and read
 /// by the raster thread at replay, ordered by the frame handshake.
 struct SubDocRecord {
+    /// A canvas the GPU draws, or a frame, drawn into the recording as it was
+    /// then: `drawn` tells whether it has drawn since (sub_doc_layers.cpp).
+    struct Layer {
+        render::LayerSource source;
+        uint64_t drawn = 0;
+    };
+
     int boxW = -1, boxH = -1;
     const void* hovered = nullptr;
+    bool done = false;         // recorded at all
     bool needsReplay = true;
+    uint64_t serial = 0;       // counts its recordings
+    std::vector<Layer> layers;
+    /// A frame in a frame or in a secondary window has no surface of its own:
+    /// the recording is `paint`, which the document around it draws in place.
+    bool nested = false;
+    std::shared_ptr<const render::CommandBuffer> paint;
 };
 
 } // namespace bro::engine

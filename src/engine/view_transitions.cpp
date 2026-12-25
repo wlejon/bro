@@ -101,8 +101,7 @@ std::vector<layout::DrawTraversal::CapturedPicture> ViewTransitions::recordPictu
                                      if (!pictures.empty()) walk.into(pictures.front().commands.get());
                                  });
     im.drawSelectionHighlight(recorder, -scrollY);
-    if (im.inspector_->visible())
-        if (dom::Element* el = im.inspector_->highlighted()) drawInspectorHighlight(recorder, el, scrollY, 0, 0, w, h);
+    if (dom::Element* el = im.inspector_->outlined()) drawInspectorHighlight(recorder, el, scrollY, 0, 0, w, h);
     return pictures;
 }
 
@@ -337,14 +336,16 @@ void ViewTransitions::adopt(const std::vector<layout::DrawTraversal::CapturedPic
     live_.epoch = dom::Element::paintEpoch();
     // (The selection and the inspector's highlight are drawn over it unstamped.)
     live_.reusable = !pictures.empty() && std::all_of(pictures.begin(), pictures.end(), [](const auto& p) { return p.still; }) &&
-                     sel.rects.empty() && !sel.hasCaret && sel.compUnderlines.empty() && !im.inspector_->visible();
+                     sel.rects.empty() && !sel.hasCaret && sel.compUnderlines.empty() && !im.inspector_->visible() &&
+                     !im.inspector_->outlined();
 }
 
 void ViewTransitions::refresh(int w, int h, float scrollY) {
     dom::Element* r = root();
     const SelectionSnapshot& sel = engine_.impl().input_.selectionSnapshot;
     if (live_.reusable && live_.w == w && live_.h == h && live_.scrollY == scrollY && r->paintStamp() < live_.epoch &&
-        sel.rects.empty() && !sel.hasCaret && sel.compUnderlines.empty() && !engine_.impl().inspector_->visible())
+        sel.rects.empty() && !sel.hasCaret && sel.compUnderlines.empty() && !engine_.impl().inspector_->visible() &&
+        !engine_.impl().inspector_->outlined())
         return;
     std::unordered_set<dom::Element*> captured;
     for (const Group& g : groups_)
@@ -380,13 +381,26 @@ void ViewTransitions::frame() {
     if (phase_ != Phase::Animating || id_ != id) return;  // a listener ended it
     if (lost_) return skip(id, "InvalidStateError", "an element of the transition is no longer rendered");
 
-    const auto running = im.webAnimationManager_.viewTransitionAnimations(root());
-    const bool going = std::any_of(running.begin(), running.end(), [&](uint64_t a) {
-        const dom::WebAnimation* rec = im.webAnimationManager_.find(a);
+    im.markAppBaseDirty();
+    if (finishing_ || holding_ || moving()) return;
+    if (!client_.callFinish) return finish(id);
+    finishing_ = true;
+    client_.callFinish(id);
+}
+
+bool ViewTransitions::moving() const {
+    const dom::WebAnimationManager& web = engine_.impl().webAnimationManager_;
+    const auto all = web.viewTransitionAnimations(root());
+    return std::any_of(all.begin(), all.end(), [&](uint64_t a) {
+        const dom::WebAnimation* rec = web.find(a);
         return rec && (rec->state == dom::WebAnimState::Running || rec->state == dom::WebAnimState::Paused);
     });
-    im.markAppBaseDirty();
-    if (going) return;
+}
+
+void ViewTransitions::finish(uint64_t id) {
+    if (phase_ != Phase::Animating || id != id_) return;
+    finishing_ = false;
+    if (holding_ || moving()) return;
     end();
     if (client_.finished) client_.finished(id);
 }
@@ -423,6 +437,8 @@ void ViewTransitions::drop() {
     held_.reset();
     groups_.clear();
     lost_ = false;
+    holding_ = false;
+    finishing_ = false;
     page_ = {};
     pageInGroup_ = false;
     live_ = {};

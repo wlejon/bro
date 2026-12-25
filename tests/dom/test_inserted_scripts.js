@@ -15,7 +15,7 @@ document.head.appendChild(s1);
 assert(R.join() === 'inline', 'an inline script runs inside appendChild, got ' + R.join());
 document.body.appendChild(s1);
 assert(R.join() === 'inline', 'moving a script that ran does not run it again');
-document.head.removeChild(s1);
+document.body.removeChild(s1);
 
 // jQuery's globalEval: append, then remove at once; the code ran.
 const s2 = document.createElement('script');

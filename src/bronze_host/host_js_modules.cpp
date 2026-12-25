@@ -25,21 +25,37 @@
 #include "platform/desktop_notifications.h"
 #include "bronze_host/host_web_globals.h"
 #include "bronze_host/host_bro_namespaces.h"
+#include "bronze_host/host_app_badge.h"
+#include "bronze_host/host_broadcast_channel.h"
 #include "bronze_host/host_brokit.h"
 #include "bronze_host/host_cache_storage.h"
 #include "bronze_host/host_compartment.h"
+#include "bronze_host/host_cookies.h"
+#include "bronze_host/host_devices.h"
 #include "bronze_host/host_element_internals.h"
 #include "bronze_host/host_html_interfaces.h"
 #include "bronze_host/host_extensions.h"
 #include "bronze_host/host_global_kinds.h"
 #include "bronze_host/host_natives.h"
+#include "bronze_host/host_performance_entries.h"
+#include "bronze_host/host_permission_status.h"
 #include "bronze_host/host_permissions.h"
+#include "bronze_host/host_presence.h"
 #include "bronze_host/host_scheduler.h"
+#include "bronze_host/host_speech_synthesis.h"
+#include "bronze_host/host_svg_dom_hooks.h"
+#include "bronze_host/host_trusted_types.h"
 #include "bronze_host/host_service_worker.h"
 #include "bronze_host/host_shared_worker.h"
 #include "bronze_host/host_web_locks.h"
+#include "bronze_host/native_cad.h"
 #include "bronze_host/native_creature.h"
+#include "bronze_host/native_geo.h"
+#include "bronze_host/native_linalg.h"
+#include "bronze_host/native_lottie.h"
+#include "bronze_host/native_office.h"
 #include "bronze_host/native_scene_internal.h"
+#include "bronze_host/native_score.h"
 #include "bronze_host/webgl_internal.h"
 #include "bronze_host/webgpu_bindings.h"
 #include "embed/embed.h"
@@ -52,21 +68,28 @@
 #include <vector>
 
 extern "C" void bro_observers_main();
-extern "C" void bro_cssom_main();
+extern "C" void bro_cssom_text_main();
+extern "C" void bro_cssom_style_main();
+extern "C" void bro_cssom_rules_main();
+extern "C" void bro_cssom_sheets_main();
 extern "C" void bro_dom_extras_main();
 extern "C" void bro_xpath_main();
+extern "C" void bro_traversal_main();
 extern "C" void bro_font_face_main();
 extern "C" void bro_interface_tags_main();
 extern "C" void bro_attr_main();
 extern "C" void bro_geometry_main();
-extern "C" void bro_geometry_svg_main();
+extern "C" void bro_svg_dom_main();
+extern "C" void bro_svg_dom_elements_main();
 extern "C" void bro_intl_locale_main();
 extern "C" void bro_events_main();
 extern "C" void bro_clipboard_main();
 extern "C" void bro_notification_main();
 extern "C" void bro_image_gpu_main();
+extern "C" void bro_latex_main();
 extern "C" void bro_eye_why_main();
 extern "C" void bro_eye_watch_main();
+extern "C" void bro_pdf_view_main();
 extern "C" void bro_scene_impostor_main();
 
 namespace bro::bronze_host {
@@ -118,13 +141,23 @@ void installObserversModule() {
 
 // js/events.js extends brokit's `Event`, so it runs after installBrokitGlobals.
 void installCssomModule() {
-    // The module reads `__bro_cssom` at its top level (host_cssom_hooks.cpp).
+    // The modules read `__bro_cssom` at their top level (host_cssom_hooks.cpp)
+    // and each puts on it what the next ones use.
     installCssomHooks();
-    bronze::embed::runEntry(bro_cssom_main);
+    bronze::embed::runEntry(bro_cssom_text_main);
+    bronze::embed::runEntry(bro_cssom_style_main);
+    bronze::embed::runEntry(bro_cssom_rules_main);
+    bronze::embed::runEntry(bro_cssom_sheets_main);
     for (const char* name : {"CSSStyleSheet", "StyleSheet", "StyleSheetList", "CSSRuleList", "CSSRule",
                              "CSSStyleRule", "CSSGroupingRule", "CSSConditionRule", "CSSMediaRule",
                              "CSSSupportsRule", "CSSKeyframesRule", "CSSKeyframeRule", "CSSFontFaceRule",
-                             "CSSImportRule", "CSSStyleDeclaration", "MediaList"})
+                             "CSSImportRule", "CSSStyleDeclaration", "MediaList", "CSSNestedDeclarations",
+                             "CSSContainerRule", "CSSLayerBlockRule", "CSSLayerStatementRule",
+                             "CSSStartingStyleRule", "CSSScopeRule", "CSSMarginRule", "CSSPageRule",
+                             "CSSCounterStyleRule", "CSSFontPaletteValuesRule", "CSSPropertyRule",
+                             "CSSViewTransitionRule", "CSSPositionTryRule", "CSSFontFeatureValuesMap",
+                             "CSSFontFeatureValuesRule", "CSSNamespaceRule", "CSSFontFaceDescriptors",
+                             "CSSPageDescriptors", "CSSPositionTryDescriptors"})
         adoptGlobalProperty(name);
 }
 
@@ -132,8 +165,10 @@ void installDomExtrasModule() {
     installDomExtrasHooks();
     bronze::embed::runEntry(bro_dom_extras_main);
     bronze::embed::runEntry(bro_xpath_main);
+    bronze::embed::runEntry(bro_traversal_main);
     for (const char* name : {"AbstractRange", "StaticRange", "Highlight", "HighlightRegistry", "CaretPosition",
-                             "EyeDropper", "XPathEvaluator", "XPathExpression", "XPathResult"})
+                             "EyeDropper", "XPathEvaluator", "XPathExpression", "XPathResult", "NodeFilter",
+                             "TreeWalker", "NodeIterator"})
         adoptGlobalProperty(name);
 }
 
@@ -161,12 +196,19 @@ void installGeometryModule() {
     // The module reads `__bro_geometry` at its top level and puts its
     // factories on it (host_geometry_hooks.cpp).
     installGeometryHooks();
+    installSvgDomHooks();
     bronze::embed::runEntry(bro_geometry_main);
-    bronze::embed::runEntry(bro_geometry_svg_main);
+    bronze::embed::runEntry(bro_svg_dom_main);
+    bronze::embed::runEntry(bro_svg_dom_elements_main);
     for (const char* name : {"DOMRectReadOnly", "DOMRect", "DOMRectList", "DOMPointReadOnly", "DOMPoint",
-                             "DOMMatrixReadOnly", "DOMMatrix", "WebKitCSSMatrix", "DOMQuad", "SVGMatrix",
-                             "SVGPoint", "SVGRect", "SVGTransform", "SVGTransformList",
-                             "SVGAnimatedTransformList"})
+                             "DOMMatrixReadOnly", "DOMMatrix", "WebKitCSSMatrix", "DOMQuad", "SVGNumber",
+                             "SVGLength", "SVGAngle", "SVGMatrix", "SVGPoint", "SVGRect", "SVGTransform",
+                             "SVGPreserveAspectRatio", "SVGNumberList", "SVGLengthList", "SVGPointList",
+                             "SVGTransformList", "SVGStringList", "SVGAnimatedLength", "SVGAnimatedAngle",
+                             "SVGAnimatedRect", "SVGAnimatedPreserveAspectRatio", "SVGAnimatedLengthList",
+                             "SVGAnimatedNumberList", "SVGAnimatedTransformList", "SVGAnimatedNumber",
+                             "SVGAnimatedInteger", "SVGAnimatedEnumeration", "SVGAnimatedBoolean",
+                             "SVGAnimatedString", "SVGUnitTypes"})
         adoptGlobalProperty(name);
 }
 
@@ -180,10 +222,12 @@ void installEventsModule() {
     bronze::embed::runEntry(bro_events_main);
     for (const char* name : {"UIEvent", "MouseEvent", "KeyboardEvent", "InputEvent", "FocusEvent",
                              "WheelEvent", "PointerEvent", "DragEvent", "CompositionEvent",
-                             "AnimationEvent", "TransitionEvent", "ClipboardEvent", "SubmitEvent", "ToggleEvent", "CommandEvent",
+                             "TextEvent", "BeforeUnloadEvent", "DeviceMotionEvent", "DeviceOrientationEvent",
+                             "AnimationEvent", "AnimationPlaybackEvent", "TransitionEvent", "ClipboardEvent",
+                             "SubmitEvent", "ToggleEvent", "CommandEvent", "SnapEvent",
                              "ErrorEvent", "HashChangeEvent", "PopStateEvent", "FormDataEvent",
                              "ProgressEvent", "PromiseRejectionEvent", "StorageEvent",
-                             "MediaQueryListEvent"}) {
+                             "MediaQueryListEvent", "TrackEvent"}) {
         adoptGlobalProperty(name);
     }
     // events.js also puts the 25 legacy `*_ERR` codes and `code` on the
@@ -216,6 +260,12 @@ void installImageGpuModule() {
     bronze::embed::runEntry(bro_image_gpu_main);
     adoptGlobalProperty("__bro_image_gpu");
     mountOnNamespace("image", "gpu", "__bro_image_gpu");
+}
+
+void installMathLatexModule() {
+    bronze::embed::runEntry(bro_latex_main);
+    adoptGlobalProperty("__bro_math_from_latex");
+    mountOnNamespace("math", "fromLatex", "__bro_math_from_latex");
 }
 
 void installTerrainModule() {
@@ -429,6 +479,10 @@ void ensureAudioApi() {
     if (ModuleGroup* g = findGroup("audio")) runGroup(*g);
 }
 
+void ensureNetApi() {
+    if (ModuleGroup* g = findGroup("net")) runGroup(*g);
+}
+
 void deferVisionWildlifeMember() {
     ModuleGroup* wg = findGroup("vision.wildlife");
     if (wg && !wg->started && wg->members.empty()) {
@@ -522,11 +576,24 @@ constexpr WorkerPackGroup kWorkerPackGroups[] = {
     {"net", &installWorkerPackGroup<"net">},
 };
 
+// Spreadsheets, documents and presentations (js/office_*.js), over bro.zip.
+void deferOfficeModules(Value bro) {
+    const ev::Persistent root(bro);
+    deferMember(newGroup("sheet", &installSheetModule), root.get(), "sheet");
+    deferMember(newGroup("doc", &installDocModule), root.get(), "doc");
+    deferMember(newGroup("slides", &installSlidesModule), root.get(), "slides");
+}
+
 }  // namespace
 
 void deferWorkerPacks() {
     // (Each worker has a thread of its own, so the groups are its realm's.)
     const ev::Persistent bro(ev::globalValue("bro").value);
+    deferMember(newGroup("geo", &installGeoModule), bro.get(), "geo");
+    deferMember(newGroup("linalg", &installLinalgModule), bro.get(), "linalg");
+    deferMember(newGroup("cad", &installCadModule), bro.get(), "cad");
+    deferMember(newGroup("lottie", &installLottieModule), bro.get(), "lottie");
+    deferOfficeModules(bro.get());
     for (const std::string& pack : workerPacks()) {
         const WorkerPackGroup* wg = nullptr;
         for (const WorkerPackGroup& c : kWorkerPackGroups) {
@@ -539,6 +606,8 @@ void deferWorkerPacks() {
         ModuleGroup& g = newGroup(wg->label, wg->install);
         for (const char* name : packGlobals(pack)) deferGlobal(g, name);
         if (pack == "vision") deferGlobal(g, "__bro_vision_wildlife");
+        if (pack == "net")
+            for (const char* name : kRtcWorkerGlobals) deferGlobal(g, name);
         for (const char* ns : workerPackNamespaces(pack)) deferMember(g, bro.get(), ns);
     }
 }
@@ -563,7 +632,37 @@ void deferWebWorkerModules(bool worker) {
             deferMember(g, navigator.get(), "scheduling");
         }
     }
+    // bro.math.fromLatex (js/latex.js) on the `bro.math` the roots built.
+    {
+        ModuleGroup& g = newGroup("math.latex", &installMathLatexModule);
+        deferGlobal(g, "__bro_math_from_latex");
+        const ev::Persistent math(broMember("math"));
+        deferMember(g, math.get(), "fromLatex");
+    }
+    deferGlobal(newGroup("broadcast_channel", &installBroadcastChannelModule), "BroadcastChannel");
+    {
+        ModuleGroup& g = newGroup("permission_status", &installPermissionStatusModule);
+        for (const char* name : {"Permissions", "PermissionStatus"}) deferGlobal(g, name);
+        deferMember(g, navigator.get(), "permissions");
+    }
+    installAppBadge(navigator.get());
     if (worker) return;
+    {
+        ModuleGroup& g = newGroup("cookie_store", &installCookieStoreModule);
+        for (const char* name : {"cookieStore", "CookieStore", "CookieChangeEvent"}) deferGlobal(g, name);
+    }
+    {
+        ModuleGroup& g = newGroup("presence", &installPresenceModule);
+        for (const char* name : {"WakeLock", "WakeLockSentinel"}) deferGlobal(g, name);
+        if (canTellUserIdle()) deferGlobal(g, "IdleDetector");
+        deferMember(g, navigator.get(), "wakeLock");
+    }
+    {
+        ModuleGroup& g = newGroup("screen_orientation", &installScreenOrientationModule);
+        deferGlobal(g, "ScreenOrientation");
+        const ev::Persistent screen(ev::globalValue("screen").value);
+        deferMember(g, screen.get(), "orientation");
+    }
     {
         ModuleGroup& g = newGroup("shared_worker", &installSharedWorkerModule);
         deferGlobal(g, "SharedWorker");
@@ -607,6 +706,12 @@ void installDeferredModules() {
         }
         deferMember(g, bro.get(), "search");
     }
+    deferMember(newGroup("geo", &installGeoModule), bro.get(), "geo");
+    deferMember(newGroup("linalg", &installLinalgModule), bro.get(), "linalg");
+    deferMember(newGroup("cad", &installCadModule), bro.get(), "cad");
+    deferMember(newGroup("lottie", &installLottieModule), bro.get(), "lottie");
+    deferMember(newGroup("score", &installScoreModule), bro.get(), "score");
+    deferOfficeModules(bro.get());
     {
         ModuleGroup& g = newGroup("tensor", &installTensorJsApi);
         deferGlobal(g, "GpuTensor");
@@ -657,6 +762,34 @@ void installDeferredModules() {
         const ev::Persistent proto(htmlElementHostClass().prototype());
         deferMember(g, proto.get(), "attachInternals");
     }
+    {
+        ModuleGroup& g = newGroup("performance", &installPerformanceEntriesModule);
+        for (const char* name :
+             {"PerformanceObserver", "PerformanceObserverEntryList", "PerformanceEntry", "PerformanceMark",
+              "PerformanceMeasure", "PerformanceResourceTiming", "PerformanceNavigationTiming",
+              "PerformancePaintTiming", "LargestContentfulPaint", "PerformanceLongTaskTiming",
+              "TaskAttributionTiming", "PerformanceLongAnimationFrameTiming", "PerformanceScriptTiming",
+              "PerformanceEventTiming", "LayoutShift", "LayoutShiftAttribution", "EventCounts"})
+            deferGlobal(g, name);
+        const ev::Persistent performance(ev::globalValue("performance").value);
+        for (const char* member :
+             {"mark", "measure", "clearMarks", "clearMeasures", "getEntries", "getEntriesByType", "getEntriesByName",
+              "clearResourceTimings", "setResourceTimingBufferSize", "eventCounts", "interactionCount", "timing",
+              "navigation", "toJSON"})
+            deferMember(g, performance.get(), member);
+    }
+    {
+        ModuleGroup& g = newGroup("speech", &installSpeechSynthesisModule);
+        for (const char* name : {"speechSynthesis", "SpeechSynthesis", "SpeechSynthesisUtterance", "SpeechSynthesisVoice",
+                                 "SpeechSynthesisEvent", "SpeechSynthesisErrorEvent"})
+            deferGlobal(g, name);
+    }
+    {
+        ModuleGroup& g = newGroup("trusted_types", &installTrustedTypesModule);
+        for (const char* name : {"trustedTypes", "TrustedHTML", "TrustedScript", "TrustedScriptURL", "TrustedTypePolicy",
+                                 "TrustedTypePolicyFactory", "SecurityPolicyViolationEvent"})
+            deferGlobal(g, name);
+    }
     // bro.image.gpu (js/image_gpu.js) on the `bro.image` the roots built.
     {
         ModuleGroup& g = newGroup("image.gpu", &installImageGpuModule);
@@ -679,6 +812,14 @@ void installDeferredModules() {
             adoptGlobalProperty("__bro_eye_watch");
         });
         deferGlobal(g, "__bro_eye_watch");
+    }
+    // bro.pdf.view (js/pdf_view.js; host_pdf_read.cpp calls it).
+    {
+        ModuleGroup& g = newGroup("pdf.view", [] {
+            bronze::embed::runEntry(bro_pdf_view_main);
+            adoptGlobalProperty("__bro_pdf_view");
+        });
+        deferGlobal(g, "__bro_pdf_view");
     }
     // Every module of the family, in the boot order: each lists the classes an
     // earlier one lifted in js/module.globals.
@@ -715,9 +856,8 @@ void installDeferredModules() {
             deferGlobal(g, name);
         }
     }
-    // navigator.gpu and the GPU* classes: the app's realm alone, as its
-    // devices are drawn with on the frame thread and shown by its canvases.
-    if (!inChildCompartment()) {
+    // navigator.gpu and the GPU* classes, where a canvas may show what they draw.
+    if (mayDrawWithGpu()) {
         ModuleGroup& g = newGroup("webgpu", &installWebGPUGlobals);
         for (const char* name : kWebGPUClassGlobals) deferGlobal(g, name);
         for (const char* name : kWebGPUScriptGlobals) deferGlobal(g, name);
@@ -734,6 +874,22 @@ void installDeferredModules() {
         }
         deferMember(g, bro.get(), "mesh");
         deferMember(g, bro.get(), "rigging");
+    }
+    // Serial, HID, MIDI and Bluetooth devices (js/devices*.js).
+    {
+        ModuleGroup& g = newGroup("devices", &installDevicesModule);
+        for (const char* name :
+             {"Serial", "SerialPort", "HID", "HIDDevice", "HIDConnectionEvent", "HIDInputReportEvent", "MIDIAccess",
+              "MIDIPort", "MIDIInput", "MIDIOutput", "MIDIInputMap", "MIDIOutputMap", "MIDIMessageEvent",
+              "MIDIConnectionEvent", "Bluetooth", "BluetoothUUID", "BluetoothDevice", "BluetoothRemoteGATTServer",
+              "BluetoothRemoteGATTService", "BluetoothRemoteGATTCharacteristic", "BluetoothRemoteGATTDescriptor",
+              "BluetoothCharacteristicProperties"}) {
+            deferGlobal(g, name);
+        }
+        const ev::Persistent navigator(ev::globalValue("navigator").value);
+        for (const char* name : {"serial", "hid", "requestMIDIAccess", "bluetooth"})
+            deferMember(g, navigator.get(), name);
+        deferMember(g, bro.get(), "devices");
     }
     {
         ModuleGroup& g = newGroup("themes", &installThemesJsApi);
@@ -763,7 +919,7 @@ void installDeferredModules() {
     }
     {
         ModuleGroup& g = newGroup("audio", &installAudioJsApi);
-        for (const char* name : {"AudioContext", "webkitAudioContext", "AudioNode", "AudioParam",
+        for (const char* name : {"AudioContext", "AudioNode", "AudioParam",
                                  "AudioDestinationNode", "GainNode", "OscillatorNode", "AudioBuffer",
                                  "AudioBufferSourceNode", "BiquadFilterNode", "AnalyserNode",
                                  "PannerNode", "StereoPannerNode", "DelayNode",
@@ -783,7 +939,8 @@ void installDeferredModules() {
         ModuleGroup& g = newGroup("brokit.indexeddb", &installBrokitIndexedDbJsApi);
         for (const char* name : {"indexedDB", "IDBRequest", "IDBOpenDBRequest", "IDBDatabase",
                                  "IDBTransaction", "IDBObjectStore", "IDBIndex", "IDBCursor",
-                                 "IDBCursorWithValue", "IDBKeyRange"}) {
+                                 "IDBCursorWithValue", "IDBFactory", "IDBKeyRange", "IDBRecord",
+                                 "IDBVersionChangeEvent", "DOMStringList"}) {
             deferGlobal(g, name);
         }
     }
@@ -797,6 +954,10 @@ void installDeferredModules() {
         {
             ModuleGroup& g = newGroup("brokit.sqlite", &installBrokitSqliteJsApi);
             deferMember(g, brokitModules.get(), "sqlite");
+        }
+        {
+            ModuleGroup& g = newGroup("brokit.zlib", &installBrokitZlibJsApi);
+            deferMember(g, brokitModules.get(), "zlib");
         }
         {
             ModuleGroup& g = newGroup("brokit.net", &installBrokitNetJsApi);

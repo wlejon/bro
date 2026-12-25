@@ -1,12 +1,17 @@
 #include "dom/css_interpolation.h"
 #include "dom/element.h"
+#include "dom/length_sum.h"
 #include "dom/motion_path.h"
+#include "dom/transition_values.h"
 #include "css/color.h"
+#include "css/math_functions.h"
+#include "css/ratio.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <numeric>
 #include <sstream>
 
 namespace bro::dom {
@@ -194,6 +199,58 @@ bool joinUnits(const Component& a, const Component& b, std::string& unit) {
     return false;
 }
 
+bool isMathComponent(const Component& c) {
+    return c.kind == Component::Function &&
+           (c.name == "calc" || c.name == "min" || c.name == "max" || c.name == "clamp");
+}
+
+double degreesPer(const std::string& unit) {
+    if (unit == "deg") return 1;
+    if (unit == "rad") return 180.0 / 3.14159265358979323846;
+    if (unit == "turn") return 360;
+    if (unit == "grad") return 0.9;
+    return 0;
+}
+
+// A number with a unit of length (or a percentage), zero, or a math function.
+bool mayBeLength(const Component& c) {
+    if (isMathComponent(c)) return true;
+    if (c.kind != Component::Number) return false;
+    if (c.unit.empty()) return c.number == 0;
+    return degreesPer(c.unit) == 0 && c.unit != "s" && c.unit != "ms" && c.unit != "fr" && c.unit != "dppx" &&
+           c.unit != "dpi" && c.unit != "dpcm" && c.unit != "x" && c.unit != "Hz" && c.unit != "kHz";
+}
+
+// Between two numbers, or math functions, of one type. False for a number and
+// a length, an angle and a length, and so on.
+bool blendNumeric(const Component& a, const Component& b, float t, std::string& out) {
+    if (a.text == b.text) {
+        out = a.text;
+        return true;
+    }
+    std::string unit;
+    if (a.kind == Component::Number && b.kind == Component::Number) {
+        if (joinUnits(a, b, unit)) {
+            out = formatNumber(a.number + (b.number - a.number) * t) + unit;
+            return true;
+        }
+        if (const double x = degreesPer(a.unit), y = degreesPer(b.unit); x > 0 && y > 0) {
+            out = formatNumber(a.number * x + (b.number * y - a.number * x) * t) + "deg";
+            return true;
+        }
+    }
+    if (!mayBeLength(a) || !mayBeLength(b)) return false;
+    if (const auto x = parseLengthSum(a.text), y = parseLengthSum(b.text); x && y) {
+        out = mixLengthSums(*x, *y, t).text();
+        return true;
+    }
+    // A unitless zero is no length inside calc().
+    const auto term = [](const Component& c) { return c.kind == Component::Number && c.unit.empty() ? std::string("0px") : c.text; };
+    out = "calc(" + term(a) + " * " + htmlayout::css::cssNumber(1.0 - t) + " + " + term(b) + " * " +
+          htmlayout::css::cssNumber(t) + ")";
+    return true;
+}
+
 // Colours blend premultiplied (CSS Color 4 §12.3), so a fade from
 // `transparent` does not pass through its black.
 std::string blendColors(const float* a, const float* b, float t) {
@@ -221,18 +278,21 @@ bool interpolateComponents(const std::string& from, const std::string& to, float
     for (size_t i = 0; i < a.size(); ++i) {
         const Component& x = a[i];
         const Component& y = b[i];
-        if (x.kind != y.kind) return false;
         std::string piece;
+        if (isMathComponent(x) || isMathComponent(y)) {
+            if (!blendNumeric(x, y, t, piece)) return false;
+            if (!result.empty() && result.back() != '(') result += ' ';
+            result += piece;
+            continue;
+        }
+        if (x.kind != y.kind) return false;
         switch (x.kind) {
             case Component::Comma:
                 result += ",";
                 continue;
-            case Component::Number: {
-                std::string unit;
-                if (!joinUnits(x, y, unit)) return false;
-                piece = formatNumber(x.number + (y.number - x.number) * t) + unit;
+            case Component::Number:
+                if (!blendNumeric(x, y, t, piece)) return false;
                 break;
-            }
             case Component::Color:
                 piece = blendColors(x.rgba, y.rgba, t);
                 break;
@@ -275,7 +335,7 @@ bool parseShadow(const std::string& item, Shadow& s) {
     std::vector<Component> comps;
     if (!tokenizeComponents(item, comps)) return false;
     for (auto& c : comps) {
-        if (c.kind == Component::Number) {
+        if (c.kind == Component::Number || isMathComponent(c)) {
             if (s.lengthCount >= 4) return false;
             s.lengths[s.lengthCount++] = c;
         } else if (c.kind == Component::Word && c.text == "inset") {
@@ -333,11 +393,14 @@ bool interpolateShadowLists(const std::string& from, const std::string& to, floa
         std::string s = x.inset ? "inset " : "";
         const int n = textShadow ? 3 : 4;
         for (int k = 0; k < n; ++k) {
-            std::string unit;
-            if (!joinUnits(x.lengths[k], y.lengths[k], unit)) return false;
-            if (unit.empty()) unit = "px";
-            s += formatNumber(x.lengths[k].number + (y.lengths[k].number - x.lengths[k].number) * t) +
-                 unit + " ";
+            const Component &p = x.lengths[k], &q = y.lengths[k];
+            std::string unit, length;
+            if (p.kind == Component::Number && q.kind == Component::Number && joinUnits(p, q, unit)) {
+                length = formatNumber(p.number + (q.number - p.number) * t) + (unit.empty() ? "px" : unit);
+            } else if (!blendNumeric(p, q, t, length)) {
+                return false;
+            }
+            s += length + " ";
         }
         // Colours: both real colours blend; a missing colour is currentcolor,
         // which this value-only interpolator cannot resolve, so that pair
@@ -373,15 +436,33 @@ void substituteNoneIdentity(std::string& from, std::string& to, const std::strin
     }
 }
 
-// A single number each side in units that do not join (`10px` → `2em`):
-// the old interpolator's blend of the numbers in the target's unit, kept
-// until lengths of mixed units blend through calc().
-bool mixedUnitNumbers(const std::string& from, const std::string& to, float t, std::string& out) {
+// stroke-dasharray: both lists repeated to one length (SVG 2 §13.5.6), and no
+// dash below nothing.
+bool interpolateDashes(const std::string& from, const std::string& to, float t, std::string& out) {
     std::vector<Component> a, b;
-    if (!tokenizeComponents(from, a) || !tokenizeComponents(to, b) || a.size() != 1 ||
-        b.size() != 1 || a[0].kind != Component::Number || b[0].kind != Component::Number)
-        return false;
-    out = formatNumber(a[0].number + (b[0].number - a[0].number) * t) + b[0].unit;
+    if (!tokenizeComponents(from, a) || !tokenizeComponents(to, b)) return false;
+    const auto comma = [](const Component& c) { return c.kind == Component::Comma; };
+    std::erase_if(a, comma);
+    std::erase_if(b, comma);
+    if (a.empty() || b.empty()) return false;
+    const size_t n = std::lcm(a.size(), b.size());
+    if (n > 4096) return false;
+    const char* between = from.find(',') != std::string::npos ? ", " : " ";
+    std::string result;
+    for (size_t i = 0; i < n; ++i) {
+        const Component& x = a[i % a.size()];
+        const Component& y = b[i % b.size()];
+        if (x.kind != Component::Number || y.kind != Component::Number) return false;
+        std::string unit;
+        if (!joinUnits(x, y, unit)) {
+            // A bare number is in px.
+            if ((x.unit + y.unit) != "px") return false;
+            unit = "px";
+        }
+        if (!result.empty()) result += between;
+        result += formatNumber(std::max(0.0, x.number + (y.number - x.number) * t)) + unit;
+    }
+    out = std::move(result);
     return true;
 }
 
@@ -392,11 +473,15 @@ bool blendValues(const std::string& fromIn, const std::string& toIn, float t,
     if (property == "transform") return interpolateTransformLists(fromIn, toIn, t, out);
     if (property == "box-shadow" || property == "text-shadow")
         return interpolateShadowLists(fromIn, toIn, t, property == "text-shadow", out);
+    if (isGridTrackList(property)) return interpolateGridTracks(fromIn, toIn, t, out);
+    if (property == "aspect-ratio") return htmlayout::css::interpolateAspectRatios(fromIn, toIn, t, out);
+    if (property == "stroke-dasharray") return interpolateDashes(fromIn, toIn, t, out);
+    if (fromIn.starts_with("calc-size(") || toIn.starts_with("calc-size(")) return blendCalcSizes(fromIn, toIn, t, out);
     // (basic shapes in offset-path blend by their components, below)
     if (isMotionProperty(property) && interpolateMotionValue(property, fromIn, toIn, t, out)) return true;
     std::string from = fromIn, to = toIn;
     substituteNoneIdentity(from, to, property);
-    if (interpolateComponents(from, to, t, out) || mixedUnitNumbers(from, to, t, out)) {
+    if (interpolateComponents(from, to, t, out)) {
         // An overshooting easing extrapolates past the endpoints; opacity
         // is still a [0,1] value (its computed value is clamped).
         if (property == "opacity") {
@@ -414,17 +499,15 @@ bool TransitionManager::isInterpolable(const std::string& from, const std::strin
                                        const std::string& property) {
     // Discrete by animation type (CSS Display 4: display animates discretely,
     // none-aware).
-    if (property == "display") return false;
+    if (property == "display" || property == "overlay") return false;
     // visibility interpolates when one end is visible (it stays visible
     // throughout); hidden ↔ collapse is a plain discrete flip.
     if (property == "visibility") return from == "visible" || to == "visible";
-    // Lists the spec interpolates in every case (a transform list pair through
-    // matrices, shadow lists padded with transparent shadows); the few shapes
-    // this interpolator still flips (percentages under a matrix blend, inset
-    // against outset) are transitionable all the same, so they run without
-    // allow-discrete.
-    if (property == "transform" || property == "box-shadow" || property == "text-shadow")
-        return true;
+    // Shadow lists are padded with transparent shadows; the pairs that still
+    // flip (inset against outset) are transitionable all the same, so they run
+    // without allow-discrete. (A transform list pair blends through matrices
+    // unless one of them is singular.)
+    if (property == "box-shadow" || property == "text-shadow") return true;
     std::string out;
     return blendValues(from, to, 0.5f, property, out);
 }
@@ -433,9 +516,10 @@ std::string TransitionManager::interpolate(const std::string& fromIn, const std:
                                            float t, const std::string& property) {
     // The discrete types with a none-aware rule: between the endpoints (0 < p
     // < 1) the value is the visible one; at or past an endpoint, that
-    // endpoint (CSS Display 4 for display, CSS Transitions for visibility).
-    if (property == "display" || property == "visibility") {
-        const char* shown = property == "display" ? nullptr : "visible";
+    // endpoint (CSS Display 4 for display, CSS Transitions for visibility);
+    // overlay is `auto` as display is what it shows as.
+    if (property == "display" || property == "visibility" || property == "overlay") {
+        const char* shown = property == "visibility" ? "visible" : nullptr;
         const bool fromSpecial = shown ? fromIn == shown : fromIn == "none";
         const bool toSpecial = shown ? toIn == shown : toIn == "none";
         if (fromSpecial != toSpecial) {
@@ -527,11 +611,10 @@ std::string identityTransform(const std::string& target) {
 }
 
 // Return the CSS initial value for a property so transitions from an
-// absent/empty value can interpolate.  `newVal` is used to match the
-// structure of transform functions.
+// absent/empty value can interpolate. `newVal` is the value at the other end.
 std::string initialValueForProperty(const std::string& prop,
                                     const std::string& newVal) {
-    if (prop == "transform") return identityTransform(newVal);
+    if (prop == "transform") return newVal.empty() ? "" : "none";
     if (prop == "opacity") return "1";
     if (prop == "border-radius" || prop == "border-top-left-radius" ||
         prop == "border-top-right-radius" || prop == "border-bottom-left-radius" ||

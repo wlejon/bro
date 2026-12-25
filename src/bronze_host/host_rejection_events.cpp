@@ -34,6 +34,7 @@
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_script_log.h"
 #include "bronze_host/host_events.h"
+#include "cdp/cdp.h"
 #include "engine/engine.h"
 #include "util/log.h"
 
@@ -54,6 +55,8 @@ struct RejectionItem {
 struct RejectionState {
     RejectionSink sink;
     std::vector<RejectionItem> queue;
+    std::vector<RejectionItem> batch;  // those a flush is telling of
+    size_t firing = 0;                 // which of them now
     bool flushQueued = false;
 };
 
@@ -67,13 +70,17 @@ void rejectionHook(ev::PromiseRejectionOperation op, Value promise, Value reason
     if (!st) return;
     if (isDeadCompartmentJobError(reason)) return;
     if (op == ev::PromiseRejectionOperation::Handled) {
-        for (RejectionItem& item : st->queue) {
-            if (item.unhandled && !item.handledSince &&
-                ev::toBits(item.promise.get()) == ev::toBits(promise)) {
-                item.handledSince = true;
-                return;
-            }
-        }
+        const auto takes = [promise](RejectionItem& item) {
+            if (!item.unhandled || item.handledSince || ev::toBits(item.promise.get()) != ev::toBits(promise))
+                return false;
+            item.handledSince = true;
+            return true;
+        };
+        for (RejectionItem& item : st->queue)
+            if (takes(item)) return;
+        // One whose own event attached the handler was never left unhandled.
+        for (size_t i = st->firing; i < st->batch.size(); ++i)
+            if (takes(st->batch[i])) return;
     }
     RejectionItem item;
     item.unhandled = op == ev::PromiseRejectionOperation::Unhandled;
@@ -156,6 +163,7 @@ void fireOne(RejectionState& st, const RejectionItem& item) {
     canceled = item.unhandled && eventWasCanceled(evt);
 
     if (item.unhandled && !canceled) {
+        cdp::exceptionThrown(item.reason.get(), true);
         const std::string text = thrownValueText(item.reason.get());
         if (verifierInterceptsRuntimeFaults()) {
             recordVerifierRuntimeFault("unhandled-rejection", st.sink.what ? st.sink.what : "promise",
@@ -188,15 +196,21 @@ void flushRejectionEvents() {
     RejectionState* st = t_state;
     if (!st) return;
     st->flushQueued = false;
-    if (st->queue.empty()) return;
+    if (st->queue.empty() || !st->batch.empty()) return;
     // The batch is taken whole: a handler that rejects another promise queues
     // it for the NEXT notify step, as the spec's list copy does.
-    std::vector<RejectionItem> batch;
-    batch.swap(st->queue);
-    for (const RejectionItem& item : batch) {
-        if (item.unhandled && item.handledSince) continue;
+    st->batch.swap(st->queue);
+    for (st->firing = 0; st->firing < st->batch.size(); ++st->firing) {
+        if (st->batch[st->firing].unhandled && st->batch[st->firing].handledSince) continue;
+        // (A copy: a handler that tears the realm down frees the batch.)
+        const RejectionItem item = st->batch[st->firing];
         fireOne(*st, item);
         if (t_state != st) return;  // a handler tore the realm down
+    }
+    st->batch.clear();
+    if (!st->queue.empty() && !st->flushQueued && st->sink.queueFlush) {
+        st->flushQueued = true;
+        st->sink.queueFlush();
     }
 }
 
@@ -212,7 +226,7 @@ void installMainThreadRejectionTracking() {
         ev::GlobalValue win = ev::globalValue("window");
         return (win.found && ev::isObject(win.value)) ? win.value : ev::undefined();
     };
-    sink.dispatch = [](Value evt) { hostDispatchToWindow(evt); };
+    sink.dispatch = [](Value evt) { hostDispatchToWindow(evt, /*trusted=*/true); };
     sink.onReported = [] {
         setTestFailure(true);
         if (engine::Engine* e = hostEngine()) e->setTestFailure(true);

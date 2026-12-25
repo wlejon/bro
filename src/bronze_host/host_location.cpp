@@ -28,6 +28,7 @@
 
 #include "dom/document.h"
 #include "engine/engine.h"
+#include "util/object_url.h"
 #include "util/remote_asset.h"
 
 #include <cctype>
@@ -41,6 +42,8 @@ namespace {
 
 constexpr const char* kAppOrigin = "bro://app";
 
+bool isAboutUrl(const std::string& url) { return url.compare(0, 6, "about:") == 0; }
+
 }  // namespace
 
 std::string documentUrl(dom::Document* doc) {
@@ -52,13 +55,23 @@ namespace {
 
 struct UrlParts {
     std::string protocol, host, pathname, search, hash;
+    // A blob:, about:blank or about:srcdoc page (a frame's or window's), which
+    // has no host and is of the app's origin.
+    bool opaque = false;
+
+    std::string origin() const { return opaque ? std::string(kAppOrigin) : protocol + "//" + host; }
+    std::string href() const { return protocol + (opaque ? "" : "//") + host + pathname + search + hash; }
 };
 
 UrlParts splitUrl(const std::string& url) {
     UrlParts u;
     size_t pos = 0;
-    const size_t scheme = url.find("://");
-    if (scheme != std::string::npos) {
+    u.opaque = util::isObjectURL(url) || isAboutUrl(url);
+    const size_t scheme = u.opaque ? std::string::npos : url.find("://");
+    if (u.opaque) {
+        pos = url.find(':') + 1;
+        u.protocol = url.substr(0, pos);
+    } else if (scheme != std::string::npos) {
         u.protocol = url.substr(0, scheme + 1);
         pos = scheme + 3;
         const size_t pathStart = url.find_first_of("/?#", pos);
@@ -149,7 +162,11 @@ void addHistoryEntry(dom::Document* doc, const std::string& url, Value state, bo
 Value navigate(dom::Document* doc, const std::string& href, bool replace) {
     if (!doc) return ev::undefined();
     const std::string current = documentUrl(doc);
-    const std::string url = util::resolveUrl(current, href);
+    // An about: page has no address to resolve against but its frame's page's.
+    const bool fragment = isAboutUrl(current) && !href.empty() && href[0] == '#';
+    const std::string url = isAboutUrl(href) ? href
+                            : fragment       ? withoutFragment(current) + href
+                            : util::resolveUrl(isAboutUrl(current) ? documentBaseUrl(doc) : current, href);
     // A fragment of this page: the URL changes in place.
     if (url.find('#') != std::string::npos && withoutFragment(url) == withoutFragment(current)) {
         if (url == current) return ev::undefined();
@@ -174,7 +191,7 @@ std::string withPart(const std::string& href, const char* part, std::string valu
     } else if (p == "pathname") {
         u.pathname = !value.empty() && value[0] == '/' ? value : "/" + value;
     }
-    return u.protocol + "//" + u.host + u.pathname + u.search + u.hash;
+    return u.href();
 }
 
 using PartOf = std::string (*)(const UrlParts&);
@@ -206,12 +223,12 @@ Value reloadDocument(dom::Document* doc) {
 
 Value makeLocation(uint64_t home) {
     ObjectBuilder loc;
-    urlAccessor(loc, home, "href", [](const UrlParts& u) { return u.protocol + "//" + u.host + u.pathname + u.search + u.hash; }, "href");
+    urlAccessor(loc, home, "href", [](const UrlParts& u) { return u.href(); }, "href");
     urlAccessor(loc, home, "protocol", [](const UrlParts& u) { return u.protocol; }, nullptr);
     urlAccessor(loc, home, "host", [](const UrlParts& u) { return u.host; }, nullptr);
     urlAccessor(loc, home, "hostname", [](const UrlParts& u) { return u.host; }, nullptr);
     urlAccessor(loc, home, "port", [](const UrlParts&) { return std::string(); }, nullptr);
-    urlAccessor(loc, home, "origin", [](const UrlParts& u) { return u.protocol + "//" + u.host; }, nullptr);
+    urlAccessor(loc, home, "origin", [](const UrlParts& u) { return u.origin(); }, nullptr);
     urlAccessor(loc, home, "pathname", [](const UrlParts& u) { return u.pathname; }, "pathname");
     urlAccessor(loc, home, "search", [](const UrlParts& u) { return u.search; }, "search");
     urlAccessor(loc, home, "hash", [](const UrlParts& u) { return u.hash; }, "hash");
@@ -298,8 +315,15 @@ Value makeHistory(uint64_t home) {
 }  // namespace
 
 std::string documentBaseUrl(dom::Document* doc) {
-    const std::string url = documentUrl(doc);
+    std::string url = documentUrl(doc);
     if (!doc) return url;
+    // An about: page's is that of the page its frame is in (HTML's fallback
+    // base URL).
+    if (isAboutUrl(url)) {
+        engine::Engine* eng = hostEngine();
+        engine::IframeDoc* frame = eng ? eng->iframes().forDocument(doc) : nullptr;
+        if (dom::Element* el = frame ? frame->element.get() : nullptr) url = documentBaseUrl(el->document());
+    }
     for (dom::Element* base : doc->querySelectorAll("base")) {
         if (base->hasAttribute("href")) return util::resolveUrl(url, base->getAttribute("href"));
     }
@@ -345,8 +369,7 @@ void installLocationAndHistory(ObjectBuilder& window) {
     registerHostGlobal("history", makeHistory(home), ev::GlobalKind::Readonly);
     // window.origin, [Replaceable]: the page's origin, serialized.
     defineReplaceableAttribute(window, "origin", [home](Value, std::span<const Value>) {
-        const UrlParts u = splitUrl(documentUrl(compartmentDocument(home)));
-        return ev::fromUtf8(u.protocol + "//" + u.host);
+        return ev::fromUtf8(splitUrl(documentUrl(compartmentDocument(home))).origin());
     });
 }
 

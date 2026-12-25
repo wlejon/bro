@@ -242,7 +242,10 @@ class PointerEvent extends MouseEvent {
   /** @readonly @type {number} */ width;
   /** @readonly @type {number} */ height;
 
-  /** @returns {Array<PointerEvent>} */
+  /**
+   * Every report of the device behind a pointermove, oldest first.
+   * @returns {Array<PointerEvent>}
+   */
   getCoalescedEvents() {}
 
   /** @returns {Array<PointerEvent>} */
@@ -385,7 +388,8 @@ class PromiseRejectionEvent extends Event {
 }
 
 /**
- * Web Storage change notification event.
+ * `storage`, at the window of every other document that shares the storage. The
+ * one that made the change hears nothing. `key` is null for clear().
  */
 class StorageEvent extends Event {
   /** @readonly @type {string|null} */ key;
@@ -470,6 +474,7 @@ class GestureEvent extends UIEvent {
 // lineno/colno are 0. An error thrown by an error handler is logged, never
 // re-dispatched. A script whose top level threw is still reported as failed
 // (headless exits non-zero) whatever its handlers do.
+// reportError(e) makes the same report of an error the program caught.
 //
 
 window.onerror = (message, filename, lineno, colno, error) => {

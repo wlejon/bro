@@ -141,6 +141,10 @@ ImageSource resolveImageSource(const std::string& url, const std::string& basePa
         path = util::resolveAssetPath(clean);
     }
 
+    // "c:/x.png" and "C:/x.png" are one file, and one picture in the store.
+    if (path.size() > 1 && path[1] == ':' && path[0] >= 'a' && path[0] <= 'z')
+        path[0] = static_cast<char>(path[0] - 'a' + 'A');
+
     std::error_code ec;
     const std::filesystem::path fp = std::filesystem::u8path(path);
     // The page named the file, so the host's access gate decides whether it

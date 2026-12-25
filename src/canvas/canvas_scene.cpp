@@ -95,6 +95,7 @@ void CanvasScene::dropSurface() {
     canvas_.reset();
     list_.clear();
     surfWidth_ = surfHeight_ = 0;
+    clipped_ = false;
     forgetKept(true);
 }
 
@@ -432,6 +433,14 @@ void CanvasScene::drawImage(gfx::ImageRef img,
     cmd.dst = gfx::Rect::xywh(dx, dy, dw, dh);
     cmd.samp = imageSampling();
     if (gpu()) cmd.upload = std::move(upload);
+    recordDraw(std::move(cmd));
+}
+
+void CanvasScene::drawVector(std::function<void(gfx::Canvas&)> draw) {
+    CanvasCmd cmd;
+    cmd.type = CanvasCmd::kDrawVector;
+    cmd.paint = makeImagePaint();
+    cmd.vector = std::make_shared<const std::function<void(gfx::Canvas&)>>(std::move(draw));
     recordDraw(std::move(cmd));
 }
 

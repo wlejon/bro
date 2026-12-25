@@ -31,7 +31,7 @@ htmlayout::layout::LayoutNode* layoutNodeOf(htmlayout::layout::LayoutNode* root,
 }  // namespace
 
 TopLayerHit hitTestTopLayer(dom::Document* doc, htmlayout::layout::LayoutNode* root,
-                            float x, float y, float scrollY) {
+                            float x, float y, float scrollY, render::Renderer* renderer) {
     TopLayerHit out;
     if (!doc || !root || doc->topLayer().empty()) return out;
     const auto entries = doc->topLayer();   // copy: nothing below may mutate it, but be safe
@@ -42,7 +42,7 @@ TopLayerHit hitTestTopLayer(dom::Document* doc, htmlayout::layout::LayoutNode* r
             auto pos = style.find("position");
             const bool fixed = pos != style.end() && pos->second == "fixed";
             auto* hit = htmlayout::layout::hitTestSubtree(node, x, fixed ? y - scrollY : y);
-            if (dom::Element* hitEl = hitElement(hit, x, fixed ? y - scrollY : y)) {
+            if (dom::Element* hitEl = hitElement(hit, x, fixed ? y - scrollY : y, fixed ? scrollY : 0.0f, renderer)) {
                 out.handled = true;
                 out.element = hitEl;
                 return out;

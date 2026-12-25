@@ -11,10 +11,15 @@
  * What there is a codec for (`isConfigSupported()` says it of this machine):
  *   - VideoEncoder: 'vp8' and VP9 profile 0 ('vp09.00.10.08'), in software
  *   - VideoDecoder: those, and AV1, H.264 and H.265 where the machine has a
- *     decoder. H.264 and H.265 need the container's `description` (avcC, hvcC).
- *   - AudioEncoder: 'opus', in one or two channels and packets of 20 ms
- *   - AudioDecoder: 'opus', and 'mp4a.40.*' with its `description`
- *   - ImageDecoder: PNG, JPEG, GIF, WebP, AVIF, BMP
+ *     decoder. H.264 and H.265 come with the container's `description` (avcC,
+ *     hvcC), or, without one, as Annex B.
+ *   - AudioEncoder: 'opus', in one or two channels
+ *   - AudioDecoder: 'opus', 'mp4a.40.*' (as ADTS where it has no
+ *     `description`), 'mp3', 'flac' (whose `description` is how the file
+ *     begins: "fLaC" and its STREAMINFO block), 'ulaw', 'alaw', 'pcm-u8',
+ *     'pcm-s16', 'pcm-s24', 'pcm-s32', 'pcm-f32'
+ *   - ImageDecoder: PNG, JPEG, GIF, WebP, AVIF, BMP, JPEG XL
+ * A video codec's whole string is needed: 'vp9' alone names nothing.
  *
  * Every encoder and decoder has `state` ('unconfigured', 'configured',
  * 'closed'), `configure(config)`, `flush()`, `reset()`, `close()`, the static
@@ -27,8 +32,9 @@
  * record a canvas into a file, that or MediaRecorder
  * (docs/media-recorder-api.js) is less work.
  *
- * VideoFrames and AudioDatas cannot be posted to or from a Worker; the bytes
- * of one, or a chunk's, can.
+ * VideoFrames, AudioDatas and chunks can be posted to and from a Worker. A
+ * VideoFrame's pixels are shared, not copied. One in the transfer list is
+ * closed here; one that is not is to be closed on both sides.
  *
  * @example
  *   // --- Encode what a canvas shows ---------------------------------------------
@@ -74,12 +80,19 @@ class VideoFrame {
    * @param {Object} [init.visibleRect] x, y, width, height
    * @param {number} [init.displayWidth]
    * @param {number} [init.displayHeight]
-   * @param {string} [init.format] Of bytes: 'I420', 'I420A', 'NV12', 'RGBA', 'RGBX', 'BGRA' or 'BGRX'
+   * @param {number} [init.rotation] Clockwise, to the nearest of 0, 90, 180 and
+   *   270; on top of a VideoFrame's own
+   * @param {boolean} [init.flip] Left to right, after the rotation
+   * @param {{captureTime?: number, receiveTime?: number, rtpTimestamp?: number}} [init.metadata]
+   * @param {string} [init.format] Of bytes: 'I420', 'I422', 'I444', each also
+   *   with 'A', 'P10', 'P12', 'AP10' or 'AP12' after it, 'NV12', 'RGBA',
+   *   'RGBX', 'BGRA' or 'BGRX'. Over eight bits, a sample is two bytes.
    * @param {number} [init.codedWidth] Of bytes
    * @param {number} [init.codedHeight] Of bytes
    * @param {Array<{offset: number, stride: number}>} [init.layout] Of bytes
    *   whose planes are not one after another
    * @param {Object} [init.colorSpace] Of bytes
+   * @param {ArrayBuffer[]} [init.transfer] Of bytes: buffers that are detached
    */
   constructor(source, init) {}
 
@@ -115,6 +128,20 @@ class VideoFrame {
   visibleRect;
 
   /**
+   * 0, 90, 180 or 270: it is drawn so turned. copyTo gives it as it is stored.
+   * @readonly
+   * @type {number}
+   */
+  rotation;
+
+  /**
+   * @readonly
+   * @type {boolean}
+   */
+  flip;
+
+  /**
+   * As it is looked at: turned.
    * @readonly
    * @type {number}
    */
@@ -145,6 +172,11 @@ class VideoFrame {
   colorSpace;
 
   /**
+   * @returns {{captureTime?: number, receiveTime?: number, rtpTimestamp?: number}}
+   */
+  metadata() {}
+
+  /**
    * @param {Object} [options] As copyTo's
    * @returns {number} The bytes copyTo needs.
    */
@@ -156,6 +188,7 @@ class VideoFrame {
    * @param {Object} [options.rect] The part to copy; left out, visibleRect
    * @param {Array<{offset: number, stride: number}>} [options.layout]
    * @param {string} [options.format] Its own, or 'RGBA', 'RGBX', 'BGRA', 'BGRX'
+   * @param {string} [options.colorSpace] Of the last four: 'srgb' or 'display-p3'
    * @returns {Promise<Array<{offset: number, stride: number}>>} Where each plane is.
    */
   copyTo(destination, options) {}
@@ -201,6 +234,7 @@ class AudioData {
    * @param {number} init.numberOfChannels
    * @param {number} init.timestamp
    * @param {(ArrayBuffer|ArrayBufferView)} init.data
+   * @param {ArrayBuffer[]} [init.transfer] Buffers that are detached
    */
   constructor(init) {}
 
@@ -272,7 +306,7 @@ class AudioData {
 class EncodedVideoChunk {
 
   /**
-   * @param {{type: string, timestamp: number, duration?: number, data: (ArrayBuffer|ArrayBufferView)}} init
+   * @param {{type: string, timestamp: number, duration?: number, data: (ArrayBuffer|ArrayBufferView), transfer?: ArrayBuffer[]}} init
    *   type: 'key' or 'delta'
    */
   constructor(init) {}
@@ -325,6 +359,10 @@ class VideoDecoder extends EventTarget {
    * @param {(ArrayBuffer|ArrayBufferView)} [config.description]
    * @param {number} [config.codedWidth]
    * @param {number} [config.codedHeight]
+   * @param {number} [config.displayAspectWidth] With displayAspectHeight, the shape it is looked at in
+   * @param {number} [config.displayAspectHeight]
+   * @param {number} [config.rotation] The frames': 0, 90, 180 or 270
+   * @param {boolean} [config.flip]
    * @param {Object} [config.colorSpace] Where the stream does not say
    */
   configure(config) {}
@@ -367,7 +405,16 @@ class AudioEncoder extends EventTarget {
    * @param {string} config.codec 'opus'
    * @param {number} config.sampleRate Any: it is resampled to a rate Opus has
    * @param {number} config.numberOfChannels 1 or 2
-   * @param {number} [config.bitrate]
+   * @param {number} [config.bitrate] From 6000 to 510000
+   * @param {string} [config.bitrateMode] 'variable' or 'constant'
+   * @param {Object} [config.opus]
+   * @param {number} [config.opus.frameDuration] Of a packet: a multiple of 2500, up to 120000; 20000 if left out
+   * @param {number} [config.opus.complexity] 0 to 10
+   * @param {string} [config.opus.application] 'audio', 'voip' or 'lowdelay'
+   * @param {string} [config.opus.signal] 'auto', 'music' or 'voice'
+   * @param {number} [config.opus.packetlossperc] 0 to 100
+   * @param {boolean} [config.opus.useinbandfec]
+   * @param {boolean} [config.opus.usedtx]
    */
   configure(config) {}
 
@@ -445,7 +492,9 @@ class ImageDecoder {
   /**
    * @param {Object} init
    * @param {string} init.type The MIME type
-   * @param {(ArrayBuffer|ArrayBufferView|ReadableStream)} init.data
+   * @param {(ArrayBuffer|ArrayBufferView|ReadableStream)} init.data A GIF's
+   *   frames can be had while its stream still comes, the others' at its end
+   * @param {ArrayBuffer[]} [init.transfer] Buffers that are detached
    */
   constructor(init) {}
 

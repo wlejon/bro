@@ -1,8 +1,13 @@
 #include "dom/element.h"
+#include "dom/control_state.h"
+#include "dom/details_group.h"
 #include "dom/document.h"
+#include "dom/embedded_content.h"
+#include "dom/namespaced_attributes.h"
 #include "dom/shadow_root.h"
 #include "util/log.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -195,6 +200,11 @@ const std::string& Element::getAttribute(const std::string& name) const {
     return kEmpty;
 }
 
+const std::string& Element::frameSource() const {
+    const std::string& tag = tagName();
+    return getAttribute(tag == "object" || tag == "OBJECT" ? "data" : "src");
+}
+
 bool Element::hasAttribute(const std::string& name) const {
     // True if the attribute was explicitly set (even to an now-empty
     // declaration block) or if .style has live properties set directly
@@ -239,6 +249,67 @@ struct AttributeNoticeGuard {
         doc->notifyMutation(notice);
     }
 };
+
+// Tells a custom element's class of the write once it is made, a write of the
+// value there was included (Element::setCustomAttributeHook).
+struct CustomAttributeGuard {
+    Element* el = nullptr;
+    const std::string& name;
+    const std::string* now;
+    bool had = false;
+    std::string old;
+
+    CustomAttributeGuard(Element* element, const std::string& attr, const std::string* previous,
+                         const std::string* value)
+        : name(attr), now(value) {
+        if (!element->customDefined()) return;
+        el = element;
+        had = previous != nullptr;
+        if (had) old = *previous;
+    }
+    ~CustomAttributeGuard() {
+        if (el) el->tellAttributeHook(name, had ? &old : nullptr, now);
+    }
+};
+
+// Says so when what an <img> chooses its source by has changed (image_choice.h).
+struct ImageAttributeGuard {
+    Element* el = nullptr;
+    const std::string& name;
+    const std::string* now;
+    bool had = false;
+    std::string old;
+
+    ImageAttributeGuard(Element* element, const std::string& attr, const std::string* previous,
+                        const std::string* value)
+        : name(attr), now(value) {
+        if (!isImageAttribute(element, attr)) return;
+        el = element;
+        had = previous != nullptr;
+        if (had && attr != "src") old = *previous;   // (a src may be a long data: URL)
+    }
+    ~ImageAttributeGuard() {
+        if (el) noteImageAttribute(el, name, had ? &old : nullptr, now);
+    }
+};
+
+// A <details> opens, closes or changes its group once its attribute is
+// written, and after that write's own notice (details_group.h).
+struct DetailsAttributeGuard {
+    Element* el = nullptr;
+    std::string_view name;
+    bool had = false;
+
+    DetailsAttributeGuard(Element* element, const std::string& attr, bool present) {
+        if ((attr != "open" && attr != "name") || !isHtmlTag(element, "DETAILS")) return;
+        el = element;
+        name = attr == "open" ? "open" : "name";
+        had = present;
+    }
+    ~DetailsAttributeGuard() {
+        if (el) noteDetailsAttribute(el, name, had);
+    }
+};
 }  // namespace
 
 // A child's `slot` or a slot's `name` decides which slot takes which node:
@@ -256,6 +327,14 @@ static void slotAttributeChanged(Element* el, const std::string& name) {
     if (sr->host()) sr->host()->markStructureDirty();
 }
 
+// What says which sheet a <link> has, and whether it or a <style> applies.
+static void sheetAttributeChanged(Element* el, const std::string& name) {
+    if (name != "href" && name != "rel" && name != "media" && name != "type" && name != "disabled") return;
+    const std::string& tag = el->tagName();
+    if (tag != "LINK" && tag != "STYLE") return;
+    if (Document* doc = el->document()) doc->noteSheetAttribute();
+}
+
 void Element::setAttribute(const std::string& name, const std::string& val) {
     if (name == "style") {
         // The "style" attribute and the .style CSSOM object (StyleProxy) are
@@ -266,13 +345,23 @@ void Element::setAttribute(const std::string& name, const std::string& val) {
         // removed via .style" — the attribute's original text for that
         // property would linger forever. setCssText() replaces the whole
         // block, matching setAttribute('style', ...) semantics.
+        const CustomAttributeGuard custom(this, name, hasAttribute(name) ? &style_.cssText() : nullptr, &val);
+        const bool defined = std::exchange(customDefined_, false);  // told once, by the guard
         style_.setCssText(val);
+        customDefined_ = defined;
         hasStyleAttr_ = true;
         return;
     }
 
     auto existing = attributes_.find(name);
-    if (existing != attributes_.end() && existing->second == val) return;
+    const CustomAttributeGuard custom(this, name, existing != attributes_.end() ? &existing->second : nullptr, &val);
+    if (existing != attributes_.end() && existing->second == val) {
+        const AttributeNoticeGuard same(this, name, &existing->second);  // it is a write all the same
+        // An <img> given the src it has loads it again.
+        if (name == "src") noteImageAttribute(this, name, &val, &val);
+        return;
+    }
+    const DetailsAttributeGuard details(this, name, existing != attributes_.end());
     // A :has() above (or beside) this element can read the attribute.
     if (document_) document_->invalidateHasAround(this, /*includeSelf=*/false);
 
@@ -284,6 +373,8 @@ void Element::setAttribute(const std::string& name, const std::string& val) {
     AttributeNoticeGuard notice(this, name,
                                 existing != attributes_.end() ? &existing->second
                                                               : nullptr);
+    ControlAttributeGuard control(this, name, existing != attributes_.end() ? &existing->second : nullptr);
+    const ImageAttributeGuard image(this, name, existing != attributes_.end() ? &existing->second : nullptr, &val);
 
     if (name == "id" && document_) {
         std::string oldId = getAttribute("id");
@@ -317,6 +408,8 @@ void Element::setAttribute(const std::string& name, const std::string& val) {
 
     attributes_[name] = val;
     noteValidityInput();
+    noteEmbedAttribute(this, name);
+    sheetAttributeChanged(this, name);
     if (name == "slot" || name == "name") slotAttributeChanged(this, name);
     if (name == "id") {
         markPaintDirty();
@@ -340,6 +433,7 @@ void Element::setAttribute(const std::string& name, const std::string& val) {
     } else {
         markDirty();
         if (document_ && document_->siblingQualifiers()) markLaterSiblingsDirty();
+        if (document_ && name == "src" && (tag_ == "TRACK" || tag_ == "track")) document_->noteTrackAttribute(this);
     }
 }
 
@@ -347,26 +441,37 @@ void Element::removeAttribute(const std::string& name) {
     if (name == "style") {
         if (!hasStyleAttr_ && style_.empty()) return;
         if (document_) document_->invalidateHasAround(this, /*includeSelf=*/false);
+        const CustomAttributeGuard custom(this, name, &style_.cssText(), nullptr);
+        const bool defined = std::exchange(customDefined_, false);  // as in setAttribute
         style_.setCssText("");
+        customDefined_ = defined;
         hasStyleAttr_ = false;
         return;
     }
     auto existing = attributes_.find(name);
     if (existing == attributes_.end()) return;
+    const CustomAttributeGuard custom(this, name, &existing->second, nullptr);
+    const DetailsAttributeGuard details(this, name, true);
     if (name == "id" && document_) {
         std::string oldId = existing->second;
         if (!oldId.empty()) document_->unregisterElementId(oldId, this);
     }
     if (document_) document_->invalidateHasAround(this, /*includeSelf=*/false);
     const std::string oldValue = existing->second;
+    ControlAttributeGuard control(this, name, &oldValue);
+    const ImageAttributeGuard image(this, name, &oldValue, nullptr);
     const bool sideways = document_ &&
         (name == "class" ? document_->classChangeAffectsSiblings(oldValue, "")
                          : document_->siblingQualifiers());
     {
         AttributeNoticeGuard notice(this, name, &oldValue);
+        const auto at = attributes_.find(name);
+        if (at != attributes_.end()) noteAttributeErased(this, static_cast<size_t>(at - attributes_.begin()));
         attributes_.erase(name);
     }
     noteValidityInput();
+    noteEmbedAttribute(this, name);
+    sheetAttributeChanged(this, name);
     if (name == "slot" || name == "name") slotAttributeChanged(this, name);
     if (name == "class" || name == "id") markPaintDirty();  // see setAttribute
     else markDirty();
@@ -447,15 +552,9 @@ std::vector<Node*> Element::composedChildNodes() const {
     }
     auto* enclosingSR = containingShadowRoot();
     for (auto* child : childList) {
-        if (enclosingSR && child->nodeType() == NodeType::Element) {
-            auto* ce = static_cast<Element*>(child);
-            if (ce->tagName() == "SLOT") {
-                auto assigned = enclosingSR->assignedNodes(ce);
-                auto& nodes = assigned.empty() ? ce->childNodes() : assigned;
-                for (auto* n : nodes)
-                    result.push_back(n);
-                continue;
-            }
+        if (enclosingSR && ShadowRoot::isSlot(child)) {
+            for (auto* n : ShadowRoot::flattenedNodes(static_cast<Element*>(child))) result.push_back(n);
+            continue;
         }
         result.push_back(child);
     }
@@ -492,17 +591,13 @@ Element* Element::layoutParent() const {
         auto* sr = parentElem->shadowRoot();
         if (sr) {
             auto* slot = sr->assignedSlot(const_cast<Element*>(this));
-            if (slot) {
-                auto* slotParent = slot->parentNode();
-                if (slotParent && slotParent->nodeType() == NodeType::Element) {
-                    return static_cast<Element*>(slotParent);
-                }
-                // Slot is a direct child of the shadow root — layout parent
-                // is the host element
-                return parentElem;
-            }
+            // (The slot may itself be assigned to a slot further in, or be the
+            // content of another.)
+            if (slot) return slot->layoutParent();
         }
     }
+    // A slot's own content, shown where the slot is.
+    if (ShadowRoot::isSlot(parentElem) && parentElem->containingShadowRoot()) return parentElem->layoutParent();
 
     return parentElem;
 }

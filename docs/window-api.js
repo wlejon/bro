@@ -341,6 +341,61 @@ bro.window.notify = function(title, body, options) {};
 bro.window.closeNotification = function(id) {};
 
 /**
+ * The web's Notification, over `bro.window.notify`. Events: `show` once the
+ * desktop took it, `error` when nothing could show it, `click` (with `action`,
+ * the button's, or '' for the notification itself) and `close`. A click brings
+ * the app's window forward. One that no listener of the notification hears, as
+ * of a notification an earlier run posted, is `notificationclick` at window,
+ * with `notification` and `action`; a dismissal is `notificationclose`.
+ */
+class Notification extends EventTarget {
+
+  /**
+   * @param {string} title
+   * @param {Object} [options]
+   * @param {string} [options.body]
+   * @param {string} [options.icon]  The app's own when left out.
+   * @param {string} [options.tag]  Replaces the one posted with the same tag.
+   * @param {*} [options.data]  Kept as JSON for a click in a later run.
+   * @param {boolean} [options.silent]
+   * @param {boolean} [options.requireInteraction]  It stays until dismissed.
+   * @param {Array<{action: string, title: string}>} [options.actions]  Buttons.
+   */
+  constructor(title, options) {}
+
+  /**
+   * 'granted'.
+   * @readonly
+   * @type {string}
+   */
+  static permission;
+
+  /**
+   * How many `actions` are shown.
+   * @readonly
+   * @type {number}
+   */
+  static maxActions;
+
+  /**
+   * @returns {Promise<string>} 'granted'
+   */
+  static requestPermission() {}
+
+  close() {}
+
+  /** @type {EventHandler} */
+  onclick;
+  /** @type {EventHandler} */
+  onshow;
+  /** @type {EventHandler} */
+  onerror;
+  /** @type {EventHandler} */
+  onclose;
+
+}
+
+/**
  * One line of the tray icon's menu, or the string `'separator'` for a rule
  * between lines.
  * @typedef {Object} TrayMenuItem

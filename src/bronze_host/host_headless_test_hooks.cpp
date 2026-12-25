@@ -8,6 +8,8 @@
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_events.h"
 #include "bronze_host/host_element.h"
+#include "bronze_host/host_presence.h"
+#include "platform/desktop_badge.h"
 #include "bronze_host/host_node_sweep.h"
 #include "bronze_host/host_kernel_gpu.h"
 #include "bronze_host/host_worker_msg.h"
@@ -605,6 +607,21 @@ void installHeadlessTestHooks(engine::Engine& engine) {
     // __host.setPower({state, percent} | null): a battery for the engine
     // instead of the machine's (native_dunder_power.cpp).
     host.def("setPower", 1, &hostSetPowerFn);
+
+    // __host.setUserIdle(ms, locked): the user IdleDetector watches
+    // (host_presence.h). screenHeldAwake(): whether a wake lock is held.
+    host.def("setUserIdle", 2, [](Value, std::span<const Value> a) -> Value {
+        setPretendUser({numAt(a, 0), boolAt(a, 1)});
+        return ev::undefined();
+    });
+    host.def("screenHeldAwake", 0,
+             [](Value, std::span<const Value>) -> Value { return ev::fromBool(screenHeldAwake()); });
+    // The app's badge: null for none, 'dot', or the count.
+    host.def("appBadge", 0, [](Value, std::span<const Value>) -> Value {
+        const platform::desktop::Badge badge = platform::desktop::currentBadge();
+        if (!badge.shown) return ev::null();
+        return badge.count ? ev::fromDouble(static_cast<double>(*badge.count)) : ev::fromUtf8("dot");
+    });
 
     {
         ev::Persistent win(ev::createObject());

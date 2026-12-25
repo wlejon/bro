@@ -8,6 +8,7 @@
 #include <dbt.h>
 
 #include <algorithm>
+#include <vector>
 
 namespace bro::platform {
 
@@ -33,6 +34,11 @@ unsigned heldInMessage(WPARAM keys) {
     if (keys & MK_XBUTTON1) held |= 1u << 4;
     if (keys & MK_XBUTTON2) held |= 1u << 5;
     return held;
+}
+
+// Whether the mouse message in hand is one Windows made from a pen.
+bool fromPen() {
+    return (static_cast<DWORD>(GetMessageExtraInfo()) & 0xFFFFFF80u) == 0xFF515700u;
 }
 
 HCURSOR systemCursor(CursorShape shape) {
@@ -330,18 +336,23 @@ void Win32Window::focusChanged(bool focused) {
 
 void Win32Window::mouseMoved(LPARAM lp, WPARAM keys) {
     const POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+    const bool pen = fromPen();
     if (!m_pointerIn) {
         m_pointerIn = true;
+        m_reported = static_cast<DWORD>(GetMessageTime());  // what came before was elsewhere
         TRACKMOUSEEVENT t{};
         t.cbSize = sizeof t;
         t.dwFlags = TME_LEAVE;
         t.hwndTrack = m_hwnd;
         TrackMouseEvent(&t);
-    } else if (p.x == m_pointer.x && p.y == m_pointer.y) {
-        return;  // Windows repeats the last move when windows change
+    } else if (p.x == m_pointer.x && p.y == m_pointer.y && !(pen && m_buttons)) {
+        // Windows repeats the last move when windows change. A pen held still
+        // may be pressing harder.
+        return;
     }
     if (m_buttons & ~heldInMessage(keys)) releaseMissedButtons(keys);
     if (m_relativeApplied) return;  // rawMotion reports it
+    if (!pen) mouseReports(p);
     win32::Event e = event(Kind::MouseMove, m_id);
     e.x = css(p.x);
     e.y = css(p.y);
@@ -358,6 +369,7 @@ void Win32Window::mouseMoved(LPARAM lp, WPARAM keys) {
 void Win32Window::mouseButton(int button, bool down, LPARAM lp) {
     const unsigned bit = 1u << button;
     if (!down && !(m_buttons & bit)) return;  // pressed elsewhere, or already released
+    if (m_pen && down && !fromPen()) mouseReports({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
     m_buttons = down ? m_buttons | bit : m_buttons & ~bit;
     win32::Event e = event(down ? Kind::MouseDown : Kind::MouseUp, m_id);
     e.a = button;
@@ -431,7 +443,9 @@ void Win32Window::rawMotion(HRAWINPUT input) {
 bool Win32Window::pointerMessage(UINT msg, WPARAM wp) {
     const UINT32 id = GET_POINTERID_WPARAM(wp);
     POINTER_INPUT_TYPE type = PT_POINTER;
-    if (!GetPointerType(id, &type) || type != PT_TOUCH) return false;
+    if (!GetPointerType(id, &type)) return false;
+    if (type == PT_PEN && msg != WM_POINTERCAPTURECHANGED) penReports(id);
+    if (type != PT_TOUCH) return false;
     auto it = m_touches.find(id);
     if (msg == WM_POINTERCAPTURECHANGED) {
         if (it == m_touches.end()) return true;
@@ -462,8 +476,94 @@ bool Win32Window::pointerMessage(UINT msg, WPARAM wp) {
     e.y = css(p.y);
     e.pressure = (info.touchMask & TOUCH_MASK_PRESSURE) ? info.pressure / 1024.0f : 1.0f;
     if (kind == Kind::FingerUp || kind == Kind::FingerCancel) m_touches.erase(it);
+    UINT32 count = info.pointerInfo.historyCount;
+    if (kind == Kind::FingerMove && count > 1) {
+        std::vector<POINTER_TOUCH_INFO> history(count);
+        if (GetPointerTouchInfoHistory(id, &count, history.data())) {
+            win32::Event reports = event(Kind::PointerSamples, m_id);
+            reports.finger = e.finger;
+            for (size_t i = std::min<size_t>(count, history.size()); i-- > 0;) {  // newest first
+                POINT at = history[i].pointerInfo.ptPixelLocation;
+                ScreenToClient(m_hwnd, &at);
+                PointerSample s;
+                s.device = PointerSample::Device::Touch;
+                s.x = css(at.x);
+                s.y = css(at.y);
+                s.pressure = (history[i].touchMask & TOUCH_MASK_PRESSURE) ? history[i].pressure / 1024.0f : 1.0f;
+                reports.samples.push_back(s);
+            }
+            win32::post(std::move(reports));
+        }
+    }
     win32::post(std::move(e));
     return true;
+}
+
+// What the pen reported since its last message, ahead of the mouse message
+// DefWindowProc makes of it.
+void Win32Window::penReports(UINT32 pointerId) {
+    POINTER_PEN_INFO now{};
+    if (!GetPointerPenInfo(pointerId, &now)) return;
+    UINT32 count = std::max<UINT32>(1, now.pointerInfo.historyCount);
+    std::vector<POINTER_PEN_INFO> history(count);
+    if (count == 1 || !GetPointerPenInfoHistory(pointerId, &count, history.data())) {
+        history.assign(1, now);
+        count = 1;
+    }
+    win32::Event e = event(Kind::PointerSamples, m_id);
+    for (size_t i = std::min<size_t>(count, history.size()); i-- > 0;) {  // newest first
+        const POINTER_PEN_INFO& pen = history[i];
+        POINT at = pen.pointerInfo.ptPixelLocation;
+        ScreenToClient(m_hwnd, &at);
+        PointerSample s;
+        s.device = PointerSample::Device::Pen;
+        s.eraser = (pen.penFlags & (PEN_FLAG_INVERTED | PEN_FLAG_ERASER)) != 0;
+        s.x = css(at.x);
+        s.y = css(at.y);
+        // A pen that does not measure pressure reads as a held button does.
+        if (pen.penMask & PEN_MASK_PRESSURE) s.pressure = pen.pressure / 1024.0f;
+        if (pen.penMask & PEN_MASK_TILT_X) s.tiltX = static_cast<float>(pen.tiltX);
+        if (pen.penMask & PEN_MASK_TILT_Y) s.tiltY = static_cast<float>(pen.tiltY);
+        if (pen.penMask & PEN_MASK_ROTATION) s.twist = static_cast<float>(pen.rotation % 360);
+        e.samples.push_back(s);
+    }
+    m_pen = true;
+    win32::post(std::move(e));
+}
+
+// The mouse's positions since the last move told, which Windows merges into
+// one message, and that it is a mouse again after a pen.
+void Win32Window::mouseReports(POINT p) {
+    const DWORD since = m_reported;
+    m_reported = static_cast<DWORD>(GetMessageTime());
+    POINT screen = p;
+    ClientToScreen(m_hwnd, &screen);
+    MOUSEMOVEPOINT at{};
+    at.x = screen.x & 0xFFFF;
+    at.y = screen.y & 0xFFFF;
+    at.time = m_reported;
+    MOUSEMOVEPOINT points[64];
+    const int count = GetMouseMovePointsEx(sizeof(MOUSEMOVEPOINT), &at, points, 64, GMMP_USE_DISPLAY_POINTS);
+    win32::Event e = event(Kind::PointerSamples, m_id);
+    for (int i = 0; i < count; ++i) {  // newest first; -1 when this move is not known
+        if (static_cast<LONG>(points[i].time - since) <= 0) break;
+        // 16 bits of a signed coordinate: a display left of or above the first.
+        POINT q{static_cast<short>(points[i].x), static_cast<short>(points[i].y)};
+        ScreenToClient(m_hwnd, &q);
+        PointerSample s;
+        s.x = css(q.x);
+        s.y = css(q.y);
+        e.samples.push_back(s);
+    }
+    if (e.samples.size() < 2) {
+        if (!m_pen) return;
+        e.samples.assign(1, PointerSample{});
+        e.samples[0].x = css(p.x);
+        e.samples[0].y = css(p.y);
+    }
+    m_pen = false;
+    std::reverse(e.samples.begin(), e.samples.end());
+    win32::post(std::move(e));
 }
 
 // --- The cursor ---

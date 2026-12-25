@@ -119,12 +119,12 @@ dom::Element* Engine::hitTest(float x, float y) {
     auto* root = impl_->document_->layoutRoot();
     if (!root) return impl_->document_->body();
     // The top layer first: a modal dialog, and everything outside it inert.
-    if (auto top = layout::hitTestTopLayer(impl_->document_.get(), root, x, y, impl_->scrollY_); top.handled)
+    if (auto top = layout::hitTestTopLayer(impl_->document_.get(), root, x, y, impl_->scrollY_, impl_->renderer_.get()); top.handled)
         return top.element;
     // A fixed box against the viewport is found where it paints, the
     // viewport scroll added back (x, y already carry it).
     auto* node = htmlayout::layout::hitTest(root, x, y, 0.0f, impl_->scrollY_);
-    auto* hit = layout::hitElement(node, x, y);
+    auto* hit = layout::hitElement(node, x, y, 0.0f, impl_->renderer_.get());
     // The <html> element fills the viewport — stray clicks outside any
     // laid-out content should still resolve to the document element.
     if (!hit) return impl_->document_->documentElement();
@@ -163,11 +163,49 @@ void Engine::requestTopLayerClose(dom::Document* doc) {
         if (!doc->isInTopLayer(*it)) continue;
         if (impl_->topLayerCloseRequest_(*it)) return;
     }
+    // The document element shown fullscreen is in no top layer.
+    if (dom::Element* el = doc->fullscreenElement()) impl_->topLayerCloseRequest_(el);
 }
 
 dom::Element* Engine::pointerCaptureFor(int pointerId) const {
     auto it = impl_->input_.pointerCaptures.find(pointerId);
     return it == impl_->input_.pointerCaptures.end() ? nullptr : it->second.get();
+}
+
+void Engine::Impl::describePointer(dom::MouseEvent& pe) {
+    using platform::PointerSample;
+    const auto pointOf = [](const PointerSample& s) {
+        dom::PointerPoint p;
+        p.pressure = s.pressure;
+        p.tangentialPressure = s.tangentialPressure;
+        p.tiltX = s.tiltX;
+        p.tiltY = s.tiltY;
+        p.twist = s.twist;
+        return p;
+    };
+    const PointerSample& now = input_.pointerNow;
+    if (now.device == PointerSample::Device::Pen) {
+        pe.setPointerType("pen");
+        dom::PointerPoint p = pointOf(now);
+        if (pe.buttons() == 0) p.pressure = 0.0;  // hovering, or just lifted
+        pe.setPointerPoint(p);
+        // An eraser's contact is a button of its own, the sixth.
+        if (now.eraser && (pe.buttons() & 1)) pe.setButtons((pe.buttons() & ~1) | 32);
+        if (now.eraser && pe.button() == 0 && (pe.type() == "pointerdown" || pe.type() == "pointerup"))
+            pe.setButton(5);
+    }
+    if (pe.type() != "pointermove" || input_.pointerSamples.size() < 2) return;
+    // Placed from the event's own position, which may be a panel's.
+    const PointerSample& last = input_.pointerSamples.back();
+    std::vector<dom::PointerPoint> points;
+    points.reserve(input_.pointerSamples.size());
+    for (const PointerSample& s : input_.pointerSamples) {
+        dom::PointerPoint p = pointOf(s);
+        p.clientX = pe.clientX() + (s.x - last.x);
+        p.clientY = pe.clientY() + (s.y - last.y);
+        points.push_back(p);
+    }
+    pe.setCoalescedPoints(std::move(points));
 }
 
 void Engine::Impl::dispatchPointerAlias(const char* type, dom::Element* target,
@@ -209,8 +247,9 @@ void Engine::Impl::dispatchPointerAlias(const char* type, dom::Element* target,
     pe.setButton(src.button());       pe.setButtons(src.buttons());
     pe.setCtrlKey(src.ctrlKey());     pe.setShiftKey(src.shiftKey());
     pe.setAltKey(src.altKey());       pe.setMetaKey(src.metaKey());
-    // pointerId/pointerType/isPrimary keep their MouseEvent defaults (1,
-    // "mouse", primary) — exactly the mouse pointer this path synthesizes.
+    // pointerId/isPrimary keep their MouseEvent defaults (1, primary); a pen
+    // drives the mouse, with its own type, pressure and tilt.
+    describePointer(pe);
     // offsetX/Y in `src` are relative to the hit target — recompute against
     // the element actually receiving the event.
     if (captured) applyMouseOffset(pe, captured);

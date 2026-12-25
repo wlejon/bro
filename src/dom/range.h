@@ -34,7 +34,9 @@ public:
     void setDocument(Document* doc);
     Document* document() const { return document_; }
 
-    // Boundary setters. node==nullptr leaves the endpoint unchanged.
+    // Boundary setters. node==nullptr leaves the endpoint unchanged; a boundary
+    // past the other one, or in another tree, brings the other to it. A
+    // document's own boundaries are on its Document::documentNode().
     void setStart(Node* node, int offset);
     void setEnd(Node* node, int offset);
     void setStartBefore(Node* node);
@@ -58,22 +60,33 @@ public:
     int comparePoint(Node* node, int offset) const;
     bool isPointInRange(Node* node, int offset) const;
     bool intersectsNode(Node* node) const;
+    // Whether `node` is in the tree the range is in.
+    bool sameTree(Node* node) const;
+    // -1, 0 or 1: a boundary of this range before, at or after one of
+    // `other`'s. START_TO_START 0, START_TO_END 1, END_TO_END 2,
+    // END_TO_START 3, the first naming `other`'s boundary.
+    int compareBoundaryPoints(int how, const Range& other) const;
 
     // Serialize the text content between endpoints.
     std::string toString() const;
+    // The same as it is shown: a letter alone in an <mi> is the italic
+    // character that stands for it (text-transform: math-auto).
+    std::string shownText() const;
 
     // Content manipulation (the DOM standard's clone / extract / delete
     // algorithms, partially contained nodes included). Caller owns lifetime
     // of returned / inserted nodes via Document::ownedNodes_.
     //
     // insertNode / surroundContents report the DOMException the spec throws;
-    // the JS binding raises it.
+    // the JS binding raises it. A doctype wholly inside the range cannot be
+    // cloned or extracted (HierarchyRequest): containsDoctype asks first.
     enum class Error { None, InvalidState, HierarchyRequest, InvalidNodeType };
+    bool containsDoctype() const;
     void deleteContents();
     Node* cloneContents() const;   // returns a DocumentFragment
     Node* extractContents();       // returns a DocumentFragment
     Error insertNode(Node* node);
-    Error surroundContents(Element* newParent);
+    Error surroundContents(Node* newParent);
 
     // Parse `html` in the context of startContainer() and return a fragment.
     // Returns nullptr if the range has no document or container.
@@ -95,6 +108,9 @@ public:
     // onTextSplit: TextNode `node` was split at `offset`; characters at
     // [offset, len) moved to `tail`. Endpoints in the tail region retarget.
     void onTextSplit(Node* node, int offset, Node* tail);
+    // onTextMerged: the text of `from`, child `index` of its parent, is in
+    // `into` from `offset` on; `from` is about to go.
+    void onTextMerged(Node* from, int index, Node* into, int offset);
     // onChildInserted: a node was inserted at `index` under `parent`. Child-
     // index endpoints on `parent` that are >= index shift up.
     void onChildInserted(Node* parent, int index);
@@ -112,7 +128,8 @@ private:
     int   endOffset_      = 0;
     Document* document_   = nullptr;
 
-    void normalize();
+    // The start is after the end, or in another tree: the two are to meet.
+    bool misordered() const;
 };
 
 } // namespace bro::dom

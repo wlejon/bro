@@ -84,6 +84,12 @@ Value reflectGet(Value objIn, Value keyIn, Value receiverIn) {
     return r.value;
 }
 
+Value getOrThrow(Value objIn, const char* name) {
+    const ev::Persistent obj(objIn);
+    const ev::Persistent key(ev::fromUtf8(name));
+    return reflectGet(obj.get(), key.get(), obj.get());
+}
+
 bool reflectHas(Value objIn, Value keyIn) {
     ev::Persistent obj(objIn), key(keyIn);
     if (!ev::isObject(obj.get())) return false;

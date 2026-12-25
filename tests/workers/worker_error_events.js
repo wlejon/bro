@@ -14,10 +14,9 @@ self.addEventListener('error', (e) => {
     self.postMessage({ from: 'listener', type: e.type, message: String(e.message) });
 });
 
-self.onerror = (e) => {
+self.onerror = (message, filename) => {
     churn(2000);
-    self.postMessage({ from: 'onerror', type: e.type, message: String(e.message),
-                       hasFilename: typeof e.filename === 'string' });
+    self.postMessage({ from: 'onerror', message: String(message), hasFilename: typeof filename === 'string' });
 };
 
 self.onmessage = (e) => {

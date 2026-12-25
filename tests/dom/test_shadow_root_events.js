@@ -61,7 +61,8 @@ const b = document.createElement('b');
 host.appendChild(b);
 b.setAttribute('slot', 'named');
 await new Promise((r) => setTimeout(r, 0));
-assert(changes.join(',') === 'named', 'one slotchange at the slot the node ends up in, got ' + changes.join(','));
+assert(changes.join(',') === 'default,named',
+       'one slotchange at each slot the node came to, though it left the first at once, got ' + changes.join(','));
 
 changes.length = 0;
 b.removeAttribute('slot');
@@ -72,7 +73,7 @@ changes.length = 0;
 host.appendChild(document.createElement('i'));
 host.lastChild.remove();
 await new Promise((r) => setTimeout(r, 0));
-assert(changes.length === 0, 'no slotchange when the assignment ends where it began, got ' + changes.join(','));
+assert(changes.join(',') === 'default', 'one slotchange for a node that came and went, got ' + changes.join(','));
 
 // A slot inside a nested shadow host's light DOM is still this tree's slot
 // (Shoelace's tab group puts <slot name="nav"> inside <sl-resize-observer>).

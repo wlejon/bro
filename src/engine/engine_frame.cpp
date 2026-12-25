@@ -180,16 +180,33 @@ void Engine::Impl::installWindowEventHandlers() {
         if (appReloading_) return;
         if (mainWin(id)) engine_.handleMouseDown(x, y, (int)b);
         else engine_.hostMouseDown(host(id), x, y, (int)b);
+        input_.pointerSamples.clear();
     };
     eventLoop_->onMouseUp = [this, mainWin, host](uint32_t id, float x, float y, uint8_t b) {
         if (appReloading_) return;
         if (mainWin(id)) engine_.handleMouseUp(x, y, (int)b);
         else engine_.hostMouseUp(host(id), x, y, (int)b);
+        input_.pointerSamples.clear();
     };
     eventLoop_->onMouseMove = [this, mainWin, host](uint32_t id, float x, float y, float xr, float yr) {
         if (appReloading_) return;
         if (mainWin(id)) engine_.handleMouseMove(x, y, xr, yr);
         else engine_.hostMouseMove(host(id), x, y, xr, yr);
+        input_.pointerSamples.clear();
+    };
+    eventLoop_->onPointerSamples = [this, mainWin](uint32_t id, uint64_t finger,
+                                                   const std::vector<platform::PointerSample>& samples) {
+        if (appReloading_ || !mainWin(id) || samples.empty()) return;
+        if (finger) {
+            touch_->samples(finger, samples);
+            return;
+        }
+        // Reports no event followed (the system took the gesture) go with the
+        // change of device, or when there are too many to be one move's.
+        std::vector<platform::PointerSample>& held = input_.pointerSamples;
+        if (held.size() > 1024 || samples.back().device != input_.pointerNow.device) held.clear();
+        input_.pointerNow = samples.back();
+        held.insert(held.end(), samples.begin(), samples.end());
     };
     eventLoop_->onKeyDown = [this, mainWin, host](uint32_t id, int32_t k, int32_t s, uint16_t m, bool r) {
         if (appReloading_) return;
@@ -589,6 +606,7 @@ void Engine::Impl::windowedFrame(bool modal) {
         // The pass is the record's layoutWait (traceLayoutClaimed), not tick.
         rec.tickMs = util::currentTimeMs() - tPhase - passMs;
 
+        if (!uiDirty_ && framePresenter_->isRasterIdle() && subDocLayersChanged()) uiDirty_ = true;
         renderAndPresentFrame(frameStart, now, wallFrameDtMs, layoutSignaled, baseWasDirty);
         traceFrameEnd();
 
@@ -753,11 +771,9 @@ void Engine::setWindowFocused(bool focused) {
 }
 
 void Engine::dispatchWindowFocusChange(bool focused) {
-    if (impl_->document_ && impl_->document_->documentElement()) {
-        dom::Event evt(focused ? "focus" : "blur", false, false);
-        evt.setIsTrusted(true);
-        impl_->dispatchEvent(impl_->document_->documentElement(), evt);
-    }
+    dom::Event evt(focused ? "focus" : "blur", false, false);
+    evt.setIsTrusted(true);
+    dispatchWindowEvent(evt);
     hostBridge().dispatchWindowFocus(focused);
 }
 

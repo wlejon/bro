@@ -1,6 +1,4 @@
-// The measurable element: box metrics, scrolling, and the two serializations
-// that read the rendered tree rather than the source one (innerText,
-// outerHTML).
+// The measurable element: box metrics, scrolling, and outerHTML.
 //
 // Every number here is a CSSOM number, and CSSOM numbers are not the layout
 // box's fields read back out. `clientWidth` is content PLUS padding and zero
@@ -12,16 +10,20 @@
 
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_builder.h"
+#include "bronze_host/host_custom_elements.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_node.h"
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_globals_internal.h"
+#include "bronze_host/host_trusted_types.h"
 
+#include "css/zoom.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/element_geometry.h"
 #include "dom/element_scroll.h"
+#include "dom/offset_geometry.h"
 #include "dom/shadow_root.h"
 #include "dom/text_node.h"
 #include "engine/engine.h"
@@ -29,6 +31,7 @@
 #include "layout/el_textarea.h"
 #include "layout/selection_geometry.h"
 #include "layout/shaped_text_metrics.h"
+#include "layout/svg_geometry.h"
 
 #include <algorithm>
 #include <string>
@@ -46,7 +49,7 @@ std::vector<dom::AbsoluteRect> clientRectsOf(dom::Element* el) {
     const std::string display = it != style.end() ? it->second : std::string();
     // No box, no rects (CSSOM).
     if (display == "none" || display == "contents") return out;
-    if (display == "inline" && el->document() && eng->textMetrics()) {
+    if ((display == "inline" || display == "ruby") && el->document() && eng->textMetrics()) {
         for (const auto& f : layout::inlineFragmentRects(el->document(), el,
                                                          *eng->textMetrics())) {
             out.push_back(dom::projectRectThroughAncestors(el, f.x, f.y,
@@ -154,7 +157,7 @@ bool isInlineDisplay(dom::Element* el) {
     hostEngine()->flushLayoutForRead(el->document());
     const auto& style = el->computedStyle();
     auto it = style.find("display");
-    return it != style.end() && it->second == "inline";
+    return it != style.end() && (it->second == "inline" || it->second == "ruby");
 }
 
 // offsetWidth / offsetHeight: the border box as laid out — CSSOM's layout
@@ -163,14 +166,19 @@ bool isInlineDisplay(dom::Element* el) {
 // box's is the union of its fragments; display:none's is 0.
 double offsetSize(dom::Element* el, bool width) {
     if (isInlineDisplay(el)) {
-        const auto r = borderBoxOf(el);
-        return width ? r.width : r.height;
+        const auto inlineBox = borderBoxOf(el);
+        return width ? inlineBox.width : inlineBox.height;
     }
     const auto r = borderBoxOf(el);   // 0 for display:none (no box)
     if (r.width <= 0.0f && r.height <= 0.0f) return 0.0;
     const auto& b = laidOutBox(el);
     return width ? b.fullWidth() : b.fullHeight();
 }
+
+// CSS `zoom`: the client*, offset* and scroll* numbers are in the element's
+// own px, as its style sheets are, and layout's are zoomed (css/zoom.h).
+// getBoundingClientRect stays in the page's px.
+double zoomOf(const dom::Element* el) { return el ? htmlayout::css::totalZoom(&el->computedStyle()) : 1.0; }
 
 // The `width`/`height` CONTENT attributes, which <canvas> and <img> carry and
 // which geometry falls back to when layout has produced no box yet —
@@ -184,38 +192,9 @@ double attrDimension(dom::Element* el, const char* name) {
 // reads back is truncated, not rounded. A layout that lands on 33.8 answers 33
 // in every browser, and code that compares two of them (`a.clientWidth ===
 // b.clientWidth`) depends on it.
-Value fromCssPixels(double v) {
-    return ev::fromDouble(static_cast<double>(satCast<int32_t>(v)));
-}
-
-// ---------------------------------------------------------------------------
-// innerText — the RENDERED text, which is the point of it
-// ---------------------------------------------------------------------------
-void collectInnerText(const dom::Element* el, std::string& out) {
-    for (const dom::Node* child : el->childNodes()) {
-        if (child->nodeType() == dom::NodeType::Text) {
-            out += static_cast<const dom::TextNode*>(child)->data();
-            continue;
-        }
-        if (child->nodeType() != dom::NodeType::Element) continue;
-        const auto* childEl = static_cast<const dom::Element*>(child);
-        const std::string& tag = childEl->tagName();
-        if (tag == "SCRIPT" || tag == "STYLE" || tag == "script" || tag == "style")
-            continue;
-        const auto& style = childEl->computedStyle();
-        auto dIt = style.find("display");
-        std::string display = (dIt != style.end()) ? dIt->second : "inline";
-        if (display == "none") continue;
-        // Flow-collapsed content (a closed <details>'s body) is not rendered,
-        // so it does not contribute — matching Chromium.
-        auto fcIt = style.find("-x-flow-collapse");
-        if (fcIt != style.end() && fcIt->second == "collapse") continue;
-        const bool isBlock =
-            (display == "block" || display == "list-item" || display == "table");
-        if (isBlock && !out.empty() && out.back() != '\n') out += '\n';
-        collectInnerText(childEl, out);
-        if (isBlock && !out.empty() && out.back() != '\n') out += '\n';
-    }
+Value fromCssPixels(double v, double zoom = 1.0) {
+    // (Unzooming 33 * 1.1 may land a hair under 33.)
+    return ev::fromDouble(static_cast<double>(satCast<int32_t>(zoom == 1.0 ? v : v / zoom + 1e-3)));
 }
 
 // scrollTo / scrollBy take either (x, y) or a {top, left} options object.
@@ -247,7 +226,9 @@ bool readScrollLeftArg(std::span<const Value> a, double& left) {
     return false;
 }
 
-bool isNodeConnected(dom::Node* node) {
+}  // namespace
+
+bool hostIsConnected(dom::Node* node) {
     if (!node) return false;
     dom::Document* doc = node->document();
     if (!doc) return false;
@@ -268,22 +249,65 @@ bool isNodeConnected(dom::Node* node) {
     return false;
 }
 
+namespace {
+
+bool styleIs(const dom::Element* el, const char* property, std::string_view value) {
+    const auto& style = el->computedStyle();
+    const auto it = style.find(property);
+    return it != style.end() && it->second == value;
+}
+
+bool isTransformed(const dom::Element* el) {
+    const auto& style = el->computedStyle();
+    const auto it = style.find("transform");
+    return it != style.end() && !it->second.empty() && it->second != "none";
+}
+
+// Whether a fixed box here is placed in an ancestor rather than the viewport.
+bool hasFixedContainingBlock(const dom::Element* el) {
+    for (const dom::Element* p = el->layoutParent(); p; p = p->layoutParent())
+        if (isTransformed(p)) return true;
+    return false;
+}
+
+// Whether script at `el` may be handed `p`: it is in el's tree, or in the tree
+// of a host around it.
+bool inSightOf(const dom::Element* el, const dom::Element* p) {
+    const dom::ShadowRoot* tree = p->containingShadowRoot();
+    if (!tree) return true;
+    for (const dom::ShadowRoot* r = el->containingShadowRoot(); r && r->host(); r = r->host()->containingShadowRoot())
+        if (r == tree) return true;
+    return false;
+}
+
 dom::Element* computeOffsetParent(dom::Element* el) {
-    if (!el || !isNodeConnected(el)) return nullptr;
+    if (!el || !hostIsConnected(el)) return nullptr;
     const std::string& tag = el->tagName();
     if (tag == "BODY" || tag == "HTML" || tag == "body" || tag == "html") return nullptr;
-    if (isInlineDisplay(el)) return nullptr;
+    hostEngine()->flushLayoutForRead(el->document());
 
     const auto& style = el->computedStyle();
+    auto ownDisplay = style.find("display");
+    if (ownDisplay != style.end() && (ownDisplay->second == "none" || ownDisplay->second == "contents")) return nullptr;
     auto posIt = style.find("position");
-    if (posIt != style.end() && posIt->second == "fixed") return nullptr;
+    if (posIt != style.end() && posIt->second == "fixed" && !hasFixedContainingBlock(el)) return nullptr;
 
     dom::Document* doc = el->document();
     if (!doc) return nullptr;
     dom::Element* body = doc->body();
 
-    for (dom::Element* p = el->parentElement(); p; p = p->parentElement()) {
+    // Up the boxes, through the slots things are shown in.
+    dom::Element* from = el;
+    for (dom::Element* p = el->layoutParent(); p; from = p, p = p->layoutParent()) {
+        // A shadow host's child that no slot shows has no box.
+        const dom::Element* host = from->parentElement();
+        if (host && host->hasShadow() && !host->shadowRoot()->assignedSlot(from)) return nullptr;
         if (p == body) return p;
+        if (!inSightOf(el, p)) {
+            if (styleIs(p, "display", "none")) return nullptr;
+            if (styleIs(p, "position", "fixed") && !hasFixedContainingBlock(p)) return nullptr;
+            continue;
+        }
         const std::string& pTag = p->tagName();
         if (pTag == "BODY" || pTag == "body") return p;
         if (pTag == "HTML" || pTag == "html") return body ? body : nullptr;
@@ -302,6 +326,59 @@ dom::Element* computeOffsetParent(dom::Element* el) {
         }
     }
     return body ? body : nullptr;
+}
+
+// The corner of an inline box's first fragment; false for any other box.
+bool firstFragmentCorner(dom::Element* el, dom::AbsolutePoint& out) {
+    auto* eng = hostEngine();
+    if (!isInlineDisplay(el) || !el->document() || !eng->textMetrics()) return false;
+    const auto fragments = layout::inlineFragmentRects(el->document(), el, *eng->textMetrics());
+    if (fragments.empty()) return false;
+    out = {fragments.front().x, fragments.front().y};
+    return true;
+}
+
+// offsetLeft and offsetTop: where layout put the border box in the offset
+// parent's padding box, whatever is scrolled or transformed. Browsers count
+// from the page's origin when the offset parent is a <body> that is not
+// positioned.
+dom::AbsolutePoint offsetPosition(dom::Element* el) {
+    const dom::AbsoluteRect r = borderBoxOf(el);   // (flushes layout)
+    dom::Element* op = computeOffsetParent(el);
+    if (!op) {
+        const auto& style = el->computedStyle();
+        const auto pos = style.find("position");
+        const dom::Document* doc = el->document();
+        // A fixed box stays where it is while the page moves.
+        if (doc && pos != style.end() && pos->second == "fixed")
+            return {r.x - doc->viewportScrollX(), r.y - doc->viewportScrollY()};
+        return {r.x, r.y};
+    }
+    dom::AbsoluteRect svg;
+    if (layout::svgChildBoundingClientRect(el, svg, hostEngine()->renderer())) {
+        const dom::AbsoluteRect outer = borderBoxOf(op);
+        return {r.x - outer.x - op->layoutBox().border.left, r.y - outer.y - op->layoutBox().border.top};
+    }
+    dom::AbsolutePoint corner;
+    const dom::AbsolutePoint* start = firstFragmentCorner(el, corner) ? &corner : nullptr;
+    dom::Element* html = el->document()->documentElement();
+    const auto& opStyle = op->computedStyle();
+    const auto opPos = opStyle.find("position");
+    const bool placed = opPos != opStyle.end() && !opPos->second.empty() && opPos->second != "static";
+    if (html && op == el->document()->body() && !placed) {
+        const dom::AbsolutePoint at = dom::offsetWithin(el, html, start);
+        const auto& root = html->layoutBox();
+        return {at.x + root.contentRect.x - root.padding.left, at.y + root.contentRect.y - root.padding.top};
+    }
+    dom::AbsolutePoint at = dom::offsetWithin(el, op, start);
+    dom::AbsolutePoint opCorner;
+    if (firstFragmentCorner(op, opCorner)) {
+        const auto& b = op->layoutBox();
+        const dom::AbsoluteFrame frame = dom::computeAbsoluteFrame(op);
+        at.x -= opCorner.x + b.border.left - (frame.ox - b.padding.left);
+        at.y -= opCorner.y + b.border.top - (frame.oy - b.padding.top);
+    }
+    return at;
 }
 
 }  // namespace
@@ -337,7 +414,7 @@ void decorateElementGeometry(ObjectBuilder& b) {
             if (!st->el || isInlineDisplay(st->el)) return ev::fromDouble(0.0).rawBits();
             const auto& box = laidOutBox(st->el);
             double cw = box.contentRect.width + box.padding.left + box.padding.right;
-            if (cw > 0) return fromCssPixels(cw).rawBits();
+            if (cw > 0) return fromCssPixels(cw, zoomOf(st->el)).rawBits();
             return fromCssPixels(attrDimension(st->el, "width")).rawBits();
         });
     b.accessorDirect("clientHeight",
@@ -354,7 +431,7 @@ void decorateElementGeometry(ObjectBuilder& b) {
             }
             const auto& box = laidOutBox(st->el);
             double ch = box.contentRect.height + box.padding.top + box.padding.bottom;
-            if (ch > 0) return fromCssPixels(ch).rawBits();
+            if (ch > 0) return fromCssPixels(ch, zoomOf(st->el)).rawBits();
             return fromCssPixels(attrDimension(st->el, "height")).rawBits();
         });
     // The border widths, which is all clientLeft/clientTop are — and 0 on an
@@ -363,26 +440,33 @@ void decorateElementGeometry(ObjectBuilder& b) {
         [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
             HostNodeState* st = hostNodeStateOfValue(Value::fromRawBits(selfBits));
             if (!st || !st->el || isInlineDisplay(st->el)) return ev::fromDouble(0.0).rawBits();
-            return fromCssPixels(laidOutBox(st->el).border.left).rawBits();
+            return fromCssPixels(laidOutBox(st->el).border.left, zoomOf(st->el)).rawBits();
         });
     b.accessorDirect("clientTop",
         [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
             HostNodeState* st = hostNodeStateOfValue(Value::fromRawBits(selfBits));
             if (!st || !st->el || isInlineDisplay(st->el)) return ev::fromDouble(0.0).rawBits();
-            return fromCssPixels(laidOutBox(st->el).border.top).rawBits();
+            return fromCssPixels(laidOutBox(st->el).border.top, zoomOf(st->el)).rawBits();
+        });
+    b.accessorDirect("currentCSSZoom",
+        [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
+            HostNodeState* st = hostNodeStateOfValue(Value::fromRawBits(selfBits));
+            if (!st) return ev::undefined().rawBits();
+            if (st->el) hostEngine()->flushLayoutForRead(st->el->document());
+            return ev::fromDouble(zoomOf(st->el)).rawBits();
         });
 
     b.accessorDirect("offsetWidth",
         [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
             HostNodeState* st = hostNodeStateOfValue(Value::fromRawBits(selfBits));
             if (!st) return ev::undefined().rawBits();
-            return ev::fromDouble(st->el ? offsetSize(st->el, true) : 0.0).rawBits();
+            return ev::fromDouble(st->el ? offsetSize(st->el, true) / zoomOf(st->el) : 0.0).rawBits();
         });
     b.accessorDirect("offsetHeight",
         [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
             HostNodeState* st = hostNodeStateOfValue(Value::fromRawBits(selfBits));
             if (!st) return ev::undefined().rawBits();
-            return ev::fromDouble(st->el ? offsetSize(st->el, false) : 0.0).rawBits();
+            return ev::fromDouble(st->el ? offsetSize(st->el, false) / zoomOf(st->el) : 0.0).rawBits();
         });
     b.accessorDirect("offsetParent",
         [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
@@ -396,24 +480,14 @@ void decorateElementGeometry(ObjectBuilder& b) {
             HostNodeState* st = hostNodeStateOfValue(Value::fromRawBits(selfBits));
             if (!st) return ev::undefined().rawBits();
             if (!st->el) return ev::fromDouble(0.0).rawBits();
-            dom::AbsoluteRect r = borderBoxOf(st->el);
-            dom::Element* op = computeOffsetParent(st->el);
-            if (!op) return ev::fromDouble(r.x).rawBits();
-            dom::AbsoluteRect opRect = borderBoxOf(op);
-            const auto& opBox = laidOutBox(op);
-            return ev::fromDouble(r.x - opRect.x - opBox.border.left).rawBits();
+            return ev::fromDouble(offsetPosition(st->el).x / zoomOf(st->el)).rawBits();
         });
     b.accessorDirect("offsetTop",
         [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
             HostNodeState* st = hostNodeStateOfValue(Value::fromRawBits(selfBits));
             if (!st) return ev::undefined().rawBits();
             if (!st->el) return ev::fromDouble(0.0).rawBits();
-            dom::AbsoluteRect r = borderBoxOf(st->el);
-            dom::Element* op = computeOffsetParent(st->el);
-            if (!op) return ev::fromDouble(r.y).rawBits();
-            dom::AbsoluteRect opRect = borderBoxOf(op);
-            const auto& opBox = laidOutBox(op);
-            return ev::fromDouble(r.y - opRect.y - opBox.border.top).rawBits();
+            return ev::fromDouble(offsetPosition(st->el).y / zoomOf(st->el)).rawBits();
         });
 
     b.accessorDirect("scrollWidth",
@@ -429,8 +503,8 @@ void decorateElementGeometry(ObjectBuilder& b) {
             }
             double scrollW = contentW + box.padding.left + box.padding.right;
             double w = std::max(scrollW, clientW);
-            if (w > 0) return fromCssPixels(w).rawBits();
-            return fromCssPixels(borderBoxOf(st->el).width).rawBits();
+            if (w > 0) return fromCssPixels(w, zoomOf(st->el)).rawBits();
+            return fromCssPixels(borderBoxOf(st->el).width, zoomOf(st->el)).rawBits();
         });
     b.accessorDirect("scrollHeight",
         [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
@@ -445,8 +519,8 @@ void decorateElementGeometry(ObjectBuilder& b) {
             }
             double scrollH = contentH + box.padding.top + box.padding.bottom;
             double h = std::max(scrollH, clientH);
-            if (h > 0) return fromCssPixels(h).rawBits();
-            return fromCssPixels(borderBoxOf(st->el).height).rawBits();
+            if (h > 0) return fromCssPixels(h, zoomOf(st->el)).rawBits();
+            return fromCssPixels(borderBoxOf(st->el).height, zoomOf(st->el)).rawBits();
         });
 
     b.accessor("scrollTop",
@@ -458,14 +532,15 @@ void decorateElementGeometry(ObjectBuilder& b) {
                    if (st->el) {
                        if (auto* ta = st->el->textareaControl())
                            return ev::fromDouble(ta->scrollY());
-                       return ev::fromDouble(st->el->scrollTopValue());
+                       return ev::fromDouble(st->el->scrollTopValue() / zoomOf(st->el));
                    }
                    return ev::fromDouble(0.0);
                },
                [](Value self_, std::span<const Value> a) {
                    HostNodeState* st = hostNodeStateOfValue(self_);
                    if (!st || !st->el) return ev::undefined();
-                   const double v = ev::toDouble(argAt(a, 0));
+                   double v = ev::toDouble(argAt(a, 0));
+                   if (!scrollsViewport(st->el)) v *= zoomOf(st->el);
                    if (scrollsViewport(st->el)) {
                        scrollRootTo(static_cast<float>(v), scrollIsSmooth(ev::undefined(), nullptr));
                    } else if (scrollIsSmooth(ev::undefined(), st->el)) {
@@ -486,7 +561,7 @@ void decorateElementGeometry(ObjectBuilder& b) {
                    if (st->el) {
                        if (auto* inp = st->el->inputControl())
                            return ev::fromDouble(inp->scrollX());
-                       return ev::fromDouble(st->el->scrollLeftValue());
+                       return ev::fromDouble(st->el->scrollLeftValue() / zoomOf(st->el));
                    }
                    return ev::fromDouble(0.0);
                },
@@ -497,7 +572,7 @@ void decorateElementGeometry(ObjectBuilder& b) {
                    // content's real width, and content built in this same
                    // turn has none yet.
                    laidOutBox(st->el);
-                   if (const double v = ev::toDouble(argAt(a, 0)); scrollIsSmooth(ev::undefined(), st->el))
+                   if (const double v = ev::toDouble(argAt(a, 0)) * zoomOf(st->el); scrollIsSmooth(ev::undefined(), st->el))
                        scrollElementTo(st->el, v, st->el->scrollTopValue(), true);
                    else
                        dom::setElementScrollLeft(st->el, v);
@@ -513,6 +588,10 @@ void decorateElementGeometry(ObjectBuilder& b) {
         const bool smooth = scrollIsSmooth(argAt(a, 0), viewport ? nullptr : st->el);
         double top = 0, left = 0;
         const bool hasTop = readScrollTopArg(a, top), hasLeft = readScrollLeftArg(a, left);
+        if (!viewport) {
+            top *= zoomOf(st->el);
+            left *= zoomOf(st->el);
+        }
         const double atTop = viewport ? hostEngine()->viewportScrollY() : st->el->scrollTopValue();
         const double atLeft = st->el->scrollLeftValue();
         top = hasTop ? (by ? atTop + top : top) : atTop;
@@ -531,7 +610,7 @@ void decorateElementGeometry(ObjectBuilder& b) {
     // Whether it is rendered; with the options, seen as well (CSSOM View).
     b.def("checkVisibility", 0, [](Value self_, std::span<const Value> a) {
         HostNodeState* st = hostNodeStateOfValue(self_);
-        if (!st || !st->el || !isNodeConnected(st->el)) return ev::fromBool(false);
+        if (!st || !st->el || !hostIsConnected(st->el)) return ev::fromBool(false);
         hostEngine()->flushLayoutForRead(st->el->document());
         const auto style = [](const dom::Element* el, const char* name) {
             const auto& cs = el->computedStyle();
@@ -552,26 +631,6 @@ void decorateElementGeometry(ObjectBuilder& b) {
     });
 
     // ---- serializations ---------------------------------------------------
-    b.accessor("innerText",
-               [](Value self_, std::span<const Value>) {
-                   HostNodeState* st = hostNodeStateOfValue(self_);
-                   if (!st) return ev::undefined();
-                   if (!st->el) return ev::fromUtf8("");
-                   std::string out;
-                   collectInnerText(st->el, out);
-                   while (!out.empty() && out.back() == '\n') out.pop_back();
-                   return ev::fromUtf8(out);
-               },
-               // Writing innerText is textContent with newlines kept, which is
-               // what this DOM's text nodes already do.
-               [](Value self_, std::span<const Value> a) {
-                   HostNodeState* st = hostNodeStateOfValue(self_);
-                   if (!st || !st->el) return ev::undefined();
-                   Value v = argAt(a, 0);
-                   if (!ev::isObject(v)) st->el->setTextContent(hostNullableString(v));
-                   return ev::undefined();
-               });
-
     b.accessor("outerHTML",
                [](Value self_, std::span<const Value>) {
                    HostNodeState* st = hostNodeStateOfValue(self_);
@@ -582,11 +641,12 @@ void decorateElementGeometry(ObjectBuilder& b) {
                [](Value self_, std::span<const Value> a) {
                    HostNodeState* st = hostNodeStateOfValue(self_);
                    if (!st || !st->el) return ev::undefined();
-                   Value v = argAt(a, 0);
-                   if (ev::isObject(v)) return ev::undefined();
-                   dom::Element* parent = st->el->parentElement();
-                   st->el->setOuterHTML(hostNullableString(v));
-                   if (parent) upgradeCustomElementsInSubtree(parent);
+                   const ev::Persistent receiver(self_);
+                   const std::string html = trustedSinkTextOrEmpty(argAt(a, 0), TrustedKind::Html, "Element outerHTML");
+                   if (!st->el) return ev::undefined();
+                   CustomChildrenReplaced custom(st->el->parentNode());
+                   st->el->setOuterHTML(html);
+                   custom.finish();
                    return ev::undefined();
                });
 
@@ -598,7 +658,7 @@ void decorateElementGeometry(ObjectBuilder& b) {
                [](Value self_, std::span<const Value>) {
                    HostNodeState* st = hostNodeStateOfValue(self_);
                    if (!st || !st->node) return ev::fromBool(false);
-                   return ev::fromBool(isNodeConnected(st->node));
+                   return ev::fromBool(hostIsConnected(st->node));
                },
                nullptr);
 }

@@ -229,6 +229,12 @@ private:
     // from its own start.
     void expandTabs(std::string_view cssFeatures);
 
+    // text-autospace and text-spacing-trim, htmlayout's "cjk=" entry
+    // (css/font_features.h): an eighth of an em between ideographs and other
+    // letters or digits, and full-width punctuation set half as wide beside
+    // other such punctuation. For text from left to right.
+    void spaceIdeographs(std::string_view cssFeatures);
+
     // Finish construction: derive cluster table + bounds from the flat glyph
     // arrays the shaping filled in.
     void finalize();

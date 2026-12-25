@@ -221,6 +221,12 @@ Micros TurnClient::wake() const {
     return at;
 }
 
+void TurnClient::confirm(Micros now) {
+    if (state_ != State::Ready) return;
+    refreshAt_ = 0;
+    ask(StunMethod::Refresh, {}, 0, kLifetime, 0, now);
+}
+
 void TurnClient::close(Micros now) {
     if (state_ == State::Ready) {
         requests_.clear();
@@ -228,6 +234,12 @@ void TurnClient::close(Micros now) {
     }
     requests_.clear();
     state_ = State::Closed;
+}
+
+void TurnClient::lost() {
+    if (state_ != State::Allocating && state_ != State::Ready) return;
+    requests_.clear();
+    state_ = State::Failed;
 }
 
 void TurnClient::permit(const NetAddress& peer, Micros now) {

@@ -22,7 +22,7 @@
     function addEventListener(type, listener, options) {
         type = String(type);
         if (LOOP_EVENTS.has(type)) {
-            loopAdd(type, listener);
+            loopAdd(type, listener, options);
             return;
         }
         if (typeof listener !== 'function' && !(listener && typeof listener === 'object')) return;
@@ -33,9 +33,9 @@
         listeners.set(type, list);
     }
 
-    function removeEventListener(type, listener) {
+    function removeEventListener(type, listener, options) {
         type = String(type);
-        if (LOOP_EVENTS.has(type)) loopRemove(type, listener);
+        if (LOOP_EVENTS.has(type)) loopRemove(type, listener, options);
         const list = listeners.get(type);
         if (list) listeners.set(type, list.filter((l) => l.listener !== listener));
     }

@@ -12,16 +12,20 @@
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_document.h"
+#include "bronze_host/host_form_element.h"
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_membrane.h"
 #include "bronze_host/host_appview.h"
 #include "bronze_host/host_storage.h"
+#include "dom/control_state.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/event_dispatch.h"
 #include "engine/app_loader.h"
+#include "engine/classic_scripts.h"
 #include "engine/engine.h"
+#include "engine/host_runtime_bridge.h"
 #include "engine/window_host.h"
 #include "util/log.h"
 #include "util/sha.h"
@@ -43,9 +47,62 @@ Compartment* frameCompartment(dom::Element* el) {
     return c && c->document == d->document.get() && !c->dying ? c : nullptr;
 }
 
+// The same for an element of the page that asks now: an <iframe> in a document
+// has a page from the start (Iframes::ensure), one out of it none. Not from an
+// app's fiber, where another realm's scripts could not yield: a frame in an
+// <appview> has its window once it has loaded.
+Compartment* openFrame(dom::Element* el) {
+    engine::Engine* eng = hostEngine();
+    if (!el || !eng || !dom::isConnected(el)) return nullptr;
+    if (!ev::runningCompartment()) eng->iframes().ensure(el);
+    return frameCompartment(el);
+}
+
+// A frame's document, to the app's own page; null to another app's, as a
+// cross-origin frame's is.
+Value frameDocument(Compartment* c) {
+    if (!c || !c->realm || !sameApp(currentCompartment(), c)) return ev::null();
+    ev::Persistent global(ev::getRealmGlobal(c->realm));
+    return ev::getProperty(global.get(), "document");
+}
+
+// The compartment of the page an <embed> or <object> shows; null for a picture.
+Compartment* embeddedCompartment(dom::Element* el) {
+    engine::Engine* eng = hostEngine();
+    engine::IframeDoc* d = el && eng ? eng->iframes().forElement(el) : nullptr;
+    return d && !d->image ? frameCompartment(el) : nullptr;
+}
+
+// getSVGDocument(): the document it shows when that is an SVG image's.
+void defGetSvgDocument(ObjectBuilder& b) {
+    b.def("getSVGDocument", 0, [](Value self, std::span<const Value>) -> Value {
+        Compartment* c = embeddedCompartment(hostElementOf(self));
+        return c && c->document && c->document->contentType() == "image/svg+xml" ? frameDocument(c) : ev::null();
+    });
+}
+
 }  // namespace
 
+void decorateEmbedProto(ObjectBuilder& b) { defGetSvgDocument(b); }
+
+void decorateObjectProto(ObjectBuilder& b) {
+    decorateListedProto(b);
+    defGetSvgDocument(b);
+    b.accessor("contentWindow",
+        [](Value self, std::span<const Value>) -> Value {
+            Compartment* c = embeddedCompartment(hostElementOf(self));
+            return c ? windowProxyFor(c) : ev::null();
+        },
+        nullptr);
+    b.accessor("contentDocument",
+        [](Value self, std::span<const Value>) -> Value {
+            return frameDocument(embeddedCompartment(hostElementOf(self)));
+        },
+        nullptr);
+}
+
 void decorateIFrameProto(ObjectBuilder& b) {
+    defGetSvgDocument(b);
     b.accessor("src",
         [](Value self, std::span<const Value>) -> Value {
             dom::Element* el = hostElementOf(self);
@@ -58,51 +115,25 @@ void decorateIFrameProto(ObjectBuilder& b) {
             el->setAttribute("src", src);
             // The old document's compartment goes with it at the drain
             // (teardownSubDoc); the new one is made when its scripts run.
-            if (engine::Engine* engine = hostEngine()) engine->iframes().reload(el);
-            return ev::undefined();
-        });
-
-    b.accessor("width",
-        [](Value self, std::span<const Value>) -> Value {
-            dom::Element* el = hostElementOf(self);
-            return el ? ev::fromUtf8(el->getAttribute("width")) : ev::fromUtf8("");
-        },
-        [](Value self, std::span<const Value> a) -> Value {
-            dom::Element* el = hostElementOf(self);
-            if (el) el->setAttribute("width", ev::toUtf8(argAt(a, 0)));
-            return ev::undefined();
-        });
-
-    b.accessor("height",
-        [](Value self, std::span<const Value>) -> Value {
-            dom::Element* el = hostElementOf(self);
-            return el ? ev::fromUtf8(el->getAttribute("height")) : ev::fromUtf8("");
-        },
-        [](Value self, std::span<const Value> a) -> Value {
-            dom::Element* el = hostElementOf(self);
-            if (el) el->setAttribute("height", ev::toUtf8(argAt(a, 0)));
+            if (engine::Engine* engine = hostEngine()) {
+                engine->iframes().holdSource(el);
+                engine->iframes().reload(el);
+            }
             return ev::undefined();
         });
 
     // The frame's window: itself to the app's own page, a proxy carrying
     // postMessage (and `closed`) to another app's (windowProxyFor). Null
-    // until it has loaded.
+    // outside a document, and for an <appview> until it has loaded.
     b.accessor("contentWindow",
         [](Value self, std::span<const Value>) -> Value {
-            Compartment* c = frameCompartment(hostElementOf(self));
+            Compartment* c = openFrame(hostElementOf(self));
             return c ? windowProxyFor(c) : ev::null();
         },
         nullptr);
 
-    // Its document, to the app's own page; null to another app's, as a
-    // cross-origin frame's is.
     b.accessor("contentDocument",
-        [](Value self, std::span<const Value>) -> Value {
-            Compartment* c = frameCompartment(hostElementOf(self));
-            if (!c || !c->realm || !sameApp(currentCompartment(), c)) return ev::null();
-            ev::Persistent global(ev::getRealmGlobal(c->realm));
-            return ev::getProperty(global.get(), "document");
-        },
+        [](Value self, std::span<const Value>) -> Value { return frameDocument(openFrame(hostElementOf(self))); },
         nullptr);
 
     b.def("reload", 0, [](Value self, std::span<const Value>) -> Value {
@@ -142,12 +173,13 @@ void runHostSubDocScripts(engine::Engine& engine, dom::Document* subDoc,
         setup.appDir = appDir;
         setup.basePath = basePath;
         if (engine::IframeDoc* f = engine.iframes().forDocument(subDoc)) {
-            // Frames and appviews are hosted by the app's own document only
-            // (Engine::syncIframes).
-            setup.parent = &appCompartment();
+            // The document it is in is its parent, whose grants it runs under
+            // (an appview's frame has the appview's, not the page's).
             dom::Element* frameEl = f->element.get();
+            if (!frameEl) return;  // freed with its document: nobody's grants to run under
+            setup.parent = compartmentForDocument(frameEl->document());
             setup.hostElement = frameEl;
-            if (frameEl && (frameEl->tagName() == "appview" || frameEl->tagName() == "APPVIEW")) {
+            if (frameEl->tagName() == "appview" || frameEl->tagName() == "APPVIEW") {
                 setup.kind = CompartmentKind::AppView;
                 prepareAppView(engine, setup);
             } else {
@@ -168,38 +200,44 @@ void runHostSubDocScripts(engine::Engine& engine, dom::Document* subDoc,
         c = createCompartment(engine, std::move(setup));
     }
 
-    // Module and classic scripts alike, in document order, as the main
-    // document runs its scripts (Engine::initAppRealm). Every script is
-    // compiled as a bronze module, so a module script needs nothing extra:
-    // its imports resolve against its own file, or against the frame's
-    // document for an inline one (the "<inline>" name sits in basePath), and
-    // the realm's module registry evaluates a module that two scripts import
-    // once. Each script is its own unit, so a module's top-level bindings stay
-    // in its own scope, while a classic script's top-level var and function
-    // declarations are the frame's global object's (ScriptGoal::ClassicScript),
-    // seen by the frame's later scripts. One entry of the compartment's: an appview's may yield
-    // at its slice and finish on later frames.
-    // Classic scripts first, while the document is loading; then, parsing
-    // over, the module scripts (deferred on the web) and the end of the load:
-    // DOMContentLoaded, readiness "complete" and the window's `load`.
+    // As the main document runs its scripts (Engine::initAppRealm): the
+    // classic ones first, joined into one unit so that a top-level let, const
+    // or class of one is seen by the next (engine/classic_scripts.h), while
+    // the document is loading; then, parsing over, the module scripts
+    // (deferred on the web), each a module of its own, and the end of the
+    // load: DOMContentLoaded, readiness "complete" and the window's `load`.
+    // Imports resolve against the script's own file, or against the frame's
+    // document for an inline one (the "<inline>" name sits in basePath). One
+    // entry of the compartment's: an appview's may yield at its slice and
+    // finish on later frames.
     runEntry(c, EntryKind::Async, [&engine, c, scripts, basePath, subDoc] {
         reloadHostStorage(basePath);
-        for (const bool modules : {false, true}) {
-            // The entry may finish on a later frame (an appview's slice), by
-            // which time the frame can be gone.
-            if (modules && dom::Document::isLiveDocument(subDoc)) {
-                dom::advanceDocumentReadiness(subDoc, "interactive");
-            }
-            for (const auto& s : scripts) {
-                if (s.isModule != modules) continue;
-                std::string code = s.isInline() ? s.code : engine::AppLoader::loadFile(s.path);
-                if (code.empty()) continue;
-                std::string fname = s.isInline() ? (basePath + "/<inline>") : s.path;
-                evalSubDocScript(engine, *c, code, fname, modules && !s.isInline(),
-                                 modules ? ScriptGoal::Module : ScriptGoal::ClassicScript);
-            }
+        const std::string inlineName = basePath + "/<inline>";
+        const engine::ClassicScripts classic(scripts, inlineName);
+        if (!classic.empty()) {
+            engine::HostRuntimeBridge& bridge = engine.hostBridge();
+            classic.run(bridge, classic.unit(bridge), inlineName,
+                        [&engine, c](const std::string& code, const std::string& name) {
+                            return evalSubDocScript(engine, *c, code, name, false, ScriptGoal::ClassicScripts);
+                        });
         }
-        if (dom::Document::isLiveDocument(subDoc)) dom::completeDocumentLoad(subDoc);
+        // The entry may finish on a later frame (an appview's slice), by
+        // which time the frame can be gone.
+        if (dom::Document::isLiveDocument(subDoc)) dom::advanceDocumentReadiness(subDoc, "interactive");
+        for (const auto& s : scripts) {
+            if (!s.isModule) continue;
+            const std::string code = s.isInline() ? s.code : engine::AppLoader::loadFile(s.path);
+            if (code.empty()) continue;
+            evalSubDocScript(engine, *c, code, s.isInline() ? inlineName : s.path, !s.isInline(), ScriptGoal::Module);
+        }
+        if (!dom::Document::isLiveDocument(subDoc)) return;
+        dom::completeDocumentLoad(subDoc, [&engine, subDoc] {
+            // On an app's fiber the frames in it load at the next frame instead
+            // (openFrame). A system panel has none.
+            if (ev::runningCompartment()) engine.iframes().markStructureChanged();
+            else if (engine.iframes().isDocument(subDoc) || engine.windowHosts().isDocument(subDoc))
+                engine.iframes().syncDocument(subDoc);
+        });
     });
 }
 

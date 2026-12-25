@@ -5,17 +5,52 @@
 #include "bronze_host/host_node.h"
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_compartment.h"
+#include "bronze_host/host_focus_delegate.h"
+#include "bronze_host/host_fullscreen.h"
+#include "bronze_host/host_values.h"
 #include "bronze_host/host_web_animations.h"
 
+#include "dom/control_state.h"
 #include "dom/document.h"
 #include "dom/element.h"
+#include "dom/element_internals.h"
 #include "dom/event.h"
 #include "dom/event_dispatch.h"
 #include "dom/node_handle.h"
 #include "engine/engine.h"
-#include "platform/window.h"
+#include "layout/form_control.h"
+
+#include <cstdlib>
+#include <string>
 
 namespace bro::bronze_host {
+
+namespace {
+
+// Where focus() on `el` goes: a label that cannot have focus itself, for want
+// of a tabindex or of a box, gives it to its control.
+dom::Element* focusTargetOf(dom::Element* el) {
+    if (!dom::isHtmlTag(el, "LABEL") || el->hasAttribute("contenteditable")) return el;
+    const std::string index = el->getAttribute("tabindex");
+    char* end = nullptr;
+    std::strtol(index.c_str(), &end, 10);
+    if (end != index.c_str()) {
+        if (engine::Engine* eng = hostEngine(); eng && el->document()) eng->flushLayoutForRead(el->document());
+        const auto display = el->computedStyle().find("display");
+        if (display == el->computedStyle().end() || display->second != "none") return el;
+    }
+    dom::Element* control = layout::findLabeledControl(el);
+    return control ? control : el;
+}
+
+// A disabled control has no focus, nor has a form-associated custom element
+// without a tabindex.
+bool refusesFocus(const dom::Element* el) {
+    if (dom::canBeDisabled(el) && !dom::isHtmlTag(el, "FIELDSET") && dom::isDisabledControl(el)) return true;
+    return dom::isFormAssociatedCustom(el) && !el->hasAttribute("tabindex") && !el->hasAttribute("contenteditable");
+}
+
+}  // namespace
 
 void hostFocusElement(dom::Element* target) {
     if (!target) return;
@@ -35,23 +70,28 @@ void hostFocusElement(dom::Element* target) {
     if (prevH.get()) {
         dom::FocusEvent blurEvt("blur", false, false);
         blurEvt.setRelatedTarget(el.get());
+        blurEvt.setIsTrusted(true);
         dom::dispatchDomEvent(prevH.get(), blurEvt);
     }
-    if (!el.get()) return;
+    // A listener that moved the focus on has had the events of that.
+    if (!el.get() || doc->activeElement() != el.get()) return;
     {
         dom::FocusEvent focusEvt("focus", false, false);
+        focusEvt.setIsTrusted(true);
         focusEvt.setRelatedTarget(prevH.get());
         dom::dispatchDomEvent(el.get(), focusEvt);
     }
     if (!el.get()) return;
     if (prevH.get()) {
         dom::FocusEvent focusoutEvt("focusout", true, false);
+        focusoutEvt.setIsTrusted(true);
         focusoutEvt.setRelatedTarget(el.get());
         dom::dispatchDomEvent(prevH.get(), focusoutEvt);
     }
     if (!el.get()) return;
     {
         dom::FocusEvent focusinEvt("focusin", true, false);
+        focusinEvt.setIsTrusted(true);
         focusinEvt.setRelatedTarget(prevH.get());
         dom::dispatchDomEvent(el.get(), focusinEvt);
     }
@@ -72,33 +112,55 @@ void decorateElementInteraction(ObjectBuilder& b) {
     decorateElementWebAnimations(b);
 
     // ---- pointer lock -----------------------------------------------------
-    b.def("requestPointerLock", 0, [](Value self_, std::span<const Value>) -> Value {
+    b.def("requestPointerLock", 0, [](Value self_, std::span<const Value> a) -> Value {
         HostNodeState* st = hostNodeStateOfValue(self_);
-        if (st && st->el) {
-            auto* e = hostEngine();
-            if (inChildCompartment() || (e && st->el->document() != e->document())) {
-                return ev::throwTypeError("requestPointerLock is only available in the main window");
-            }
-            if (e) e->requestPointerLock(st->el);
+        dom::Element* el = st ? st->el : nullptr;
+        if (!el) return ev::throwTypeError("requestPointerLock: not an element");
+        const bool raw = !a.empty() && ev::isObject(a[0]) && ev::toBool(ev::getProperty(a[0], "unadjustedMovement"));
+        ev::Persistent promise{ev::createPromise()};
+        const char* error = nullptr;
+        const char* why = "";
+        auto* e = hostEngine();
+        if (!e || inChildCompartment() || el->document() != e->document()) {
+            error = "NotSupportedError";
+            why = "requestPointerLock: only the main window's page can lock the pointer";
+        } else if (!dom::isConnected(el)) {
+            error = "WrongDocumentError";
+            why = "requestPointerLock: the element is not in its document";
         }
-        return ev::undefined();
+#if defined(__APPLE__)
+        // A locked pointer's motion comes through macOS's own acceleration;
+        // elsewhere it is always the device's.
+        else if (raw) {
+            error = "NotSupportedError";
+            why = "requestPointerLock: unadjustedMovement is not available on macOS";
+        }
+#else
+        (void)raw;
+#endif
+        if (!error) {
+            e->requestPointerLock(el);
+            ev::resolvePromise(promise.get(), ev::undefined());
+            return promise.get();
+        }
+        dom::ElementHandle at(el->document(), el);
+        postHostTask([at] {
+            dom::Element* target = at.get();
+            if (!target) return;
+            dom::Event evt("pointerlockerror", /*bubbles=*/true, /*cancelable=*/false);
+            evt.setIsTrusted(true);
+            dom::dispatchDocumentEvent(target->document(), evt);
+        });
+        const ev::Persistent reason{hostMakeDomError(error, why)};
+        ev::rejectPromise(promise.get(), reason.get());
+        return promise.get();
     });
 
     // ---- fullscreen -------------------------------------------------------
-    b.def("requestFullscreen", 0, [](Value self_, std::span<const Value>) {
+    b.def("requestFullscreen", 0, [](Value self_, std::span<const Value>) -> Value {
         HostNodeState* st = hostNodeStateOfValue(self_);
-        if (st && st->el) {
-            setHostFullscreenElement(st->el);
-        }
-        if (auto* e = hostEngine()) {
-            e->setFullscreenState(true);
-            if (auto* win = e->window()) {
-                win->setFullscreen(true);
-            }
-        }
-        ev::Persistent p{ev::createPromise()};
-        ev::resolvePromise(p.get(), ev::undefined());
-        return p.get();
+        if (!st || !st->el) return ev::throwTypeError("requestFullscreen: not an element");
+        return requestFullscreen(st->el);
     });
 
     // ---- focus & blur -----------------------------------------------------
@@ -106,10 +168,18 @@ void decorateElementInteraction(ObjectBuilder& b) {
         HostNodeState* st = hostNodeStateOfValue(self_);
         if (!st || !st->el) return ev::undefined();
         const bool stay = !a.empty() && ev::isObject(a[0]) && ev::toBool(ev::getProperty(a[0], "preventScroll"));
-        dom::Document* doc = st->el->document();
-        const bool had = doc && doc->activeElement() == st->el;
-        dom::ElementHandle el(doc, st->el);
-        hostFocusElement(st->el);
+        dom::Element* target = focusTargetOf(st->el);
+        if (delegatesFocus(target)) {
+            // Focus that is already inside stays where it is.
+            if (target->document() && holdsFocusOf(target, target->document()->activeElement())) return ev::undefined();
+            target = focusDelegateOf(target);
+            if (!target) return ev::undefined();
+        }
+        if (refusesFocus(target)) return ev::undefined();
+        dom::Document* doc = target->document();
+        const bool had = doc && doc->activeElement() == target;
+        dom::ElementHandle el(doc, target);
+        hostFocusElement(target);
         // Focus brings what it goes to into view, unless told not to or a
         // listener has moved it on.
         if (!stay && !had && el.get() && el.get()->document()->activeElement() == el.get()) hostRevealElement(el.get());
@@ -121,18 +191,22 @@ void decorateElementInteraction(ObjectBuilder& b) {
         if (!st || !st->el) return ev::undefined();
         dom::Document* doc = st->el->document();
         if (!doc || doc->activeElement() != st->el) return ev::undefined();
+        // A handle: a listener may remove and free it.
+        dom::ElementHandle el(doc, st->el);
         if (auto* eng = hostEngine()) eng->handleProgrammaticFocus(doc, st->el, nullptr);
         doc->setActiveElement(nullptr);
 
-        {
+        if (el.get()) {
             dom::FocusEvent blurEvt("blur", false, false);
+            blurEvt.setIsTrusted(true);
             blurEvt.setRelatedTarget(nullptr);
-            dom::dispatchDomEvent(st->el, blurEvt);
+            dom::dispatchDomEvent(el.get(), blurEvt);
         }
-        {
+        if (el.get()) {
             dom::FocusEvent focusoutEvt("focusout", true, false);
+            focusoutEvt.setIsTrusted(true);
             focusoutEvt.setRelatedTarget(nullptr);
-            dom::dispatchDomEvent(st->el, focusoutEvt);
+            dom::dispatchDomEvent(el.get(), focusoutEvt);
         }
         return ev::undefined();
     });

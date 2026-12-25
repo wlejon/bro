@@ -14,22 +14,26 @@ class Event;
 
 namespace bro::bronze_host {
 
+// Which dom::Event a spec becomes. A real Event says so by what it is (a
+// MouseEvent named "ping" is a mouse event, an Event named "click" is not); a
+// plain descriptor by its type's name.
+enum class EventKind { Plain, Custom, Key, Mouse, Wheel };
+
 struct EventSpec {
+    EventKind kind = EventKind::Plain;
     std::string type;
     bool bubbles = false;
     bool cancelable = false;
     bool composed = false;
     bool hasComposed = false;
     bool isTrusted = false;
-    // CustomEvent payload — set only for a descriptor that is not one of the
-    // UI event shapes, whose numeric `detail` is a click count.
-    bool hasDetail = false;
+    // CustomEvent payload.
     std::string detail;
     // KeyboardEvent
     std::string key;
     std::string code;
-    // MouseEvent / PointerEvent / WheelEvent — read when `type` is in the
-    // mouse family (isMouseType), where `detail` is the click count.
+    // MouseEvent / PointerEvent / WheelEvent, where `detail` is the click
+    // count.
     double clientX = 0, clientY = 0, screenX = 0, screenY = 0;
     double movementX = 0, movementY = 0;
     int button = 0, buttons = 0, clickCount = 0;
@@ -44,17 +48,14 @@ struct EventSpec {
     bool repeat = false;
 };
 
-// Reads `{type, bubbles, cancelable, detail, key, code, clientX, ...}`.
-// False leaves a pending TypeError naming what was wrong: a dispatch with
-// no type is a program bug, and a silently dropped one would look exactly
-// like a listener that never ran.
-bool readEventSpec(Value descV, const char* what, EventSpec& out);
+// Reads an Event, or `{type, bubbles, cancelable, detail, key, code, clientX,
+// ...}`. Throws a TypeError naming what was wrong: a dispatch with no type is
+// a program bug, and a silently dropped one would look exactly like a listener
+// that never ran.
+void readEventSpec(Value descV, const char* what, EventSpec& out);
 
-// Builds the engine event the spec describes — KeyboardEvent for the key
-// family, MouseEvent / WheelEvent for the mouse and pointer families,
-// CustomEvent when a detail was given, a plain Event otherwise — and hands
-// it to `dispatch`. Answers `!defaultPrevented()`, which is what
-// dispatchEvent returns.
+// Builds the engine event the spec describes and hands it to `dispatch`.
+// Answers `!defaultPrevented()`, which is what dispatchEvent returns.
 bool dispatchEventSpec(const EventSpec& spec, const std::function<void(dom::Event&)>& dispatch);
 
 }  // namespace bro::bronze_host

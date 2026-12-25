@@ -22,7 +22,7 @@ if (!isWin && process.platform !== 'linux') {
     const inner =
         "const cp = require('child_process');" +
         "const a = cp.spawn(" + longCmd + ", { stdio: 'pipe' });" +
-        "const b = cp.spawn(" + longCmd + ", { detached: true });" +
+        "const b = cp.spawn(" + longCmd + ", { detached: true, stdio: 'ignore' });" +
         "console.log('PIDS ' + a.pid + ' ' + b.pid);";
     // The inner run starts processes: it is granted that.
     const out = String(cp.execFileSync(process.execPath, ['--grant', 'spawn', bro.appDir, '-e', inner], { encoding: 'utf8' }));

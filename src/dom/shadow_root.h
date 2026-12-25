@@ -1,6 +1,7 @@
 #pragma once
 #include "dom/event_target.h"
 #include "dom/node.h"
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -30,6 +31,11 @@ public:
     // `declarative`: made from markup, and not claimed by attachShadow since.
     struct Options {
         bool delegatesFocus = false, clonable = false, serializable = false, declarative = false;
+        bool manualSlots = false;  // slotAssignment: "manual"
+        // Its custom element registry (custom_registry.h), and whether having
+        // none is what its markup asked for, which adoption then keeps.
+        bool keepNullRegistry = false;
+        uint64_t registry = 0;
     };
     Options& options() { return options_; }
     const Options& options() const { return options_; }
@@ -61,14 +67,25 @@ public:
     // registered is skipped, so the walk can run on every child-list change.
     void registerStyleElements(Document* doc);
 
-    // Slot distribution
+    // Slot distribution. An element of the host's children goes to the first
+    // <slot> its `slot` names, a text node to the first without a name; with
+    // manual slots each goes to the one whose assign() named it last.
     struct SlotAssignment {
         Element* slot = nullptr;
         std::vector<Node*> assignedNodes;
+        uint32_t slotId = 0;
     };
 
-    // Recompute slot assignments from light DOM children
+    // Recompute slot assignments from light DOM children, if they are stale.
     void distributeSlots();
+
+    // An HTML <slot>: one that takes part when it is in a shadow tree.
+    static bool isSlot(const Node* node);
+    // The nodes a slot shows (DOM "find flattened slottables"): its assigned
+    // ones or its own content, with the slots among them replaced by theirs.
+    static std::vector<Node*> flattenedNodes(Element* slot);
+    // slot.assign(...nodes).
+    static void assignManually(Element* slot, const std::vector<Node*>& nodes);
 
     // Get nodes assigned to a specific slot element
     std::vector<Node*> assignedNodes(Element* slot) const;
@@ -83,18 +100,23 @@ public:
     // shadow tree structure with <slot> elements replaced by their assigned content
     std::vector<Node*> composedChildren() const;
 
-    // Mark that slot distribution needs recalculating, and tell the slot
-    // change hook (once until takeSlotChanges): a slot's assigned nodes may
-    // have changed, which fires `slotchange` at it (DOM "signal a slot
-    // change"; the host queues it as a microtask).
+    // Slots came, went or were renamed, or the host's children were replaced:
+    // assigns anew, and signals the slots whose nodes changed (DOM "assign
+    // slottables for a tree").
     void invalidateSlots();
-    bool slotsValid() const { return slotsValid_; }
-    using SlotChangeHook = void (*)(ShadowRoot*);
-    static void setSlotChangeHook(SlotChangeHook hook);
+    // One child of the host came or went. Costs a lookup; the assignment is
+    // worked out when read.
+    void lightChildChanged(Node* child, bool added);
+    // A change under `parent`, which is in this tree: `child` came or went, or
+    // for null the children were replaced (`hadSlots`: slots among them).
+    void shadowChildChanged(Node* parent, Node* child, bool hadSlots = false);
+    static bool containsSlot(const Node* node);
 
-    // The slots whose assigned nodes differ from what the last call saw
-    // (the first call compares with nothing assigned), in tree order.
-    std::vector<Element*> takeSlotChanges();
+    bool slotsValid() const { return slotsValid_; }
+    // Told each slot that is signalled a change: the host fires `slotchange`
+    // at it in a microtask.
+    using SlotSignalHook = void (*)(Element* slot);
+    static void setSlotSignalHook(SlotSignalHook hook);
 
     // A shadow root is an event target on the composed path (C++ half; the
     // JS bindings register through it too, as for Element).
@@ -106,21 +128,24 @@ private:
     void collectSlots(Node* node, std::vector<Element*>& slots) const;
     void collectElements(Node* node, const std::string& selector,
                          std::vector<Element*>& out) const;
-    std::vector<Node*> composeNodes(const std::vector<Node*>& nodes) const;
 
     Element* host_;
     Mode mode_;
     Options options_;
     std::vector<std::string> styleSheets_;
 
+    // The slots in tree order and the first of each name (by its index), read
+    // from the tree when slotListValid_ is down.
+    void refreshSlotList();
+    Element* slotNamed(const std::string& name);
+    std::vector<Element*> slots_;
+    std::unordered_map<std::string, size_t> slotByName_;
+    bool slotListValid_ = false;
+
     // Slot distribution cache
     mutable bool slotsValid_ = false;
     mutable std::vector<SlotAssignment> slotAssignments_;
     mutable std::unordered_map<Node*, Element*> nodeToSlot_;
-    // What takeSlotChanges last reported, per slot; whether the hook has been
-    // told since.
-    std::vector<SlotAssignment> signalled_;
-    bool slotChangeQueued_ = false;
     std::unique_ptr<NativeListenerList> nativeListeners_;
 };
 

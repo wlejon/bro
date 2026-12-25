@@ -1,9 +1,14 @@
 #include "dom/range.h"
+#include "dom/custom_registry.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/text_node.h"
 #include "dom/comment_node.h"
 #include "dom/document_fragment.h"
+#include "dom/insertion.h"
+#include "dom/text_offsets.h"
+#include "dom/xml_nodes.h"
+#include "layout/math/math_chars.h"
 #include <algorithm>
 
 namespace bro::dom {
@@ -58,16 +63,25 @@ int childCountOrLen(Node* node) {
 // Ancestor chain root→node (inclusive).
 std::vector<Node*> ancestorsInclusive(Node* node) {
     std::vector<Node*> out;
-    for (Node* n = node; n; n = n->parentNode()) out.push_back(n);
+    for (Node* n = node; n; n = treeParent(n)) out.push_back(n);
     std::reverse(out.begin(), out.end());
     return out;
 }
 
+Node* rootOf(Node* node) {
+    while (Node* p = node ? treeParent(node) : nullptr) node = p;
+    return node;
+}
+
 // True when `ancestor` is `node` or one of its ancestors.
 bool isAncestorOf(Node* ancestor, Node* node) {
-    for (Node* n = node; n; n = n->parentNode())
+    for (Node* n = node; n; n = treeParent(n))
         if (n == ancestor) return true;
     return false;
+}
+
+bool isCharData(const Node* n) {
+    return n && (n->nodeType() == NodeType::Text || n->nodeType() == NodeType::Comment);
 }
 
 // Return -1 / 0 / +1 for (a,aOff) vs (b,bOff) in tree order. Returns 0 if
@@ -131,40 +145,42 @@ Node* commonAncestor(Node* a, Node* b) {
 
 void Range::setStart(Node* node, int offset) {
     if (!node) return;
+    if (document_ && node->document()) setDocument(node->document());
     startContainer_ = node;
     startOffset_ = std::max(0, std::min(offset, childCountOrLen(node)));
-    normalize();
+    if (misordered()) collapse(true);
 }
 
 void Range::setEnd(Node* node, int offset) {
     if (!node) return;
+    if (document_ && node->document()) setDocument(node->document());
     endContainer_ = node;
     endOffset_ = std::max(0, std::min(offset, childCountOrLen(node)));
-    normalize();
+    if (misordered()) collapse(false);
 }
 
 void Range::setStartBefore(Node* node) {
-    if (!node || !node->parentNode()) return;
-    int idx = indexOf(node->parentNode(), node);
-    if (idx >= 0) setStart(node->parentNode(), idx);
+    Node* parent = node ? treeParent(node) : nullptr;
+    int idx = indexOf(parent, node);
+    if (idx >= 0) setStart(parent, idx);
 }
 
 void Range::setStartAfter(Node* node) {
-    if (!node || !node->parentNode()) return;
-    int idx = indexOf(node->parentNode(), node);
-    if (idx >= 0) setStart(node->parentNode(), idx + 1);
+    Node* parent = node ? treeParent(node) : nullptr;
+    int idx = indexOf(parent, node);
+    if (idx >= 0) setStart(parent, idx + 1);
 }
 
 void Range::setEndBefore(Node* node) {
-    if (!node || !node->parentNode()) return;
-    int idx = indexOf(node->parentNode(), node);
-    if (idx >= 0) setEnd(node->parentNode(), idx);
+    Node* parent = node ? treeParent(node) : nullptr;
+    int idx = indexOf(parent, node);
+    if (idx >= 0) setEnd(parent, idx);
 }
 
 void Range::setEndAfter(Node* node) {
-    if (!node || !node->parentNode()) return;
-    int idx = indexOf(node->parentNode(), node);
-    if (idx >= 0) setEnd(node->parentNode(), idx + 1);
+    Node* parent = node ? treeParent(node) : nullptr;
+    int idx = indexOf(parent, node);
+    if (idx >= 0) setEnd(parent, idx + 1);
 }
 
 void Range::collapse(bool toStart) {
@@ -178,34 +194,28 @@ void Range::collapse(bool toStart) {
 }
 
 void Range::selectNode(Node* node) {
-    if (!node || !node->parentNode()) return;
-    int idx = indexOf(node->parentNode(), node);
+    Node* parent = node ? treeParent(node) : nullptr;
+    int idx = indexOf(parent, node);
     if (idx < 0) return;
-    startContainer_ = endContainer_ = node->parentNode();
+    if (document_ && parent->document()) setDocument(parent->document());
+    startContainer_ = endContainer_ = parent;
     startOffset_ = idx;
     endOffset_ = idx + 1;
 }
 
 void Range::selectNodeContents(Node* node) {
     if (!node) return;
+    if (document_ && node->document()) setDocument(node->document());
     startContainer_ = endContainer_ = node;
     startOffset_ = 0;
     endOffset_ = childCountOrLen(node);
 }
 
-// Keep start before or equal to end. If end precedes start, collapse both to
-// the start.
-void Range::normalize() {
-    if (!startContainer_ || !endContainer_) {
-        if (startContainer_) { endContainer_ = startContainer_; endOffset_ = startOffset_; }
-        else if (endContainer_) { startContainer_ = endContainer_; startOffset_ = endOffset_; }
-        return;
-    }
-    if (comparePositions(startContainer_, startOffset_,
-                         endContainer_, endOffset_) > 0) {
-        endContainer_ = startContainer_;
-        endOffset_ = startOffset_;
-    }
+bool Range::misordered() const {
+    if (!startContainer_ || !endContainer_) return true;
+    if (startContainer_ == endContainer_) return startOffset_ > endOffset_;
+    return rootOf(startContainer_) != rootOf(endContainer_) ||
+           comparePositions(startContainer_, startOffset_, endContainer_, endOffset_) > 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -226,10 +236,22 @@ bool Range::isPointInRange(Node* node, int offset) const {
     return comparePoint(node, offset) == 0;
 }
 
+bool Range::sameTree(Node* node) const {
+    return node && startContainer_ && rootOf(node) == rootOf(startContainer_);
+}
+
+int Range::compareBoundaryPoints(int how, const Range& other) const {
+    const bool mineIsStart = how == 0 || how == 3;
+    const bool otherIsStart = how == 0 || how == 1;
+    return comparePositions(mineIsStart ? startContainer_ : endContainer_, mineIsStart ? startOffset_ : endOffset_,
+                            otherIsStart ? other.startContainer_ : other.endContainer_,
+                            otherIsStart ? other.startOffset_ : other.endOffset_);
+}
+
 bool Range::intersectsNode(Node* node) const {
-    if (!node || !startContainer_ || !endContainer_) return false;
-    Node* parent = node->parentNode();
-    if (!parent) return node == commonAncestorContainer();
+    if (!node || !startContainer_ || !endContainer_ || !sameTree(node)) return false;
+    Node* parent = treeParent(node);
+    if (!parent) return true;
     int idx = indexOf(parent, node);
     if (idx < 0) return false;
     return comparePositions(parent, idx, endContainer_, endOffset_) < 0 &&
@@ -242,26 +264,53 @@ bool Range::intersectsNode(Node* node) const {
 
 namespace {
 
+// data()[from, from + count) as it is shown.
+std::string pieceShown(TextNode* tn, size_t from, size_t count) {
+    std::string piece = tn->data().substr(from, count);
+    Node* parent = tn->parentNode();
+    if (!parent || parent->nodeType() != NodeType::Element || piece.empty()) return piece;
+    const auto* el = static_cast<const Element*>(parent);
+    if (el->ns() != Element::Namespace::MathML || el->childNodes().size() != 1) return piece;
+    const auto& style = el->computedStyle();
+    const auto transform = style.find("text-transform");
+    if (transform == style.end() || transform->second != "math-auto") return piece;
+    constexpr const char* kSpace = " \t\n\r\f";
+    const std::string& data = tn->data();
+    const size_t first = data.find_first_not_of(kSpace);
+    if (first == std::string::npos) return piece;
+    const size_t length = data.find_last_not_of(kSpace) + 1 - first;
+    namespace math = htmlayout::layout::math;
+    const std::u32string letters = math::decodeUtf8(std::string_view(data).substr(first, length));
+    if (letters.size() != 1 || first < from || first + length > from + piece.size()) return piece;
+    std::string italic;
+    math::appendUtf8(italic, math::mathVariant(letters[0], "italic"));
+    return piece.replace(first - from, length, italic);
+}
+
 void collectRangeText(Node* startC, int startOff, Node* endC, int endOff,
-                      Node* node, bool& started, bool& done, std::string& out) {
+                      Node* node, bool& started, bool& done, std::string& out, bool shown) {
+    const auto take = [&](TextNode* tn, size_t from, size_t count) {
+        if (shown) out += pieceShown(tn, from, count);
+        else out.append(tn->data(), from, count);
+    };
     if (done) return;
-    if (!started && node == startC && node->nodeType() != NodeType::Element) {
+    if (!started && node == startC && isCharData(node)) {
         started = true;
+        if (node == endC) done = true;
         if (node->nodeType() == NodeType::Text) {
             auto* tn = static_cast<TextNode*>(node);
             int from = std::min(startOff, static_cast<int>(tn->length()));
             if (node == endC) {
                 int to = std::min(endOff, static_cast<int>(tn->length()));
-                out += tn->data().substr(from, std::max(0, to - from));
-                done = true;
+                take(tn, static_cast<size_t>(from), static_cast<size_t>(std::max(0, to - from)));
             } else {
-                out += tn->data().substr(from);
+                take(tn, static_cast<size_t>(from), std::string::npos);
             }
         }
         return;
     }
 
-    if (node->nodeType() == NodeType::Element) {
+    if (!isCharData(node)) {
         // Handle "startContainer is this element, offset = N → start at child N".
         size_t first = 0;
         if (!started && node == startC) {
@@ -270,13 +319,10 @@ void collectRangeText(Node* startC, int startOff, Node* endC, int endOff,
         }
         auto& kids = node->childNodes();
         for (size_t i = first; i < kids.size() && !done; ++i) {
-            if (!started && node == endC && static_cast<int>(i) >= endOff) {
+            if (node == endC && static_cast<int>(i) >= endOff) {
                 done = true; break;
             }
-            if (started && node == endC && static_cast<int>(i) >= endOff) {
-                done = true; break;
-            }
-            collectRangeText(startC, startOff, endC, endOff, kids[i], started, done, out);
+            collectRangeText(startC, startOff, endC, endOff, kids[i], started, done, out, shown);
         }
         if (!done && node == endC) done = true;
         return;
@@ -286,26 +332,28 @@ void collectRangeText(Node* startC, int startOff, Node* endC, int endOff,
         auto* tn = static_cast<TextNode*>(node);
         if (node == endC) {
             int to = std::min(endOff, static_cast<int>(tn->length()));
-            out += tn->data().substr(0, to);
-            done = true;
+            take(tn, 0, static_cast<size_t>(to));
         } else {
-            out += tn->data();
+            take(tn, 0, std::string::npos);
         }
     }
+    if (node == endC) done = true;
+}
+
+std::string rangeText(const Range& range, bool shown) {
+    Node* root = range.commonAncestorContainer();
+    if (!root) return {};
+    std::string out;
+    bool started = false, done = false;
+    collectRangeText(range.startContainer(), range.startOffset(), range.endContainer(), range.endOffset(),
+                     root, started, done, out, shown);
+    return out;
 }
 
 } // namespace
 
-std::string Range::toString() const {
-    if (!startContainer_ || !endContainer_) return {};
-    Node* root = commonAncestorContainer();
-    if (!root) return {};
-    std::string out;
-    bool started = false, done = false;
-    collectRangeText(startContainer_, startOffset_, endContainer_, endOffset_,
-                     root, started, done, out);
-    return out;
-}
+std::string Range::toString() const { return rangeText(*this, false); }
+std::string Range::shownText() const { return rangeText(*this, true); }
 
 // ---------------------------------------------------------------------------
 // Content manipulation
@@ -323,15 +371,6 @@ std::string Range::toString() const {
 
 namespace {
 
-bool isCharData(const Node* n) {
-    return n && (n->nodeType() == NodeType::Text || n->nodeType() == NodeType::Comment);
-}
-
-const std::string& charData(Node* n) {
-    if (n->nodeType() == NodeType::Text) return static_cast<TextNode*>(n)->data();
-    return static_cast<CommentNode*>(n)->data();
-}
-
 // "Replace data": through the node's own mutator, so live ranges (this one
 // included) and mutation observers see it the way they see a script's edit.
 void deleteCharData(Node* n, int offset, int count) {
@@ -346,10 +385,12 @@ void deleteCharData(Node* n, int offset, int count) {
 
 // A same-type node holding data[from, to).
 Node* cloneCharSubstring(Document* doc, Node* n, int from, int to) {
-    const std::string& data = charData(n);
+    const std::string& data = *characterDataOf(n);
     int lo = std::clamp(from, 0, static_cast<int>(data.size()));
     int hi = std::clamp(to, lo, static_cast<int>(data.size()));
     std::string piece = data.substr(lo, hi - lo);
+    if (isCDataSection(n)) return doc->createCDataSection(piece);
+    if (isProcessingInstruction(n)) return doc->createProcessingInstruction(n->nodeName(), piece);
     if (n->nodeType() == NodeType::Text) return doc->createTextNode(piece);
     return doc->createComment(piece);
 }
@@ -374,7 +415,7 @@ void contentsInto(Document* doc, Node* out, Node* sC, int sO, Node* eC, int eO,
     }
 
     Node* common = sC;
-    while (common && !isAncestorOf(common, eC)) common = common->parentNode();
+    while (common && !isAncestorOf(common, eC)) common = treeParent(common);
     if (!common) return;
 
     Node* firstPartial = nullptr;
@@ -410,7 +451,8 @@ void contentsInto(Document* doc, Node* out, Node* sC, int sO, Node* eC, int eO,
 
     for (Node* c : contained) {
         if (extract) {
-            out->appendChild(c);  // detaches it from the source tree
+            detachNode(c);
+            out->appendChild(c);
         } else if (Node* clone = doc->cloneNode(c, /*deep=*/true)) {
             out->appendChild(clone);
         }
@@ -436,9 +478,8 @@ void contentsInto(Document* doc, Node* out, Node* sC, int sO, Node* eC, int eO,
 void collapsePointAfterRemoval(Node* sC, int sO, Node* eC, Node*& node, int& off) {
     if (isAncestorOf(sC, eC)) { node = sC; off = sO; return; }
     Node* ref = sC;
-    while (ref->parentNode() && !isAncestorOf(ref->parentNode(), eC))
-        ref = ref->parentNode();
-    node = ref->parentNode();
+    while (treeParent(ref) && !isAncestorOf(treeParent(ref), eC)) ref = treeParent(ref);
+    node = treeParent(ref);
     off = indexOf(node, ref) + 1;
 }
 
@@ -463,6 +504,17 @@ TextNode* splitTextNode(Document* doc, TextNode* tn, int offset) {
 }
 
 } // namespace
+
+bool Range::containsDoctype() const {
+    Node* common = commonAncestorContainer();
+    if (!common || common->nodeType() != NodeType::Document) return false;
+    for (Node* c : common->childNodes()) {
+        if (c->nodeType() == NodeType::DocumentType &&
+            isContained(c, startContainer_, startOffset_, endContainer_, endOffset_))
+            return true;
+    }
+    return false;
+}
 
 void Range::deleteContents() {
     if (!document_ || !startContainer_ || !endContainer_ || collapsed()) return;
@@ -510,6 +562,7 @@ Range::Error Range::insertNode(Node* node) {
     Node* start = startContainer_;
     if (start->nodeType() == NodeType::Comment ||
         (start->nodeType() == NodeType::Text && !start->parentNode()) ||
+        start->nodeType() == NodeType::DocumentType ||
         start == node)
         return Error::HierarchyRequest;
 
@@ -520,60 +573,54 @@ Range::Error Range::insertNode(Node* node) {
         const auto& kids = start->childNodes();
         if (startOffset_ < static_cast<int>(kids.size())) reference = kids[startOffset_];
     }
-    Node* parent = reference ? reference->parentNode() : start;
-    // Pre-insertion validity: the node may not be an inclusive ancestor of
-    // the parent it is going into.
-    if (isAncestorOf(node, parent)) return Error::HierarchyRequest;
+    Node* parent = reference ? treeParent(reference) : start;
+    if (checkInsertion(parent, node, reference, false) != InsertError::None) return Error::HierarchyRequest;
 
     if (start->nodeType() == NodeType::Text)
         reference = splitTextNode(document_, static_cast<TextNode*>(start), startOffset_);
-    if (node == reference) {
-        int idx = indexOf(parent, reference);
-        const auto& kids = parent->childNodes();
-        reference = (idx >= 0 && idx + 1 < static_cast<int>(kids.size())) ? kids[idx + 1]
-                                                                          : nullptr;
-    }
-    if (node->parentNode()) node->parentNode()->removeChild(node);
+    if (node == reference) reference = siblingAfter(reference);
+    detachNode(node);
 
     int newOffset = reference ? indexOf(parent, reference)
                               : static_cast<int>(parent->childNodes().size());
-    const bool isFragment = node->nodeType() == NodeType::DocumentFragment ||
-        (node->nodeType() == NodeType::Element &&
-         static_cast<Element*>(node)->tagName() == "#DOCUMENT-FRAGMENT");
+    const bool isFragment = node->nodeType() == NodeType::DocumentFragment;
     newOffset += isFragment ? static_cast<int>(node->childNodes().size()) : 1;
-    const bool wasCollapsed = collapsed();
 
     if (isFragment) {
         auto kids = node->childNodes();
-        for (Node* k : kids) parent->insertBefore(k, reference);
+        for (Node* k : kids) insertUnder(parent, k, reference);
     } else {
-        parent->insertBefore(node, reference);
+        insertUnder(parent, node, reference);
     }
-    if (wasCollapsed) {
+    if (collapsed()) {
         endContainer_ = parent;
         endOffset_ = newOffset;
     }
     return Error::None;
 }
 
-Range::Error Range::surroundContents(Element* newParent) {
+Range::Error Range::surroundContents(Node* newParent) {
     if (!newParent || !document_ || !startContainer_ || !endContainer_) return Error::None;
     // A non-Text node partially contained in the range cannot be wrapped: the
     // result would have to split it.
     Node* common = commonAncestorContainer();
-    for (Node* n = startContainer_; n && n != common; n = n->parentNode())
+    for (Node* n = startContainer_; n && n != common; n = treeParent(n))
         if (n->nodeType() != NodeType::Text && !isAncestorOf(n, endContainer_))
             return Error::InvalidState;
-    for (Node* n = endContainer_; n && n != common; n = n->parentNode())
+    for (Node* n = endContainer_; n && n != common; n = treeParent(n))
         if (n->nodeType() != NodeType::Text && !isAncestorOf(n, startContainer_))
             return Error::InvalidState;
-    if (newParent->tagName() == "#DOCUMENT-FRAGMENT") return Error::InvalidNodeType;
+    if (newParent->nodeType() == NodeType::DocumentFragment || newParent->nodeType() == NodeType::Document ||
+        newParent->nodeType() == NodeType::DocumentType)
+        return Error::InvalidNodeType;
+    if (containsDoctype()) return Error::HierarchyRequest;
 
     Node* fragment = extractContents();
     auto oldKids = newParent->childNodes();
     for (Node* k : oldKids) newParent->removeChild(k);
     if (Error e = insertNode(newParent); e != Error::None) return e;
     if (fragment) {
+        if (newParent->nodeType() != NodeType::Element) return Error::HierarchyRequest;
         auto kids = fragment->childNodes();
         for (Node* k : kids) newParent->appendChild(k);
         document_->freeUnlessRetained(fragment);   // the emptied scratch
@@ -587,6 +634,9 @@ Node* Range::createContextualFragment(const std::string& html) {
     // document (document.createRange), whose context parses as the body's.
     if (!document_) return nullptr;
     auto* frag = document_->createElement("#DOCUMENT-FRAGMENT");
+    const Node* context = startContainer_;
+    if (context && context->nodeType() != NodeType::Element && context->parentNode()) context = context->parentNode();
+    standInForRegistry(context, frag);
     document_->parseInnerHTML(frag, html);
     // Unlike innerHTML's, a contextual fragment's scripts run when inserted.
     std::vector<Element*> scripts;
@@ -640,7 +690,7 @@ void Range::onTextDataChanged(Node* node, int offset, int count, int newLen) {
         if (c != node) return;
         int delta = newLen - count;
         if (off > offset + count) off += delta;
-        else if (off > offset) off = offset + newLen;
+        else if (off > offset) off = offset;
     };
     adjust(startContainer_, startOffset_);
     adjust(endContainer_, endOffset_);
@@ -650,6 +700,15 @@ void Range::onTextSplit(Node* node, int offset, Node* tail) {
     auto adjust = [&](Node*& c, int& off) {
         if (c != node) return;
         if (off > offset) { c = tail; off -= offset; }
+    };
+    adjust(startContainer_, startOffset_);
+    adjust(endContainer_, endOffset_);
+}
+
+void Range::onTextMerged(Node* from, int index, Node* into, int offset) {
+    auto adjust = [&](Node*& c, int& off) {
+        if (c == from) { c = into; off += offset; }
+        else if (c == from->parentNode() && off == index) { c = into; off = offset; }
     };
     adjust(startContainer_, startOffset_);
     adjust(endContainer_, endOffset_);

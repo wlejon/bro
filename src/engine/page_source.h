@@ -1,7 +1,7 @@
 #pragma once
 // What a page's markup loads: its base, stylesheets and scripts, as the HTML
 // parser reads them (so unquoted attributes, comments and templates mean what
-// they mean in a browser).
+// they mean in a browser), or as XML does in an XHTML or SVG page.
 
 #include <cstdint>
 #include <string>
@@ -25,5 +25,13 @@ struct PageSource {
 };
 
 PageSource readPageSource(std::string_view html);
+// The same of an XML page: names with prefixes, CDATA, `<script/>`, and the
+// <?xml-stylesheet?> instructions before its root.
+PageSource readXmlPageSource(std::string_view xml);
+
+// Whether a file of this name is a page of its own (.html, .xhtml, .svg, ...).
+bool isPageFile(const std::string& path);
+// The content type of the page `path` when that is an XML one, else "".
+std::string xmlPageType(const std::string& path);
 
 }  // namespace bro::engine

@@ -163,6 +163,7 @@ void Win32EventLoop::dispatch(const Event& e) {
         case Event::Kind::FingerMove: if (onFingerMove) onFingerMove(w, e.finger, e.x, e.y, e.pressure); break;
         case Event::Kind::FingerUp: if (onFingerUp) onFingerUp(w, e.finger, e.x, e.y); break;
         case Event::Kind::FingerCancel: if (onFingerCancel) onFingerCancel(w, e.finger, e.x, e.y); break;
+        case Event::Kind::PointerSamples: if (onPointerSamples) onPointerSamples(w, e.finger, e.samples); break;
     }
 }
 

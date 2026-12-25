@@ -61,27 +61,26 @@ void clearNodeState(HostNodeState* st) {
     st->jsObj.set(ev::undefined());
     st->styleObj.set(ev::undefined());
     st->classListObj.set(ev::undefined());
-    st->computedObj.set(ev::undefined());
     st->datasetObj.set(ev::undefined());
     st->childNodesObj.set(ev::undefined());
     st->childrenObj.set(ev::undefined());
+    st->membersObj.set(ev::undefined());
     st->inlineHandles.clear();
     st->inlineFns.clear();
     st->attributeHandlers.clear();
+    st->custom.reset();
     st->hasStyle = false;
     st->hasClassList = false;
-    st->hasComputed = false;
     st->hasDataset = false;
     registry().reapQueue.push_back(st);
 }
 
 void onNodeFreed(dom::Document*, dom::Node* node) {
-    if (hostFullscreenElement() == node) setHostFullscreenElement(nullptr);
     if (node && node->nodeType() == dom::NodeType::Element) {
         auto* el = static_cast<dom::Element*>(node);
         cleanupCanvasForElement(el);
-        clearElementListeners(el);
     }
+    clearNodeListeners(node);
     Registry& r = registry();
     auto it = r.live.find(node);
     if (it == r.live.end()) return;

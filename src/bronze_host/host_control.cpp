@@ -63,8 +63,8 @@ constexpr const char* kSettleSource = R"JS((function (id, v, thrown, reply) {
           if (typeof val.tagName === 'string' && typeof val.getBoundingClientRect === 'function') {
             var d = '<' + val.tagName.toLowerCase();
             if (val.id) d += '#' + val.id;
-            if (typeof val.className === 'string' && val.className.trim())
-              d += '.' + val.className.trim().split(/\s+/).join('.');
+            var cls = (val.getAttribute('class') || '').trim();
+            if (cls) d += '.' + cls.split(/\s+/).join('.');
             return d + '>';
           }
           if (seen.has(val)) return '[circular]';

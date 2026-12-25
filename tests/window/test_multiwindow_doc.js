@@ -47,9 +47,9 @@ assert(isGreen(px(shot, 25, 50)),
 assert(typeof __childMarker === 'undefined',
        "parent realm does not see the child's globals");
 
-// Stripe 2: WebGL is refused in a secondary window (getContext → null).
+// Stripe 2: a WebGL canvas in the child is drawn in its window.
 assert(isGreen(px(shot, 75, 50)),
-       'WebGL in a host realm returns null (stripe rgb ' + rgb(px(shot, 75, 50)) + ')');
+       'WebGL draws in a host realm (stripe rgb ' + rgb(px(shot, 75, 50)) + ')');
 
 // Stripe 3: a 2D canvas in the child actually paints.
 assert(isBlue(px(shot, 125, 50)),
@@ -77,10 +77,9 @@ assert(isGreen(px(shot, 225, 50)),
 // Everything else still renders after the re-layout at the new size.
 assert(isBlue(px(shot, 125, 50)), '2D canvas survives a resize');
 
-// ---- the nested <iframe> in the child was skipped, not crashed --------------
-// Reaching here at all is the assertion: the child document contains an
-// <iframe src="iframe_child">, which v1 warns about and leaves unloaded.
-assert(win.closed === false, 'nested <iframe> in a host document does not crash');
+// ---- the <iframe srcdoc> in the child runs and is drawn in the window -------
+assert(isGreen(px(shot, 275, 50)),
+       'a frame in the window shows its page (rgb ' + rgb(px(shot, 275, 50)) + ')');
 
 // ---- bro.window is scoped to THIS window inside the child realm -------------
 // (Observable from the parent only in that the child's own getSize matches

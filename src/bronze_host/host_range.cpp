@@ -4,11 +4,17 @@
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_class.h"
+#include "bronze_host/host_custom_elements.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_node.h"
 #include "bronze_host/host_element.h"
+#include "bronze_host/host_globals_internal.h"
+#include "bronze_host/host_inserted_scripts.h"
+#include "bronze_host/host_trusted_types.h"
 
+#include "dom/control_state.h"
+#include "dom/node_handle.h"
 #include "dom/range.h"
 #include "dom/selection.h"
 #include "dom/document.h"
@@ -17,6 +23,7 @@
 #include "dom/highlight_registry.h"
 #include "dom/text_offsets.h"
 #include "dom/text_node.h"
+#include "dom/xml_nodes.h"
 #include "layout/selection_geometry.h"
 #include "layout/shaped_text_metrics.h"
 #include "engine/engine.h"
@@ -97,15 +104,145 @@ Value throwRangeError(bro::dom::Range::Error e, const char* who) {
             std::string(who) + ": the node cannot be inserted at the range's start"));
     case E::InvalidNodeType:
         return ev::throwValue(hostMakeDomError("InvalidNodeTypeError",
-            std::string(who) + ": the new parent cannot be a document fragment"));
+            std::string(who) + ": the new parent cannot be a document, a doctype or a fragment"));
     }
     return ev::undefined();
 }
 
 Value js_range_ctor(Value, std::span<const Value>) {
     auto* r = new bro::dom::Range();
-    if (auto* doc = currentHostDocument()) r->setDocument(doc);  // the caller's own
+    if (auto* doc = currentHostDocument()) {  // the caller's own
+        r->setDocument(doc);
+        r->setStart(doc->documentNode(), 0);
+    }
     return wrapOwnedRange(r);
+}
+
+[[noreturn]] void refuse(const char* name, const char* member, const std::string& why) {
+    ev::throwValue(hostMakeDomError(name, std::string("Failed to execute '") + member + "' on 'Range': " + why));
+}
+
+bro::dom::Range* receiver(Value self) {
+    auto* r = hostRangeOf(self);
+    if (!r) ev::throwTypeError("Illegal invocation");
+    return r;
+}
+
+// The node standing in for an Attr (js/attr.js), or null for anything else.
+// The two hold each other, so either is there as long as the other.
+dom::Node* attrStandIn(Value v) {
+    if (!ev::isObject(v) || !ev::isString(ev::getProperty(v, "_local")) ||
+        ev::toDouble(ev::getProperty(v, "nodeType")) != dom::kAttributeType)
+        return nullptr;
+    const ev::Persistent attr(v);
+    if (dom::Node* made = hostNodeOf(ev::getProperty(v, "_standIn"))) return made;
+    dom::Document* doc = currentHostDocument();
+    if (!doc) return nullptr;
+    dom::Node* n = doc->createAttrStandIn();
+    const ev::Persistent wrapper(hostNodeValue(n));
+    ObjectBuilder(wrapper.get()).set("_attr", attr.get());
+    ObjectBuilder(attr.get()).set("_standIn", wrapper.get());
+    return n;
+}
+
+// A boundary's container as the script sees it.
+Value containerValue(dom::Node* n) {
+    const Value v = hostNodeValue(n);
+    return dom::isAttrStandIn(n) ? ev::getProperty(v, "_attr") : v;
+}
+
+dom::Node* nodeArg(std::span<const Value> a, const char* member) {
+    dom::Node* n = hostAnyNodeOf(argAt(a, 0));
+    if (!n) n = attrStandIn(argAt(a, 0));
+    if (!n) {
+        ev::throwTypeError(std::string("Failed to execute '") + member +
+                           "' on 'Range': parameter 1 is not of type 'Node'.");
+    }
+    return n;
+}
+
+struct BoundaryArg { dom::Node* node; int offset; };
+
+// (node, offset), the offset in bytes for character data. One past the end is
+// refused, after a doctype, which holds no boundary, and after `inOtherTree`
+// had its say.
+BoundaryArg boundaryArg(std::span<const Value> a, const char* member, const bro::dom::Range* within = nullptr) {
+    dom::Node* n = nodeArg(a, member);
+    if (!hasArg(a, 1)) {
+        ev::throwTypeError(std::string("Failed to execute '") + member + "' on 'Range': 2 arguments required.");
+    }
+    const uint32_t offset = u32At(a, 1);
+    if (within && !within->sameTree(n)) refuse("WrongDocumentError", member, "the node is in another tree than the range.");
+    if (n->nodeType() == dom::NodeType::DocumentType) refuse("InvalidNodeTypeError", member, "a doctype holds no boundary.");
+    const std::string* data = dom::characterDataOf(n);
+    const uint32_t length = data ? static_cast<uint32_t>(dom::utf16Length(*data))
+                                 : static_cast<uint32_t>(n->childNodes().size());
+    if (offset > length) {
+        refuse("IndexSizeError", member, "the offset " + std::to_string(offset) + " is larger than the node's length (" +
+                                             std::to_string(length) + ").");
+    }
+    return {n, dom::nodeOffsetToBytes(n, static_cast<int>(offset))};
+}
+
+// setStartBefore and the others of a node's place in its parent.
+void defineBySibling(ObjectBuilder& b, const char* name, void (bro::dom::Range::*set)(dom::Node*)) {
+    b.def(name, 1, [name, set](Value self_, std::span<const Value> a) -> Value {
+        auto* r = receiver(self_);
+        dom::Node* n = nodeArg(a, name);
+        if (!dom::treeParent(n)) refuse("InvalidNodeTypeError", name, "the given node has no parent.");
+        (r->*set)(n);
+        noteRangeMutated(r);
+        return ev::undefined();
+    });
+}
+
+void refuseDoctype(const bro::dom::Range* r, const char* member) {
+    if (r->containsDoctype()) refuse("HierarchyRequestError", member, "the range contains a doctype.");
+}
+
+// What a node just put in the tree owes: its elements' callbacks, for the
+// place it left when that was in a document too, then their scripts.
+void announceInserted(const std::vector<dom::NodeHandle<dom::Element>>& elements, bool wasConnected) {
+    JoinedCustomReactions reactions;
+    for (const auto& h : elements) {
+        dom::Element* el = h.get();
+        if (!el) continue;
+        if (wasConnected) onCustomElementRemoved(el, true);
+        onCustomElementConnected(el);
+    }
+    reactions.finish();
+    for (const auto& h : elements)
+        if (dom::Element* el = h.get()) runInsertedScripts(el);
+}
+
+// extractContents, its custom elements told: those that left, and the copies
+// of the ones the range only partly holds.
+Value extractTelling(dom::Range* r) {
+    const bool connected = customElementsInUse() && dom::isConnected(r->startContainer());
+    dom::Node* frag = r->extractContents();
+    noteRangeMutated(r);
+    const ev::Persistent made(hostNodeValue(frag));
+    if (frag && customElementsInUse()) {
+        JoinedCustomReactions reactions;
+        for (dom::Node* kid : frag->childNodes())
+            if (kid->nodeType() == dom::NodeType::Element) onCustomElementRemoved(static_cast<dom::Element*>(kid), connected);
+        onCustomElementCloned(frag);
+        reactions.finish();
+    }
+    return made.get();
+}
+
+std::vector<dom::NodeHandle<dom::Element>> elementsToInsert(dom::Node* n) {
+    std::vector<dom::NodeHandle<dom::Element>> out;
+    const auto add = [&out](dom::Node* k) {
+        if (k->nodeType() == dom::NodeType::Element) out.emplace_back(k->document(), static_cast<dom::Element*>(k));
+    };
+    if (n->nodeType() == dom::NodeType::DocumentFragment) {
+        for (dom::Node* k : n->childNodes()) add(k);
+    } else {
+        add(n);
+    }
+    return out;
 }
 
 bool computeCollapsedCaret(bro::dom::Document* doc,
@@ -228,13 +365,13 @@ void decorateRangeProto(ObjectBuilder& b) {
     b.accessor("startContainer", [](Value self_, std::span<const Value>) {
         auto* r = hostRangeOf(self_);
         if (!r || !r->startContainer()) return ev::null();
-        return hostNodeValue(r->startContainer());
+        return containerValue(r->startContainer());
     }, nullptr);
 
     b.accessor("endContainer", [](Value self_, std::span<const Value>) {
         auto* r = hostRangeOf(self_);
         if (!r || !r->endContainer()) return ev::null();
-        return hostNodeValue(r->endContainer());
+        return containerValue(r->endContainer());
     }, nullptr);
 
     b.accessor("startOffset", [](Value self_, std::span<const Value>) {
@@ -257,117 +394,86 @@ void decorateRangeProto(ObjectBuilder& b) {
     b.accessor("commonAncestorContainer", [](Value self_, std::span<const Value>) {
         auto* r = hostRangeOf(self_);
         if (!r || !r->commonAncestorContainer()) return ev::null();
-        return hostNodeValue(r->commonAncestorContainer());
+        return containerValue(r->commonAncestorContainer());
     }, nullptr);
 
     b.def("setStart", 2, [](Value self_, std::span<const Value> a) {
-        auto* r = hostRangeOf(self_);
-        if (!r || a.empty()) return ev::undefined();
-        auto* n = hostNodeOf(a[0]);
-        int off = a.size() > 1 ? satCast<int>(ev::toDouble(a[1])) : 0;
-        r->setStart(n, bro::dom::nodeOffsetToBytes(n, off));
+        auto* r = receiver(self_);
+        const BoundaryArg at = boundaryArg(a, "setStart");
+        r->setStart(at.node, at.offset);
         noteRangeMutated(r);
         return ev::undefined();
     });
 
     b.def("setEnd", 2, [](Value self_, std::span<const Value> a) {
-        auto* r = hostRangeOf(self_);
-        if (!r || a.empty()) return ev::undefined();
-        auto* n = hostNodeOf(a[0]);
-        int off = a.size() > 1 ? satCast<int>(ev::toDouble(a[1])) : 0;
-        r->setEnd(n, bro::dom::nodeOffsetToBytes(n, off));
+        auto* r = receiver(self_);
+        const BoundaryArg at = boundaryArg(a, "setEnd");
+        r->setEnd(at.node, at.offset);
         noteRangeMutated(r);
         return ev::undefined();
     });
 
-    b.def("setStartBefore", 1, [](Value self_, std::span<const Value> a) {
-        auto* r = hostRangeOf(self_);
-        if (!r || a.empty()) return ev::undefined();
-        auto* n = hostNodeOf(a[0]);
-        if (n) r->setStartBefore(n);
-        noteRangeMutated(r);
-        return ev::undefined();
-    });
+    defineBySibling(b, "setStartBefore", &bro::dom::Range::setStartBefore);
+    defineBySibling(b, "setStartAfter", &bro::dom::Range::setStartAfter);
+    defineBySibling(b, "setEndBefore", &bro::dom::Range::setEndBefore);
+    defineBySibling(b, "setEndAfter", &bro::dom::Range::setEndAfter);
+    defineBySibling(b, "selectNode", &bro::dom::Range::selectNode);
 
-    b.def("setStartAfter", 1, [](Value self_, std::span<const Value> a) {
-        auto* r = hostRangeOf(self_);
-        if (!r || a.empty()) return ev::undefined();
-        auto* n = hostNodeOf(a[0]);
-        if (n) r->setStartAfter(n);
-        noteRangeMutated(r);
-        return ev::undefined();
-    });
-
-    b.def("setEndBefore", 1, [](Value self_, std::span<const Value> a) {
-        auto* r = hostRangeOf(self_);
-        if (!r || a.empty()) return ev::undefined();
-        auto* n = hostNodeOf(a[0]);
-        if (n) r->setEndBefore(n);
-        noteRangeMutated(r);
-        return ev::undefined();
-    });
-
-    b.def("setEndAfter", 1, [](Value self_, std::span<const Value> a) {
-        auto* r = hostRangeOf(self_);
-        if (!r || a.empty()) return ev::undefined();
-        auto* n = hostNodeOf(a[0]);
-        if (n) r->setEndAfter(n);
-        noteRangeMutated(r);
-        return ev::undefined();
-    });
-
-    b.def("collapse", 1, [](Value self_, std::span<const Value> a) {
-        auto* r = hostRangeOf(self_);
-        if (!r) return ev::undefined();
-        bool toStart = a.empty() || ev::toBool(a[0]);
-        r->collapse(toStart);
-        noteRangeMutated(r);
-        return ev::undefined();
-    });
-
-    b.def("selectNode", 1, [](Value self_, std::span<const Value> a) {
-        auto* r = hostRangeOf(self_);
-        if (!r || a.empty()) return ev::undefined();
-        auto* n = hostNodeOf(a[0]);
-        if (n) r->selectNode(n);
+    b.def("collapse", 0, [](Value self_, std::span<const Value> a) {
+        auto* r = receiver(self_);
+        r->collapse(ev::toBool(argAt(a, 0)));
         noteRangeMutated(r);
         return ev::undefined();
     });
 
     b.def("selectNodeContents", 1, [](Value self_, std::span<const Value> a) {
-        auto* r = hostRangeOf(self_);
-        if (!r || a.empty()) return ev::undefined();
-        auto* n = hostNodeOf(a[0]);
-        if (n) r->selectNodeContents(n);
+        auto* r = receiver(self_);
+        auto* n = nodeArg(a, "selectNodeContents");
+        if (n->nodeType() == dom::NodeType::DocumentType)
+            refuse("InvalidNodeTypeError", "selectNodeContents", "a doctype has no contents.");
+        r->selectNodeContents(n);
         noteRangeMutated(r);
         return ev::undefined();
     });
 
     b.def("comparePoint", 2, [](Value self_, std::span<const Value> a) {
-        auto* r = hostRangeOf(self_);
-        if (!r || a.empty()) return ev::fromDouble(0.0);
-        auto* n = hostNodeOf(a[0]);
-        int off = a.size() > 1 ? satCast<int>(ev::toDouble(a[1])) : 0;
-        return ev::fromDouble(r->comparePoint(n, bro::dom::nodeOffsetToBytes(n, off)));
+        auto* r = receiver(self_);
+        const BoundaryArg at = boundaryArg(a, "comparePoint", r);
+        return ev::fromDouble(r->comparePoint(at.node, at.offset));
     });
 
     b.def("isPointInRange", 2, [](Value self_, std::span<const Value> a) {
-        auto* r = hostRangeOf(self_);
-        if (!r || a.empty()) return ev::fromBool(false);
-        auto* n = hostNodeOf(a[0]);
-        int off = a.size() > 1 ? satCast<int>(ev::toDouble(a[1])) : 0;
-        return ev::fromBool(r->isPointInRange(n, bro::dom::nodeOffsetToBytes(n, off)));
+        auto* r = receiver(self_);
+        if (!r->sameTree(nodeArg(a, "isPointInRange"))) return ev::fromBool(false);
+        const BoundaryArg at = boundaryArg(a, "isPointInRange");
+        return ev::fromBool(r->isPointInRange(at.node, at.offset));
+    });
+
+    b.def("compareBoundaryPoints", 2, [](Value self_, std::span<const Value> a) {
+        auto* r = receiver(self_);
+        auto* other = hostRangeOf(argAt(a, 1));
+        if (!other) {
+            return ev::throwTypeError("Failed to execute 'compareBoundaryPoints' on 'Range': parameter 2 is not of "
+                                      "type 'Range'.");
+        }
+        const uint32_t how = u32At(a, 0) & 0xFFFFu;  // unsigned short
+        if (how > 3) refuse("NotSupportedError", "compareBoundaryPoints", "the comparison method is not one of the four.");
+        if (!r->sameTree(other->startContainer()))
+            refuse("WrongDocumentError", "compareBoundaryPoints", "the two ranges are in different trees.");
+        return ev::fromDouble(r->compareBoundaryPoints(static_cast<int>(how), *other));
     });
 
     b.def("intersectsNode", 1, [](Value self_, std::span<const Value> a) {
-        auto* r = hostRangeOf(self_);
-        if (!r || a.empty()) return ev::fromBool(false);
-        auto* n = hostNodeOf(a[0]);
-        return ev::fromBool(n ? r->intersectsNode(n) : false);
+        auto* r = receiver(self_);
+        return ev::fromBool(r->intersectsNode(nodeArg(a, "intersectsNode")));
     });
 
     b.def("deleteContents", 0, [](Value self_, std::span<const Value>) {
-        if (auto* r = hostRangeOf(self_)) {
+        auto* r = receiver(self_);
+        if (customElementsInUse()) {
+            // What goes has to be there still to be told of it.
+            extractTelling(r);
+        } else {
             r->deleteContents();
             noteRangeMutated(r);
         }
@@ -375,45 +481,53 @@ void decorateRangeProto(ObjectBuilder& b) {
     });
 
     b.def("cloneContents", 0, [](Value self_, std::span<const Value>) {
-        auto* r = hostRangeOf(self_);
-        if (!r) return ev::null();
-        dom::Node* frag = r->cloneContents();
-        return hostNodeValue(frag);
+        auto* r = receiver(self_);
+        refuseDoctype(r, "cloneContents");
+        dom::Node* clone = r->cloneContents();
+        const ev::Persistent made(hostNodeValue(clone));
+        onCustomElementCloned(clone);
+        return made.get();
     });
 
     b.def("extractContents", 0, [](Value self_, std::span<const Value>) {
-        auto* r = hostRangeOf(self_);
-        if (!r) return ev::null();
-        dom::Node* frag = r->extractContents();
-        noteRangeMutated(r);
-        return hostNodeValue(frag);
+        auto* r = receiver(self_);
+        refuseDoctype(r, "extractContents");
+        return extractTelling(r);
     });
 
     b.def("insertNode", 1, [](Value self_, std::span<const Value> a) {
-        auto* r = hostRangeOf(self_);
-        if (!r || a.empty()) return ev::undefined();
-        auto* n = hostNodeOf(a[0]);
-        if (!n) return ev::throwTypeError("insertNode: argument is not a node");
-        auto err = r->insertNode(n);
+        auto* r = receiver(self_);
+        auto* n = nodeArg(a, "insertNode");
+        if (dom::isAttrStandIn(n)) refuse("HierarchyRequestError", "insertNode", "an attribute is no child.");
+        const auto elements = elementsToInsert(n);
+        const bool wasConnected = customElementsInUse() && dom::isConnected(n);
+        const auto err = r->insertNode(n);
         noteRangeMutated(r);
-        return throwRangeError(err, "insertNode");
+        if (err != bro::dom::Range::Error::None) return throwRangeError(err, "insertNode");
+        announceInserted(elements, wasConnected);
+        return ev::undefined();
     });
 
     b.def("surroundContents", 1, [](Value self_, std::span<const Value> a) {
-        auto* r = hostRangeOf(self_);
-        if (!r || a.empty()) return ev::undefined();
-        auto* el = hostElementOf(a[0]);
-        if (!el) return ev::throwTypeError("surroundContents: argument is not an element");
-        auto err = r->surroundContents(el);
+        auto* r = receiver(self_);
+        auto* n = nodeArg(a, "surroundContents");
+        if (dom::isAttrStandIn(n)) refuse("HierarchyRequestError", "surroundContents", "an attribute is no parent.");
+        const auto elements = elementsToInsert(n);
+        const bool wasConnected = customElementsInUse() && dom::isConnected(n);
+        const auto err = r->surroundContents(n);
         noteRangeMutated(r);
-        return throwRangeError(err, "surroundContents");
+        if (err != bro::dom::Range::Error::None) return throwRangeError(err, "surroundContents");
+        announceInserted(elements, wasConnected);
+        return ev::undefined();
     });
 
     b.def("createContextualFragment", 1, [](Value self_, std::span<const Value> a) {
-        auto* r = hostRangeOf(self_);
+        const ev::Persistent held(self_);
+        const std::string html = a.empty() || ev::isUndefined(a[0])
+                                     ? std::string()
+                                     : trustedSinkText(a[0], TrustedKind::Html, "Range createContextualFragment");
+        auto* r = hostRangeOf(held.get());
         if (!r) return ev::null();
-        std::string html = (!a.empty() && !ev::isObject(a[0]) && !ev::isUndefined(a[0]))
-                               ? ev::toUtf8(a[0]) : "";
         dom::Node* frag = r->createContextualFragment(html);
         return hostNodeValue(frag);
     });

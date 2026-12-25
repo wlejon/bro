@@ -1,4 +1,5 @@
 #include "a11y/a11y_bridge.h"
+#include "dom/control_state.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/element_internals.h"
@@ -161,7 +162,7 @@ void AccessibilityBridge::updateElementState(dom::Element* el, broa11y::Node* a1
     }
     a11yNode->set_state(broa11y::State::Focused, isFocused);
 
-    bool checked = el->hasAttribute("checked");
+    bool checked = tag == "option" ? dom::isSelected(el) : tag == "input" && dom::isChecked(el);
     if (const std::string& aria = dom::ariaValue(el, "aria-checked"); !aria.empty()) checked = aria == "true";
     a11yNode->set_state(broa11y::State::Checked, checked);
 }
@@ -175,6 +176,16 @@ void AccessibilityBridge::syncElementSubtree(dom::Element* el, broa11y::NodeId p
     const std::string tag = lowerTag(el);
     if (tag == "head" || tag == "script" || tag == "style" ||
         tag == "meta" || tag == "link" || tag == "template") {
+        return;
+    }
+
+    // A formula is read by the name of its <math> (dom/math_text.h); what is
+    // in it has a node only to be named, focused or followed by itself.
+    if (el->ns() == dom::Element::Namespace::MathML && tag != "math" && dom::accessibleRole(el).empty() &&
+        !el->hasAttribute("tabindex") && dom::ariaValue(el, "aria-label").empty()) {
+        for (dom::Node* child : el->composedChildNodes())
+            if (child && child->nodeType() == dom::NodeType::Element)
+                syncElementSubtree(static_cast<dom::Element*>(child), parentId, visited);
         return;
     }
 

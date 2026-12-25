@@ -21,10 +21,16 @@ public:
     size_t size() const { return properties_.size(); }
     const StringFlatMap& properties() const { return properties_; }
 
+    // A value is kept with its priority behind it ("red !important"). Takes
+    // that off; whether there was one.
+    static bool splitImportant(std::string& value);
+
     static std::string camelToKebab(const std::string& camel);
     static std::string kebabToCamel(const std::string& kebab);
 
 private:
+    void put(const std::string& name, const std::string& value);
+    bool erase(const std::string& name);
     void noteIfForcedInherit(const std::string& name);
     void invalidateCssText() { cssTextDirty_ = true; }
 

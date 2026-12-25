@@ -376,6 +376,14 @@ gfx::FilterRef svgFilter(std::span<const SvgFilterPrimitive> prims, std::span<co
                 }
                 break;
             }
+            case SvgKind::ConvolveMatrix:
+                n = of(Kind::Convolve);
+                std::copy(p.p, p.p + 6, n->p.begin());
+                n->values.assign(values.begin(), values.end());
+                n->tile = (p.mode & 3) == 0 ? gfx::Tile::Clamp : (p.mode & 3) == 1 ? gfx::Tile::Repeat : gfx::Tile::None;
+                n->only = (p.mode & 4) != 0;
+                n->from = p.in >= 0 && size_t(p.in) < nodes.size() ? nodes[size_t(p.in)].sub : region;
+                break;
             case SvgKind::Passthrough: break;
         }
         if (!n->crop) n->crop = sub;

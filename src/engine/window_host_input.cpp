@@ -36,6 +36,7 @@
 #include "engine/replaced_elements.h"
 #include "engine/settings.h"
 
+#include "dom/control_state.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/event.h"
@@ -72,10 +73,10 @@ dom::Element* Engine::Impl::windowHostHitTest(WindowHost& h, float x, float y) {
     if (!h.document) return nullptr;
     auto* root = h.document->layoutRoot();
     if (!root) return nullptr;
-    if (auto top = layout::hitTestTopLayer(h.document.get(), root, x, y); top.handled)
+    if (auto top = layout::hitTestTopLayer(h.document.get(), root, x, y, 0.0f, renderer_.get()); top.handled)
         return top.element;
     auto* node = htmlayout::layout::hitTest(root, x, y);
-    auto* hit = layout::hitElement(node, x, y);
+    auto* hit = layout::hitElement(node, x, y, 0.0f, renderer_.get());
     // The documentElement itself is "no target", matching iframeHitTest: a
     // press on empty page background focuses nothing.
     if (!hit || hit == h.document->documentElement()) return nullptr;
@@ -227,6 +228,10 @@ void Engine::hostMouseDown(uint64_t hostId, float x, float y, int platformButton
 
     dom::Element* target = impl_->windowHostHitTest(h, x, y);
     const int mod = currentModState();
+    if (impl_->iframeHandleMouseDown(target, x, y, button, x - prevX, y - prevY, mod)) {
+        impl_->windowHostRepaint(h);
+        return;
+    }
 
     dom::MouseEvent evt("mousedown");
     populateMouseEvent(evt, x, y, button, h.pressedButtons,
@@ -278,6 +283,11 @@ void Engine::hostMouseUp(uint64_t hostId, float x, float y, int platformButton) 
         impl_->windowHostDispatch(h, h.document->activeElement(), changeEvt);
     }
 
+    if (impl_->iframeHandleMouseUp(target, x, y, button, x - prevX, y - prevY, mod)) {
+        impl_->windowHostRepaint(h);
+        return;
+    }
+
     dom::MouseEvent upEvt("mouseup");
     populateMouseEvent(upEvt, x, y, button, h.pressedButtons,
                        x - prevX, y - prevY, /*scrollY=*/0.0f, mod,
@@ -299,6 +309,7 @@ void Engine::hostMouseUp(uint64_t hostId, float x, float y, int platformButton) 
 void Engine::Impl::hostSetHover(WindowHost& h, dom::Element* target, float x, float y, float xrel, float yrel) {
     dom::Element* prevHover = h.hoveredElement.get();
     if (target == prevHover && (target || !h.hoveredElement.held())) return;
+    iframeClearHover(prevHover);
     const int mod = engine_.currentModState();
     auto fire = [&](const char* type, dom::Element* el, bool bubbles,
                     dom::Element* related) {
@@ -315,7 +326,7 @@ void Engine::Impl::hostSetHover(WindowHost& h, dom::Element* target, float x, fl
     fire("mouseover", target, true, prevHover);
     fire("mouseenter", target, false, prevHover);
 
-    // :hover restyle. recordSubDoc points ElementRefAdapter at
+    // :hover restyle. recordHostedDoc points ElementRefAdapter at
     // h.hoveredElement before resolving this document, so the pseudo-class
     // resolves per window with no cross-talk. Both endpoints are marked so
     // the leaving element loses its highlight too.
@@ -357,7 +368,7 @@ void Engine::hostMouseMove(uint64_t hostId, float x, float y,
     // unchanged.
     impl_->windowHostUpdateCursor(h, h.hoveredElement.get());
 
-    if (target) {
+    if (target && !impl_->iframeHandleMouseMove(target, x, y, xrel, yrel, mod)) {
         dom::MouseEvent moveEvt("mousemove", true, true);
         populateMouseEvent(moveEvt, x, y, -1, h.pressedButtons, xrel, yrel,
                            0.0f, mod, 0.0f);
@@ -392,7 +403,7 @@ void Engine::Impl::windowHostAdvanceFocus(WindowHost& h, bool reverse) {
     if (newInput) {
         newInput->setFocused(true);
         if (newInput->isTextType(nextEl)) {
-            std::string v = nextEl->getAttribute("value");
+            std::string v = dom::editText(nextEl);
             newInput->setCursorPos(static_cast<int>(v.size()));
             safeStartTextInput(h.window.get());
         } else {
@@ -400,7 +411,7 @@ void Engine::Impl::windowHostAdvanceFocus(WindowHost& h, bool reverse) {
         }
     } else if (newTa) {
         newTa->setFocused(true);
-        std::string v = nextEl->getAttribute("value");
+        std::string v = dom::editText(nextEl);
         newTa->setCursorPos(static_cast<int>(v.size()));
         safeStartTextInput(h.window.get());
     } else {
@@ -426,8 +437,16 @@ void Engine::hostKeyDown(uint64_t hostId, int keycode, int scancode, int mod,
 
     // System hotkeys stay GLOBAL — F8 (or whatever the user bound) toggles the
     // perf/settings panels while a secondary window has focus, exactly as it
-    // does from the main one. The panels themselves render on the main window.
-    if (impl_->handleGlobalHotkey(keycode, mod, repeat)) return;
+    // does from the main one, unless this window's page cancels the keydown.
+    // The panels themselves render on the main window.
+    if (!impl_->globalHotkeyAction(keycode, mod, repeat).empty()) {
+        auto evt = makeKeyboardEvent("keydown", keycode, scancode, mod, repeat);
+        dom::Element* target = h.document->activeElement();
+        if (!target) target = h.document->body();
+        if (target) impl_->windowHostDispatch(h, target, evt);
+        if (!evt.defaultPrevented()) impl_->handleGlobalHotkey(keycode, mod, repeat);
+        return;
+    }
 
     // A caret-moving or command key commits an in-progress composition first.
     namespace kc = platform::kc;
@@ -669,6 +688,8 @@ void Engine::hostWheel(uint64_t hostId, float x, float y, float dx, float dy) {
     const float pxPerTick = impl_->input_.config.scrollSpeed;
     const float pxX = platform::wheelDeltaToPixels(dx, pxPerTick);
     const float pxY = platform::wheelDeltaToPixels(dy, pxPerTick);
+
+    if (target && target->iframeDoc() && impl_->iframeHandleWheel(target, x, y, pxX, pxY, currentModState())) return;
 
     if (target) {
         dom::WheelEvent wheelEvt("wheel", true, true);

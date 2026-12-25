@@ -1,5 +1,6 @@
 #include "util/media_file.h"
 
+#include "util/load_timing.h"
 #include "util/object_url.h"
 #include "util/remote_asset.h"
 #include "util/resource_interceptor.h"
@@ -9,6 +10,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <optional>
+#include <system_error>
 #include <vector>
 
 namespace bro::util {
@@ -45,14 +48,27 @@ std::shared_ptr<MediaFile> mediaFileOf(const std::string& urlOrPath) {
         out.write(bytes, static_cast<std::streamsize>(size));
     };
     const bool own = isObjectURL(urlOrPath) || urlOrPath.rfind("data:", 0) == 0;
+    std::optional<LoadTimer> timer;
+    if (!own) timer.emplace(urlOrPath, ResourceKind::Media);
     if (resourceInterceptorInstalled() && !own) {
         if (const auto answer = interceptResource(urlOrPath, ResourceKind::Media)) {
-            if (!answer->failed) keep(answer->bytes.data(), answer->bytes.size());
+            if (!answer->failed) {
+                keep(answer->bytes.data(), answer->bytes.size());
+                timer->loaded(answer->bytes.size());
+            }
             return file;
         }
     }
+    const auto sized = [&](const std::string& path) {
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(pathOf(path), ec);
+        if (timer && !ec) timer->loaded(static_cast<uint64_t>(size));
+    };
     if (isHttpUrl(urlOrPath)) {
-        if (!fetchRemoteCached(urlOrPath).empty()) file->path = remoteCachePath(urlOrPath);
+        if (!fetchRemoteCached(urlOrPath).empty()) {
+            file->path = remoteCachePath(urlOrPath);
+            sized(file->path);
+        }
         return file;
     }
     if (std::vector<uint8_t> bytes; inlineURLBytes(urlOrPath, bytes)) {
@@ -61,6 +77,7 @@ std::shared_ptr<MediaFile> mediaFileOf(const std::string& urlOrPath) {
     }
     if (isObjectURL(urlOrPath)) return file;   // one that was revoked
     file->path = urlOrPath;
+    sized(file->path);
     return file;
 }
 

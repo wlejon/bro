@@ -3,7 +3,10 @@
 #include "layout/box.h"
 #include "render/renderer.h"
 #include "render/bidi.h"
+#include "render/font_family.h"
+#include "render/math_font.h"
 #include "render/shaped_run.h"
+#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -87,6 +90,24 @@ public:
         const render::ShapedRun* run = shaped("H", fontFamily, fontSize, fontWeight);
         const float top = run ? -run->bounds().top : 0.0f;
         return top > 0 ? top : 0.7f * fontSize;
+    }
+
+    std::shared_ptr<const htmlayout::layout::math::MathFont> mathFont(std::string_view fontFamily, float fontSize,
+                                                                      std::string_view fontWeight) override {
+        if (renderer_->fontGeneration() != mathGeneration_ || mathFonts_.size() >= 256) {
+            mathFonts_.clear();
+            mathGeneration_ = renderer_->fontGeneration();
+        }
+        const render::FontRef ref = makeRef(fontFamily, fontSize, fontWeight);
+        auto& font = mathFonts_[Key{{}, std::string{ref.family}, ref.size, ref.weight, {}}];
+        if (!font) {
+            const render::FontFaces faces = renderer_->fontFaces();
+            gfx::FontStyle style;
+            style.weight = ref.weight;
+            font = std::make_shared<render::MathFont>(
+                render::resolveFont(ref.family, ref.size, style, faces.get(), /*geometric=*/true));
+        }
+        return font;
     }
 
     // --- caret geometry, answered from the shaper's cluster map -------------
@@ -305,6 +326,8 @@ private:
     static constexpr size_t kMaxEntries = 1 << 16;
     std::unordered_map<Key, render::TextMetrics, KeyHash> cache_;
     uint64_t fontGeneration_ = 0;
+    std::unordered_map<Key, std::shared_ptr<const render::MathFont>, KeyHash> mathFonts_;
+    uint64_t mathGeneration_ = 0;
 
     render::FontRef makeRef(std::string_view family, float size,
                             std::string_view weight) {

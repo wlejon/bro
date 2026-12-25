@@ -1,4 +1,6 @@
 #include "dom/event.h"
+
+#include "dom/element.h"
 #include "util/time.h"
 
 namespace bro::dom {
@@ -16,10 +18,17 @@ Event::Event(const std::string& type, bool bubbles, bool cancelable)
 }
 
 void Event::preventDefault() {
-    if (cancelable_) {
+    if (cancelable_ && !inPassiveListener_) {
         defaultPrevented_ = true;
     }
 }
+
+Element* Event::relatedTarget() const {
+    return relatedNode_ && relatedNode_->nodeType() == NodeType::Element ? static_cast<Element*>(relatedNode_)
+                                                                        : nullptr;
+}
+
+void Event::setRelatedTarget(Element* e) { relatedNode_ = e; }
 
 void Event::stopPropagation() {
     propagationStopped_ = true;

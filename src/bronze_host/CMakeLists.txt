@@ -52,10 +52,14 @@ set(BRO_BRONZE_HOST_SOURCES
     dom_canvas.cpp
     dom_document.cpp
     host_canvas2d.cpp
+    host_canvas2d_font.cpp
     host_canvas2d_paths.cpp
+    host_canvas2d_pixels.cpp
+    host_canvas2d_settings.cpp
     host_canvas2d_matrix.cpp
     host_canvas_gradient.cpp
     host_canvas_pattern.cpp
+    host_canvas_source.cpp
     host_canvas_path2d.cpp
     dom_storage.cpp
     dom_gamepad.cpp
@@ -73,12 +77,19 @@ set(BRO_BRONZE_HOST_SOURCES
     host_global_proto.cpp
     host_template.cpp
     host_dialog.cpp
+    host_fullscreen.cpp
     host_matchmedia.cpp
     host_node.cpp
+    host_node_insert.cpp
+    host_node_query.cpp
+    host_character_data.cpp
+    host_named_access.cpp
+    host_move_before.cpp
     host_node_registry.cpp
     host_node_sweep.cpp
     host_node_sweep_groups.cpp
     host_shadow_dom.cpp
+    host_document_or_shadow.cpp
     host_range.cpp
     host_selection.cpp
     host_events.cpp
@@ -87,8 +98,10 @@ set(BRO_BRONZE_HOST_SOURCES
     host_inserted_scripts.cpp
     host_global_kinds.cpp
     host_list_iteration.cpp
+    host_list_proxy.cpp
     host_dom_lists.cpp
     host_element_attrs_ns.cpp
+    host_qualified_name.cpp
     host_font_face_set.cpp
     host_dom_events.cpp
     host_dom_events_object.cpp
@@ -106,12 +119,15 @@ set(BRO_BRONZE_HOST_SOURCES
     host_file_path.cpp
     host_file_system.cpp
     host_file_system_paths.cpp
+    host_devices.cpp
     host_event_spec.cpp
     host_navigator.cpp
     host_performance.cpp
     host_css_namespace.cpp
+    host_css_register.cpp
     host_intl.cpp
     host_intl_date.cpp
+    host_keyframes.cpp
     host_web_animations.cpp
     host_web_animations_effect.cpp
     host_scroll_timelines.cpp
@@ -127,6 +143,9 @@ set(BRO_BRONZE_HOST_SOURCES
     host_script_log.cpp
     host_repeatable.cpp
     host_popover.cpp
+    host_toggle_events.cpp
+    host_focus_delegate.cpp
+    host_attr_elements.cpp
     host_offscreen_canvas.cpp
     host_input_numbers.cpp
     host_headless_test_hooks.cpp
@@ -135,9 +154,12 @@ set(BRO_BRONZE_HOST_SOURCES
     eval.cpp
     eval_jit.cpp
     eval_js_scan.cpp
+    eval_reads.cpp
     script_pump.cpp
-    host_custom_elements.cpp
+    host_custom_element_registry.cpp
+    host_custom_element_reactions.cpp
     host_imagebitmap.cpp
+    bitmap_shape.cpp
     host_worker_msg.cpp
     host_worker_msg_read.cpp
     host_worker.cpp
@@ -146,8 +168,24 @@ set(BRO_BRONZE_HOST_SOURCES
     host_realm_link.cpp
     host_message_ports.cpp
     host_web_locks.cpp
+    host_broadcast_channel.cpp
+    host_cookies.cpp
+    host_permission_status.cpp
+    host_presence.cpp
+    host_app_badge.cpp
     host_element_internals.cpp
     host_scheduler.cpp
+    host_performance_entries.cpp
+    host_speech_synthesis.cpp
+    host_form_controls.cpp
+    host_indexed_elements.cpp
+    host_select_options.cpp
+    host_selected_content.cpp
+    host_text_selection.cpp
+    host_validity_state.cpp
+    host_form_element.cpp
+    host_form_submission.cpp
+    host_trusted_types.cpp
     host_cache_storage.cpp
     host_shared_worker.cpp
     host_service_worker.cpp
@@ -165,12 +203,21 @@ set(BRO_BRONZE_HOST_SOURCES
     host_appview.cpp
     host_observer_hooks.cpp
     host_cssom_hooks.cpp
+    host_cssom_values.cpp
     host_dom_extras.cpp
+    host_traversal.cpp
     host_view_transition.cpp
     host_geometry_hooks.cpp
+    host_svg_dom_hooks.cpp
     host_svg_interfaces.cpp
     host_document_node.cpp
+    host_document_members.cpp
+    host_document_write.cpp
     host_url_reflect.cpp
+    host_reflect.cpp
+    host_inner_text.cpp
+    host_html_globals.cpp
+    host_table_elements.cpp
     host_js_modules.cpp
     host_app.cpp
     host_app_instance.cpp
@@ -191,6 +238,46 @@ set(BRO_BRONZE_HOST_SOURCES
     native_models.cpp
     model_fetch.cpp
     native_cas.cpp
+    native_zip.cpp
+    native_office.cpp
+    native_sheet_book.cpp
+    native_sheet_edit.cpp
+    ${bro_SOURCE_DIR}/src/office/sheet_edit.cpp
+    ${bro_SOURCE_DIR}/src/office/sheet_ask.cpp
+    ${bro_SOURCE_DIR}/src/office/archive_io.cpp
+    ${bro_SOURCE_DIR}/src/office/archive_zip.cpp
+    ${bro_SOURCE_DIR}/src/office/archive_tar.cpp
+    ${bro_SOURCE_DIR}/src/office/xml.cpp
+    ${bro_SOURCE_DIR}/src/office/sheet_book.cpp
+    ${bro_SOURCE_DIR}/src/office/sheet_parts.cpp
+    ${bro_SOURCE_DIR}/src/office/number_format.cpp
+    ${bro_SOURCE_DIR}/src/office/formula.cpp
+    ${bro_SOURCE_DIR}/src/office/calc_engine.cpp
+    ${bro_SOURCE_DIR}/src/office/calc_eval.cpp
+    ${bro_SOURCE_DIR}/src/office/calc_audit.cpp
+    ${bro_SOURCE_DIR}/src/office/calc_distributions.cpp
+    ${bro_SOURCE_DIR}/src/office/calc_statistics.cpp
+    ${bro_SOURCE_DIR}/src/office/calc_engineering.cpp
+    ${bro_SOURCE_DIR}/src/office/calc_math.cpp
+    ${bro_SOURCE_DIR}/src/office/calc_bonds.cpp
+    ${bro_SOURCE_DIR}/src/office/calc_arrays.cpp
+    ${bro_SOURCE_DIR}/src/office/formula_functions.cpp
+    ${bro_SOURCE_DIR}/src/office/formula_scalar.cpp
+    ${bro_SOURCE_DIR}/src/office/formula_finance.cpp
+    ${bro_SOURCE_DIR}/src/office/formula_text.cpp
+    ${bro_SOURCE_DIR}/src/office/formula_lookup.cpp
+    native_geo.cpp
+    native_geo_ops.cpp
+    native_geo_draw.cpp
+    ${bro_SOURCE_DIR}/src/geo/bind/native_geo_raster.cpp
+    ${bro_SOURCE_DIR}/src/geo/bind/native_geo_net.cpp
+    ${bro_SOURCE_DIR}/src/geo/bind/native_geo_map.cpp
+    ${bro_SOURCE_DIR}/src/geo/bind/native_geo_mesh.cpp
+    native_linalg.cpp
+    native_cad.cpp
+    native_cad_make.cpp
+    native_cad_files.cpp
+    native_lottie.cpp
     native_camera.cpp
     native_broadcast.cpp
     native_window.cpp
@@ -249,16 +336,25 @@ set(BRO_BRONZE_HOST_SOURCES
     host_menu.cpp
     host_video.cpp
     host_video_frame.cpp
+    video_frame_init.cpp
     host_media_hooks.cpp
     host_media_capture.cpp
     host_media_play.cpp
     host_media_source.cpp
+    host_media_devices.cpp
+    host_text_tracks.cpp
     host_element_video.cpp
     host_element_terminal.cpp
     host_element_terminal_view.cpp
     host_media.cpp
     host_table_tensor.cpp
     host_table_ecs.cpp
+    host_pdf_article.cpp
+    host_pdf_edit.cpp
+    host_pdf_read.cpp
+    host_printing.cpp
+    native_pdf_check.cpp
+    native_pdf_print.cpp
     native_audio.cpp
     native_audio_world.cpp
     native_audio_captions.cpp
@@ -355,6 +451,9 @@ set(BRO_BRONZE_HOST_SOURCES
     native_timeline_sync.cpp
     native_timeline_match.cpp
     ${bro_SOURCE_DIR}/src/net/match.cpp
+    native_score.cpp
+    ${bro_SOURCE_DIR}/src/score/player.cpp
+    ${bro_SOURCE_DIR}/src/score/soundfont.cpp
     host_diff_tape_losses.cpp
     host_diff_tape_splat.cpp
     host_diff_tape_perceptual.cpp
@@ -362,6 +461,27 @@ set(BRO_BRONZE_HOST_SOURCES
     host_tensor_gpu_bridge.cpp
     host_voxeldag.cpp
     host_voxeldag_archetypes.cpp
+    ${bro_SOURCE_DIR}/src/cdp/agent_css_js.cpp
+    ${bro_SOURCE_DIR}/src/cdp/agent_dom_js.cpp
+    ${bro_SOURCE_DIR}/src/cdp/agent_network_js.cpp
+    ${bro_SOURCE_DIR}/src/cdp/agent_runtime_js.cpp
+    ${bro_SOURCE_DIR}/src/cdp/cdp_agent.cpp
+    ${bro_SOURCE_DIR}/src/cdp/cdp_debugger.cpp
+    ${bro_SOURCE_DIR}/src/cdp/cdp_dialogs.cpp
+    ${bro_SOURCE_DIR}/src/cdp/cdp_emulation.cpp
+    ${bro_SOURCE_DIR}/src/cdp/cdp_frames.cpp
+    ${bro_SOURCE_DIR}/src/cdp/cdp_host.cpp
+    ${bro_SOURCE_DIR}/src/cdp/cdp_input.cpp
+    ${bro_SOURCE_DIR}/src/cdp/cdp_intercept.cpp
+    ${bro_SOURCE_DIR}/src/cdp/cdp_network.cpp
+    ${bro_SOURCE_DIR}/src/cdp/cdp_page.cpp
+    ${bro_SOURCE_DIR}/src/cdp/cdp_print.cpp
+    ${bro_SOURCE_DIR}/src/cdp/cdp_profile.cpp
+    ${bro_SOURCE_DIR}/src/cdp/cdp_screencast.cpp
+    ${bro_SOURCE_DIR}/src/cdp/cdp_screenshot.cpp
+    ${bro_SOURCE_DIR}/src/cdp/cdp_server.cpp
+    ${bro_SOURCE_DIR}/src/cdp/cdp_target.cpp
+    ${bro_SOURCE_DIR}/src/cdp/cdp_tracing.cpp
 )
 
 add_library(bro_bronze_host STATIC ${BRO_BRONZE_HOST_SOURCES})
@@ -464,7 +584,7 @@ endfunction()
 # only through an engine's symbol table, so no link order is load-bearing.
 find_package(Vulkan REQUIRED)
 target_link_libraries(bro_bronze_host
-    PUBLIC bro_engine bro_eye bro_webgl bro_webgpu bro_wgsl_spirv brotable::brotable broimage::broimage bronze::runtime_shared bronze::cli Vulkan::Vulkan
+    PUBLIC bro_engine bro_eye bro_pdf_check bro_pdf_edit bro_pdf_read bro_pdf_write bro_webgl bro_webgpu bro_wgsl_spirv brotable::brotable broimage::broimage bronze::runtime_shared bronze::cli Vulkan::Vulkan
 )
 
 # brokit_api supplies the Node half (require(), fs, path, os, child_process,
@@ -476,8 +596,14 @@ target_link_libraries(bro_bronze_host PUBLIC
     brokernel brokernel_api brotable_api bro_tilecache brotensor_api
     bromesh_api brothemes brothemes_api
     brosearch brosearch_api brodisplays brodisplays_api brocompositor brocompositor_api
-    broa11y broa11y_api brocas::brocas
+    broa11y broa11y_api brocas::brocas bro_geo bro_linalg bro_cad bro_lottie
 )
+# brokit's deflate, for src/office/archive_*.cpp.
+target_link_libraries(bro_bronze_host PRIVATE miniz)
+# The DevTools endpoint's sockets (src/cdp/cdp_server.cpp).
+if(WIN32)
+    target_link_libraries(bro_bronze_host PRIVATE ws2_32)
+endif()
 
 # host_runtime_bridge.cpp hands the engine its JavaScript half from a static
 # initializer, and nothing else names a symbol in it: a program linking this
@@ -564,14 +690,35 @@ else()
     endfunction()
 
     bro_compile_js(observers  bro_observers_main)
-    bro_compile_js(cssom      bro_cssom_main)
+    bro_compile_js(cssom_text bro_cssom_text_main)
+    bro_compile_js(cssom_style bro_cssom_style_main)
+    bro_compile_js(cssom_rules bro_cssom_rules_main)
+    bro_compile_js(cssom_sheets bro_cssom_sheets_main)
     bro_compile_js(dom_extras bro_dom_extras_main)
     bro_compile_js(xpath      bro_xpath_main)
+    bro_compile_js(traversal  bro_traversal_main)
     bro_compile_js(view_transition bro_view_transition_main)
+    bro_compile_js(web_animations bro_web_animations_main)
     bro_compile_js(font_face  bro_font_face_main)
     bro_compile_js(attr       bro_attr_main)
     bro_compile_js(geometry   bro_geometry_main)
-    bro_compile_js(geometry_svg bro_geometry_svg_main)
+    bro_compile_js(svg_dom    bro_svg_dom_main)
+    bro_compile_js(svg_dom_elements bro_svg_dom_elements_main)
+    bro_compile_js(lottie     bro_lottie_main)
+    bro_compile_js(lottie_write bro_lottie_write_main)
+    bro_compile_js(lottie_record bro_lottie_record_main)
+    bro_compile_js(geo        bro_geo_main)
+    bro_compile_js(geo_view   bro_geo_view_main)
+    bro_compile_js(geo_raster bro_geo_raster_main)
+    bro_compile_js(geo_net    bro_geo_net_main)
+    bro_compile_js(geo_map    bro_geo_map_main)
+    bro_compile_js(geo_mesh   bro_geo_mesh_main)
+    bro_compile_js(linalg     bro_linalg_main)
+    bro_compile_js(cad        bro_cad_main)
+    bro_compile_js(cad_sketch bro_cad_sketch_main)
+    bro_compile_js(cad_part   bro_cad_part_main)
+    bro_compile_js(cad_drawing bro_cad_drawing_main)
+    bro_compile_js(cad_assembly bro_cad_assembly_main)
     bro_compile_js(intl_locale bro_intl_locale_main)
     bro_compile_js(interface_tags bro_interface_tags_main)
     bro_compile_js(events     bro_events_main)
@@ -579,8 +726,16 @@ else()
     bro_compile_js(file_system bro_file_system_main)
     bro_compile_js(notification bro_notification_main)
     bro_compile_js(web_locks  bro_web_locks_main)
+    bro_compile_js(broadcast_channel bro_broadcast_channel_main)
+    bro_compile_js(cookie_store bro_cookie_store_main)
+    bro_compile_js(permission_status bro_permission_status_main)
+    bro_compile_js(presence   bro_presence_main)
+    bro_compile_js(screen_orientation bro_screen_orientation_main)
     bro_compile_js(element_internals bro_element_internals_main)
     bro_compile_js(scheduler  bro_scheduler_main)
+    bro_compile_js(performance_entries bro_performance_entries_main)
+    bro_compile_js(speech_synthesis bro_speech_synthesis_main)
+    bro_compile_js(trusted_types bro_trusted_types_main)
     bro_compile_js(cache_storage bro_cache_storage_main)
     bro_compile_js(shared_worker bro_shared_worker_main)
     bro_compile_js(shared_worker_scope bro_shared_worker_scope_main)
@@ -588,15 +743,71 @@ else()
     bro_compile_js(service_worker_scope bro_service_worker_scope_main)
     bro_compile_js(media_session bro_media_session_main)
     bro_compile_js(image_gpu  bro_image_gpu_main)
+    bro_compile_js(latex      bro_latex_main)
     bro_compile_js(eye_why    bro_eye_why_main)
     bro_compile_js(eye_watch  bro_eye_watch_main)
+    bro_compile_js(pdf_view   bro_pdf_view_main)
+    bro_compile_js(office_package bro_office_package_main)
+    bro_compile_js(office_sheet_parts bro_office_sheet_parts_main)
+    bro_compile_js(office_sheet bro_office_sheet_main)
+    bro_compile_js(office_math bro_office_math_main)
+    bro_compile_js(office_doc bro_office_doc_main)
+    bro_compile_js(office_doc_more bro_office_doc_more_main)
+    bro_compile_js(office_doc_read bro_office_doc_read_main)
+    bro_compile_js(office_doc_keep bro_office_doc_keep_main)
+    bro_compile_js(office_slides bro_office_slides_main)
+    bro_compile_js(office_slides_keep bro_office_slides_keep_main)
+    bro_compile_js(office_slides_motion bro_office_slides_motion_main)
+    bro_compile_js(office_slides_chart bro_office_slides_chart_main)
+    bro_compile_js(office_sheet_rules bro_office_sheet_rules_main)
+    bro_compile_js(office_sheet_charts bro_office_sheet_charts_main)
+    bro_compile_js(office_sheet_pivot bro_office_sheet_pivot_main)
+    bro_compile_js(office_sheet_edit bro_office_sheet_edit_main)
+    bro_compile_js(office_sheet_shown bro_office_sheet_shown_main)
+    bro_compile_js(office_formats bro_office_formats_main)
+    bro_compile_js(office_compound bro_office_compound_main)
+    bro_compile_js(office_odf bro_office_odf_main)
+    bro_compile_js(office_ods bro_office_ods_main)
+    bro_compile_js(office_xls bro_office_xls_main)
+    bro_compile_js(office_markdown bro_office_markdown_main)
+    bro_compile_js(office_odt bro_office_odt_main)
+    bro_compile_js(office_rtf bro_office_rtf_main)
+    bro_compile_js(office_epub bro_office_epub_main)
+    bro_compile_js(office_doc_binary bro_office_doc_binary_main)
+    bro_compile_js(office_mail bro_office_mail_main)
+    bro_compile_js(office_odp bro_office_odp_main)
+    bro_compile_js(office_ppt bro_office_ppt_main)
+    bro_compile_js(score_model bro_score_model_main)
+    bro_compile_js(score_text bro_score_text_main)
+    bro_compile_js(score_abc bro_score_abc_main)
+    bro_compile_js(score_midi bro_score_midi_main)
+    bro_compile_js(score_xml  bro_score_xml_main)
+    bro_compile_js(score_theory bro_score_theory_main)
+    bro_compile_js(score_counterpoint bro_score_counterpoint_main)
+    bro_compile_js(score_perform bro_score_perform_main)
+    bro_compile_js(score_instruments bro_score_instruments_main)
+    bro_compile_js(score_play bro_score_play_main)
+    bro_compile_js(score_glyphs bro_score_glyphs_main)
+    bro_compile_js(score_engrave bro_score_engrave_main)
+    bro_compile_js(score_view bro_score_view_main)
+    bro_compile_js(score      bro_score_main)
     bro_compile_js(scene_impostor bro_scene_impostor_main)
-    bro_compile_js(webcodecs  bro_webcodecs_main)
+    bro_compile_js(webcodecs_data bro_webcodecs_data_main)
+    bro_compile_js(codecs     bro_codecs_main)
+    bro_compile_js(image_decoder bro_image_decoder_main)
     bro_compile_js(media_capture bro_media_capture_main)
     bro_compile_js(media_recorder bro_media_recorder_main)
     bro_compile_js(media_play bro_media_play_main)
     bro_compile_js(media_source bro_media_source_main)
+    bro_compile_js(media_devices bro_media_devices_main)
+    bro_compile_js(webvtt     bro_webvtt_main)
+    bro_compile_js(text_tracks bro_text_tracks_main)
+    bro_compile_js(cue_display bro_cue_display_main)
     bro_compile_js(webgpu     bro_webgpu_main)
+    bro_compile_js(devices    bro_devices_main)
+    bro_compile_js(devices_ports bro_devices_ports_main)
+    bro_compile_js(devices_midi bro_devices_midi_main)
+    bro_compile_js(devices_bluetooth bro_devices_bluetooth_main)
 
     add_library(bro_bronze_js STATIC ${BRO_COMPILED_JS_OBJECTS})
     # Nothing in it is C++; the archiver still has to be told which one to be.
@@ -607,7 +818,14 @@ else()
         set(BRO_NET_JS_OBJECTS "")
         bro_compile_js(net_sync bro_net_sync_main BRO_NET_JS_OBJECTS)
         bro_compile_js(rtc_objects bro_rtc_objects_main BRO_NET_JS_OBJECTS)
-        bro_compile_js(rtc bro_rtc_main BRO_NET_JS_OBJECTS)
+        bro_compile_js(rtc_config bro_rtc_config_main BRO_NET_JS_OBJECTS)
+        bro_compile_js(rtc_transports bro_rtc_transports_main BRO_NET_JS_OBJECTS)
+        bro_compile_js(rtc_channels bro_rtc_channels_main BRO_NET_JS_OBJECTS)
+        bro_compile_js(rtc_dtmf bro_rtc_dtmf_main BRO_NET_JS_OBJECTS)
+        bro_compile_js(rtc_transform bro_rtc_transform_main BRO_NET_JS_OBJECTS)
+        bro_compile_js(rtc_media bro_rtc_media_main BRO_NET_JS_OBJECTS)
+        bro_compile_js(rtc_stats bro_rtc_stats_main BRO_NET_JS_OBJECTS)
+        bro_compile_js(rtc_connection bro_rtc_connection_main BRO_NET_JS_OBJECTS)
         add_library(bro_bronze_js_net STATIC ${BRO_NET_JS_OBJECTS})
         set_target_properties(bro_bronze_js_net PROPERTIES LINKER_LANGUAGE CXX)
         target_link_libraries(bro_bronze_js_net INTERFACE bronze::runtime_shared)

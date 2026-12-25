@@ -16,7 +16,12 @@
 // inverse of a click is the same in both: walk the run's UTF-8 boundaries and
 // pick the one whose caret sits nearest the pointer.
 
+namespace bro::dom { class Element; }
+
 namespace bro::layout {
+
+// `field-sizing: content`: the control is as large as what is in it.
+bool fitsContent(const dom::Element* el);
 
 // True if byte `i` starts a UTF-8 code point (the end of the string counts).
 inline bool isUtf8Boundary(const std::string& s, size_t i) {

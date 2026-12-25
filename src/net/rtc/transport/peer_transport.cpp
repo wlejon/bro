@@ -47,6 +47,26 @@ bool PeerTransport::setRemote(DtlsRole ours, std::vector<CertFingerprint> finger
     return true;
 }
 
+bool PeerTransport::renew(DtlsRole ours, std::vector<CertFingerprint> fingerprints, Micros now) {
+    if (fingerprints.empty() || ice_.state() == IceState::Closed) return false;
+    now_ = std::max(now_, now);
+    role_ = ours;
+    fingerprints_ = std::move(fingerprints);
+    early_.clear();
+    sent_.clear();
+    sealer_.reset();
+    opener_.reset();
+    profile_.reset();
+    dtls_.reset();
+    // The one before may have closed its end already.
+    const bool wasClosed = state_ == TransportState::Closed;
+    if (wasClosed) state_ = TransportState::New;
+    ice_.forgetRoute(now_);
+    update();
+    if (wasClosed && state_ == TransportState::New && callbacks_.state) callbacks_.state(state_);
+    return true;
+}
+
 void PeerTransport::startDtls() {
     if (dtls_.state() != DtlsState::New || !role_) return;
     const auto way = ice_.selected();

@@ -26,6 +26,7 @@ struct NetAddress {
 };
 
 class NetWaiter;
+class TcpSocket;  // tcp_socket.h
 
 class UdpSocket {
 public:
@@ -64,9 +65,11 @@ public:
 
 private:
     friend class UdpSocket;
+    friend class TcpSocket;
     std::vector<UdpSocket*> sockets_;
+    std::vector<TcpSocket*> streams_;
 #ifdef _WIN32
-    void* event_ = nullptr;  // of wake() and of every socket
+    void* event_ = nullptr;  // of wake(), of every socket and every stream
     void* timer_ = nullptr;
 #else
     int pipe_[2] = {-1, -1};

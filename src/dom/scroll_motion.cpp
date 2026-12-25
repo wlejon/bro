@@ -44,7 +44,20 @@ float durationFor(float distance) { return std::clamp(120.0f + 14.0f * std::sqrt
 struct Snap {
     float at = 0;
     bool stop = false;   // scroll-snap-stop: always
+    const Element* el = nullptr;
 };
+
+// The one of `snaps` that rests at `at`, the innermost of several.
+const Element* snapAt(const std::vector<Snap>& snaps, float at) {
+    const auto inside = [](const Node* n, const Element* outer) {
+        while (n && n != outer) n = n->parentNode();
+        return n != nullptr;
+    };
+    const Element* found = nullptr;
+    for (const Snap& s : snaps)
+        if (std::abs(s.at - at) < 1.0f && (!found || inside(s.el, found))) found = s.el;
+    return found;
+}
 
 // One axis: where a scroller at rest at `at`, moved there from `start`, goes.
 float choose(std::vector<Snap>& snaps, float at, float start, float viewLen, bool mandatory, bool user) {
@@ -165,7 +178,14 @@ void ScrollMotion::place(Element* el, float x, float y, const ScrollFrame& frame
     if (y != el->scrollTopValue()) setElementScrollTop(el, y);
 }
 
-AbsolutePoint ScrollMotion::snapped(const Scroll& s, float x, float y, const ScrollFrame& frame) const {
+bool ScrollMotion::snaps(const Element* el) const {
+    const Element* scroller = el ? el : doc_.documentElement();
+    if (!scroller) return false;
+    const std::string type = styleOf(scroller, "scroll-snap-type");
+    return !type.empty() && type != "none";
+}
+
+AbsolutePoint ScrollMotion::snapped(const Scroll& s, float x, float y, const ScrollFrame& frame, Targets* targets) const {
     const Element* scroller = s.el ? s.el : doc_.documentElement();
     if (!scroller) return {x, y};
     const std::vector<std::string> type = words(styleOf(scroller, "scroll-snap-type"));
@@ -182,18 +202,18 @@ AbsolutePoint ScrollMotion::snapped(const Scroll& s, float x, float y, const Scr
     const ScrollInsets pad = scrollInsets(scroller, "scroll-padding-", view.width, view.height);
 
     std::vector<Snap> xs, ys;
-    bool coveredX = false, coveredY = false;
-    const auto offer = [](std::vector<Snap>& into, bool& covered, const std::string& align, bool stop, float from, float len,
-                          float viewLen, float padStart, float padEnd, float max, float rest) {
+    const Element *coveredX = nullptr, *coveredY = nullptr;
+    const auto offer = [](std::vector<Snap>& into, const Element*& covered, const Element* el, const std::string& align, bool stop,
+                          float from, float len, float viewLen, float padStart, float padEnd, float max, float rest) {
         if (align == "none" || align.empty()) return;
         const float room = viewLen - padStart - padEnd;
         float at = from - padStart;
         if (align == "center") at = from + len * 0.5f - padStart - room * 0.5f;
         else if (align == "end") at = from + len - padStart - room;
         at = std::round(at * 64.0f) / 64.0f;   // not the last bits of the boxes' sums
-        into.push_back({std::clamp(at, 0.0f, max), stop});
+        into.push_back({std::clamp(at, 0.0f, max), stop, el});
         // One larger than the view may rest anywhere it fills it.
-        if (len > room && rest >= from - padStart && rest <= from + len - padStart - room) covered = true;
+        if (len > room && rest >= from - padStart && rest <= from + len - padStart - room) covered = el;
     };
     const auto visit = [&](auto&& self, const Element* parent) -> void {
         for (const Node* n : parent->childNodes()) {
@@ -204,16 +224,78 @@ AbsolutePoint ScrollMotion::snapped(const Scroll& s, float x, float y, const Scr
                 const AbsoluteRect r = absoluteBorderBox(el);
                 const ScrollInsets m = scrollInsets(el, "scroll-margin-", 0.0f, 0.0f);
                 const bool stop = styleOf(el, "scroll-snap-stop") == "always";
-                if (onY) offer(ys, coveredY, align[0], stop, r.y - view.y + now.y - m.t, r.height + m.t + m.b, view.height, pad.t, pad.b, maxY, y);
-                if (onX) offer(xs, coveredX, align.back(), stop, r.x - view.x + now.x - m.l, r.width + m.l + m.r, view.width, pad.l, pad.r, maxX, x);
+                if (onY) offer(ys, coveredY, el, align[0], stop, r.y - view.y + now.y - m.t, r.height + m.t + m.b, view.height, pad.t, pad.b, maxY, y);
+                if (onX) offer(xs, coveredX, el, align.back(), stop, r.x - view.x + now.x - m.l, r.width + m.l + m.r, view.width, pad.l, pad.r, maxX, x);
             }
             // What is inside another scroller snaps in that one.
             if (!elementClipsOverflow(el)) self(self, el);
         }
     };
     visit(visit, scroller);
-    return {coveredX ? x : choose(xs, x, s.startX, view.width, mandatory, s.user),
-            coveredY ? y : choose(ys, y, s.startY, view.height, mandatory, s.user)};
+    const AbsolutePoint to{coveredX ? x : choose(xs, x, s.startX, view.width, mandatory, s.user),
+                           coveredY ? y : choose(ys, y, s.startY, view.height, mandatory, s.user)};
+    if (targets) {
+        const auto named = [](const Element* el) { return el ? Target{const_cast<Element*>(el), el->nodeId()} : Target{}; };
+        targets->x = named(coveredX ? coveredX : snapAt(xs, to.x));
+        targets->y = named(coveredY ? coveredY : snapAt(ys, to.y));
+    }
+    return to;
+}
+
+ScrollMotion::Rest& ScrollMotion::restOf(const Scroll& s, const ScrollFrame& frame) {
+    const Target scroller = s.el ? Target{s.el, s.el->nodeId()} : Target{};
+    for (Rest& r : rests_) if (r.scroller == scroller) return r;
+    std::erase_if(rests_, [&](const Rest& r) { return r.scroller.el && !doc_.resolveNode(r.scroller.el, r.scroller.id); });
+    Rest r;
+    r.scroller = scroller;
+    if (snaps(s.el)) {
+        // Its first scroll seen: it rested where that began.
+        Scroll before = s;
+        before.user = false;
+        snapped(before, s.startX, s.startY, frame, &r.at);
+        r.heading = r.at;
+    }
+    rests_.push_back(r);
+    return rests_.back();
+}
+
+void ScrollMotion::tell(const Scroll& s, float x, float y, const ScrollFrame& frame, bool arrived) {
+    Rest& rest = restOf(s, frame);
+    const AbsolutePoint now = offsetOf(doc_, s.el);
+    if (now.x != s.startX) rest.wayX = now.x > s.startX ? 1 : -1;
+    if (now.y != s.startY) rest.wayY = now.y > s.startY ? 1 : -1;
+    if (!snaps(s.el)) return;
+    Targets on;
+    snapped(s, x, y, frame, &on);
+    if (on == (arrived ? rest.at : rest.heading)) return;
+    rest.heading = on;
+    if (arrived) {
+        rest.at = on;
+        if (doc_.cascade().usesScrollState()) doc_.markDirty();
+    }
+    SnapEvent evt(arrived ? "scrollsnapchange" : "scrollsnapchanging", s.el == nullptr);
+    evt.setIsTrusted(true);
+    evt.setSnapTargets(on.y.el, on.x.el);
+    if (s.el) dispatchDomEvent(s.el, evt);
+    else dispatchDocumentEvent(&doc_, evt);
+}
+
+void ScrollMotion::snappedOn(const Element* el, bool& x, bool& y) const {
+    x = y = false;
+    for (const Rest& r : rests_) {
+        if (r.at.x.el == el && r.at.x.id == el->nodeId()) x = true;
+        if (r.at.y.el == el && r.at.y.id == el->nodeId()) y = true;
+    }
+}
+
+void ScrollMotion::lastWay(const Element* el, int& x, int& y) const {
+    x = y = 0;
+    const bool viewport = el == doc_.documentElement();
+    for (const Rest& r : rests_) {
+        if (viewport ? r.scroller.el != nullptr : r.scroller.el != el || r.scroller.id != el->nodeId()) continue;
+        x = r.wayX;
+        y = r.wayY;
+    }
 }
 
 void ScrollMotion::step(size_t at, const ScrollFrame& frame) {
@@ -242,6 +324,7 @@ void ScrollMotion::step(size_t at, const ScrollFrame& frame) {
     s.quietMs += frame.dtMs;
     if (el ? frame.held == el : frame.viewportHeld) return;
     if (s.user && s.quietMs < kUserQuietMs) return;
+    const Scroll ended = s;
     if (!s.snapped) {
         s.snapped = true;
         const AbsolutePoint to = snapped(s, now.x, now.y, frame);
@@ -250,16 +333,16 @@ void ScrollMotion::step(size_t at, const ScrollFrame& frame) {
                 aim(s, to.x, to.y);
                 return;
             }
-            place(el, to.x, to.y, frame);
+            place(el, to.x, to.y, frame);   // its listeners may change scrolls_
         }
     }
-    const bool moved = std::abs(now.x - s.startX) > 0.0f || std::abs(now.y - s.startY) > 0.0f || s.user;
+    const bool moved = std::abs(now.x - ended.startX) > 0.0f || std::abs(now.y - ended.startY) > 0.0f || ended.user;
     forget(el);
-    Element* target = el ? el : doc_.documentElement();
-    if (!moved || !target) return;
-    Event evt("scrollend", false, false);
-    evt.setIsTrusted(true);
-    dispatchDomEvent(target, evt);
+    if (!moved) return;
+    const AbsolutePoint rest = offsetOf(doc_, el);
+    tell(ended, rest.x, rest.y, frame, /*arrived=*/true);
+    if (el && !doc_.ownsNode(el)) return;
+    if (Element* target = el ? el : doc_.documentElement()) dispatchScroll(target, "scrollend");
 }
 
 void ScrollMotion::tick(const ScrollFrame& frame) {
@@ -271,6 +354,12 @@ void ScrollMotion::tick(const ScrollFrame& frame) {
     for (const Scroll& s : scrolls_) all.push_back(s.el);
     for (Element* el : all) {
         if (el && !doc_.ownsNode(el)) continue;
+        if (const Scroll* s = find(el)) {
+            const AbsolutePoint now = offsetOf(doc_, el);
+            const Scroll under = *s;
+            tell(under, under.moving ? under.toX : now.x, under.moving ? under.toY : now.y, frame, /*arrived=*/false);
+            if (el && !doc_.ownsNode(el)) continue;
+        }
         for (size_t i = 0; i < scrolls_.size(); ++i) {
             if (scrolls_[i].el != el) continue;
             step(i, frame);

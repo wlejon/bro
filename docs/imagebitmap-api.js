@@ -3,8 +3,9 @@
  * ImageBitmap & createImageBitmap API
  * =============================================================================
  *
- * ImageBitmap is an immutable, pixel-constructed, drawable image backed by an SkImage.
- * Supports asynchronous decoding from Blobs, typed arrays, Images, and ImageData.
+ * ImageBitmap is an immutable, drawable image, made from Blobs, images,
+ * canvases, videos, VideoFrames, ImageData and typed arrays. Drawing one that
+ * is closed or transferred throws an InvalidStateError.
  *
  * @example
  *   const bmp = await createImageBitmap({ width: 4, height: 4, data: rgbaData });
@@ -25,7 +26,7 @@
  * createImageBitmap(canvas) copies what the canvas displays now, at the size
  * of its bitmap: a 2D canvas's current bitmap, a bitmaprenderer canvas's last
  * transferred bitmap at that bitmap's own size (not the width/height
- * attributes), a WebGL canvas's drawing buffer. A canvas with no context yet
+ * attributes), a WebGL canvas's drawing buffer, a 3D scene's last frame. A canvas with no context yet
  * gives transparent black at its width/height (300x150 by default) and is
  * not given a context by the call. A zero-sized canvas rejects with an
  * InvalidStateError.
@@ -114,8 +115,9 @@ class ImageData {
    *
    * @param {number} width
    * @param {number} height
+   * @param {{colorSpace?:'srgb'|'display-p3'|'srgb-linear'|'display-p3-linear'}} [settings]
    */
-  constructor(width, height) {}
+  constructor(width, height, settings) {}
 
   /**
    * Creates an ImageData object with given pixel data and dimensions.
@@ -123,8 +125,9 @@ class ImageData {
    * @param {Uint8ClampedArray} data
    * @param {number} width
    * @param {number} [height]
+   * @param {{colorSpace?:string}} [settings]
    */
-  constructor(data, width, height) {}
+  constructor(data, width, height, settings) {}
 
   /**
    *  Width in pixels.
@@ -146,6 +149,13 @@ class ImageData {
    * @type {Uint8ClampedArray}
    */
   data;
+
+  /**
+   * The colour space the pixels are in; 'srgb' unless asked otherwise.
+   * @readonly
+   * @type {string}
+   */
+  colorSpace;
 
 }
 
@@ -180,15 +190,27 @@ class ImageBitmapRenderingContext {
 
 /**
  * Asynchronously creates an ImageBitmap from an image source (Blob, HTMLImageElement,
- * HTMLCanvasElement, HTMLVideoElement, ImageBitmap, ImageData, or `{width, height, data}`),
- * optionally cropped to `(sx, sy, sw, sh)`.
+ * HTMLCanvasElement, OffscreenCanvas, HTMLVideoElement, VideoFrame, SVG `<image>`,
+ * ImageBitmap, ImageData, or `{width, height, data}`), optionally cropped to
+ * `(sx, sy, sw, sh)`: negative sizes go left and up, and what is outside of
+ * the source is transparent. A video gives the picture it shows, upright.
  *
- * @param {Blob|HTMLImageElement|HTMLCanvasElement|HTMLVideoElement|ImageBitmap|ImageData|{width:number,height:number,data:ArrayBufferView}} source
- * @param {number|{imageOrientation?:'from-image'|'none'}} [sx]
+ * Then it is resized: with one of `resizeWidth` and `resizeHeight` the other
+ * follows the shape. Smaller, it is averaged; larger, `resizeQuality` says how
+ * ('low' if left out). 'flipY' turns it upside down at last. `premultiplyAlpha`
+ * and `colorSpaceConversion` are taken and change nothing: a bitmap's pixels
+ * are straight sRGB.
+ *
+ * It rejects with a RangeError for a part of size 0, a TypeError for a source
+ * that is none, and an InvalidStateError for one without pixels (closed, not
+ * loaded, not decodable) or a bitmap that is too large.
+ *
+ * @param {Blob|HTMLImageElement|HTMLCanvasElement|OffscreenCanvas|HTMLVideoElement|VideoFrame|ImageBitmap|ImageData|{width:number,height:number,data:ArrayBufferView}} source
+ * @param {number|Object} [sx] The options, where the whole source is taken
  * @param {number} [sy]
  * @param {number} [sw]
  * @param {number} [sh]
- * @param {{imageOrientation?:'from-image'|'none'}} [options]
+ * @param {{imageOrientation?:'from-image'|'flipY'|'none', resizeWidth?:number, resizeHeight?:number, resizeQuality?:'pixelated'|'low'|'medium'|'high', premultiplyAlpha?:string, colorSpaceConversion?:string}} [options]
  * @returns {Promise<ImageBitmap>}
  */
 function createImageBitmap(source, sx, sy, sw, sh, options) {}

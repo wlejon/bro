@@ -83,7 +83,18 @@ struct SvgTextRun {
     // baseline shifts), and each glyph cluster is placed and rotated onto the
     // path at its midpoint (SvgPathMeasure).
     std::string pathD;
+    // Turned by the `rotate` list about (x, baseline), and stretched along the
+    // line by textLength with lengthAdjust="spacingAndGlyphs".
+    float rotate = 0;     // degrees
+    float scaleX = 1;
+    // The characters it shows, as the text DOM counts them (UTF-16 units).
+    size_t firstChar = 0;
+    size_t chars = 0;
 };
+
+// Where the run's own drawing (its left edge at x, on the baseline) goes: the
+// identity unless it is turned or stretched. Not for runs on a path.
+gfx::Matrix svgRunMatrix(const SvgTextRun& run);
 
 // Distance along a path → point and unit tangent, for text on a path. The
 // first contour of the path, as browsers lay text along.
@@ -109,5 +120,15 @@ std::vector<SvgTextRun> layoutSvgText(const dom::Element* textEl,
 // contributes no runs.
 bool svgTextElementBounds(const dom::Element* el, SvgTextMeasurer& m,
                           gfx::Rect& out);
+
+// SVGTextContentElement's answers (svg_text_query.cpp). A character is a UTF-16
+// unit of the text as it is shown, white space collapsed.
+struct SvgCharBox {
+    gfx::Point start, end;     // on the baseline
+    float rotation = 0;        // degrees
+    gfx::Rect extent;          // bounds of its cell
+    float advance = 0;
+};
+std::vector<SvgCharBox> svgTextChars(const dom::Element* el, SvgTextMeasurer& m);
 
 } // namespace bro::layout

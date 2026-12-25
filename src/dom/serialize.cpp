@@ -7,9 +7,11 @@
 
 #include "dom/serialize.h"
 #include "dom/comment_node.h"
+#include "dom/custom_registry.h"
 #include "dom/document.h"
 #include "dom/document_type.h"
 #include "dom/element.h"
+#include "dom/namespaced_attributes.h"
 #include "dom/shadow_root.h"
 #include "dom/text_node.h"
 
@@ -225,6 +227,12 @@ void doctypeMarkup(std::string& out, const DocumentType* dt) {
     out += ">";
 }
 
+void commentMarkup(std::string& out, const Node* node, bool xml) {
+    const std::string& data = static_cast<const CommentNode*>(node)->data();
+    if (isProcessingInstruction(node)) out += "<?" + node->nodeName() + " " + data + (xml ? "?>" : ">");
+    else out += "<!--" + data + "-->";
+}
+
 void htmlNode(std::string& out, const Node* node, const HtmlShadowOptions* shadow = nullptr);
 void htmlChildren(std::string& out, const Node* node, const HtmlShadowOptions* shadow = nullptr);
 
@@ -238,7 +246,9 @@ void htmlShadowRoot(std::string& out, const Element* el, const HtmlShadowOptions
     out += "<template shadowrootmode=\"" + root->modeString() + "\"";
     if (o.delegatesFocus) out += " shadowrootdelegatesfocus=\"\"";
     if (o.serializable) out += " shadowrootserializable=\"\"";
+    if (o.manualSlots) out += " shadowrootslotassignment=\"manual\"";
     if (o.clonable) out += " shadowrootclonable=\"\"";
+    if (serializesRegistry(root)) out += " shadowrootcustomelementregistry=\"\"";
     out += ">";
     htmlChildren(out, root, shadow);
     out += "</template>";
@@ -264,7 +274,7 @@ void htmlNode(std::string& out, const Node* node, const HtmlShadowOptions* shado
             else escapeHtml(out, static_cast<const TextNode*>(node)->data(), false);
             return;
         case NodeType::Comment:
-            out += "<!--" + static_cast<const CommentNode*>(node)->data() + "-->";
+            commentMarkup(out, node, false);
             return;
         case NodeType::DocumentType:
             doctypeMarkup(out, static_cast<const DocumentType*>(node));
@@ -282,6 +292,7 @@ void htmlNode(std::string& out, const Node* node, const HtmlShadowOptions* shado
     }
     const std::string name = htmlName(el);
     out += "<" + name;
+    if (serializesRegistry(el)) out += " customelementregistry=\"\"";
     for (const auto& [key, val] : el->attributes()) {
         out += " " + attrSpelling(key) + "=\"";
         escapeHtml(out, val, true);
@@ -293,6 +304,13 @@ void htmlNode(std::string& out, const Node* node, const HtmlShadowOptions* shado
         out += " style=\"";
         escapeHtml(out, el->style().cssText(), true);
         out += "\"";
+    }
+    if (const NamespacedAttributes* extra = el->namespacedAttributes()) {
+        for (const NamespacedAttribute& a : extra->list) {
+            out += " " + a.name + "=\"";
+            escapeHtml(out, a.value, true);
+            out += "\"";
+        }
     }
     out += ">";
     if (el->ns() == Element::Namespace::HTML && isVoidElement(name)) return;
@@ -343,6 +361,7 @@ void xmlElement(std::string& out, const Element* el, const std::string& defaultN
         out += "\"";
         prefixes.emplace_back(prefix, ns);
     }
+    if (serializesRegistry(el)) out += " customelementregistry=\"\"";
     for (const auto& [key, val] : el->attributes()) {
         out += " " + attrSpelling(key) + "=\"";
         escapeXml(out, val, true);
@@ -352,6 +371,27 @@ void xmlElement(std::string& out, const Element* el, const std::string& defaultN
         out += " style=\"";
         escapeXml(out, el->style().cssText(), true);
         out += "\"";
+    }
+    if (const NamespacedAttributes* extra = el->namespacedAttributes()) {
+        for (const NamespacedAttribute& a : extra->list) {
+            // One in a namespace needs a prefix that is bound to it here.
+            const std::string attrLocal = attributeLocalName(a.ns, a.name);
+            std::string p = a.name.size() > attrLocal.size() ? a.name.substr(0, a.name.size() - attrLocal.size() - 1)
+                                                             : std::string();
+            if (p.empty() || !prefixBound(prefixes, p, a.ns)) {
+                const auto taken = [&] {
+                    return std::any_of(prefixes.begin(), prefixes.end(), [&](const auto& b) { return b.first == p; });
+                };
+                for (int n = 1; p.empty() || taken(); ++n) p = "ns" + std::to_string(n);
+                out += " xmlns:" + p + "=\"";
+                escapeXml(out, a.ns, true);
+                out += "\"";
+                prefixes.emplace_back(p, a.ns);
+            }
+            out += " " + p + ":" + attrLocal + "=\"";
+            escapeXml(out, a.value, true);
+            out += "\"";
+        }
     }
     const auto& kids = serializedChildren(el);
     if (kids.empty()) {
@@ -372,10 +412,11 @@ void xmlElement(std::string& out, const Element* el, const std::string& defaultN
 void xmlNode(std::string& out, const Node* node, const std::string& defaultNs, PrefixMap& prefixes) {
     switch (node->nodeType()) {
         case NodeType::Text:
-            escapeXml(out, static_cast<const TextNode*>(node)->data(), false);
+            if (isCDataSection(node)) out += "<![CDATA[" + static_cast<const TextNode*>(node)->data() + "]]>";
+            else escapeXml(out, static_cast<const TextNode*>(node)->data(), false);
             return;
         case NodeType::Comment:
-            out += "<!--" + static_cast<const CommentNode*>(node)->data() + "-->";
+            commentMarkup(out, node, true);
             return;
         case NodeType::DocumentType:
             doctypeMarkup(out, static_cast<const DocumentType*>(node));
@@ -420,8 +461,7 @@ std::string serializeXml(const Node* node, const Document* doc) {
     std::string out;
     PrefixMap prefixes;
     if (doc) {
-        if (doc->doctype()) doctypeMarkup(out, doc->doctype());
-        if (doc->documentElement()) xmlNode(out, doc->documentElement(), "", prefixes);
+        for (const Node* child : doc->topLevelNodes()) xmlNode(out, child, "", prefixes);
         return out;
     }
     if (node) xmlNode(out, node, "", prefixes);

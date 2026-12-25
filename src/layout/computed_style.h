@@ -16,7 +16,9 @@
 
 #include "dom/element.h"
 
+#include <functional>
 #include <string>
+#include <vector>
 
 namespace bro::layout {
 
@@ -35,9 +37,27 @@ std::string computedProperty(dom::Element* el, const std::string& prop,
                              ShapedTextMetrics* metrics,
                              const char* pseudo = nullptr);
 
+// Every longhand a computed style has, in the order it lists them.
+const std::vector<std::string>& computedLonghands();
+
 // A shorthand's resolved value, serialized from its longhands as Chromium does
 // (computed_shorthand.cpp); false when `prop` is not one it serializes.
 bool computedShorthand(dom::Element* el, const std::string& prop, ShapedTextMetrics* metrics, std::string& out,
                        const char* pseudo = nullptr);
+
+// computed_transforms.cpp. The resolved value of transform, translate, rotate,
+// scale, perspective and the two origins, from the one in the style; false for
+// any other property, and where the style's value stands as it is.
+bool computedTransform(const dom::Element* el, const std::string& prop, const std::string& value,
+                       const htmlayout::css::ComputedStyle& style, const htmlayout::layout::LayoutBox& box,
+                       const char* pseudo, std::string& out);
+
+// computed_grid.cpp. A grid-* longhand's resolved value from its declared one
+// and the box; and grid, grid-template, grid-area, grid-row and grid-column
+// from their longhands, false for any other property.
+std::string computedGridValue(const std::string& prop, const std::string& value, float fontSize,
+                              const htmlayout::layout::LayoutBox& box);
+bool computedGridShorthand(const std::string& prop, const std::function<std::string(const std::string&)>& get,
+                           std::string& out);
 
 }  // namespace bro::layout

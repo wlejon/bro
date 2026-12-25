@@ -50,31 +50,33 @@ std::vector<uint8_t> evened(const std::vector<uint8_t>& from, int w, int h, int 
 
 } // namespace
 
-int picturePlanes(PictureFormat format, int width, int height, PicturePlane out[4]) {
-    const int cw = (width + 1) / 2, ch = (height + 1) / 2;
-    const size_t luma = static_cast<size_t>(width) * height, chroma = static_cast<size_t>(cw) * ch;
-    switch (format) {
-        case PictureFormat::I420:
-        case PictureFormat::I420A:
-            out[0] = {0, width, height, 1, 0, 0};
-            out[1] = {luma, cw, ch, 1, 1, 1};
-            out[2] = {luma + chroma, cw, ch, 1, 1, 1};
-            if (format == PictureFormat::I420) return 3;
-            out[3] = {luma + 2 * chroma, width, height, 1, 0, 0};
-            return 4;
-        case PictureFormat::NV12:
-            out[0] = {0, width, height, 1, 0, 0};
-            out[1] = {luma, cw * 2, ch, 2, 1, 1};
-            return 2;
-        default:
-            out[0] = {0, width * 4, height, 4, 0, 0};
-            return 1;
+int picturePlanes(PictureFormat format, int width, int height, PicturePlane out[4], int depth) {
+    if (pictureIsRgb(format)) {
+        out[0] = {0, width * 4, height, 4, 0, 0};
+        return 1;
     }
+    if (format == PictureFormat::NV12) {
+        const int cw = (width + 1) / 2, ch = (height + 1) / 2;
+        out[0] = {0, width, height, 1, 0, 0};
+        out[1] = {static_cast<size_t>(width) * height, cw * 2, ch, 2, 1, 1};
+        return 2;
+    }
+    const int across = format == PictureFormat::I444 || format == PictureFormat::I444A ? 0 : 1;
+    const int down = format == PictureFormat::I420 || format == PictureFormat::I420A ? 1 : 0;
+    const int sample = depth > 8 ? 2 : 1;
+    const int cw = (width + across) >> across, ch = (height + down) >> down;
+    const size_t luma = static_cast<size_t>(width) * height * sample, chroma = static_cast<size_t>(cw) * ch * sample;
+    out[0] = {0, width * sample, height, sample, 0, 0};
+    out[1] = {luma, cw * sample, ch, sample, across, down};
+    out[2] = {luma + chroma, cw * sample, ch, sample, across, down};
+    if (!pictureHasAlpha(format)) return 3;
+    out[3] = {luma + 2 * chroma, width * sample, height, sample, 0, 0};
+    return 4;
 }
 
-size_t pictureBytes(PictureFormat format, int width, int height) {
+size_t pictureBytes(PictureFormat format, int width, int height, int depth) {
     PicturePlane planes[4];
-    const int n = picturePlanes(format, width, height, planes);
+    const int n = picturePlanes(format, width, height, planes, depth);
     const PicturePlane& last = planes[n - 1];
     return last.offset + static_cast<size_t>(last.rowBytes) * last.rows;
 }
@@ -84,6 +86,11 @@ bool pictureIsRgb(PictureFormat format) {
            format == PictureFormat::BGRX;
 }
 
+bool pictureHasAlpha(PictureFormat format) {
+    return format == PictureFormat::RGBA || format == PictureFormat::BGRA || format == PictureFormat::I420A ||
+           format == PictureFormat::I422A || format == PictureFormat::I444A;
+}
+
 util::YuvColour encodedColour() {
     util::YuvColour c;
     c.matrix = util::YuvColour::Matrix::Bt709;
@@ -91,7 +98,8 @@ util::YuvColour encodedColour() {
 }
 
 std::vector<uint8_t> pictureRgba(const Picture& p) {
-    if (p.width <= 0 || p.height <= 0 || p.bytes.size() < pictureBytes(p.format, p.width, p.height)) return {};
+    const int depth = p.colour.depth;
+    if (p.width <= 0 || p.height <= 0 || p.bytes.size() < pictureBytes(p.format, p.width, p.height, depth)) return {};
     if (p.format == PictureFormat::RGBA) return p.bytes;
 
     const size_t pixels = static_cast<size_t>(p.width) * p.height;
@@ -110,11 +118,12 @@ std::vector<uint8_t> pictureRgba(const Picture& p) {
     }
 
     PicturePlane planes[4];
-    const int n = picturePlanes(p.format, p.width, p.height, planes);
+    const int n = picturePlanes(p.format, p.width, p.height, planes, depth);
     const uint8_t* y = p.bytes.data();
     const uint8_t* u = nullptr;
     const uint8_t* v = nullptr;
     const int cw = (p.width + 1) / 2, ch = (p.height + 1) / 2;
+    int strideC = planes[1].rowBytes;
     std::vector<uint8_t> apart;
     if (p.format == PictureFormat::NV12) {
         const size_t chroma = static_cast<size_t>(cw) * ch;
@@ -126,21 +135,31 @@ std::vector<uint8_t> pictureRgba(const Picture& p) {
         }
         u = apart.data();
         v = apart.data() + chroma;
+        strideC = cw;
     } else {
         u = p.bytes.data() + planes[1].offset;
         v = p.bytes.data() + planes[2].offset;
     }
-    util::i420ToRgba(y, u, v, p.width, cw, cw, p.width, p.height, rgba.data(), p.width * 4, p.colour);
+    util::yuvToRgba(y, u, v, planes[0].rowBytes, strideC, strideC, p.width, p.height, planes[1].acrossShift,
+                    planes[1].downShift, rgba.data(), p.width * 4, p.colour);
     if (n == 4) {
         const uint8_t* a = p.bytes.data() + planes[3].offset;
-        for (size_t i = 0; i < pixels; ++i) rgba[i * 4 + 3] = a[i];
+        for (size_t i = 0; i < pixels; ++i) {
+            if (depth <= 8) {
+                rgba[i * 4 + 3] = a[i];
+            } else {
+                uint16_t deep = 0;
+                std::memcpy(&deep, a + 2 * i, 2);
+                rgba[i * 4 + 3] = static_cast<uint8_t>(std::min(deep >> (depth - 8), 255));
+            }
+        }
     }
     return rgba;
 }
 
 bool encoderPlanes(const Picture& p, int width, int height, EncoderPlanes& out) {
     if (width <= 0 || height <= 0 || p.width <= 0 || p.height <= 0) return false;
-    if (p.bytes.size() < pictureBytes(p.format, p.width, p.height)) return false;
+    if (p.bytes.size() < pictureBytes(p.format, p.width, p.height, p.colour.depth)) return false;
     out.width = width;
     out.height = height;
 
@@ -168,7 +187,7 @@ bool encoderPlanes(const Picture& p, int width, int height, EncoderPlanes& out) 
 
     std::vector<uint8_t> rgba = pictureRgba(p);
     if (rgba.empty()) return false;
-    if (p.format == PictureFormat::RGBA || p.format == PictureFormat::BGRA || p.format == PictureFormat::I420A) {
+    if (pictureHasAlpha(p.format)) {
         for (size_t i = 0; i + 3 < rgba.size(); i += 4) {
             const int a = rgba[i + 3];
             if (a == 255) continue;

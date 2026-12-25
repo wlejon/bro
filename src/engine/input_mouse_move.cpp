@@ -9,6 +9,7 @@
 #include "engine/replaced_elements.h"
 #include "engine/settings.h"
 #include "engine/iframe.h"
+#include "dom/control_state.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/element_geometry.h"
@@ -54,14 +55,29 @@ bool paintsBackground(dom::Element* el) {
 }
 }  // namespace
 
+// The pointer left `frameEl`: nothing in its document, or in a frame in that,
+// is hovered.
+void Engine::Impl::iframeClearHover(dom::Element* frameEl) {
+    auto* dp = frameEl ? static_cast<IframeDoc*>(frameEl->iframeDoc()) : nullptr;
+    if (!dp || !dp->hoveredElement.held()) return;
+    if (dom::Element* sub = dp->hoveredElement.get()) {
+        iframeClearHover(sub);
+        sub->markDirty();
+    }
+    dp->hoveredElement.reset();
+    uiDirty_ = true;
+}
+
 dom::Element* Engine::Impl::iframeSetHover(dom::Element* frameEl, float docX, float docY) {
     if (!frameEl || !frameEl->iframeDoc()) return nullptr;
     auto* dp = static_cast<IframeDoc*>(frameEl->iframeDoc());
     if (!dp->document) return nullptr;
     dom::AbsoluteRect box = dom::absoluteContentBox(frameEl);
     dom::Element* sub = iframeHitTest(dp, docX - box.x, docY - box.y);
+    if (sub && sub->iframeDoc()) iframeSetHover(sub, docX - box.x, docY - box.y);
     dom::Element* prev = dp->hoveredElement.get();
     if (sub != prev || (!sub && dp->hoveredElement.held())) {
+        if (prev) iframeClearHover(prev);
         if (prev) prev->markDirty();
         if (sub) sub->markDirty();
         dp->hoveredElement.assign(dp->document.get(), sub);
@@ -78,6 +94,7 @@ bool Engine::Impl::iframeHandleMouseMove(dom::Element* frameEl, float docX, floa
     dom::AbsoluteRect box = dom::absoluteContentBox(frameEl);
     float lx = docX - box.x, ly = docY - box.y;
     dom::Element* sub = iframeSetHover(frameEl, docX, docY);
+    if (sub && iframeHandleMouseMove(sub, lx, ly, movementX, movementY, mod)) return true;   // a frame in it
     if (sub) {
         dom::MouseEvent moveEvt("mousemove");
         populateMouseEvent(moveEvt, lx, ly, 0, input_.pressedButtons, movementX, movementY,
@@ -91,14 +108,7 @@ bool Engine::Impl::iframeHandleMouseMove(dom::Element* frameEl, float docX, floa
 void Engine::Impl::setAppHover(dom::Element* target, float x, float y, float xrel, float yrel) {
     dom::Element* prevHover = input_.hoveredElement.get();
     if (target == prevHover) return;
-    if (prevHover && prevHover->iframeDoc()) {
-        auto* pdp = static_cast<IframeDoc*>(prevHover->iframeDoc());
-        if (pdp->hoveredElement.held()) {
-            if (dom::Element* prevSub = pdp->hoveredElement.get()) prevSub->markDirty();
-            pdp->hoveredElement.reset();
-            uiDirty_ = true;
-        }
-    }
+    iframeClearHover(prevHover);
     int mod = engine_.currentModState();
     // The hover transition, as the UI Events and Pointer Events
     // specs order it: out on the element left, leave on it and each
@@ -113,6 +123,7 @@ void Engine::Impl::setAppHover(dom::Element* target, float x, float y, float xre
                           xrel, yrel, scrollY_, mod, static_cast<float>(engine_.contentTop()));
         evt.setRelatedTarget(related);
         applyMouseOffset(evt, el);
+        if (type[0] == 'p') describePointer(evt);
         dispatchEvent(el, evt);
     };
     std::vector<dom::Element*> left, entered;
@@ -415,7 +426,7 @@ void Engine::handleMouseMove(float x, float y, float xrel, float yrel) {
             }
             char buf[64];
             snprintf(buf, sizeof(buf), "%g", static_cast<double>(val));
-            activeEl->setAttribute("value", buf);
+            dom::setEditText(activeEl, buf);
             impl_->dispatchInputEvent(activeEl);
             impl_->uiDirty_ = true;
         }
@@ -557,7 +568,7 @@ bool Engine::Impl::pickHtmlNodeUnderMouse(dom::Element* canvasEl, float docX, fl
         if (!root) continue;
 
         auto* layoutNode = htmlayout::layout::hitTest(root, pick.localPxX, pick.localPxY);
-        auto* hitEl = layout::hitElement(layoutNode, pick.localPxX, pick.localPxY);
+        auto* hitEl = layout::hitElement(layoutNode, pick.localPxX, pick.localPxY, 0.0f, renderer_.get());
         if (!hitEl) continue;
         const bool onBackdropBox =
             static_cast<layout::LayoutNodeAdapter*>(layoutNode)->element() == hitEl &&

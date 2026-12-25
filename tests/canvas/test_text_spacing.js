@@ -19,4 +19,13 @@ g.strokeStyle = 'rgba(0,0,0,0.996)'; const path = extent(() => g.strokeText('Nam
 assert(Math.abs(solid.l - path.l) <= 1 && Math.abs(solid.r - path.r) <= 1 && Math.abs(solid.ink / path.ink - 1) < 0.05, `the same stroke: ${JSON.stringify(solid)}, ${JSON.stringify(path)}`);
 g.save(); g.translate(200, 100); g.rotate(0.6); g.strokeStyle = '#000'; const turned = extent(() => g.strokeText('Name 7', -60, 0)); g.strokeStyle = 'rgba(0,0,0,0.996)'; const turnedPath = extent(() => g.strokeText('Name 7', -60, 0)); g.restore();
 assert(Math.abs(turned.ink / turnedPath.ink - 1) < 0.05, `turned: ${turned.ink}, ${turnedPath.ink}`);
+
+// Without hinting: the width SVG text has, in proportion to the size.
+assert(g.textRendering === 'auto', 'textRendering at first');
+g.save(); g.textRendering = 'nonsense'; assert(g.textRendering === 'auto', 'a word that is not one');
+g.textRendering = 'geometricPrecision'; g.font = '13px Arial'; const small = w('Hinting moves widths');
+g.font = '130px Arial'; assert(Math.abs(w('Hinting moves widths') / 10 - small) < 0.05, `in proportion: ${small}, ${w('Hinting moves widths') / 10}`);
+const holder = document.createElement('div'); holder.innerHTML = '<svg width="300" height="40"><text y="20" font-family="Arial" font-size="13">Hinting moves widths</text></svg>'; document.body.append(holder); flush();
+const svgWidth = holder.querySelector('text').getComputedTextLength(); assert(Math.abs(svgWidth - small) < 0.05, `the width in an svg: ${svgWidth}, ${small}`);
+g.restore(); assert(g.textRendering === 'auto', 'textRendering restored');
 console.log('text spacing ok');

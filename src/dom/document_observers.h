@@ -7,6 +7,7 @@
 
 #include "dom/event_target.h"
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,21 @@ public:
     // bro::engine::Engine::addWindowEventListener wraps this for the app realm.
     NativeListenerList& windowListeners() { return windowListeners_; }
     const NativeListenerList& windowListeners() const { return windowListeners_; }
+
+    // The document's own (`document.addEventListener`): the step of an
+    // event's path between <html> and the window, and the target of
+    // dispatchDocumentEvent (event_dispatch.h).
+    NativeListenerList& documentListeners() { return documentListeners_; }
+
+    // Whether events go on from the document to a window. A document a
+    // script made (DOMParser, createHTMLDocument, cloneNode) has none.
+    bool hasWindow() const { return hasWindow_; }
+    void setHasWindow(bool v) { hasWindow_ = v; }
+
+    // The scoped custom element registry a document without a window was given
+    // (custom_registry.h), or 0.
+    uint64_t scopedRegistry() const { return scopedRegistry_; }
+    void setScopedRegistry(uint64_t id) { scopedRegistry_ = id; }
 
     // External host layers that wrap elements (e.g. the Bronze host holds a
     // compiled-side object per element, keyed by raw Element*). Observers receive
@@ -80,6 +96,9 @@ public:
         // Both borrowed for the duration of the call and never stored: an
         // observer that wants either past its own return copies it.
         const std::string* attributeName = nullptr;  // Attributes only
+        // Of an attribute whose name does not say it (namespaced_attributes.h);
+        // `attributeName` is its local name then.
+        const std::string* attributeNamespace = nullptr;
         const std::string* oldValue = nullptr;       // Attributes / CharacterData
         // ChildList, a replace-all only: every node added / removed, in
         // order, in place of the single `added` / `removed` above.
@@ -106,11 +125,24 @@ public:
     using ElementClonedCallback = void(*)(Document*, Element* src, Element* clone);
     void setElementClonedCallback(ElementClonedCallback cb) { elementClonedCb_ = cb; }
 
+    // An id no element of the document had until now (Document::
+    // registerElementId): the host answers `window.<id>` with the element, and
+    // may have remembered the name as absent. One for the process.
+    using NewIdHook = void(*)(const std::string& id);
+    static void setNewIdHook(NewIdHook hook) { newIdHook_ = hook; }
+    // The same for a `name` no element was given until now, which names a
+    // form, an image or a frame on the window.
+    static void tellNewName(const std::string& name) { if (newIdHook_) newIdHook_(name); }
+
 protected:
     NativeListenerList windowListeners_;
+    NativeListenerList documentListeners_;
+    bool hasWindow_ = true;
+    uint64_t scopedRegistry_ = 0;
     std::vector<NodeObserver> nodeFreedObservers_;
     std::vector<MutationObserverFn> mutationObservers_;
     ElementClonedCallback elementClonedCb_ = nullptr;
+    static inline NewIdHook newIdHook_ = nullptr;
 };
 
 } // namespace bro::dom

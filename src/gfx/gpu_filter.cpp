@@ -31,7 +31,7 @@ public:
 
 private:
     // filter.bk's steps.
-    enum class Step : uint32_t { Blur, Matrix, Table, ToLinear, ToSrgb, Arithmetic, Grow, Noise, Repeat, Displace, Light };
+    enum class Step : uint32_t { Blur, Matrix, Table, ToLinear, ToSrgb, Arithmetic, Grow, Noise, Repeat, Displace, Light, Convolve };
 
     const GpuPicture& input(const Filter& f, size_t k) {
         if (k >= f.in.size() || !f.in[k]) return source_;
@@ -243,6 +243,17 @@ private:
                 });
             }
             case K::Diffuse: case K::Specular: return light(f, in);
+            case K::Convolve: {
+                const Convolution v(f, space_);
+                if (!v.valid) return in;
+                return step(Step::Convolve, f.tile == Tile::None ? v.reach(in.at) : all_, in, {}, [&] {
+                    for (int n : {v.wide, v.high, v.atX, v.atY, v.stepX, v.stepY, int(v.tile), v.edge.left, v.edge.top,
+                                  v.edge.right, v.edge.bottom, f.only ? 1 : 0})
+                        on_.word(n);
+                    on_.word(p[4]), on_.word(p[5]);
+                    for (size_t k = size_t(v.wide) * size_t(v.high); k-- > 0;) on_.word(f.values[k]);
+                });
+            }
             case K::Crop: return in;
         }
         return in;

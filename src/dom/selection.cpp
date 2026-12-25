@@ -59,7 +59,7 @@ std::string Selection::type() const {
 }
 
 std::string Selection::toString() const {
-    return hasRange_ ? range_->toString() : std::string{};
+    return hasRange_ ? range_->shownText() : std::string{};
 }
 
 void Selection::setRange(Node* s, int sOff, Node* e, int eOff, Direction dir) {
@@ -90,9 +90,8 @@ void Selection::addRange(const Range& r) {
 
 void Selection::addSharedRange(std::shared_ptr<Range> r) {
     if (!r || !r->startContainer() || !r->endContainer()) return;
-    // A range from another document cannot be this selection's range; take
-    // a copy of its boundaries' shape instead of aliasing it.
-    if (r->document() != document_) { addRange(*r); return; }
+    // A range in another document cannot be this selection's.
+    if (r->document() != document_) return;
     range_ = std::move(r);
     hasRange_ = true;
     direction_ = Forward;
@@ -120,6 +119,7 @@ void Selection::removeAllRanges() {
 
 void Selection::collapse(Node* node, int offset) {
     if (!node) { removeAllRanges(); return; }
+    if (node->document() != document_) return;
     detachShared();
     range_->setStart(node, offset);
     range_->setEnd(node, offset);
@@ -153,13 +153,13 @@ void Selection::collapseToEnd() {
 // Extend the focus endpoint of the selection to (node, offset). If the focus
 // moves backward past the anchor, swap direction.
 void Selection::extend(Node* node, int offset) {
-    if (!node) return;
+    if (!node || node->document() != document_) return;
     if (!hasRange_) { collapse(node, offset); return; }
     Node* anchorN = anchorNode();
     int anchorO = anchorOffset();
     detachShared();
     // Build a fresh range with anchor as one endpoint and the new focus as
-    // the other; Range::setStart/setEnd + normalize() handles ordering.
+    // the other; Range::setStart/setEnd handle the ordering.
     range_->setStart(anchorN, anchorO);
     range_->setEnd(anchorN, anchorO);
     // Determine which endpoint to move.
@@ -184,7 +184,7 @@ void Selection::extend(Node* node, int offset) {
 }
 
 void Selection::selectAllChildren(Node* node) {
-    if (!node) return;
+    if (!node || node->document() != document_) return;
     detachShared();
     range_->selectNodeContents(node);
     hasRange_ = true;
@@ -196,7 +196,7 @@ bool Selection::containsNode(Node* node, bool allowPartial) const {
     if (!hasRange_ || !node) return false;
     if (allowPartial) return range_->intersectsNode(node);
     // Fully contained: start of node >= range start AND end of node <= range end.
-    Node* parent = node->parentNode();
+    Node* parent = treeParent(node);
     if (!parent) return false;
     int idx = -1;
     const auto& kids = parent->childNodes();

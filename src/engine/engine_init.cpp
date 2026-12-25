@@ -643,10 +643,7 @@ void Engine::Impl::construct(const EngineConfig& config) {
                                         const std::string& key) {
         if (category == "graphics" || category == "*") {
             auto& g = settings_->graphics();
-            if ((key == "fullscreen" || key == "*") && window_) {
-                window_->setFullscreen(g.fullscreen);
-                engine_.setFullscreenState(g.fullscreen);
-            }
+            if ((key == "fullscreen" || key == "*") && window_) window_->setFullscreen(g.fullscreen);
             if ((key == "vsync" || key == "*") && window_) {
                 window_->setVSync(g.vsync);
                 if (vulkanSwapchain_) vulkanSwapchain_->setVSync(g.vsync);

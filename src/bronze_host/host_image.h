@@ -68,14 +68,6 @@ struct HostImage {
 };
 const HostImage* hostImageOf(Value v);
 
-// Start loading `src` into the <img> `el` (layout::loadImageElement): the
-// decode runs off the page thread and `load` / `error` follow as a task.
-// Shared by `new Image()` and an <img> element, because a texture must not
-// depend on which of the two the page built. A relative `src` resolves
-// against the element's document's base path — an <img> in a system panel or
-// an <iframe> names a file beside ITS markup, not the app's.
-void loadHostImage(dom::Element* el, const std::string& src);
-
 // Settle pending decode() promises and createImageBitmap(blob) promises whose
 // decodes finished (host_image.cpp). The image frame pump: once a frame,
 // after layout::pumpImageLoads.

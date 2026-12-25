@@ -20,9 +20,13 @@ public:
     explicit ElTextarea(render::Renderer* renderer);
 
     dom::ControlKind kind() const override { return dom::ControlKind::Textarea; }
-    void intrinsicSize(float& w, float& h, float /*maxWidth*/) override {
+    void intrinsicSize(float& w, float& h, float maxWidth) override {
         getContentSize(w, h);
+        fitContent(w, h, maxWidth);
     }
+    // Under field-sizing: content, the size of the text (or the placeholder)
+    // instead, its lines broken at `maxWidth` or the width the style gives.
+    void fitContent(float& w, float& h, float maxWidth);
 
     // docOffsetX/Y: the draw pass's document→surface translation, used to land
     // lastDrawPos() in the pass's surface space — see ElInput::draw.
@@ -45,7 +49,10 @@ public:
     // multi-byte character is snapped onto a character boundary: a range grows
     // outward to whole characters, a caret settles on the boundary at or
     // before it.
-    void setSelectionRange(int start, int end);
+    // `backward`: the cursor is at the start.
+    void setSelectionRange(int start, int end, bool backward = false);
+    bool selectionBackward() const { return sel_.caret < sel_.anchor; }
+    void resetTextSelection() override { sel_.set(0, 0); }
     void selectAll();
     // The selected substring of the value — what a copy/cut takes.
     std::string selectedText() const;
@@ -121,7 +128,10 @@ public:
     // text-input area so the IME candidate window tracks the caret.
     bool caretRect(float& x, float& y, float& w, float& h);
 
-    void setElement(dom::Element* el) { elem_ = el; }
+    void setElement(dom::Element* el) {
+        elem_ = el;
+        if (const int at = dom::initialCaretOf(el)) sel_.collapseTo(at);
+    }
     dom::Element* element() const { return elem_; }
 
     int rows() const;

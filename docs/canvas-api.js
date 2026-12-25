@@ -335,6 +335,8 @@ class CanvasRenderingContext2D {
   shadowColor;
 
   /**
+   * A CSS font shorthand. A relative size (em, %, lh, rem, vw, ...) is of the
+   * canvas element's own style when it is set, and reads back in px.
    * @type {string}
    */
   font;
@@ -372,6 +374,14 @@ class CanvasRenderingContext2D {
    * @type {string}
    */
   fontKerning;
+
+  /**
+   * "auto", "optimizeSpeed", "optimizeLegibility" or "geometricPrecision",
+   * which leaves out hinting: measureText then gives the width SVG text has at
+   * that size, and text is drawn as SVG draws it.
+   * @type {string}
+   */
+  textRendering;
 
   /**
    * false samples drawImage and patterns nearest-neighbour, whatever the
@@ -609,6 +619,17 @@ class CanvasRenderingContext2D {
   isPointInPath(pathOrX, xOrY, yOrRule, fillRule) {}
 
   /**
+   * Draw a picture: an `<img>`, a `<video>`, an ImageBitmap, a VideoFrame, an
+   * OffscreenCanvas or a `<canvas>`, a 2D one, a WebGL or WebGPU one, or a 3D
+   * scene's. A WebGL canvas gives its drawing buffer: draw it in the same
+   * frame, or with `preserveDrawingBuffer`. A scene's gives the last frame
+   * drawn of it, at its render size and without the 2D nodes over it
+   * (`scene.captureFrame()` renders one now). Those are read back from the GPU
+   * on each call, which waits for it.
+   *
+   * What of the source rectangle is outside the picture is not drawn, nor is
+   * its share of the destination. A negative width or height names the same
+   * rectangle from its other side; an empty or non-finite one draws nothing.
    * @param {*} image
    * @param {number} sx
    * @param {number} sy
@@ -622,15 +643,34 @@ class CanvasRenderingContext2D {
   drawImage(image, sx, sy, sw, sh, dx, dy, dw, dh) {}
 
   /**
+   * The settings getContext('2d', settings) was given, with the usual values
+   * for the others. The bitmap is 8-bit sRGB with alpha whatever they say;
+   * `colorSpace` is the one getImageData and createImageData answer in unless
+   * told another.
+   * @returns {{alpha:boolean, desynchronized:boolean, willReadFrequently:boolean, colorSpace:string, colorType:string}}
+   */
+  getContextAttributes() {}
+
+  /**
+   * Draw a focus ring along the current path, or along `path`, if `element`
+   * has the focus and is inside the canvas element.
+   * @param {Path2D|Element} pathOrElement
+   * @param {Element} [element] After a path
+   */
+  drawFocusIfNeeded(pathOrElement, element) {}
+
+  /**
    * @param {number} sx
    * @param {number} sy
    * @param {number} sw
    * @param {number} sh
+   * @param {{colorSpace?:'srgb'|'display-p3'|'srgb-linear'|'display-p3-linear'}} [settings] The space to convert to
    * @returns {ImageData}
    */
-  getImageData(sx, sy, sw, sh) {}
+  getImageData(sx, sy, sw, sh, settings) {}
 
   /**
+   * Put pixels as they are, converted from the image data's `colorSpace`.
    * @param {ImageData} imageData
    * @param {number} dx
    * @param {number} dy
@@ -644,9 +684,10 @@ class CanvasRenderingContext2D {
   /**
    * @param {(number|ImageData)} swOrImagedata
    * @param {number} [sh]
+   * @param {{colorSpace?:string}} [settings] With a width and a height
    * @returns {ImageData}
    */
-  createImageData(swOrImagedata, sh) {}
+  createImageData(swOrImagedata, sh, settings) {}
 
   /**
    * @param {number} x0
@@ -691,6 +732,7 @@ class CanvasRenderingContext2D {
   measureText(text) {}
 
   /**
+   * A list of odd length is put twice, and getLineDash() answers it so.
    * @param {Array<number>} segments
    */
   setLineDash(segments) {}

@@ -129,6 +129,8 @@ void DrawTraversal::draw(dom::Element* root, float scrollX, float scrollY,
     // (paint_cache.h) keep what they saw in it, and anything stamped from now
     // on is newer than that.
     dom::Element::advancePaintEpoch();
+    ++drawCount_;
+    std::erase_if(childIndexes_, [this](const auto& e) { return e.second->lastDraw + 120 < drawCount_; });
     auto rootSC = buildStackingContextTree(root, scrollX, scrollY);
     // Each box through the span cache, when it is on.
     activeCache_ = beginPaintCache(root);
@@ -400,21 +402,7 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     }
     // clip-path: inside the mask and opacity, outside the filter (the filtered
     // group is what is clipped, a drop shadow's spill too), around every step.
-    {
-        auto cpIt = rootStyle.find("clip-path");
-        if (cpIt != rootStyle.end() && !cpIt->second.empty() && cpIt->second != "none") {
-            float fontSize = 16.0f;
-            if (auto fsIt = rootStyle.find("font-size"); fsIt != rootStyle.end())
-                fontSize = htmlayout::layout::resolveLength(fsIt->second, 16.0f, 16.0f);
-            auto pts = parseClipPathPolygon(cpIt->second, rbw, rbh, fontSize);
-            if (!pts.empty()) {
-                for (auto& pt : pts) { pt.x += rbx; pt.y += rby; }
-                wrappedClip = true;
-                renderer_->save();
-                renderer_->setClipPolygon(pts);
-            }
-        }
-    }
+    wrappedClip = pushClipPath(*renderer_, rootStyle, rbx, rby, rbw, rbh);
     {
         auto fIt = rootStyle.find("filter");
         if (fIt != rootStyle.end() && !fIt->second.empty() && fIt->second != "none") {
@@ -577,7 +565,7 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
         scRootClipped_.erase(sc->root);
         if (wrappedFilter) renderer_->restore();
         if (wrappedClip) renderer_->restore();
-        if (wrappedMask) paintMaskImage(rootStyle, rbx, rby, rbw, rbh);
+        if (wrappedMask) paintMaskImage(rootStyle, sc->root->layoutBox(), rbx, rby, rbw, rbh);
         if (wrappedOpacity) renderer_->restore();
         if (wrappedTransform) renderer_->restore();
         if (wrappedBlend) renderer_->restore();

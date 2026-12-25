@@ -1,18 +1,13 @@
 // The geometry interfaces (W3C Geometry Interfaces Module Level 1), as
 // JavaScript: DOMRectReadOnly / DOMRect / DOMRectList, DOMPointReadOnly /
 // DOMPoint, DOMMatrixReadOnly / DOMMatrix (WebKitCSSMatrix is the same
-// constructor) and DOMQuad; the legacy SVG types Chromium still hands out —
-// SVGMatrix, SVGPoint, SVGRect, SVGTransform and SVGTransformList — and the
-// SVG element methods that answer them: getBBox, getCTM, getScreenCTM,
-// createSVGPoint / createSVGMatrix / createSVGRect / createSVGTransform,
-// createSVGTransformFromMatrix, and `transform.baseVal`.
+// constructor) and DOMQuad. SVG's own types are js/svg_dom.js.
 //
 // Values follow Chromium's (rotations through exact sines at multiples of
-// 90 degrees, toString with the shortest round-tripping numbers). The SVG
-// geometry is the layout's, read through `__bro_geometry`
-// (host_geometry_hooks.cpp), and the host makes its rect and matrix results
-// (getBoundingClientRect, getClientRects, a canvas's getTransform) through
-// the factories this module puts on that object.
+// 90 degrees, toString with the shortest round-tripping numbers). The host
+// makes its rect and matrix results (getBoundingClientRect, getClientRects, a
+// canvas's getTransform) through the factories this module puts on
+// `__bro_geometry` (host_geometry_hooks.cpp).
 (function () {
     'use strict';
 
@@ -727,8 +722,8 @@
     };
 
     // --- Globals and the host's factories ---------------------------------------
-    // Legacy SVG types and element hooks live in js/geometry_svg.js, which runs
-    // right after this module inside installGeometryModule().
+    // For js/svg_dom.js, which runs right after this module inside
+    // installGeometryModule().
 
     function installInterfaces(defs) {
         for (const name of Object.keys(defs)) {

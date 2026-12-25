@@ -8,6 +8,9 @@
 //   unobserveMutations(node, subtree)   ...and stops when the last interest goes
 //   takeMutations()                     the raw notices since the last take,
 //                                       each naming the watched nodes it hit
+//   mutationStamp()                     counts removals from watched subtrees,
+//                                       which go on being watched until
+//   endMutationTurn()                   is called, as observers are notified
 //   onMutation(fn)                      fn() runs when the first notice lands
 //                                       after a take — this file queues the
 //                                       delivery microtask from it
@@ -72,7 +75,7 @@
 
     class MutationRecord {
         constructor(type, target, addedNodes, removedNodes, previousSibling,
-                    nextSibling, attributeName, oldValue) {
+                    nextSibling, attributeName, attributeNamespace, oldValue) {
             this.type = type;
             this.target = target;
             this.addedNodes = addedNodes;
@@ -80,7 +83,7 @@
             this.previousSibling = previousSibling;
             this.nextSibling = nextSibling;
             this.attributeName = attributeName;
-            this.attributeNamespace = null;
+            this.attributeNamespace = attributeNamespace;
             this.oldValue = oldValue;
         }
     }
@@ -90,10 +93,10 @@
     // options observe() was given for it) and the record queue.
     const moState = new WeakMap();
 
-    // Every observer with at least one registration, in creation order —
-    // the spec's "notify list". An observer that disconnects leaves it and
-    // becomes collectable.
+    // Every observer with at least one registration. One that disconnects
+    // leaves it and becomes collectable.
     const activeMutationObservers = new Set();
+    let mutationObserversMade = 0;
     let mutationMicrotaskQueued = false;
 
     // The observe() options algorithm (DOM §4.3.1), including the two
@@ -104,11 +107,12 @@
         if (typeof o !== 'object') {
             throw new TypeError('MutationObserver.observe: options must be an object');
         }
-        const hasAttributeOldValue = 'attributeOldValue' in o;
-        const hasAttributeFilter = 'attributeFilter' in o;
-        const hasCharacterDataOldValue = 'characterDataOldValue' in o;
-        let attributes = 'attributes' in o ? !!o.attributes : undefined;
-        let characterData = 'characterData' in o ? !!o.characterData : undefined;
+        // A member that is undefined is one not given.
+        const hasAttributeOldValue = o.attributeOldValue !== undefined;
+        const hasAttributeFilter = o.attributeFilter !== undefined;
+        const hasCharacterDataOldValue = o.characterDataOldValue !== undefined;
+        let attributes = o.attributes === undefined ? undefined : !!o.attributes;
+        let characterData = o.characterData === undefined ? undefined : !!o.characterData;
         if (attributes === undefined && (hasAttributeOldValue || hasAttributeFilter)) {
             attributes = true;
         }
@@ -135,6 +139,9 @@
         }
         let attributeFilter = null;
         if (hasAttributeFilter) {
+            if (o.attributeFilter === null || typeof o.attributeFilter !== 'object') {
+                throw new TypeError('MutationObserver.observe: attributeFilter must be a sequence');
+            }
             attributeFilter = new Set();
             for (const name of o.attributeFilter) attributeFilter.add(String(name));
         }
@@ -163,25 +170,21 @@
         let wantOldValue = false;
         for (let i = 0; i < raw.nodes.length; i++) {
             const node = raw.nodes[i];
-            let o = st.targets.get(node);
-            let viaDocument = false;
-            if (o === undefined) {
-                // A Document registration is held on its documentElement:
-                // everything under it is the document's subtree.
-                const doc = st.documentOf.get(node);
-                if (doc === undefined) continue;
-                o = st.targets.get(doc);
-                if (o === undefined) continue;
-                viaDocument = true;
-            }
+            const o = st.targets.get(node);
+            if (o === undefined) continue;
             // An ancestor registration only counts with subtree; the target's
-            // own registration always does.
-            if ((viaDocument || node !== raw.target) && !o.subtree) continue;
+            // own registration always does. One hit through a removed subtree
+            // (a stamp) counts if it stood when the subtree was removed.
+            const stamp = raw.stamps[i];
+            if ((stamp !== 0 || node !== raw.target) && !o.subtree) continue;
+            if (stamp !== 0 && stamp <= o.stamp) continue;
             if (raw.type === 'childList') {
                 if (!o.childList) continue;
             } else if (raw.type === 'attributes') {
                 if (!o.attributes) continue;
-                if (o.attributeFilter !== null && !o.attributeFilter.has(raw.attributeName)) {
+                // A filter names attributes without a namespace.
+                if (o.attributeFilter !== null &&
+                    (raw.attributeNamespace !== null || !o.attributeFilter.has(raw.attributeName))) {
                     continue;
                 }
                 if (o.attributeOldValue) wantOldValue = true;
@@ -197,7 +200,7 @@
             raw.added.filter(nonNull),
             raw.removed.filter(nonNull),
             raw.previousSibling, raw.nextSibling,
-            raw.attributeName,
+            raw.attributeName, raw.attributeNamespace,
             wantOldValue ? raw.oldValue : null));
     }
 
@@ -220,9 +223,12 @@
     function notifyMutationObservers() {
         mutationMicrotaskQueued = false;
         pumpMutations();
+        hooks.endMutationTurn();
         // Snapshot first: a callback may construct or disconnect observers,
         // and the set must not be walked while it changes under the walk.
-        const notifyList = Array.from(activeMutationObservers);
+        // In the order they were made, whenever each began to observe.
+        const notifyList = Array.from(activeMutationObservers)
+            .sort((a, b) => moState.get(a).made - moState.get(b).made);
         for (let i = 0; i < notifyList.length; i++) {
             const observer = notifyList[i];
             const st = moState.get(observer);
@@ -251,7 +257,7 @@
             if (typeof callback !== 'function') {
                 throw new TypeError('MutationObserver: the argument must be a function');
             }
-            moState.set(this, { callback: callback, targets: new Map(), documentOf: new Map(), queue: [] });
+            moState.set(this, { callback: callback, targets: new Map(), queue: [], made: ++mutationObserversMade });
         }
 
         observe(target, options) {
@@ -264,21 +270,17 @@
             }
             const opts = normalizeMutationOptions(options);
             pumpMutations();
-            // The DOM has no node for a Document: its registration watches
-            // the document element in its place.
-            opts.host = target.nodeType === 9 ? target.documentElement : target;
-            if (!opts.host) return;
+            opts.stamp = hooks.mutationStamp();
             const previous = st.targets.get(target);
             if (previous === undefined) {
-                hooks.observeMutations(opts.host, opts.subtree);
-            } else if (previous.subtree !== opts.subtree || previous.host !== opts.host) {
-                hooks.unobserveMutations(previous.host, previous.subtree);
-                hooks.observeMutations(opts.host, opts.subtree);
-                if (previous.host !== target) st.documentOf.delete(previous.host);
+                hooks.observeMutations(target, opts.subtree);
+            } else if (previous.subtree !== opts.subtree) {
+                hooks.unobserveMutations(target, previous.subtree);
+                hooks.observeMutations(target, opts.subtree);
             }
-            if (opts.host !== target) st.documentOf.set(opts.host, target);
             // Re-observing a node REPLACES its options rather than stacking a
-            // second registration that would double every record.
+            // second registration that would double every record, and lets go
+            // of the subtrees removed from it (the new stamp).
             st.targets.set(target, opts);
             activeMutationObservers.add(this);
         }
@@ -295,8 +297,7 @@
             const opts = st.targets.get(target);
             if (opts === undefined) return;
             pumpMutations();
-            hooks.unobserveMutations(opts.host, opts.subtree);
-            st.documentOf.delete(opts.host);
+            hooks.unobserveMutations(target, opts.subtree);
             st.targets.delete(target);
             if (st.targets.size === 0) this.disconnect();
         }
@@ -305,11 +306,10 @@
             const st = moState.get(this);
             if (st === undefined) return;
             pumpMutations();
-            for (const opts of st.targets.values()) {
-                hooks.unobserveMutations(opts.host, opts.subtree);
+            for (const [target, opts] of st.targets) {
+                hooks.unobserveMutations(target, opts.subtree);
             }
             st.targets.clear();
-            st.documentOf.clear();
             // The web drops the record queue too: a disconnected observer's
             // pending records are gone, not merely undelivered.
             st.queue = [];
@@ -764,69 +764,8 @@
         activeMutationObservers.clear();
         activeResizeObservers.clear();
         activeIntersectionObservers.clear();
-        performanceObservers.clear();
         mutationMicrotaskQueued = false;
     });
-
-    // PerformanceObserver over User Timing: marks and measures, delivered in a
-    // microtask after they are made.
-    const performanceObservers = new Set();
-    const ENTRY_TYPES = Object.freeze(['mark', 'measure']);
-
-    class PerformanceObserverEntryList {
-        #entries;
-        constructor(entries) { this.#entries = entries; }
-        getEntries() { return this.#entries.slice(); }
-        getEntriesByType(type) { return this.#entries.filter((e) => e.entryType === type); }
-        getEntriesByName(name, type) {
-            return this.#entries.filter((e) => e.name === name && (type === undefined || e.entryType === type));
-        }
-    }
-
-    class PerformanceObserver {
-        #callback; #types = new Set(); #records = []; #queued = false;
-        static get supportedEntryTypes() { return ENTRY_TYPES; }
-        constructor(callback) {
-            if (typeof callback !== 'function') throw new TypeError('PerformanceObserver: the callback must be a function');
-            this.#callback = callback;
-        }
-        observe(options) {
-            const { entryTypes, type, buffered } = options || {};
-            if (entryTypes === undefined && type === undefined) throw new TypeError('PerformanceObserver.observe: entryTypes or type is needed');
-            const wanted = entryTypes !== undefined ? [...entryTypes] : [type];
-            const known = wanted.filter((t) => ENTRY_TYPES.includes(t));
-            if (known.length < wanted.length) {
-                console.warn('PerformanceObserver.observe: no entries of type ' + wanted.filter((t) => !known.includes(t)).join(', ') + ' are made here, only ' + ENTRY_TYPES.join(', '));
-            }
-            if (entryTypes !== undefined) this.#types.clear();
-            for (const t of known) this.#types.add(t);
-            if (this.#types.size) performanceObservers.add(this);
-            if (buffered && type !== undefined) for (const e of g.performance.getEntriesByType(type)) this.__take(e);
-        }
-        disconnect() { performanceObservers.delete(this); this.#records = []; this.#types.clear(); }
-        takeRecords() { const r = this.#records; this.#records = []; return r; }
-        __take(entry) {
-            if (!this.#types.has(entry.entryType)) return;
-            this.#records.push(entry);
-            if (this.#queued) return;
-            this.#queued = true;
-            g.queueMicrotask(() => {
-                this.#queued = false;
-                const list = this.takeRecords();
-                if (list.length) this.#callback.call(this, new PerformanceObserverEntryList(list), this);
-            });
-        }
-    }
-    for (const name of ENTRY_TYPES) {
-        const make = g.performance[name];
-        g.performance[name] = { [name](...args) {
-            const entry = make.apply(this, args);
-            for (const o of performanceObservers) o.__take(entry);
-            return entry;
-        } }[name];
-    }
-    g.PerformanceObserver = PerformanceObserver;
-    g.PerformanceObserverEntryList = PerformanceObserverEntryList;
 
     g.MutationObserver = MutationObserver;
     g.MutationRecord = MutationRecord;

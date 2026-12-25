@@ -12,6 +12,7 @@
 #include "platform/system_info.h"
 #include "platform/window.h"
 #include "util/log.h"
+#include "util/object_url.h"
 
 #include <cctype>
 #include <memory>
@@ -452,9 +453,10 @@ Value openWindowHandle(engine::Engine* eng, const engine::WindowHostOptions& opt
 
 // A URL with a scheme of its own (https:, mailto:, file:, ...) is for the OS,
 // not a bro app directory. One letter before the colon is a drive (C:/...),
-// which is a path.
+// which is a path. A blob: URL is a page the app made itself.
 bool isExternalUrl(const std::string& url) {
     size_t i = 0;
+    if (util::isObjectURL(url)) return false;
     if (url.empty() || !std::isalpha(static_cast<unsigned char>(url[0]))) return false;
     while (i < url.size() && (std::isalnum(static_cast<unsigned char>(url[i])) ||
                               url[i] == '+' || url[i] == '-' || url[i] == '.')) {

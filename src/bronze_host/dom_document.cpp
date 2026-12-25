@@ -2,6 +2,9 @@
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_class.h"
 #include "bronze_host/host_compartment.h"
+#include "bronze_host/host_custom_elements.h"
+#include "bronze_host/host_cookies.h"
+#include "bronze_host/host_fullscreen.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_events.h"
 #include "bronze_host/host_list_iteration.h"
@@ -12,10 +15,13 @@
 #include "bronze_host/eval.h"
 #include "bronze_host/host_global_kinds.h"
 #include "bronze_host/host_document.h"
+#include "bronze_host/host_document_write.h"
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_html_interfaces.h"
+#include "bronze_host/host_qualified_name.h"
 #include "bronze_host/host_range.h"
 #include "bronze_host/host_selection.h"
+#include "bronze_host/host_shadow_dom.h"
 #include "bronze_host/host_matchmedia.h"
 #include "bronze_host/host_node_sweep.h"
 #include "bronze_host/host_web_animations.h"
@@ -26,6 +32,7 @@
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/event.h"
+#include "embed/embed_events.h"
 #include "platform/window.h"
 
 #include "canvas/canvas_scene.h"
@@ -40,26 +47,14 @@
 
 #include "dom/node.h"
 #include "dom/range.h"
+#include "dom/shadow_root.h"
 
 namespace bro::bronze_host {
 
 void fireElementCloned(dom::Document* doc, dom::Element* src, dom::Element* clone) {
     if (!doc || !src || !clone) return;
-
-    if (src->tagName() == "SELECT" || src->tagName() == "select") {
-        int want = layout::selectedIndex(src);
-        if (want >= 0) {
-            int idx = 0;
-            for (auto* opt : clone->children()) {
-                const std::string& t = opt->tagName();
-                if (t != "OPTION" && t != "option") continue;
-                if (idx == want) opt->setAttribute("selected", "");
-                else if (opt->hasAttribute("selected")) opt->removeAttribute("selected");
-                ++idx;
-            }
-            clone->setPendingSelectedIndex(want);
-        }
-    }
+    if (const CustomElementState* custom = customStateIfAny(src); custom && !custom->is.empty())
+        customStateFor(clone).is = custom->is;
 
     auto* srcScene = static_cast<canvas::CanvasScene*>(src->canvasScene());
     if (srcScene) {
@@ -105,25 +100,6 @@ Value wrapElement(dom::Element* el) {
     return hostElementValue(el);
 }
 
-// The element a pointer at client (x, y) would target: the same hit test the
-// input pipeline runs, so elementFromPoint and a click there always agree
-// (stacking order, clips, pointer-events, fixed boxes against the viewport).
-// Where no box is hit, the document element answers, as on the web.
-dom::Element* hitTestClientPoint(engine::Engine* e, dom::Document* doc, float x, float y) {
-    if (!e) return nullptr;
-    float vw = static_cast<float>(e->contentWidth());
-    float vh = static_cast<float>(e->contentHeight());
-    if (x < 0.0f || y < 0.0f || x >= vw || y >= vh) return nullptr;
-    if (doc) {
-        e->flushLayoutForRead(doc);
-    }
-    dom::Element* hit = e->hitTest(x, y + e->viewportScrollY());
-    if (!hit && doc) {
-        hit = doc->documentElement();
-    }
-    return hit;
-}
-
 Value createElementImpl(dom::Document* fixed, std::span<const Value> a,
                         size_t tagIndex) {
     Value tagV = argAt(a, tagIndex);
@@ -144,31 +120,40 @@ Value createElementImpl(dom::Document* fixed, std::span<const Value> a,
     if (withNs) {
         Value nsV = argAt(a, 0);
         if (!ev::isNull(nsV) && !ev::isUndefined(nsV)) nsUri = ev::toUtf8(nsV);
-        size_t colon = tag.find(':');
-        if (colon != std::string::npos) {
-            // DOM "validate and extract": a prefix needs a namespace, and
-            // xml / xmlns prefixes need theirs.
-            const std::string prefix = tag.substr(0, colon);
-            if (nsUri.empty() ||
-                (prefix == "xml" && nsUri != "http://www.w3.org/XML/1998/namespace") ||
-                (prefix == "xmlns" && nsUri != "http://www.w3.org/2000/xmlns/")) {
-                return ev::throwValue(hostMakeDomError(
-                    "NamespaceError", "createElementNS: '" + qualifiedName +
-                                          "' has a prefix its namespace does not allow"));
-            }
-            tag = tag.substr(colon + 1);
-        }
-        if (tag.empty()) {
-            return ev::throwValue(hostMakeDomError(
-                "InvalidCharacterError", "createElementNS: '" + qualifiedName +
-                                             "' is not a valid qualified name"));
-        }
+        tag = validateQualifiedName(nsUri, tag, NameContext::Element).local;
+    } else if (!isValidElementLocalName(tag)) {
+        return ev::throwValue(
+            hostMakeDomError("InvalidCharacterError", "createElement: '" + tag + "' is not a valid element name"));
     }
+    // ElementCreationOptions' `is`; a string there is an older API's, ignored.
+    std::string is;
+    std::optional<dom::RegistryId> given;
+    if (ev::isObject(argAt(a, tagIndex + 1))) {
+        const ev::Persistent options(argAt(a, tagIndex + 1));
+        given = customRegistryOption(options.get(), documentFor(fixed));
+        const Value v = ev::getProperty(options.get(), "is");
+        if (!ev::isUndefined(v)) is = hostDomString(v);
+    }
+    const std::string givenLocal = tag;
     for (char& ch : tag) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     dom::Document* doc = documentFor(fixed);
     if (!doc) return ev::throwError("bronze host: engine has no document");
+    const dom::RegistryId registry = given ? *given : dom::documentRegistry(doc);
+    const bool html = withNs         ? nsUri == dom::Element::kHtmlNamespace
+                      : doc->isXml() ? doc->contentType() == "application/xhtml+xml"
+                                     : true;
+    // (The case a namespace call or an XML document was given is kept, and no
+    // custom element has a capital in its name.)
+    if (html && customElementsInUse() && (tag == givenLocal || (!withNs && !doc->isXml()))) {
+        const ev::Persistent made(createCustomElement(doc, tag, is, registry));
+        if (dom::Element* custom = hostElementOf(made.get())) {
+            if (withNs) custom->setQualifiedName(qualifiedName);
+            return made.get();
+        }
+    }
     dom::Element* el = doc->createElement(tag);
     if (!el) return ev::throwError("bronze host: createElement failed");
+    if (registry != dom::kWindowRegistry) dom::setRegistry(el, registry);
     if (withNs) {
         el->setNamespaceURI(nsUri);
         el->setQualifiedName(qualifiedName);
@@ -178,10 +163,7 @@ Value createElementImpl(dom::Document* fixed, std::span<const Value> a,
         el->setNamespaceURI(doc->contentType() == "application/xhtml+xml" ? dom::Element::kHtmlNamespace : "");
         el->setQualifiedName(qualifiedName);
     }
-    Value customVal = constructCustomElement(el, tag);
-    if (!ev::isUndefined(customVal)) {
-        return customVal;
-    }
+    if (html && !is.empty()) customStateFor(el).is = is;  // it may be defined later
     return hostElementValue(el);
 }
 
@@ -191,14 +173,16 @@ bool elementMatchesSelector(dom::Element* el, const std::string& selector) {
     if (selector == "*") return true;
     if (selector.rfind("name:", 0) == 0) {
         std::string name = selector.substr(5);
-        return el->getAttribute("name") == name;
+        return el->ns() == dom::Element::Namespace::HTML && el->hasAttribute("name") && el->getAttribute("name") == name;
     }
     if (selector[0] == '.') {
         std::string cls = selector.substr(1);
         std::istringstream iss(cls);
         std::string tok;
         const std::string& s = el->className();
+        bool any = false;
         while (iss >> tok) {
+            any = true;
             size_t pos = 0;
             bool found = false;
             while ((pos = s.find(tok, pos)) != std::string::npos) {
@@ -209,7 +193,7 @@ bool elementMatchesSelector(dom::Element* el, const std::string& selector) {
             }
             if (!found) return false;
         }
-        return true;
+        return any;
     }
     // getElementsByTagName's qualified name (DOM §4.2.6.1): an HTML element
     // matches it lower-cased, any other (SVG, an XML document's) exactly.
@@ -230,15 +214,6 @@ void collectMatching(dom::Element* cur, const std::string& selector, std::vector
     for (dom::Element* child : cur->children()) {
         collectMatching(child, selector, out);
     }
-}
-
-bool isHtmlTag(const dom::Element* el, const char* tag) {
-    return el->ns() == dom::Element::Namespace::HTML && el->qualifiedName() == tag;
-}
-
-void collectWhere(dom::Element* cur, bool (*keep)(const dom::Element*), std::vector<dom::Element*>& out) {
-    if (keep(cur)) out.push_back(cur);
-    for (dom::Element* child : cur->children()) collectWhere(child, keep, out);
 }
 
 std::vector<dom::Element*> runCollectionQuery(dom::Element* root, dom::Document* fixed, const std::string& selector) {
@@ -262,24 +237,65 @@ Value makeLiveHTMLCollection(dom::Element* root, dom::Document* fixed, std::stri
     return makeLiveCollection([root, fixed, selector]() { return runCollectionQuery(root, fixed, selector); });
 }
 
+Value makeLiveCollectionNS(dom::Element* root, dom::Document* fixed, std::span<const Value> args) {
+    const Value nsV = argAt(args, 0);
+    const std::string ns = ev::isNull(nsV) || ev::isUndefined(nsV) ? "" : ev::toUtf8(nsV);
+    const std::string name = ev::toUtf8(argAt(args, 1));
+    return makeLiveCollection([root, fixed, ns, name]() {
+        std::vector<dom::Element*> found = runCollectionQuery(root, fixed, "*");
+        std::erase_if(found, [&](const dom::Element* el) {
+            return (ns != "*" && el->namespaceURI() != ns) || (name != "*" && el->localName() != name);
+        });
+        return found;
+    });
+}
+
 namespace {
 
-// The legacy event interfaces document.createEvent accepts, lowercased; every
-// one of them yields an uninitialized Event the caller initEvent()s, except
-// "customevent" which yields a CustomEvent so `detail` is there to set.
-bool isCreateEventInterface(const std::string& lower) {
-    static const char* const kNames[] = {
-        "event", "events", "htmlevents", "svgevents", "customevent", "uievent", "uievents",
-        "mouseevent", "mouseevents", "keyboardevent", "keyevents", "touchevent", "focusevent",
-        "inputevent", "wheelevent", "pointerevent", "dragevent", "compositionevent", "messageevent",
+// The interface document.createEvent makes for a name (DOM's table, the name
+// lowercased), or null for one it does not take.
+const char* createEventInterface(const std::string& lower) {
+    static constexpr struct { const char* name; const char* iface; } kNames[] = {
+        {"event", "Event"}, {"events", "Event"}, {"htmlevents", "Event"}, {"svgevents", "Event"},
+        {"customevent", "CustomEvent"}, {"uievent", "UIEvent"}, {"uievents", "UIEvent"},
+        {"mouseevent", "MouseEvent"}, {"mouseevents", "MouseEvent"}, {"dragevent", "DragEvent"},
+        {"keyboardevent", "KeyboardEvent"}, {"focusevent", "FocusEvent"}, {"touchevent", "TouchEvent"},
+        {"compositionevent", "CompositionEvent"}, {"textevent", "TextEvent"}, {"messageevent", "MessageEvent"},
+        {"storageevent", "StorageEvent"}, {"hashchangeevent", "HashChangeEvent"},
+        {"beforeunloadevent", "BeforeUnloadEvent"}, {"devicemotionevent", "DeviceMotionEvent"},
+        {"deviceorientationevent", "DeviceOrientationEvent"},
     };
-    for (const char* n : kNames) if (lower == n) return true;
-    return false;
+    for (const auto& n : kNames)
+        if (lower == n.name) return n.iface;
+    return nullptr;
+}
+
+// An event of `iface`, with an empty type, that dispatchEvent refuses until it
+// is initialized.
+Value createUninitializedEvent(const char* iface) {
+    ev::Persistent ctor(ev::globalValue(iface).value);
+    if (!ev::isFunction(ctor.get())) return ev::throwError(std::string(iface) + " is not installed");
+    const std::string_view name = iface;
+    if (name == "TextEvent" || name == "BeforeUnloadEvent") {
+        // Their constructors are not a page's to call.
+        ObjectBuilder b(ev::makeEvent(ev::getProperty(ctor.get(), "prototype"), "", ev::EventFlag::Uninitialized));
+        if (name == "TextEvent") {
+            b.set("view", ev::null());
+            b.set("detail", ev::fromDouble(0));
+            b.set("data", ev::fromUtf8(""));
+        }
+        return b.get();
+    }
+    const Value type = ev::fromUtf8("");
+    ev::CallResult made = ev::construct(ctor.get(), std::span<const Value>(&type, 1));
+    if (made.thrown) return ev::throwValue(made.value);
+    if (ev::isEvent(made.value)) ev::setEventFlags(made.value, ev::EventFlag::Uninitialized, true);
+    return made.value;
 }
 
 // The page's classic <script>s, per document, as its classic scripts
-// started: a script element, HTML, whose type is classic JavaScript, with a
-// src or a body — the AppLoader manifest's classic scripts,
+// started: a script element, HTML or SVG, whose type is classic JavaScript,
+// with a src (SVG: href) or a body — the AppLoader manifest's classic scripts,
 // one for one, in document order.
 std::unordered_map<dom::Document*, std::vector<dom::Element*>>& classicScriptSnapshots() {
     static std::unordered_map<dom::Document*, std::vector<dom::Element*>> snapshots;
@@ -289,13 +305,17 @@ std::unordered_map<dom::Document*, std::vector<dom::Element*>>& classicScriptSna
 std::vector<dom::Element*> classicScriptElements(dom::Document* doc) {
     std::vector<dom::Element*> out;
     for (dom::Element* el : doc->querySelectorAll("script")) {
-        if (el->ns() != dom::Element::Namespace::HTML) continue;
+        const bool svg = el->ns() == dom::Element::Namespace::SVG;
+        if (!svg && el->ns() != dom::Element::Namespace::HTML) continue;
+        if (el->hasAttribute("nomodule")) continue;
         std::string type = el->getAttribute("type");
         for (char& c : type) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         const size_t b = type.find_first_not_of(" \t\r\n");
         type = b == std::string::npos ? std::string() : type.substr(b, type.find_last_not_of(" \t\r\n") - b + 1);
         if (!engine::AppLoader::isClassicScriptType(type)) continue;
-        if (!el->hasAttribute("src") && el->textContent().empty()) continue;
+        const bool linked = svg ? el->hasAttribute("href") || (doc->isXml() && el->hasAttribute("xlink:href"))
+                                : el->hasAttribute("src");
+        if (!linked && el->textContent().empty()) continue;
         out.push_back(el);
     }
     return out;
@@ -364,21 +384,16 @@ void decorateDocumentExtras(ObjectBuilder& b, dom::Document* fixed) {
     b.set("characterSet", ev::fromUtf8("UTF-8"));
     b.set("charset", ev::fromUtf8("UTF-8"));
     b.def("createEvent", 1, [](Value, std::span<const Value> a) -> Value {
-        Value nV = argAt(a, 0);
-        std::string name = (ev::isUndefined(nV) || ev::isObject(nV)) ? "" : ev::toUtf8(nV);
+        const std::string name = hostDomString(argAt(a, 0));
         std::string lower = name;
-        for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if (!isCreateEventInterface(lower)) {
-            return ev::throwError("NotSupportedError: document.createEvent('" + name +
-                                  "') — no such event interface");
+        for (char& c : lower)
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        const char* iface = createEventInterface(lower);
+        if (!iface) {
+            return ev::throwValue(hostMakeDomError(
+                "NotSupportedError", "document.createEvent: '" + name + "' is no event interface it makes"));
         }
-        ev::GlobalValue ctor = ev::globalValue(lower == "customevent" ? "CustomEvent" : "Event");
-        if (!ctor.found || !ev::isFunction(ctor.value)) {
-            return ev::throwError("document.createEvent: the Event constructor is not installed");
-        }
-        Value type = ev::fromUtf8("");
-        ev::CallResult r = ev::construct(ctor.value, std::span<const Value>(&type, 1));
-        return r.value;
+        return createUninitializedEvent(iface);
     });
 }
 
@@ -386,32 +401,10 @@ void decorateDocumentExtras(ObjectBuilder& b, dom::Document* fixed) {
 
 void decorateDocumentProto(ObjectBuilder& b) {
     b.def("elementFromPoint", 2, [](Value, std::span<const Value> a) -> Value {
-        if (a.size() < 2) return ev::null();
-        float x = static_cast<float>(ev::toDouble(a[0]));
-        float y = static_cast<float>(ev::toDouble(a[1]));
-        auto* e = hostEngine();
-        if (!e) return ev::null();
-        dom::Document* doc = e->document();
-        dom::Element* hit = hitTestClientPoint(e, doc, x, y);
-        return wrapElement(hit);
+        return elementFromPointIn(documentFor(nullptr), nullptr, a);
     });
     b.def("elementsFromPoint", 2, [](Value, std::span<const Value> a) -> Value {
-        auto emptyArr = []() { return hostArrayOf(0, [](size_t) { return ev::undefined(); }); };
-        if (a.size() < 2) return emptyArr();
-        float x = static_cast<float>(ev::toDouble(a[0]));
-        float y = static_cast<float>(ev::toDouble(a[1]));
-        auto* e = hostEngine();
-        if (!e) return emptyArr();
-        dom::Document* doc = e->document();
-        dom::Element* hit = hitTestClientPoint(e, doc, x, y);
-        if (!hit) return emptyArr();
-        std::vector<dom::Element*> chain;
-        for (dom::Element* cur = hit; cur; cur = cur->parentElement()) {
-            chain.push_back(cur);
-        }
-        return hostArrayOf(chain.size(), [&chain](size_t i) {
-            return hostElementValue(chain[i]);
-        });
+        return elementsFromPointIn(documentFor(nullptr), nullptr, a);
     });
 }
 
@@ -448,12 +441,15 @@ Value makeDocumentValue(dom::Document* fixed) {
     b.def("createRange", 0, [fixed](Value, std::span<const Value>) {
         dom::Document* doc = documentFor(fixed);
         auto* r = new bro::dom::Range();
-        if (doc) r->setDocument(doc);
+        if (doc) {
+            r->setDocument(doc);
+            r->setStart(doc->documentNode(), 0);
+        }
         return wrapOwnedRange(r);
     });
     b.def("getSelection", 0, [fixed](Value, std::span<const Value>) {
         dom::Document* doc = documentFor(fixed);
-        if (!doc) return ev::null();
+        if (!doc || !doc->hasWindow()) return ev::null();
         return wrapSelection(doc->selection());
     });
     b.def("execCommand", 3, [](Value, std::span<const Value> a) {
@@ -480,21 +476,15 @@ Value makeDocumentValue(dom::Document* fixed) {
         if (!e || a.empty()) return ev::fromBool(false);
         return ev::fromBool(e->queryCommandState(ev::toUtf8(a[0])));
     });
+    b.def("queryCommandIndeterm", 1, [](Value, std::span<const Value> a) {
+        auto* e = hostEngine();
+        if (!e || a.empty()) return ev::fromBool(false);
+        return ev::fromBool(e->queryCommandIndeterm(ev::toUtf8(a[0])));
+    });
     b.def("queryCommandValue", 1, [](Value, std::span<const Value> a) {
         auto* e = hostEngine();
         if (!e || a.empty()) return ev::fromUtf8("");
         return ev::fromUtf8(e->queryCommandValue(ev::toUtf8(a[0])));
-    });
-    // Node.contains on the document: true for any node connected to it (and
-    // the document itself). UIs ask `document.contains(el)` to tell whether an
-    // element is still on the page before acting on it.
-    b.def("contains", 1, [fixed](Value, std::span<const Value> a) {
-        dom::Document* doc = documentFor(fixed);
-        dom::Node* n = doc ? hostNodeOf(argAt(a, 0)) : nullptr;
-        if (!n) return ev::fromBool(false);
-        dom::Node* top = n;
-        while (top->parentNode()) top = top->parentNode();
-        return ev::fromBool(top == doc->documentElement());
     });
     b.def("getElementById", 1, [fixed](Value, std::span<const Value> a) {
         Value idV = argAt(a, 0);
@@ -532,12 +522,13 @@ Value makeDocumentValue(dom::Document* fixed) {
         std::string tag = !a.empty() && !ev::isUndefined(a[0]) && !ev::isObject(a[0]) ? ev::toUtf8(a[0]) : "*";
         return makeLiveHTMLCollection(nullptr, fixed, tag);
     });
+    b.def("getElementsByTagNameNS", 2,
+          [fixed](Value, std::span<const Value> a) { return makeLiveCollectionNS(nullptr, fixed, a); });
     b.def("getElementsByClassName", 1, [fixed](Value, std::span<const Value> a) {
-        std::string cls = !a.empty() && !ev::isUndefined(a[0]) && !ev::isObject(a[0]) ? ev::toUtf8(a[0]) : "";
-        return makeLiveHTMLCollection(nullptr, fixed, "." + cls);
+        return makeLiveHTMLCollection(nullptr, fixed, "." + hostDomString(argAt(a, 0)));
     });
     b.def("getElementsByName", 1, [fixed](Value, std::span<const Value> a) {
-        std::string name = !a.empty() && !ev::isUndefined(a[0]) && !ev::isObject(a[0]) ? ev::toUtf8(a[0]) : "";
+        const std::string name = hostDomString(argAt(a, 0));
         // getElementsByName is a live NodeList (HTML §3.1.5), not a collection.
         return makeLiveNodeList([fixed, name]() {
             std::vector<dom::Element*> els = runCollectionQuery(nullptr, fixed, "name:" + name);
@@ -553,9 +544,33 @@ Value makeDocumentValue(dom::Document* fixed) {
             return ev::throwValue(hostMakeDomError("NotSupportedError", "Failed to execute 'importNode' on 'Document': The node provided is a document, which may not be imported."));
         }
         if (!node) return ev::null();
+        if (dynamic_cast<dom::ShadowRoot*>(node)) {
+            return ev::throwValue(hostMakeDomError("NotSupportedError", "Failed to execute 'importNode' on 'Document': The node provided is a shadow root, which may not be imported."));
+        }
+        // A boolean for "deep", or { selfOnly, customElementRegistry }: the
+        // registry of what has none.
         bool deep = a.size() > 1 && ev::toBool(a[1]);
-        dom::Node* cloned = doc->cloneNode(node, deep);
-        return hostNodeValue(cloned);
+        dom::RegistryId registry = dom::documentRegistry(doc);
+        if (a.size() > 1 && ev::isObject(a[1])) {
+            const ev::Persistent source(a[0]);
+            const ev::Persistent options(a[1]);
+            if (const auto given = customRegistryOption(options.get(), doc)) {
+                if (*given == dom::kNullRegistry)
+                    return ev::throwTypeError("Failed to execute 'importNode' on 'Document': customElementRegistry is null");
+                registry = *given;
+            }
+            deep = !ev::toBool(ev::getProperty(options.get(), "selfOnly"));
+            node = hostNodeOf(source.get());
+            if (!node) return ev::null();
+        }
+        dom::Node* cloned = nullptr;
+        {
+            const dom::ImportRegistry importing(node, registry);
+            cloned = doc->cloneNode(node, deep);
+        }
+        const ev::Persistent made(hostNodeValue(cloned));
+        onCustomElementCloned(cloned);
+        return made.get();
     });
     b.def("adoptNode", 1, [fixed](Value, std::span<const Value> a) {
         dom::Document* doc = documentFor(fixed);
@@ -566,38 +581,22 @@ Value makeDocumentValue(dom::Document* fixed) {
             return ev::throwValue(hostMakeDomError("NotSupportedError", "Failed to execute 'adoptNode' on 'Document': The node provided is a document, which may not be adopted."));
         }
         if (!node) return ev::null();
-        dom::Node* adopted = doc->adoptNode(node);
-        return hostNodeValue(adopted);
+        if (dynamic_cast<dom::ShadowRoot*>(node)) {
+            return ev::throwValue(hostMakeDomError("HierarchyRequestError", "Failed to execute 'adoptNode' on 'Document': The node provided is a shadow root, which may not be adopted."));
+        }
+        JoinedCustomReactions reactions;
+        dom::Document* from = node->document();
+        hostRemoveNode(node);
+        const ev::Persistent adopted(hostNodeValue(doc->adoptNode(node)));
+        onCustomElementAdopted(node, from, doc);
+        reactions.finish();
+        return adopted.get();
     });
     b.def("elementFromPoint", 2, [fixed](Value, std::span<const Value> a) {
-        if (fixed) return ev::null();
-        if (a.size() < 2) return ev::null();
-        float x = static_cast<float>(ev::toDouble(a[0]));
-        float y = static_cast<float>(ev::toDouble(a[1]));
-        auto* e = hostEngine();
-        if (!e) return ev::null();
-        dom::Document* doc = documentFor(fixed);
-        dom::Element* hit = hitTestClientPoint(e, doc, x, y);
-        return wrapElement(hit);
+        return elementFromPointIn(documentFor(fixed), nullptr, a);
     });
     b.def("elementsFromPoint", 2, [fixed](Value, std::span<const Value> a) {
-        auto emptyArr = []() { return hostArrayOf(0, [](size_t) { return ev::undefined(); }); };
-        if (fixed) return emptyArr();
-        if (a.size() < 2) return emptyArr();
-        float x = static_cast<float>(ev::toDouble(a[0]));
-        float y = static_cast<float>(ev::toDouble(a[1]));
-        auto* e = hostEngine();
-        if (!e) return emptyArr();
-        dom::Document* doc = documentFor(fixed);
-        dom::Element* hit = hitTestClientPoint(e, doc, x, y);
-        if (!hit) return emptyArr();
-        std::vector<dom::Element*> chain;
-        for (dom::Element* cur = hit; cur; cur = cur->parentElement()) {
-            chain.push_back(cur);
-        }
-        return hostArrayOf(chain.size(), [&chain](size_t i) {
-            return hostElementValue(chain[i]);
-        });
+        return elementsFromPointIn(documentFor(fixed), nullptr, a);
     });
     b.accessor("defaultView", [fixed](Value, std::span<const Value>) {
         if (fixed && isParsedDocument(fixed)) return ev::null();
@@ -607,74 +606,16 @@ Value makeDocumentValue(dom::Document* fixed) {
         return g.found ? g.value : ev::null();
     }, nullptr);
 
-    auto defDocElement = [&b, fixed](const char* name,
-                                     dom::Element* (dom::Document::*get)() const) {
-        b.accessor(name,
-                   [get, fixed](Value, std::span<const Value>) {
-                       dom::Document* doc = documentFor(fixed);
-                       if (!doc) return ev::null();
-                       return hostElementValue((doc->*get)());
-                   },
-                   nullptr);
-    };
-    defDocElement("body", &dom::Document::body);
-    defDocElement("documentElement", &dom::Document::documentElement);
-    // The document's HTMLCollections (HTML §3.1.5 / DOM's children): live,
-    // tree order, each filtering the elements under the root element.
-    auto defDocCollection = [&b, fixed](const char* name, bool (*keep)(const dom::Element*)) {
-        b.accessor(name,
-                   [keep, fixed](Value, std::span<const Value>) {
-                       return makeLiveCollection([keep, fixed]() {
-                           std::vector<dom::Element*> out;
-                           dom::Document* doc = documentFor(fixed);
-                           if (doc && doc->documentElement()) collectWhere(doc->documentElement(), keep, out);
-                           return out;
-                       });
-                   },
-                   nullptr);
-    };
-    defDocCollection("forms", [](const dom::Element* e) { return isHtmlTag(e, "form"); });
-    defDocCollection("images", [](const dom::Element* e) { return isHtmlTag(e, "img"); });
-    defDocCollection("embeds", [](const dom::Element* e) { return isHtmlTag(e, "embed"); });
-    defDocCollection("plugins", [](const dom::Element* e) { return isHtmlTag(e, "embed"); });
-    defDocCollection("scripts", [](const dom::Element* e) { return isHtmlTag(e, "script"); });
-    defDocCollection("links", [](const dom::Element* e) {
-        return (isHtmlTag(e, "a") || isHtmlTag(e, "area")) && e->hasAttribute("href");
-    });
-    defDocCollection("anchors", [](const dom::Element* e) { return isHtmlTag(e, "a") && e->hasAttribute("name"); });
-    b.accessor("children",
-               [fixed](Value, std::span<const Value>) {
-                   return makeLiveCollection([fixed]() {
-                       std::vector<dom::Element*> out;
-                       dom::Document* doc = documentFor(fixed);
-                       if (doc && doc->documentElement()) out.push_back(doc->documentElement());
-                       return out;
-                   });
-               },
-               nullptr);
-    // The element whose scrollTop/scrollLeft scroll the viewport: in a
-    // standards-mode document (compatMode is always CSS1Compat) that is the
-    // root element (CSSOM View), whose scroll offsets bro maps to the
-    // viewport's (host_element_geometry.cpp).
-    defDocElement("scrollingElement", &dom::Document::documentElement);
-    b.accessor("head",
-               [fixed](Value, std::span<const Value>) {
-                   dom::Document* doc = documentFor(fixed);
-                   if (!doc) return ev::null();
-                   dom::Element* el = doc->querySelector("head");
-                   return el ? hostElementValue(el) : ev::null();
-               },
-               nullptr);
-    b.accessor("title",
+    decorateDocumentMembers(b, fixed);
+    // (A document no window shows has no cookies.)
+    b.accessor("cookie",
                [fixed](Value, std::span<const Value>) -> Value {
-                   dom::Document* doc = documentFor(fixed);
-                   return doc ? ev::fromUtf8(doc->title()) : ev::fromUtf8("");
+                   if (fixed && isParsedDocument(fixed)) return ev::fromUtf8("");
+                   return ev::fromUtf8(documentCookies(documentUrl(documentFor(fixed))));
                },
                [fixed](Value, std::span<const Value> a) -> Value {
-                   dom::Document* doc = documentFor(fixed);
-                   if (doc && !a.empty()) {
-                       doc->setTitle(ev::toUtf8(a[0]));
-                   }
+                   if (a.empty() || (fixed && isParsedDocument(fixed))) return ev::undefined();
+                   setDocumentCookie(documentUrl(documentFor(fixed)), ev::toUtf8(a[0]));
                    return ev::undefined();
                });
     b.accessor("readyState",
@@ -685,9 +626,7 @@ Value makeDocumentValue(dom::Document* fixed) {
                nullptr);
     b.accessor("activeElement",
                [fixed](Value, std::span<const Value>) {
-                   dom::Document* doc = documentFor(fixed);
-                   if (!doc) return ev::null();
-                   return hostElementValue(doc->activeElement());
+                   return activeElementIn(documentFor(fixed), nullptr);
                },
                nullptr);
     b.accessor("pointerLockElement",
@@ -708,39 +647,32 @@ Value makeDocumentValue(dom::Document* fixed) {
     });
     b.accessor("fullscreenElement",
                [fixed](Value, std::span<const Value>) {
-                   if (fixed) return ev::null();
-                   return hostElementValue(hostFullscreenElement());
+                   dom::Document* doc = documentFor(fixed);
+                   dom::Element* el = doc ? doc->fullscreenElement() : nullptr;
+                   return el ? hostElementValue(el) : ev::null();
                },
                nullptr);
     b.accessor("fullscreenEnabled",
-               [](Value, std::span<const Value>) {
-                   return ev::fromBool(true);
+               [fixed](Value, std::span<const Value>) {
+                   return ev::fromBool(fullscreenEnabled(documentFor(fixed)));
                },
                nullptr);
-    b.def("exitFullscreen", 0, [fixed](Value, std::span<const Value>) {
-        if (!fixed) {
-            setHostFullscreenElement(nullptr);
-            if (auto* e = hostEngine()) {
-                e->setFullscreenState(false);
-                if (auto* win = e->window()) {
-                    win->setFullscreen(false);
-                }
-            }
-        }
-        ev::Persistent p{ev::createPromise()};
-        ev::resolvePromise(p.get(), ev::undefined());
-        return p.get();
-    });
+    b.def("exitFullscreen", 0,
+          [fixed](Value, std::span<const Value>) { return exitFullscreen(documentFor(fixed)); });
 
     decorateDocumentExtras(b, fixed);
     decorateDocumentNode(b, fixed);
+    decorateDocumentWrite(b, fixed);
 
-    const ElementSource root = [fixed]() -> dom::Element* {
-        dom::Document* doc = documentFor(fixed);
-        return doc ? doc->documentElement() : nullptr;
-    };
-    installElementEventTarget(b, root, "document");
-    installDocumentEventHandlers(b, root);
+    installEventTarget(
+        b,
+        [fixed](Value) {
+            EventTargetRef target;
+            target.doc = documentFor(fixed);
+            return target;
+        },
+        "document");
+    installDocumentEventHandlers(b, [fixed]() -> dom::Document* { return documentFor(fixed); });
     {
         // Made at the first read: the module it comes from (js/font_face.js)
         // is entered after the document exists.
@@ -783,6 +715,21 @@ ev::Persistent* hostDocumentWrapperSlot(dom::Document* doc) {
     return it->second.get();
 }
 
+dom::Document* hostDocumentOfValue(Value v) {
+    if (!ev::isObject(v)) return nullptr;
+    const uint64_t bits = v.rawBits();
+    if (appDocumentValue().get().rawBits() == bits) return documentFor(nullptr);
+    for (const auto& [doc, slot] : docWrappers())
+        if (slot && slot->get().rawBits() == bits) return dom::Document::isLiveDocument(doc) ? doc : nullptr;
+    return nullptr;
+}
+
+dom::Node* hostAnyNodeOf(Value v) {
+    if (dom::Node* n = hostNodeOf(v)) return n;
+    dom::Document* doc = hostDocumentOfValue(v);
+    return doc ? doc->documentNode() : nullptr;
+}
+
 Value hostDocumentValue(dom::Document* doc) {
     if (!doc || !dom::Document::isLiveDocument(doc)) return ev::null();
     // Only to the code of the compartment that owns it: a document object's
@@ -811,6 +758,7 @@ void clearHostDocument(dom::Document* doc) {
     clearHostSelection(doc->selection());
     hostSweepForgetDocument(doc);
     docWrappers().erase(doc);
+    classicScriptSnapshots().erase(doc);
     removeHostMediaQueriesForDocument(doc);
 }
 

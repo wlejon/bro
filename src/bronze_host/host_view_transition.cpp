@@ -6,6 +6,7 @@
 //   updateDone(id, ok)        its callback is done with, or failed
 //   skip(id, error, message)
 //   setTypes(id, types)
+//   hold(id, on)              it stays after its animations while on
 //   onEvent(fn)               fn(kind, id, error, message): 'update' (run the
 //                             callback), 'ready', 'skipped', 'finished'
 
@@ -71,6 +72,12 @@ engine::ViewTransitions& transitions(engine::Engine& eng) {
     client.ready = [](uint64_t id) { tell("ready", id); };
     client.skipped = [](uint64_t id, const char* error, const std::string& message) { tell("skipped", id, error, message); };
     client.finished = [](uint64_t id) { tell("finished", id); };
+    client.callFinish = [](uint64_t id) {
+        postHostTask([id] {
+            engine::Engine* e = hostEngine();
+            if (engine::ViewTransitions* made = e ? e->existingViewTransitions() : nullptr) made->finish(id);
+        });
+    };
     vt.setClient(std::move(client));
     return vt;
 }
@@ -123,6 +130,11 @@ void installViewTransitionModule() {
         std::vector<std::string> types = stringsAt(a, 1);
         engine::Engine* e = hostEngine();
         if (engine::ViewTransitions* vt = e ? e->existingViewTransitions() : nullptr) vt->setTypes(id, std::move(types));
+        return ev::undefined();
+    });
+    b.def("hold", 2, [](Value, std::span<const Value> a) -> Value {
+        engine::Engine* e = hostEngine();
+        if (engine::ViewTransitions* vt = e ? e->existingViewTransitions() : nullptr) vt->hold(idAt(a), boolAt(a, 1));
         return ev::undefined();
     });
     b.def("onEvent", 1, [](Value, std::span<const Value> a) -> Value {

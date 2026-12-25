@@ -9,15 +9,31 @@
 // is the storage half of a Document and reads as one.
 
 #include "dom/document.h"
+#include "dom/control_state.h"
+#include "dom/custom_registry.h"
 #include "dom/declarative_shadow.h"
+#include "dom/insertion.h"
+#include "dom/namespaced_attributes.h"
+#include "dom/node_iterator.h"
 #include "dom/range.h"
+#include "dom/selection.h"
 #include "dom/css_transitions.h"
+#include "dom/svg_animation.h"
 #include <algorithm>
 #include <functional>
 #include <memory>
 #include <vector>
 
 namespace bro::dom {
+
+void Document::noteSvgAnimation(Element* el) {
+    if (isSvgAnimationTag(el->tagName())) ensureSvgAnimations().note(el);
+}
+
+SvgAnimations& Document::ensureSvgAnimations() {
+    if (!svgAnimations_) svgAnimations_ = std::make_unique<SvgAnimations>(*this);
+    return *svgAnimations_;
+}
 
 Element* Document::createElement(const std::string& tag) {
     auto* elem = allocateNode<Element>(tag);
@@ -33,6 +49,18 @@ CommentNode* Document::createComment(const std::string& data) {
     return allocateNode<CommentNode>(data);
 }
 
+ProcessingInstruction* Document::createProcessingInstruction(const std::string& target, const std::string& data) {
+    return allocateNode<ProcessingInstruction>(target, data);
+}
+
+CDataSection* Document::createCDataSection(const std::string& data) {
+    return allocateNode<CDataSection>(data);
+}
+
+AttrStandIn* Document::createAttrStandIn() {
+    return allocateNode<AttrStandIn>();
+}
+
 DocumentFragment* Document::createDocumentFragment() {
     return allocateNode<DocumentFragment>();
 }
@@ -42,8 +70,13 @@ Node* Document::cloneNode(Node* src, bool deep) {
 
     switch (src->nodeType()) {
         case NodeType::Text:
+            if (isCDataSection(src)) return createCDataSection(static_cast<TextNode*>(src)->data());
             return createTextNode(static_cast<TextNode*>(src)->data());
         case NodeType::Comment:
+            if (isProcessingInstruction(src)) {
+                auto* pi = static_cast<ProcessingInstruction*>(src);
+                return createProcessingInstruction(pi->target(), pi->data());
+            }
             return createComment(static_cast<CommentNode*>(src)->data());
         case NodeType::DocumentType: {
             auto* dt = static_cast<DocumentType*>(src);
@@ -79,6 +112,8 @@ Node* Document::cloneNode(Node* src, bool deep) {
     if (srcEl->ns() == Element::Namespace::Other) clone->setNamespaceURI(srcEl->namespaceURI());
     else clone->setNs(srcEl->ns());
     clone->setQualifiedName(srcEl->qualifiedName());
+    clone->setScriptStarted(srcEl->scriptStarted());
+    cloneRegistry(srcEl, clone);
 
     for (const auto& [name, val] : srcEl->attributes()) clone->setAttribute(name, val);
     // "style" never lives in attributes_ (see Element::setAttribute) — copy the
@@ -86,6 +121,8 @@ Node* Document::cloneNode(Node* src, bool deep) {
     // present, so an element with no style attribute doesn't grow one.
     if (srcEl->hasAttribute("style"))
         clone->setAttribute("style", srcEl->style().cssText());
+    copyNamespacedAttributes(srcEl, clone);
+    cloneControlState(srcEl, clone);
 
     if (deep) {
         for (auto* child : srcEl->childNodes()) {
@@ -93,6 +130,7 @@ Node* Document::cloneNode(Node* src, bool deep) {
                 clone->appendChild(childClone);
         }
         if (srcEl->templateContent()) {
+            const ImportRegistryPause ownContent;
             if (Node* fragClone = cloneNode(srcEl->templateContent(), true)) {
                 if (auto* fEl = dynamic_cast<Element*>(fragClone)) {
                     clone->setTemplateContent(fEl);
@@ -103,7 +141,6 @@ Node* Document::cloneNode(Node* src, bool deep) {
 
     cloneShadowRootInto(srcEl, clone);
 
-    // Children first: the hook stamps <select> state onto cloned <option>s.
     if (elementClonedCb_) elementClonedCb_(this, srcEl, clone);
 
     return clone;
@@ -120,7 +157,78 @@ void Document::setDoctype(DocumentType* dt) {
     if (dt == doctype_) return;
     DocumentType* old = doctype_;
     doctype_ = dt;
+    swapTopLevel(old, dt, /*atFront=*/true);
     if (old) noteDetachCandidate(old);
+}
+
+Node* treeParent(const Node* n) {
+    if (Node* p = n->parentNode()) return p;
+    Document* doc = n->document();
+    return doc && doc->isTopLevel(n) ? doc->documentNode() : nullptr;
+}
+
+bool Document::isTopLevel(const Node* n) const {
+    if (!n) return false;
+    if (n == documentElement_ || n == doctype_) return true;
+    if (n->nodeType() != NodeType::Comment || n->parentNode()) return false;
+    const auto& kids = documentNode_.childNodes();
+    return std::find(kids.begin(), kids.end(), n) != kids.end();
+}
+
+// `fresh` where `old` is among the document's children, or, with no `old` to
+// take the place of, first or last. Either may be null.
+void Document::swapTopLevel(Node* old, Node* fresh, bool atFront) {
+    auto& kids = documentNode_.editChildren();
+    if (fresh && std::find(kids.begin(), kids.end(), fresh) == kids.end()) {
+        const auto at = old ? std::find(kids.begin(), kids.end(), old) : kids.end();
+        if (at != kids.end()) {
+            *at = fresh;
+            return;
+        }
+        kids.insert(atFront ? kids.begin() : kids.end(), fresh);
+    }
+    if (old) kids.erase(std::remove(kids.begin(), kids.end(), old), kids.end());
+}
+
+// The document's half of Node's childList notices: `n`, one of its children,
+// has come or is about to go.
+static void tellTopLevel(Document* doc, Node* n, bool added) {
+    if (!doc->hasMutationObservers()) return;
+    Document::MutationNotice notice;
+    notice.target = doc->documentNode();
+    (added ? notice.added : notice.removed) = n;
+    notice.previousSibling = siblingBefore(n);
+    notice.nextSibling = siblingAfter(n);
+    doc->notifyMutation(notice);
+}
+
+void Document::insertTopLevel(Node* n, Node* before) {
+    if (!n || n->parentNode() || n->document() != this) return;
+    auto& kids = documentNode_.editChildren();
+    const auto was = std::find(kids.begin(), kids.end(), n);
+    if (was != kids.end()) kids.erase(was);
+    const auto at = kids.insert(std::find(kids.begin(), kids.end(), before), n);
+    notifyChildInserted(&documentNode_, static_cast<int>(at - kids.begin()));
+    if (n->nodeType() == NodeType::Element) setDocumentElement(static_cast<Element*>(n));
+    else if (n->nodeType() == NodeType::DocumentType) setDoctype(static_cast<DocumentType*>(n));
+    tellTopLevel(this, n, true);
+}
+
+void Document::removeTopLevel(Node* n) {
+    if (!isTopLevel(n)) return;
+    const auto& kids = documentNode_.childNodes();
+    const int index = static_cast<int>(std::find(kids.begin(), kids.end(), n) - kids.begin());
+    for (auto* r : liveRanges_) r->onNodeRemoved(n, &documentNode_, index);
+    IteratorPosition::onNodeRemoving(n);
+    tellTopLevel(this, n, false);
+    if (n == documentElement_) {
+        setDocumentElement(nullptr);
+    } else if (n == doctype_) {
+        setDoctype(nullptr);
+    } else {
+        swapTopLevel(n, nullptr, false);
+        noteDetachCandidate(n);
+    }
 }
 
 ShadowRoot* Document::allocateShadowRoot(Element* host, ShadowRoot::Mode mode) {
@@ -178,6 +286,7 @@ void Document::adoptOne(Node* node, Document* src) {
     if (node->nodeType() == NodeType::Element) {
         auto* elem = static_cast<Element*>(node);
         if (!elem->id().empty()) registerElementId(elem->id(), elem);
+        noteSvgAnimation(elem);
         // Styles were resolved against the source document's cascade.
         elem->markDirty();
         elem->markStructureDirty();
@@ -187,12 +296,25 @@ void Document::adoptOne(Node* node, Document* src) {
 Node* Document::adoptNode(Node* node) {
     if (!node) return nullptr;
     Document* src = node->document();
+    if (src) src->removeTopLevel(node);
     if (src == this) {
         // Same document: spec still removes the node from its parent.
         if (auto* p = node->parentNode()) p->removeChild(node);
         return node;
     }
     if (auto* p = node->parentNode()) p->removeChild(node);
+
+    // A live range inside the subtree goes with it.
+    if (src && !src->liveRanges_.empty()) {
+        const Range* selected = src->selection_ ? src->selection_->getRangeAt(0) : nullptr;
+        std::vector<Range*> along;
+        for (Range* r : src->liveRanges_) {
+            const Node* root = r->startContainer();
+            while (root && root != node) root = root->parentNode();
+            if (root && r != selected) along.push_back(r);
+        }
+        for (Range* r : along) r->setDocument(this);
+    }
 
     // Deepest-last walk: every node in the subtree (including shadow roots & template contents) changes owner.
     std::vector<Node*> stack{node};
@@ -206,6 +328,7 @@ Node* Document::adoptNode(Node* node) {
             if (Element* tc = elem->templateContent()) stack.push_back(tc);
         }
         adoptOne(n, src);
+        adoptRegistry(n, src, this);
     }
     markDirty();
     if (!node->parentNode()) noteDetachCandidate(node);
@@ -218,7 +341,7 @@ void Node::setParent(Node* p) {
 }
 
 bool Document::isDetachedRoot(const Node* n) const {
-    if (!n || n == root_ || n == doctype_ || n->parentNode()) return false;
+    if (!n || n == root_ || n->parentNode() || isTopLevel(n)) return false;
     if (dynamic_cast<const ShadowRoot*>(n)) return false;
     if (const auto* el = dynamic_cast<const Element*>(n)) {
         if (el->templateHost()) return false;
@@ -228,11 +351,11 @@ bool Document::isDetachedRoot(const Node* n) const {
 
 void Document::freeNode(Node* node) {
     if (!node) return;
+    if (isTopLevel(node)) swapTopLevel(node, nullptr, false);
     if (node == doctype_) doctype_ = nullptr;
     if (node == documentElement_) {
         root_ = nullptr;
         documentElement_ = nullptr;
-        body_ = nullptr;
     }
     auto kids = node->childNodes();
     for (auto* child : kids) {
@@ -246,6 +369,7 @@ void Document::freeNode(Node* node) {
     for (auto* r : liveRanges_) {
         r->onNodeDestroyed(node);
     }
+    IteratorPosition::onNodeFreed(node);
     // Unregister element id from the lookup map
     if (node->nodeType() == NodeType::Element) {
         auto* elem = static_cast<Element*>(node);
@@ -374,7 +498,7 @@ void Document::collectDetachedRoots(std::vector<Node*>& out) const {
         if (el->shadowRoot()) pointedAt.insert(el->shadowRoot());
     }
     for (const auto& [n, _] : ownedNodes_) {
-        if (n == root_ || n == doctype_ || n->parentNode()) continue;
+        if (n == root_ || n->parentNode() || isTopLevel(n)) continue;
         if (pointedAt.count(n)) continue;
         out.push_back(n);
     }

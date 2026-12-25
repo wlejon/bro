@@ -19,6 +19,8 @@ constexpr Micros kConsentLasts = 30 * kSecond;
 constexpr Micros kConsentRetry = 1 * kSecond;
 constexpr Micros kUneasyAfter = 8 * kSecond;  // without an answer
 constexpr Micros kQuietRoute = 3 * kSecond;
+constexpr Micros kUneasyAfterMove = 2 * kSecond;
+constexpr Micros kDoubtFor = 1'500 * kMillisecond;  // two questions on the route, and round trips
 constexpr size_t kMostRemotes = 64;
 constexpr size_t kMostPairs = 160;
 constexpr size_t kMostAsked = 6;
@@ -221,7 +223,7 @@ void IceAgent::receive(const NetAddress& from, ByteView datagram, Micros now) {
 
 void IceAgent::take(Base base, const NetAddress& from, ByteView datagram, Micros now) {
     if (state_ == IceState::Closed) return;
-    const bool onRoute = route_ && route_->base == base && route_->remote == from;
+    const bool chosen = route_ && route_->base == base && route_->remote == from;
     if (StunMessage::looksLike(datagram)) {
         const auto m = StunMessage::parse(datagram);
         if (!m || m->method() != StunMethod::Binding) return;
@@ -229,13 +231,13 @@ void IceAgent::take(Base base, const NetAddress& from, ByteView datagram, Micros
         else if (m->kind() != StunClass::Indication) onAnswer(base, from, *m, now);
         return;
     }
-    if (onRoute) {
+    if (chosen) {
         route_->heardAt = now;
     } else {
         // Only from where an answer came to a check of ours. A request alone
         // may be one that somebody caught and sent again.
         const Pair* const p = findPair(base, from);
-        if (!p || !(p->nominating || p->state == Pair::State::Valid)) return;
+        if (!p || p->answeredAt == 0) return;
     }
     if (callbacks_.data) callbacks_.data(datagram);
 }
@@ -299,6 +301,14 @@ void IceAgent::onRequest(Base base, const NetAddress& from, const StunMessage& m
 // The peer has proved that it is at the other end of `p`.
 void IceAgent::heardFrom(Pair& p, bool nominated, Micros now) {
     if (nominated && !controlling_) p.nominated = true;
+    if (settled_ && route_ && !onRoute(p)) {
+        // It may have moved there. The route is asked, and this pair too.
+        if (doubtAt_ == 0) {
+            doubtAt_ = now;
+            route_->askAt = std::min(route_->askAt, now);
+        }
+        if (p.state == Pair::State::Valid && p.answeredAt < doubtAt_) p.triggered = true;
+    }
     if (p.state == Pair::State::Valid) {
         if (nominated && !controlling_) follow(p, now);
         return;
@@ -321,10 +331,19 @@ void IceAgent::onAnswer(Base base, const NetAddress& from, const StunMessage& m,
                 if (m.errorCode() == 487 && route_->local == local_) switchRole(!controlling_);
                 return;
             }
-            route_->rtt = now - route_->askedAt[static_cast<size_t>(it - route_->asked.begin())];
+            const auto when = route_->askedAt.begin() + (it - route_->asked.begin());
+            const Micros askedAt = *when;
+            route_->rtt = now - askedAt;
+            route_->answeredAt = route_->heardAt = now;
+            if (askedAt < std::max(doubtAt_, movedAt_)) {
+                // Of the time before; the later question is still open.
+                route_->asked.erase(it);
+                route_->askedAt.erase(when);
+                return;
+            }
+            doubtAt_ = movedAt_ = 0;
             route_->asked.clear();
             route_->askedAt.clear();
-            route_->answeredAt = route_->heardAt = now;
             route_->askAt = now + 4 * kSecond + static_cast<Micros>(randomId() % (2 * kSecond));
             if (route_->local == local_) settled_ = true;
             setState(IceState::Connected);
@@ -349,6 +368,7 @@ void IceAgent::onAnswer(Base base, const NetAddress& from, const StunMessage& m,
         return;
     }
     p->rtt = now - asked.at;
+    p->answeredAt = now;
     p->triggered = false;
     if (firstValidAt_ == 0) firstValidAt_ = now;
     if (controlling_) {
@@ -468,6 +488,7 @@ void IceAgent::select(Pair& p, Micros now) {
     route_->priority = priorityOf(p);
     route_->answeredAt = route_->heardAt = now;
     settled_ = true;
+    doubtAt_ = movedAt_ = 0;
     if (p.base != 0) servers_[static_cast<size_t>(p.base) - 1].turn->bindChannel(p.remote, now);
     setState(IceState::Connected);
 }
@@ -492,6 +513,66 @@ void IceAgent::setControlling(bool controlling) { switchRole(controlling); }
 
 // --- The chosen route ---
 
+bool IceAgent::onRoute(const Pair& p) const {
+    return route_ && route_->base == p.base && route_->remote == p.remote;
+}
+
+// The best of those that have answered since the route was doubted.
+const IceAgent::Pair* IceAgent::wayInstead() const {
+    if (doubtAt_ == 0 || !settled_ || !route_) return nullptr;
+    const Pair* best = nullptr;
+    for (const Pair& p : pairs_) {
+        if (p.nominating) return nullptr;
+        if (onRoute(p) || p.state != Pair::State::Valid || p.answeredAt < doubtAt_) continue;
+        if (!controlling_ && !p.nominated) continue;
+        if (!best || priorityOf(p) > priorityOf(*best)) best = &p;
+    }
+    return best;
+}
+
+Micros IceAgent::leaveAt() const {
+    return wayInstead() ? doubtAt_ + kDoubtFor + std::min(2 * route_->rtt, 3 * kSecond) : kNever;
+}
+
+// The peer has moved: it answers elsewhere, and here no more.
+void IceAgent::leaveRoute(Micros now) {
+    if (now < leaveAt()) return;
+    const Pair* const way = wayInstead();
+    Pair* const p = way ? findPair(way->base, way->remote) : nullptr;
+    if (!p) return;
+    if (controlling_) check(*p, true, now);
+    else select(*p, now);
+}
+
+void IceAgent::setHosts(std::vector<NetAddress> hosts, Micros now) {
+    if (state_ == IceState::Closed || std::is_permutation(hosts.begin(), hosts.end(), config_.hosts.begin(), config_.hosts.end()))
+        return;
+    now_ = now;
+    config_.hosts = std::move(hosts);
+    if (route_) {
+        // Nothing says that it still leads anywhere.
+        movedAt_ = now;
+        route_->askAt = now;
+        if (config_.hosts.empty() && state_ == IceState::Connected) setState(IceState::Disconnected);
+    }
+    if (!config_.hosts.empty()) {
+        gatherMore(now);
+        if (remote_) {
+            settled_ = false;
+            firstValidAt_ = 0;
+            failBy_ = std::max(failBy_, now + kSearchAfterNews);
+            for (Pair& p : pairs_) {
+                if (p.nominating) continue;
+                p.state = Pair::State::Waiting;
+                p.nominated = false;
+            }
+            if (!route_) setState(IceState::Checking);
+        }
+    }
+    setWake(now);
+    flush();
+}
+
 void IceAgent::keepConsent(Micros now) {
     if (!route_) return;
     const Micros silence = now - route_->answeredAt;
@@ -504,7 +585,8 @@ void IceAgent::keepConsent(Micros now) {
         setState(current ? IceState::Failed : remote_ ? IceState::Checking : IceState::New);
         return;
     }
-    if (silence >= kUneasyAfter && state_ == IceState::Connected) {
+    const bool uneasy = silence >= kUneasyAfter || (movedAt_ != 0 && now - movedAt_ >= kUneasyAfterMove);
+    if (uneasy && state_ == IceState::Connected) {
         setState(IceState::Disconnected);
         if (settled_) {
             // Another way may still be open.
@@ -545,7 +627,17 @@ void IceAgent::lookForFailure(Micros now) {
 
 std::optional<IceAgent::Selected> IceAgent::selected() const {
     if (!route_) return std::nullopt;
-    return Selected{route_->remote, route_->base != 0, route_->rtt};
+    Selected s;
+    s.remote = route_->remote;
+    s.relayed = route_->base != 0;
+    s.rtt = route_->rtt;
+    for (const Remote& r : remotes_) {
+        if (r.address != route_->remote) continue;
+        s.type = r.type;
+        s.priority = r.priority;
+        break;
+    }
+    return s;
 }
 
 // --- The whole ---
@@ -557,6 +649,7 @@ void IceAgent::tick(Micros now) {
     if (remote_ && state_ != IceState::Failed) {
         runChecks(now);
         nominate(now);
+        leaveRoute(now);
     }
     keepConsent(now);
     lookForFailure(now);
@@ -584,7 +677,11 @@ void IceAgent::setWake(Micros) {
         }
         if (route_) {
             at = std::min({at, route_->askAt, route_->answeredAt + kConsentLasts});
-            if (state_ == IceState::Connected) at = std::min(at, route_->answeredAt + kUneasyAfter);
+            if (state_ == IceState::Connected) {
+                at = std::min(at, route_->answeredAt + kUneasyAfter);
+                if (movedAt_ != 0) at = std::min(at, movedAt_ + kUneasyAfterMove);
+            }
+            at = std::min(at, leaveAt());
         }
     }
     wake_ = at;
@@ -602,11 +699,22 @@ void IceAgent::restart(Micros now, const IceCredentials* local) {
     early_.clear();
     pairs_.clear();
     remoteEnd_ = settled_ = false;
-    firstValidAt_ = 0;
+    firstValidAt_ = doubtAt_ = 0;
     if (!route_) setState(IceState::New);
     if (gathering_ == IceGathering::New) return flush();
     gathering_ = IceGathering::New;
     gather(now);
+}
+
+void IceAgent::forgetRoute(Micros now) {
+    if (state_ == IceState::Closed || !route_) return;
+    now_ = now;
+    route_.reset();
+    settled_ = false;
+    if (remote_) failBy_ = std::max(failBy_, now + kSearchAfterNews);
+    setState(remote_ ? IceState::Checking : IceState::New);
+    setWake(now);
+    flush();
 }
 
 void IceAgent::close(Micros now) {

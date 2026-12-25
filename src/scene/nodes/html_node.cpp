@@ -114,15 +114,14 @@ void HtmlNode::loadImages() {
             auto* el = static_cast<dom::Element*>(c);
             const auto& tag = el->tagName();
             if (tag == "IMG" || tag == "img") {
-                const std::string src = el->getAttribute("src");
-                if (src != el->imageProbedSrc()) {
-                    layout::loadImageElement(el, src);
-                    if (!el->imageComplete()) {
-                        std::weak_ptr<bool> alive = alive_;
-                        layout::whenImageSettled(el, [this, alive](bool) {
-                            if (auto a = alive.lock(); a && *a) dirty_ = true;
-                        });
-                    }
+                const std::string before = el->imageProbedSrc();
+                const bool due = el->imageChoice().due;
+                layout::updateImageElement(el);
+                if ((due || el->imageProbedSrc() != before) && !el->imageComplete()) {
+                    std::weak_ptr<bool> alive = alive_;
+                    layout::whenImageSettled(el, [this, alive](bool) {
+                        if (auto a = alive.lock(); a && *a) dirty_ = true;
+                    });
                 }
             }
             self(self, c);

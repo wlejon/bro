@@ -4,6 +4,7 @@
 #include "bronze_host/webgpu_internal.h"
 
 #include "bronze_host/bronze_host.h"
+#include "bronze_host/host_compartment.h"
 #include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_kernel_gpu.h"
 #include "bronze_host/webgpu_bindings.h"
@@ -15,6 +16,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <map>
 #include <optional>
 #include <type_traits>
 
@@ -34,15 +36,27 @@ struct DeviceEntry {
     std::vector<GPUError> errors;   // for "uncapturederror", which the next turn dispatches
 };
 
+uint64_t nextPageNumber() {
+    static uint64_t last = 0;
+    return ++last;
+}
+
+// One page's: a document's of the app, by its compartment.
 struct Page {
-    uint64_t number = 1;
+    uint64_t number = nextPageNumber();   // no two pages have had the same
     std::vector<std::unique_ptr<DeviceEntry>> devices;
     std::vector<GpuBuffer*> mapped;
     ev::Persistent hooks;
     bool turning = false;
 };
+using Pages = std::map<uint64_t, std::shared_ptr<Page>>;
+Pages& pages() {
+    static Pages* const all = new Pages;   // (never freed: the app's hooks outlive its page, as the realm does)
+    return *all;
+}
 Page& page() {
-    static Page* const p = new Page;   // (never freed: its hooks outlive the page, as the realm does)
+    std::shared_ptr<Page>& p = pages()[currentCompartmentId()];
+    if (!p) p = std::make_shared<Page>();
     return *p;
 }
 
@@ -60,21 +74,28 @@ bool tell(const ev::Persistent& listener, const char* what, std::string_view kin
 
 // Lost: nothing more comes of it.
 void retire(const std::shared_ptr<GPUDevice>& device) {
-    for (size_t i = page().mapped.size(); i-- > 0;)
-        if (&page().mapped[i]->core->device() == device.get()) page().mapped[i]->detach();
+    std::vector<GpuBuffer*> mapped;
+    for (const auto& [id, p] : pages())
+        for (GpuBuffer* b : p->mapped)
+            if (&b->core->device() == device.get()) mapped.push_back(b);
+    for (GpuBuffer* b : mapped) b->detach();
     device->destroy();
-    auto& devices = page().devices;
-    const auto it = std::find_if(devices.begin(), devices.end(), [&](const auto& e) { return e->core == device; });
-    if (it == devices.end()) return;
-    const std::unique_ptr<DeviceEntry> entry = std::move(*it);
-    devices.erase(it);
+    std::unique_ptr<DeviceEntry> entry;
+    for (const auto& [id, p] : pages()) {
+        const auto it =
+            std::find_if(p->devices.begin(), p->devices.end(), [&](const auto& e) { return e->core == device; });
+        if (it == p->devices.end()) continue;
+        entry = std::move(*it);
+        p->devices.erase(it);
+        break;
+    }
+    if (!entry) return;
     device->setUncapturedErrorHandler([](const GPUError&) {});
     tell(entry->listener, "lost", webgpu::nameOf(device->lost()->reason), device->lost()->message);
 }
 
-void turn() {
-    Page& p = page();
-    if (p.turning || p.devices.empty()) return;
+// The running compartment's page's turn.
+void turnPage(Page& p) {
     struct Turning {
         bool& on;
         explicit Turning(bool& flag) : on(flag) { on = true; }
@@ -105,23 +126,41 @@ void turn() {
     if (ev::microtasksPending()) ev::drainMicrotasks();
 }
 
+void turn() {
+    // What a page is told may end another, or begin one.
+    std::vector<std::pair<uint64_t, std::shared_ptr<Page>>> all;
+    for (const auto& [id, p] : pages())
+        if (!p->turning && !p->devices.empty()) all.emplace_back(id, p);
+    for (const auto& [id, p] : all) {
+        Compartment* c = compartmentById(id);
+        if (!c || c->dying) continue;
+        const CompartmentScope scope(c);
+        if (scope.entered()) turnPage(*p);
+    }
+}
+
 bool waiting() {
-    for (const auto& e : page().devices)
-        if (!e->errors.empty() || e->core->waiting()) return true;
+    for (const auto& [id, p] : pages())
+        for (const auto& e : p->devices)
+            if (!e->errors.empty() || e->core->waiting()) return true;
     return false;
 }
 
-void endPage() {
-    Page& p = page();
-    ++p.number;
+void endPage(uint64_t compartment, Page& p) {
+    p.number = nextPageNumber();
     while (!p.mapped.empty()) p.mapped.back()->detach();
-    gpuForgetExternalTextures();
+    gpuForgetExternalTextures(compartment);
     const std::vector<std::unique_ptr<DeviceEntry>> devices = std::move(p.devices);
     p.devices.clear();
     for (const auto& e : devices) {
         e->core->setUncapturedErrorHandler([](const GPUError&) {});
         e->core->destroy();
     }
+}
+
+void endAllPages() {
+    const Pages all = pages();
+    for (const auto& [id, p] : all) endPage(id, *p);
 }
 
 Value textArray(std::span<const std::string_view> names) {
@@ -246,10 +285,13 @@ uint64_t gpuPage() { return page().number; }
 void gpuDestroyDevice(const std::shared_ptr<GPUDevice>& device) { retire(device); }
 
 void gpuNoteMapped(GpuBuffer* buffer, bool mapped) {
+    // Let go of from anywhere: a collection, or its page's end.
+    if (!mapped) {
+        for (const auto& [id, p] : pages()) std::erase(p->mapped, buffer);
+        return;
+    }
     auto& all = page().mapped;
-    const auto it = std::find(all.begin(), all.end(), buffer);
-    if (mapped && it == all.end()) all.push_back(buffer);
-    if (!mapped && it != all.end()) all.erase(it);
+    if (std::find(all.begin(), all.end(), buffer) == all.end()) all.push_back(buffer);
 }
 
 Value gpuCallHook(const char* name, std::span<const Value> args) {
@@ -459,7 +501,16 @@ void installWebGPUGlobals() {
     hooks.set("classes", classes.get());
     page().hooks.set(hooks.get());
 
-    if (engine::Engine* eng = hostEngine()) eng->gpuCanvases().setWebGPUHooks({turn, waiting, endPage});
+    if (engine::Engine* eng = hostEngine()) eng->gpuCanvases().setWebGPUHooks({turn, waiting, endAllPages});
+    // A frame's or a window's page ends with its realm.
+    if (inChildCompartment())
+        currentCompartment()->teardownHooks.push_back([id = currentCompartmentId()] {
+            const auto it = pages().find(id);
+            if (it == pages().end()) return;
+            const std::shared_ptr<Page> ending = it->second;
+            endPage(id, *ending);
+            pages().erase(id);
+        });
 
     // js/webgpu.js reads `__bro_webgpu` at its top level, and puts on it
     // `gpu`, handleOf, pipelineError and compilationInfo.

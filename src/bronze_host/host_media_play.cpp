@@ -130,7 +130,7 @@ void addPlayHooks(ObjectBuilder& b) {
     b.def("playShow", 2, [](Value, std::span<const Value> a) {
         const HostVideoFrame* f = hostVideoFrameOf(argAt(a, 1));
         layout::ElVideo* v = mediaControlOf(argAt(a, 0), false);
-        if (v && f && f->picture) v->showLive(f->visible());
+        if (v && f && f->picture) v->showLive(f->upright());
         return ev::undefined();
     });
     b.def("playSound", 2, [](Value, std::span<const Value> a) {

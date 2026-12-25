@@ -25,6 +25,13 @@
 //   'bool'   Uint8Array      1-byte boolean (0/1)
 //   'dict'   Uint32Array     interned string IDs (zero-copy decoded via dict)
 //   'string' (no view)       per-chunk UTF-8 arena + {offset, len} spans
+//   'timestamp' Float64Array milliseconds since 1970 UTC, as Date.now() gives them
+//   'date'      Float64Array the same, of a day's midnight
+//
+// The two kinds of time are f64 columns that know what they are: queries,
+// indexes and kernels treat them as numbers, and tbl.schema, files and the
+// results of select, groupBy, min, max, lag and lead keep the type. Arithmetic
+// on them gives a plain f64.
 //
 // ----------------------------------------------------------------------------
 // Creation & Mutation
@@ -51,6 +58,11 @@
 //   const copy = tbl.clone(); // independent COW table copy preserving schema + indexes
 //   const s = tbl.stats();    // { rowCount, allocatedRows, tombstoneCount, fixedBytes, stringArenaBytes, nullBitmapBytes, totalBytes, tombstoneRatio, ... }
 //   const denseCol = tbl.columnArray('hp'); // contiguous TypedArray when dense, or Array when nullable/string/dict
+//   const { values, missing } = tbl.columnData('hp'); // always typed arrays (TableSnapshot too)
+//   // values: the type's own TypedArray, NaN (f32, f64) or 0 where missing; missing: Uint8Array of 1s
+//   // for the missing rows, or null when there are none.
+//   const { values: codes, names } = tbl.columnData('kind'); // dict and string: Uint32Array into names,
+//   //                                                          0xFFFFFFFF where missing
 //
 // ----------------------------------------------------------------------------
 // Secondary Indexes, Views & Snapshots
@@ -164,16 +176,60 @@
 //
 //   const rq = tbl.query().where(q.gt('hp', 50)).reactive(); // supports filters, groupBy/agg, and inner/left join
 //   rq.onChange((ev) => { /* ev: { table, changed, version, recomputedChunks, reusedChunks, usedIncrementalAgg, usedIncrementalJoin } */ });
-//   // CSV / Parquet / Compressed v4 & Bundles:
-//   //   bro.table.fromCSV / fromCSVFile / fromParquet / fromParquetFile
-//   //   tbl.save(path, { compress: true }) / tbl.toBytes({ compress: true })
-//   //   tbl.saveParquet(path, { compress: 'lz4' }) / tbl.toParquetBytes({ compress: true })
-//   //   bro.table.saveBundle / loadBundle / mmapBundle
 //   tbl.updateRow(5000, { hp: 200 });
 //   if (rq.dirty()) {
 //       const res = rq.refresh(); // only recomputes dirty chunks!
 //   }
 //   rq.dispose();
+//
+// ----------------------------------------------------------------------------
+// Joins, Pivot & Resampling (on Table and TableSnapshot, each a new Table)
+// ----------------------------------------------------------------------------
+//   a.join(b, { on: 'id' });                                  // or just 'id', or ['k1', 'k2']
+//   a.join(b, { leftOn: 'id', rightOn: 'user', how: 'outer', suffix: '_right' });
+//   // how: 'inner' (default), 'left', 'right', 'outer', 'semi' (rows of a that match), 'anti' (that do not).
+//   // The left's columns, then the right's without its keys, `suffix` added to a name the left has.
+//   // A missing key matches nothing (Query.join matches missing with missing).
+//
+//   trades.joinAsof(quotes, { on: 'time', by: 'symbol', tolerance: '5s' });
+//   // each left row with the one right row nearest before it. direction: 'backward' (default), 'forward',
+//   // 'nearest'; tolerance: a number in the units of `on`, or a length; allowExact: false leaves out equal
+//   // times; leftOn/rightOn, leftBy/rightBy, suffix. Neither side need be sorted.
+//
+//   sales.pivot({ index: 'day', columns: 'shop', values: 'total', reduce: 'sum' });
+//   // a row per index, a column per value of `columns` in rising order (a missing one is named "null").
+//   // reduce: first (default), last, min, max, sum, mean, count; maxColumns: 4096; index defaults to
+//   // all the other columns.
+//   wide.unpivot({ index: 'day', columns: ['a', 'b'], name: 'name', value: 'value', dropMissing: false });
+//
+//   ticks.resample({ on: 'time', every: '5m', by: 'symbol', empty: false,
+//                    columns: { open: ['price', 'first'], high: ['price', 'max'], price: 'mean', count: 'count' } });
+//   // every: milliseconds, or a whole number and ms, s, m, h, d, w (from Monday), mo, q or y, in UTC.
+//   // columns: { name: [column, reduction] }, or { column: reduction }; 'count' of a name no column has
+//   // counts rows. empty: true also gives the steps without rows, between each group's first and last.
+//
+// ----------------------------------------------------------------------------
+// CSV, Parquet, Compression & Bundles
+// ----------------------------------------------------------------------------
+//   const t = bro.table.fromCSV(textOrBytes, { delimiter: ',', header: true });  // fromCSVFile(path, opts)
+//   // quote, skipRows, maxRows, inferSampleRows (2048), dictMaxCardinality, schema: { name: type }.
+//   // Types come from the first inferSampleRows rows. Empty, NA, N/A, null, NaN and None are missing.
+//   // Dates: 2024-03-05, 2024-03-05T14:30:00.5+01:00 (UTC without a zone), and 05/03/2024 when the rows
+//   // settle whether day or month comes first; dateOrder: 'day' | 'month' says so, else it stays text.
+//   // detectDates: false leaves all of them text.
+//   const { table, columns } = bro.table.explainCSV(textOrBytes, opts);          // explainCSVFile(path, opts)
+//   // columns: [{ name, type, reason, values, missing, refused, firstRefused? }]; refused counts the values
+//   // after the sample that the type cannot hold, which are missing in the table.
+//
+//   bro.table.fromParquet(bytes, { columns: ['a', 'b'], maxRows, stringAsDict, skipLists }); // fromParquetFile(path)
+//   // Reads dates, timestamps (INT96 too), decimals (as f64), unsigned and half-float types, every plain,
+//   // dictionary, delta and byte-stream-split encoding, and snappy, gzip, zstd, brotli and lz4. Fields of
+//   // structs are named 'a.b'. Lists are refused; skipLists leaves them out.
+//   tbl.saveParquet(path, { compress: 'zstd' }); tbl.toParquetBytes(opts);
+//   // compress: 'none', 'lz4', 'gzip', 'zstd' or 'brotli'; rowGroupRows.
+//
+//   tbl.save(path, { compress: true }); tbl.toBytes({ compress: true });         // .brotable v4, lz4
+//   bro.table.saveBundle(path, { units: tbl, map: snap }); bro.table.loadBundle(path); bro.table.mmapBundle(path);
 //
 // ----------------------------------------------------------------------------
 // bro.kernel & bro.tensor Zero-Copy / Bulk Interop
@@ -234,6 +290,10 @@
 //   const t1 = bro.table.fromArrowIpc(bytes);  // Table
 //   const t2 = bro.table.loadArrowIpc('out/entities.arrow');
 //   const s3 = bro.table.mmapArrowIpc('out/entities.arrow'); // TableSnapshot over the mapped file
+//   // Reads files of other writers: dates, timestamps, decimals (as f64), 8- and 16-bit integers, large and
+//   // view strings, dictionaries of text with any index type, and lz4 or zstd bodies. Lists, structs and
+//   // maps are refused by name. Mapped columns stay in the file unless they need converting (times,
+//   // strings, booleans, columns with nulls).
 //
 // ----------------------------------------------------------------------------
 // Window Functions & Derived Columns

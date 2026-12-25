@@ -63,6 +63,15 @@
             if (s.over) return;
             host.skip(s.id, 'AbortError', 'the transition was skipped');
         }
+        // `finished`, and the pictures' end, wait for the promise to settle.
+        waitUntil(promise) {
+            if (arguments.length < 1)
+                throw new TypeError("Failed to execute 'waitUntil' on 'ViewTransition': 1 argument required, but only 0 present.");
+            const s = this._state;
+            const settle = () => { if (--s.waits === 0 && !s.over) host.hold(s.id, false); };
+            if (++s.waits === 1 && !s.over) host.hold(s.id, true);
+            Promise.resolve(promise).then(settle, settle);
+        }
     }
 
     function settled(s) {
@@ -140,7 +149,7 @@
         const s = {
             // `called`: the callback has begun; `done`: it succeeded; `over`:
             // the engine has no more to do with the transition.
-            id: ++lastId, callback, called: false, done: false, over: false,
+            id: ++lastId, callback, called: false, done: false, over: false, waits: 0,
             ready: deferred(), updated: deferred(), finished: deferred(), types: new ViewTransitionTypeSet(),
         };
         for (const t of types) s.types.add(t);

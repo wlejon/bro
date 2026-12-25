@@ -5,6 +5,12 @@
 
 namespace bro::dom {
 
+class Element;
+
+// Where a new text control's cursor starts: 0, or the end of the value script
+// gave the element before it had a control (control_state.cpp).
+int initialCaretOf(Element* el);
+
 enum class ControlKind : uint8_t {
     None = 0,
     Input,
@@ -32,6 +38,9 @@ public:
     virtual bool hasCustomHorizontalScroll() const { return false; }
     virtual void setScrollY(float /*y*/) {}
     virtual void setScrollX(float /*x*/) {}
+
+    // A text control's cursor goes back to its start.
+    virtual void resetTextSelection() {}
 
     // Optional attribute hook (ElVideo reloads on src change).
     virtual void onSrcAttributeChanged(const std::string& /*val*/) {}

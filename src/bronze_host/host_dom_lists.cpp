@@ -1,29 +1,28 @@
 // The DOM's list interfaces and list objects (host_dom_lists.h).
 //
-// The prototypes carry what the web puts there: NodeList's item / forEach /
-// entries / keys / values / [Symbol.iterator], HTMLCollection's item /
-// namedItem / [Symbol.iterator]. The iteration members are Array.prototype's,
-// generic over anything with a length and indices (host_list_iteration.h), so
-// they serve a static list and a live one alike, and item / namedItem are
-// written over `this` the same way, so `NodeList.prototype.item.call(list, 0)`
-// works on either.
+// The prototypes carry what the web puts there: NodeList's length / item /
+// forEach / entries / keys / values / [Symbol.iterator], HTMLCollection's
+// length / item / namedItem / [Symbol.iterator]. The iteration members are
+// Array.prototype's, generic over anything with a length and indices
+// (host_list_iteration.h), so they serve a static list and a live one alike.
 
 #include "bronze_host/host_dom_lists.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_list_iteration.h"
+#include "bronze_host/host_list_proxy.h"
 #include "bronze_host/host_node.h"
 #include "bronze_host/host_node_sweep.h"
-#include "bronze_host/host_proxy.h"
+#include "bronze_host/host_reflect.h"
 #include "bronze_host/host_values.h"
+#include "dom/control_state.h"
 #include "dom/element.h"
 #include "dom/node.h"
-#include "layout/form_control.h"
-#include "util/string_utils.h"
-#include <algorithm>
 
+#include <algorithm>
 #include <memory>
 #include <string>
+#include <utility>
 
 namespace bro::bronze_host {
 
@@ -38,21 +37,30 @@ HostClass g_domTokenListClass;
 HostClass g_domStringMapClass;
 HostClass g_mediaQueryListClass;
 
+constexpr uint32_t kElementsTag = 0x454C5453u;  // 'ELTS'
+constexpr uint32_t kRadiosTag = 0x5241444Fu;    // 'RADO'
+
+// What `items` answered, asked again when `version` has moved (or at every
+// read, without one).
+struct ElementSource {
+    std::function<std::vector<dom::Element*>()> items;
+    std::function<uint64_t()> version;
+    CollectionKind kind = CollectionKind::HTMLCollection;
+    std::vector<dom::Element*> els;
+    uint64_t at = 0;
+    bool read = false;
+
+    const std::vector<dom::Element*>& operator()() {
+        const uint64_t now = version ? version() : 0;
+        if (!version || !read || now != at) els = items();
+        read = true;
+        at = now;
+        return els;
+    }
+};
+
 Value illegalListConstructor(Value, std::span<const Value>) {
     return ev::throwTypeError("Illegal constructor");
-}
-
-// A canonical array index ("0", "17"; not "01", "-1", "1.5").
-bool indexKey(const std::string& key, size_t& out) {
-    if (key.empty() || key.size() > 9) return false;
-    if (key.size() > 1 && key[0] == '0') return false;
-    size_t v = 0;
-    for (char c : key) {
-        if (c < '0' || c > '9') return false;
-        v = v * 10 + static_cast<size_t>(c - '0');
-    }
-    out = v;
-    return true;
 }
 
 uint32_t listLength(Value self) {
@@ -61,62 +69,121 @@ uint32_t listLength(Value self) {
     return n;
 }
 
+// A live list's length. (A static one has its own.)
+Value liveLength(Value self, std::span<const Value>) {
+    const ListView* v = listViewOf(self);
+    return v ? ev::fromDouble(v->length()) : ev::throwTypeError("Illegal invocation");
+}
+
 // item(index): the node at `index`, or null.
 Value listItem(Value self, std::span<const Value> a) {
-    const double d = ev::toDouble(argAt(a, 0));
-    if (!(d >= 0) || d >= static_cast<double>(listLength(self))) return ev::null();
-    Value v = ev::getProperty(self, std::to_string(static_cast<uint32_t>(d)));
+    const ev::Persistent held(self);
+    const uint32_t index = jsToUint32(hostNumber(argAt(a, 0)));
+    if (const ListView* v = listViewOf(held.get())) {
+        Value out = ev::undefined();
+        return v->item(index, out) ? out : ev::null();
+    }
+    if (index >= listLength(held.get())) return ev::null();
+    const Value v = ev::getElement(held.get(), index);
     return ev::isUndefined(v) ? ev::null() : v;
 }
+
+bool isHtml(const dom::Element* el) { return el->ns() == dom::Element::Namespace::HTML; }
 
 // An element's own name for a collection's named properties: its id, or (an
 // HTML element's) name attribute.
 bool elementNamed(const dom::Element* el, const std::string& name) {
     if (!el || name.empty()) return false;
-    if (el->getAttribute("id") == name) return true;
-    return el->ns() == dom::Element::Namespace::HTML && el->getAttribute("name") == name;
+    return el->getAttribute("id") == name || (isHtml(el) && el->getAttribute("name") == name);
 }
 
-bool isRadio(const dom::Element* el) {
-    return util::toLower(el->tagName()) == "input" && util::toLower(el->getAttribute("type")) == "radio";
-}
-
-// namedItem(name): the first element whose id, or whose name, is `name`.
-Value listNamedItem(Value self, std::span<const Value> a) {
-    if (a.empty() || ev::isUndefined(a[0]) || ev::isObject(a[0])) return ev::null();
-    const std::string name = ev::toUtf8(a[0]);
-    const uint32_t n = listLength(self);
-    for (uint32_t i = 0; i < n; ++i) {
-        dom::Node* node = hostNodeOf(ev::getElement(self, i));
-        if (node && node->nodeType() == dom::NodeType::Element &&
-            elementNamed(static_cast<dom::Element*>(node), name)) {
-            return hostNodeValue(node);
-        }
+// The first element whose id, or whose name, is `name`. Several of one name
+// in a form's controls (radios, checkboxes) are given together.
+bool elementCalled(const std::shared_ptr<ElementSource>& src, const std::string& name, Value& out) {
+    const std::vector<dom::Element*>& els = (*src)();
+    const auto called = [&name](const dom::Element* el) { return elementNamed(el, name); };
+    const auto first = std::find_if(els.begin(), els.end(), called);
+    if (first == els.end()) return false;
+    if (src->kind == CollectionKind::FormControls && std::find_if(first + 1, els.end(), called) != els.end()) {
+        out = makeLiveCollection(
+            [src, name]() {
+                std::vector<dom::Element*> all = (*src)();
+                std::erase_if(all, [&name](const dom::Element* el) { return !elementNamed(el, name); });
+                return all;
+            },
+            CollectionKind::RadioNodes);
+        return true;
     }
-    return ev::null();
+    out = hostElementValue(*first);
+    return true;
+}
+
+Value listNamedItem(Value self, std::span<const Value> a) {
+    const ev::Persistent held(self);
+    const std::string name = hostDomString(argAt(a, 0));
+    const ListView* v = listViewOf(held.get());
+    if (!v) return ev::throwTypeError("Illegal invocation");
+    Value out = ev::undefined();
+    return v->named && v->named(name, out) ? out : ev::null();
+}
+
+std::vector<std::string> namesOf(const std::vector<dom::Element*>& els) {
+    std::vector<std::string> names;
+    for (const dom::Element* el : els) {
+        if (el->hasAttribute("id")) names.push_back(el->getAttribute("id"));
+        if (isHtml(el) && el->hasAttribute("name")) names.push_back(el->getAttribute("name"));
+    }
+    return names;
+}
+
+std::string radioValue(const dom::Element* el) {
+    return el->hasAttribute("value") ? el->getAttribute("value") : std::string("on");
+}
+
+ElementSource& radiosOf(Value self) {
+    void* state = listViewState(self, kRadiosTag);
+    if (!state) ev::throwTypeError("Illegal invocation");
+    return *static_cast<ElementSource*>(state);
+}
+
+// RadioNodeList.value: the checked radio's; setting it checks the first radio
+// of that value.
+Value checkedRadioValue(Value self, std::span<const Value>) {
+    for (const dom::Element* el : radiosOf(self)())
+        if (dom::isRadio(el) && dom::isChecked(el)) return ev::fromUtf8(radioValue(el));
+    return ev::fromUtf8("");
+}
+
+Value checkRadioOfValue(Value self, std::span<const Value> a) {
+    const ev::Persistent held(self);
+    const std::string want = hostDomString(argAt(a, 0));
+    for (dom::Element* el : radiosOf(held.get())()) {
+        if (!dom::isRadio(el) || radioValue(el) != want) continue;
+        dom::setChecked(el, true);
+        break;
+    }
+    return ev::undefined();
 }
 
 void decorateNodeListProto(ObjectBuilder& b) {
+    b.accessor("length", liveLength, nullptr);
     b.def("item", 1, listItem);
     installArrayLikeIteration(b.get(), /*withForEach=*/true);
 }
 
 void decorateCollectionProto(ObjectBuilder& b) {
+    b.accessor("length", liveLength, nullptr);
     b.def("item", 1, listItem);
     b.def("namedItem", 1, listNamedItem);
     installArrayLikeIteration(b.get(), /*withForEach=*/false);
 }
 
-std::vector<std::string> indexKeys(size_t n) {
-    std::vector<std::string> keys;
-    keys.reserve(n);
-    for (size_t i = 0; i < n; ++i) keys.push_back(std::to_string(i));
-    return keys;
+void decorateRadioNodeListProto(ObjectBuilder& b) {
+    b.accessor("value", checkedRadioValue, checkRadioOfValue);
 }
 
 const HostClass& collectionClass(CollectionKind kind) {
     switch (kind) {
-        case CollectionKind::Options: return g_htmlOptionsCollectionClass;
         case CollectionKind::FormControls: return g_htmlFormControlsCollectionClass;
         case CollectionKind::RadioNodes: return g_radioNodeListClass;
         case CollectionKind::HTMLCollection: break;
@@ -134,7 +201,7 @@ void installDomListInterfaces() {
     g_htmlFormControlsCollectionClass.install("HTMLFormControlsCollection", 0, illegalListConstructor,
                                               nullptr);
     g_htmlFormControlsCollectionClass.inherit(g_htmlCollectionClass);
-    g_radioNodeListClass.install("RadioNodeList", 0, illegalListConstructor, nullptr);
+    g_radioNodeListClass.install("RadioNodeList", 0, illegalListConstructor, decorateRadioNodeListProto);
     g_radioNodeListClass.inherit(g_nodeListClass);
     g_domTokenListClass.install("DOMTokenList", 0, illegalListConstructor, decorateDomTokenListProto);
     g_domStringMapClass.install("DOMStringMap", 0, illegalListConstructor, nullptr);
@@ -172,178 +239,60 @@ Value makeStaticNodeList(const std::vector<dom::Element*>& nodes) {
 }
 
 Value makeLiveNodeList(std::function<std::vector<dom::Node*>()> items) {
-    auto src = std::make_shared<std::function<std::vector<dom::Node*>()>>(std::move(items));
-    HostProxyTraps traps;
-    traps.proto = g_nodeListClass.prototype();
-    traps.get = [src](const std::string& key, Value& out) -> bool {
-        if (key == "length") {
-            out = ev::fromDouble(static_cast<double>((*src)().size()));
-            return true;
-        }
-        size_t idx = 0;
-        if (!indexKey(key, idx)) return false;
-        std::vector<dom::Node*> nodes = (*src)();
-        out = idx < nodes.size() ? hostNodeValue(nodes[idx]) : ev::undefined();
-        return true;
-    };
-    traps.has = [src](const std::string& key) -> bool {
-        if (key == "length") return true;
-        size_t idx = 0;
-        return indexKey(key, idx) && idx < (*src)().size();
-    };
-    traps.ownKeys = [src]() { return indexKeys((*src)().size()); };
-    traps.item = [src](uint32_t i, Value& out) {
-        const std::vector<dom::Node*> nodes = (*src)();
+    ListView view;
+    view.proto = g_nodeListClass.prototype();
+    view.length = [items]() { return static_cast<uint32_t>(items().size()); };
+    view.item = [items](uint32_t i, Value& out) {
+        const std::vector<dom::Node*> nodes = items();
         if (i >= nodes.size()) return false;
         out = hostNodeValue(nodes[i]);
         return true;
     };
-    traps.length = [src]() { return static_cast<uint32_t>((*src)().size()); };
-    return makeHostProxy(std::move(traps));
+    return makeListProxy(std::move(view));
 }
 
 Value makeLiveNodeListOver(std::function<const std::vector<dom::Node*>*()> list) {
-    auto src = std::make_shared<std::function<const std::vector<dom::Node*>*()>>(std::move(list));
-    static const std::vector<dom::Node*> kNone;
-    auto nodes = [src]() -> const std::vector<dom::Node*>& {
-        const std::vector<dom::Node*>* v = (*src)();
-        return v ? *v : kNone;
+    ListView view;
+    view.proto = g_nodeListClass.prototype();
+    view.length = [list]() {
+        const std::vector<dom::Node*>* nodes = list();
+        return nodes ? static_cast<uint32_t>(nodes->size()) : 0u;
     };
-    HostProxyTraps traps;
-    traps.proto = g_nodeListClass.prototype();
-    traps.get = [nodes](const std::string& key, Value& out) -> bool {
-        if (key == "length") {
-            out = ev::fromDouble(static_cast<double>(nodes().size()));
-            return true;
-        }
-        size_t idx = 0;
-        if (!indexKey(key, idx)) return false;
-        const auto& v = nodes();
-        out = idx < v.size() ? hostNodeValue(v[idx]) : ev::undefined();
+    view.item = [list](uint32_t i, Value& out) {
+        const std::vector<dom::Node*>* nodes = list();
+        if (!nodes || i >= nodes->size()) return false;
+        out = hostNodeValue((*nodes)[i]);
         return true;
     };
-    traps.has = [nodes](const std::string& key) -> bool {
-        if (key == "length") return true;
-        size_t idx = 0;
-        return indexKey(key, idx) && idx < nodes().size();
-    };
-    traps.ownKeys = [nodes]() { return indexKeys(nodes().size()); };
-    traps.item = [nodes](uint32_t i, Value& out) {
-        const auto& v = nodes();
-        if (i >= v.size()) return false;
-        out = hostNodeValue(v[i]);
-        return true;
-    };
-    traps.length = [nodes]() { return static_cast<uint32_t>(nodes().size()); };
-    return makeHostProxy(std::move(traps));
+    return makeListProxy(std::move(view));
 }
 
 Value makeLiveCollection(std::function<std::vector<dom::Element*>()> items, CollectionKind kind,
                          std::function<uint64_t()> version) {
-    // What `items` answered, asked again when `version` has moved (or at every
-    // read, without one).
-    struct Source {
-        std::function<std::vector<dom::Element*>()> items;
-        std::function<uint64_t()> version;
-        std::vector<dom::Element*> els;
-        uint64_t at = 0;
-        bool read = false;
-        const std::vector<dom::Element*>& operator()() {
-            const uint64_t now = version ? version() : 0;
-            if (!version || !read || now != at) els = items();
-            read = true;
-            at = now;
-            return els;
-        }
-    };
-    auto src = std::make_shared<Source>(Source{std::move(items), std::move(version)});
-    HostProxyTraps traps;
-    traps.proto = collectionClass(kind).prototype();
-    traps.get = [src, kind](const std::string& key, Value& out) -> bool {
-        if (key == "length") {
-            out = ev::fromDouble(static_cast<double>((*src)().size()));
-            return true;
-        }
-        const std::vector<dom::Element*>& els = (*src)();
-        size_t idx = 0;
-        if (indexKey(key, idx)) {
-            out = idx < els.size() ? hostElementValue(els[idx]) : ev::undefined();
-            return true;
-        }
-        if (kind == CollectionKind::RadioNodes) {
-            if (key != "value") return false;
-            std::string value;
-            for (dom::Element* el : els) {
-                if (!isRadio(el) || !el->hasAttribute("checked")) continue;
-                value = el->hasAttribute("value") ? el->getAttribute("value") : "on";
-                break;
-            }
-            out = ev::fromUtf8(value);
-            return true;
-        }
-        // Several of one name (radios, checkboxes) are given together.
-        if (kind == CollectionKind::FormControls &&
-            std::count_if(els.begin(), els.end(), [&](dom::Element* el) { return elementNamed(el, key); }) > 1) {
-            out = makeLiveCollection([src, key]() {
-                std::vector<dom::Element*> all = (*src)();
-                std::erase_if(all, [&](dom::Element* el) { return !elementNamed(el, key); });
-                return all;
-            }, CollectionKind::RadioNodes);
-            return true;
-        }
-        for (dom::Element* el : els) {
-            if (elementNamed(el, key)) {
-                out = hostElementValue(el);
-                return true;
-            }
-        }
-        return false;
-    };
-    traps.has = [src, kind](const std::string& key) -> bool {
-        if (key == "length") return true;
-        const std::vector<dom::Element*>& els = (*src)();
-        size_t idx = 0;
-        if (indexKey(key, idx)) return idx < els.size();
-        if (kind == CollectionKind::RadioNodes) return key == "value";
-        for (dom::Element* el : els)
-            if (elementNamed(el, key)) return true;
-        return false;
-    };
-    traps.ownKeys = [src]() { return indexKeys((*src)().size()); };
-    traps.item = [src](uint32_t i, Value& out) {
+    auto src = std::make_shared<ElementSource>();
+    src->items = std::move(items);
+    src->version = std::move(version);
+    src->kind = kind;
+    ListView view;
+    view.proto = collectionClass(kind).prototype();
+    view.kindTag = kind == CollectionKind::RadioNodes ? kRadiosTag : kElementsTag;
+    view.state = src;
+    view.length = [src]() { return static_cast<uint32_t>((*src)().size()); };
+    view.item = [src](uint32_t i, Value& out) {
         const std::vector<dom::Element*>& els = (*src)();
         if (i >= els.size()) return false;
         out = hostElementValue(els[i]);
         return true;
     };
-    traps.length = [src]() { return static_cast<uint32_t>((*src)().size()); };
-    if (kind == CollectionKind::RadioNodes) {
-        // The first radio of that value becomes the picked one.
-        traps.set = [src](const std::string& key, Value v) {
-            if (key != "value") return;
-            const std::string want = ev::toUtf8(v);
-            for (dom::Element* el : (*src)()) {
-                if (!isRadio(el) || (el->hasAttribute("value") ? el->getAttribute("value") : "on") != want) continue;
-                layout::clearRadioGroup(el);
-                el->setAttribute("checked", "");
-                return;
-            }
+    if (kind != CollectionKind::RadioNodes) {
+        view.hasName = [src](const std::string& name) {
+            const std::vector<dom::Element*>& els = (*src)();
+            return std::any_of(els.begin(), els.end(), [&name](const dom::Element* el) { return elementNamed(el, name); });
         };
+        view.named = [src](const std::string& name, Value& out) { return elementCalled(src, name, out); };
+        view.names = [src]() { return namesOf((*src)()); };
     }
-    if (kind == CollectionKind::Options) {
-        // HTMLOptionsCollection's length setter: the options past the new
-        // length leave their parents.
-        traps.set = [src](const std::string& key, Value v) {
-            if (key != "length") return;
-            const double d = ev::toDouble(v);
-            if (!(d >= 0)) return;
-            std::vector<dom::Element*> els = (*src)();
-            for (size_t i = els.size(); i-- > static_cast<size_t>(d);) {
-                if (dom::Node* p = els[i]->parentNode()) p->removeChild(els[i]);
-            }
-        };
-    }
-    return makeHostProxy(std::move(traps));
+    return makeListProxy(std::move(view));
 }
 
 Value hostChildNodesList(HostNodeState* st) {
@@ -374,6 +323,15 @@ Value hostChildrenCollection(HostNodeState* st) {
         }));
     }
     return st->childrenObj.get();
+}
+
+Value hostCachedMember(HostNodeState* st, const char* name, const std::function<Value()>& make) {
+    if (ev::isUndefined(st->membersObj.get())) st->membersObj.set(ev::createObject());
+    const Value had = ev::getProperty(st->membersObj.get(), name);
+    if (!ev::isUndefined(had)) return had;
+    const ev::Persistent made(make());
+    st->membersObj.set(ev::setProperty(st->membersObj.get(), name, made.get()));
+    return made.get();
 }
 
 }  // namespace bro::bronze_host

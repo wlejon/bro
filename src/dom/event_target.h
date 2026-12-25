@@ -40,6 +40,8 @@ struct ListenerOptions {
     bool capture = false;
     /// Unregister automatically after the first invocation.
     bool once = false;
+    /// preventDefault() does nothing while the listener runs.
+    bool passive = false;
 };
 
 /// Opaque token for one registration. A default-constructed handle is "none"
@@ -89,5 +91,14 @@ public:
 private:
     std::vector<EntryPtr> entries_;
 };
+
+class Node;
+
+/// The listeners of a node that has no list of its own (an Element and a
+/// ShadowRoot do): a text node, comment or fragment, kept by address until
+/// dropNodeListeners. Null when it has none.
+NativeListenerList* nodeListeners(const Node* node);
+NativeListenerList& ensureNodeListeners(const Node* node);
+void dropNodeListeners(const Node* node);
 
 } // namespace bro::dom

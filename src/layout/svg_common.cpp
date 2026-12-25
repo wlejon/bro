@@ -1,15 +1,20 @@
 #include "layout/svg_common.h"
 #include "dom/document.h"
 #include "dom/element.h"
+#include "dom/svg_animation.h"
 #include "layout/draw_traversal.h"   // DrawTraversal::tryParseColor
 
 #include "gfx/path.h"
+
+#include <css/length.h>
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
+#include <utility>
 
 namespace bro::layout::svgcommon {
 
@@ -21,28 +26,86 @@ std::string lower(std::string_view s) {
 }
 
 const std::string& attrOf(const dom::Element* el, const char* name) {
+    if (const dom::Document* doc = el->document(); doc && doc->svgAnimations())
+        if (const std::string* animated = doc->svgAnimations()->attribute(el, name)) return *animated;
     const std::string& v = el->getAttribute(name);
     if (!v.empty()) return v;
     return el->getAttribute(lower(name));
 }
 
-float attrFloat(const dom::Element* el, const char* name, float fallback) {
-    const std::string& v = attrOf(el, name);
+namespace {
+
+const std::string* rawStyle(const dom::Element* el, const char* prop) {
+    const auto& cs = el->computedStyle();
+    auto it = cs.find(prop);
+    return it != cs.end() && !it->second.empty() ? &it->second : nullptr;
+}
+
+float fontSizeOf(const dom::Element* el) {
+    const std::string* v = el ? rawStyle(el, "font-size") : nullptr;
+    const float f = v ? std::strtof(v->c_str(), nullptr) : 0.0f;
+    return f > 0 ? f : 16.0f;
+}
+
+// SVG 2's geometry properties, which a sheet can set on these elements.
+bool isGeometryProperty(const dom::Element* el, std::string_view name) {
+    static constexpr std::string_view kNames[] = {"x", "y", "width", "height", "cx", "cy", "r", "rx", "ry"};
+    if (std::find(std::begin(kNames), std::end(kNames), name) == std::end(kNames)) return false;
+    static constexpr std::string_view kTags[] = {"rect", "circle", "ellipse", "image", "svg", "use", "foreignobject"};
+    const std::string tag = lower(el->tagName());
+    return std::find(std::begin(kTags), std::end(kTags), tag) != std::end(kTags);
+}
+
+const std::string& lengthText(const dom::Element* el, const char* name) {
+    if (const std::string* styled = rawStyle(el, name); styled && *styled != "auto" && isGeometryProperty(el, name)) {
+        const dom::Document* doc = el->document();
+        const bool animated = doc && doc->svgAnimations() && doc->svgAnimations()->attribute(el, name);
+        if (!animated) return *styled;
+    }
+    return attrOf(el, name);
+}
+
+}  // namespace
+
+float lengthOf(const std::string& v, const dom::Element* el, float refSize, float fallback) {
     if (v.empty()) return fallback;
     char* end = nullptr;
-    float f = std::strtof(v.c_str(), &end);
-    return (end == v.c_str() || !std::isfinite(f)) ? fallback : f;
+    const float f = std::strtof(v.c_str(), &end);
+    if (end == v.c_str()) {
+        if (!htmlayout::css::isLengthMathFunction(v)) return fallback;
+        const float px = htmlayout::css::evalLengthCalc(v, refSize, fontSizeOf(el));
+        return std::isfinite(px) ? px : fallback;
+    }
+    if (!std::isfinite(f)) return fallback;
+    while (*end && std::isspace(static_cast<unsigned char>(*end))) ++end;
+    if (!*end) return f;
+    if (*end == '%') return refSize > 0.0f ? f * 0.01f * refSize : f;
+    std::string unit = lower(end);
+    while (!unit.empty() && std::isspace(static_cast<unsigned char>(unit.back()))) unit.pop_back();
+    if (unit == "px") return f;
+    if (unit == "em") return f * fontSizeOf(el);
+    if (unit == "ex" || unit == "ch") return f * fontSizeOf(el) * 0.5f;
+    if (unit == "rem") {
+        const dom::Document* doc = el ? el->document() : nullptr;
+        return f * fontSizeOf(doc ? doc->documentElement() : nullptr);
+    }
+    if (unit == "pt") return f * 96.0f / 72.0f;
+    if (unit == "pc") return f * 16.0f;
+    if (unit == "in") return f * 96.0f;
+    if (unit == "cm") return f * 96.0f / 2.54f;
+    if (unit == "mm") return f * 96.0f / 25.4f;
+    if (unit == "q") return f * 96.0f / 101.6f;
+    if (unit == "vw" || unit == "vh" || unit == "vmin" || unit == "vmax" || unit == "lh" || unit == "rlh")
+        return htmlayout::css::resolveSingleLength(v, refSize, fontSizeOf(el));
+    return f;
+}
+
+float attrFloat(const dom::Element* el, const char* name, float fallback) {
+    return lengthOf(lengthText(el, name), el, 0.0f, fallback);
 }
 
 float attrLength(const dom::Element* el, const char* name, float refSize, float fallback) {
-    const std::string& v = attrOf(el, name);
-    if (v.empty()) return fallback;
-    char* end = nullptr;
-    float f = std::strtof(v.c_str(), &end);
-    if (end == v.c_str() || !std::isfinite(f)) return fallback;
-    while (*end && std::isspace(static_cast<unsigned char>(*end))) ++end;
-    if (*end == '%' && refSize > 0.0f) return f * 0.01f * refSize;
-    return f;
+    return lengthOf(lengthText(el, name), el, refSize, fallback);
 }
 
 std::vector<float> parseNumberList(const std::string& s) {
@@ -148,19 +211,6 @@ gfx::Matrix viewportMatrix(float vpW, float vpH,
     return gfx::Matrix{sx, 0, 0, sy, tx, ty};
 }
 
-gfx::Matrix ownTransform(const dom::Element* el, const std::string& tag) {
-    gfx::Matrix m = parseTransformList(attrOf(el, "transform"));
-    if (tag == "svg") {
-        m = m * gfx::Matrix::translate(attrFloat(el, "x"), attrFloat(el, "y"));
-        float w = attrFloat(el, "width", -1.0f);
-        float h = attrFloat(el, "height", -1.0f);
-        if (w > 0 && h > 0)
-            m = m * viewportMatrix(w, h, attrOf(el, "viewBox"),
-                                       attrOf(el, "preserveAspectRatio"));
-    }
-    return m;
-}
-
 namespace {
 thread_local bool readOutside = false;
 
@@ -180,12 +230,58 @@ const dom::Element* findById(const dom::Element* root, const std::string& id) {
 }
 
 bool takeReadOutside() { return std::exchange(readOutside, false); }
+void noteReadOutside() { readOutside = true; }
+
+namespace {
+// SVG images are read off the main thread too.
+std::mutex languagesMutex;
+std::string languages = "en-us,en";
+
+std::string userLanguages() {
+    std::lock_guard<std::mutex> lock(languagesMutex);
+    return languages;
+}
+}  // namespace
+
+void setUserLanguages(const std::string& commaSeparated) {
+    std::string next = lower(commaSeparated);
+    std::lock_guard<std::mutex> lock(languagesMutex);
+    languages = std::move(next);
+}
+
+bool conditionsHold(const dom::Element* el) {
+    // (an empty list names an extension that is not known)
+    if (el->hasAttribute("requiredExtensions") || el->hasAttribute("requiredextensions")) return false;
+    if (!el->hasAttribute("systemLanguage") && !el->hasAttribute("systemlanguage")) return true;
+    auto words = [](const std::string& s) {
+        std::vector<std::string> out;
+        for (size_t i = 0; i <= s.size();) {
+            size_t b = s.find(',', i);
+            if (b == std::string::npos) b = s.size();
+            const size_t a = s.find_first_not_of(" \t\r\n", i);
+            if (a < b) out.push_back(lower(std::string_view(s).substr(a, s.find_last_not_of(" \t\r\n", b - 1) + 1 - a)));
+            i = b + 1;
+        }
+        return out;
+    };
+    const std::vector<std::string> mine = words(userLanguages());
+    for (const std::string& w : words(attrOf(el, "systemLanguage")))
+        for (const std::string& u : mine)
+            if (u == w || (u.size() > w.size() && u.compare(0, w.size(), w) == 0 && u[w.size()] == '-')) return true;
+    return false;
+}
 
 std::string shapeToPathData(const dom::Element* el, float vpW, float vpH) {
     std::string tag = lower(el->tagName());
     char buf[512];
 
     if (tag == "path") {
+        // The `d` property: path("...").
+        if (const std::string* styled = rawStyle(el, "d"); styled && styled->compare(0, 5, "path(") == 0) {
+            const size_t open = styled->find_first_of("\"'");
+            const size_t close = styled->find_last_of("\"'");
+            if (open != std::string::npos && close > open) return styled->substr(open + 1, close - open - 1);
+        }
         return attrOf(el, "d");
     }
     if (tag == "rect") {
@@ -238,7 +334,7 @@ std::string shapeToPathData(const dom::Element* el, float vpW, float vpH) {
         if (rx <= 0 || ry <= 0) return "";
         float cx = attrLength(el, "cx", vpW), cy = attrLength(el, "cy", vpH);
         std::snprintf(buf, sizeof(buf),
-            "M%g %gA%g %g 0 0 1 %g %gA%g %g 0 0 1 %g %gA%g %g 0 0 1 %g %gA%g %g 0 0 1 %g %gZ",
+            "M%.9g %.9gA%.9g %.9g 0 0 1 %.9g %.9gA%.9g %.9g 0 0 1 %.9g %.9gA%.9g %.9g 0 0 1 %.9g %.9gA%.9g %.9g 0 0 1 %.9g %.9gZ",
             cx + rx, cy,
             rx, ry, cx, cy + ry,
             rx, ry, cx - rx, cy,
@@ -283,12 +379,6 @@ struct UseInstance {
 };
 thread_local std::vector<UseInstance> tUseInstances;
 
-const std::string* rawStyle(const dom::Element* el, const char* prop) {
-    const auto& cs = el->computedStyle();
-    auto it = cs.find(prop);
-    return it != cs.end() && !it->second.empty() ? &it->second : nullptr;
-}
-
 bool sameValue(const std::string* a, const std::string* b) {
     return a == b || (a && b && *a == *b);
 }
@@ -300,7 +390,7 @@ bool isInheritedSvgProperty(std::string_view p) {
         "stroke-dashoffset", "clip-rule", "color", "visibility", "font-family", "font-size",
         "font-weight", "font-style", "text-anchor", "dominant-baseline", "direction",
         "letter-spacing", "word-spacing", "marker-start", "marker-mid", "marker-end",
-        "paint-order", "color-interpolation-filters",
+        "paint-order", "color-interpolation-filters", "pointer-events",
     };
     for (std::string_view k : kInherited)
         if (k == p) return true;
@@ -335,6 +425,12 @@ UseInstanceScope::UseInstanceScope(const dom::Element* target, const dom::Elemen
 
 UseInstanceScope::~UseInstanceScope() { tUseInstances.pop_back(); }
 
+const dom::Element* instancedBy(const dom::Element* target) {
+    for (auto it = tUseInstances.rbegin(); it != tUseInstances.rend(); ++it)
+        if (it->target == target) return it->use;
+    return nullptr;
+}
+
 std::string styleOr(const dom::Element* el, const char* prop, const char* fallback) {
     const std::string* v = lookupStyle(el, prop);
     return v ? *v : std::string(fallback);
@@ -345,9 +441,50 @@ float styleFloat(const dom::Element* el, const char* prop, float fallback) {
     if (!v) return fallback;
     char* end = nullptr;
     float f = std::strtof(v->c_str(), &end);
-    if (end == v->c_str() || !std::isfinite(f)) return fallback;
-    if (*end == '%') f /= 100.0f;   // opacity-like properties: 50% == 0.5
-    return std::isfinite(f) ? f : fallback;
+    if (end == v->c_str() || !std::isfinite(f)) return lengthOf(*v, el, 0.0f, fallback);
+    if (*end == '%') return f / 100.0f;   // opacity-like properties: 50% == 0.5
+    return *end ? lengthOf(*v, el, 0.0f, fallback) : f;
+}
+
+float styleLength(const dom::Element* el, const char* prop, float refSize, float fallback) {
+    const std::string* v = lookupStyle(el, prop);
+    return v ? lengthOf(*v, el, refSize, fallback) : fallback;
+}
+
+gfx::Stroke strokeOf(const dom::Element* el, float diag, const gfx::Path* path) {
+    gfx::Stroke s;
+    s.width = styleLength(el, "stroke-width", diag, 1.0f);
+    const std::string cap = styleOr(el, "stroke-linecap", "butt"), join = styleOr(el, "stroke-linejoin", "miter");
+    s.cap = cap == "round" ? gfx::Stroke::Cap::Round : cap == "square" ? gfx::Stroke::Cap::Square : gfx::Stroke::Cap::Butt;
+    s.join = join == "round" ? gfx::Stroke::Join::Round : join == "bevel" ? gfx::Stroke::Join::Bevel : gfx::Stroke::Join::Miter;
+    s.miterLimit = styleFloat(el, "stroke-miterlimit", 4.0f);
+    s.dashOffset = styleLength(el, "stroke-dashoffset", diag, 0.0f);
+
+    const std::string list = styleOr(el, "stroke-dasharray", "none");
+    if (list.empty() || list == "none") return s;
+    bool any = false;
+    std::vector<float> dash;
+    for (size_t i = 0; (i = list.find_first_not_of(" \t\r\n,", i)) != std::string::npos;) {
+        size_t end = list.find_first_of(" \t\r\n,", i);
+        if (end == std::string::npos) end = list.size();
+        const float v = lengthOf(list.substr(i, end - i), el, diag, -1.0f);
+        if (v < 0) return s;
+        any = any || v > 0;
+        dash.push_back(v);
+        i = end;
+    }
+    if (!any) return s;
+    if (dash.size() % 2 == 1) {   // an odd list goes round twice
+        const std::vector<float> once = dash;
+        dash.insert(dash.end(), once.begin(), once.end());
+    }
+    if (const float authored = path ? attrFloat(el, "pathLength", 0.0f) : 0.0f; authored > 0) {
+        const float k = gfx::PathMeasure(*path, 0.01f, true).length() / authored;
+        for (float& v : dash) v *= k;
+        s.dashOffset *= k;
+    }
+    s.dash = std::move(dash);
+    return s;
 }
 
 namespace {

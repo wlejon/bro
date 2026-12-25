@@ -7,12 +7,14 @@
 #include "bronze_host/host_element_video.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_class.h"
+#include "bronze_host/host_custom_elements.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_events.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_image.h"
 #include "bronze_host/host_node.h"
 #include "bronze_host/host_element.h"
+#include "bronze_host/host_form_objects.h"
 #include "bronze_host/host_popover.h"
 #include "bronze_host/host_context.h"
 #include "bronze_host/host_dom_lists.h"
@@ -21,6 +23,7 @@
 #include "bronze_host/host_html_interfaces.h"
 #include "bronze_host/host_node_sweep.h"
 #include "bronze_host/host_shadow_dom.h"
+#include "bronze_host/host_trusted_types.h"
 #include "bronze_host/host_window_open.h"
 
 #include "dom/document.h"
@@ -30,6 +33,7 @@
 #include "dom/event.h"
 #include "dom/event_dispatch.h"
 #include "dom/event_target.h"
+#include "dom/namespaced_attributes.h"
 #include "dom/node.h"
 #include "dom/shadow_root.h"
 #include "engine/engine.h"
@@ -42,6 +46,7 @@
 #include <cstdlib>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -112,6 +117,34 @@ dom::Element* endChildOf(dom::Element* el, bool last) {
     return nullptr;
 }
 
+// The name an attribute method was given: in lower case for an HTML element,
+// whose attributes are all named so.
+std::string attributeNameArg(const dom::Element* el, Value v) {
+    std::string name = hostDomString(v);
+    if (el->ns() != dom::Element::Namespace::HTML || (el->document() && el->document()->isXml())) return name;
+    for (char& c : name)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return name;
+}
+
+// DOM's "valid attribute local name".
+void requireAttributeName(const std::string& name) {
+    if (!name.empty() && name.find_first_of(std::string_view(" \t\n\f\r\0/=>", 9)) == std::string::npos) return;
+    ev::throwValue(hostMakeDomError("InvalidCharacterError", "'" + name + "' is not a valid attribute name."));
+}
+
+// removeAttribute(name) where the first attribute of that name is one of
+// namespacedAttributes(); false where it is not.
+bool removeFirstNamespaced(dom::Element* el, const std::string& name) {
+    const dom::NamespacedAttribute* own = dom::firstNamespacedAttribute(el, name);
+    if (!own) return false;
+    const std::string ns = own->ns;
+    const CustomAttributeNamespace custom(ns);
+    dom::removeNamespacedAttribute(el, ns, dom::attributeLocalName(ns, name));
+    runCustomElementReactions();
+    return true;
+}
+
 // The state behind a receiver. Every member below reads this rather than
 // closing over the pointer: one copy of each method lives on the prototype and
 // serves every element, so the only way to know WHICH element is to ask the
@@ -122,7 +155,18 @@ HostNodeState* nodeStateOf(Value v) {
         hostSweepTouch(st);
         return st;
     }
-    return nullptr;
+    // A form's and a select's wrapper stands over its handle.
+    const Value handle = indexedElementHandle(v);
+    return ev::isUndefined(handle) ? nullptr : static_cast<HostNodeState*>(nodeHostClass().unwrap(handle));
+}
+
+// The name of an event's handler, as an attribute and a property. SVG
+// animation's are not `on` and the type.
+std::string handlerName(const std::string& type) {
+    if (type == "beginEvent") return "onbegin";
+    if (type == "endEvent") return "onend";
+    if (type == "repeatEvent") return "onrepeat";
+    return "on" + type;
 }
 
 // An event handler content attribute's function (HTML §8.1.8.1, "getting
@@ -136,7 +180,7 @@ HostNodeState* nodeStateOf(Value v) {
 std::shared_ptr<ListenerRef> attributeHandlerFor(HostNodeState* st, Value self_, const std::string& type) {
     if (!st || !st->el) return nullptr;
     ev::Persistent self(self_);
-    const std::string name = "on" + type;
+    const std::string name = handlerName(type);
     if (!st->el->hasAttribute(name)) return nullptr;
     const std::string source = st->el->getAttribute(name);
     auto it = st->attributeHandlers.find(type);
@@ -168,6 +212,8 @@ void runAttributeHandler(dom::Element* el, dom::Event& evt) {
     ev::Persistent self(hostElementValue(el));
     HostNodeState* st = nodeStateOf(self.get());
     if (!st || st->inlineFns.count(evt.type())) return;
+    // A <body>'s called for the window, whose own attribute replaces it.
+    if (evt.currentTargetIsWindow() && windowHandlerSet(el->document(), evt.type())) return;
     std::shared_ptr<ListenerRef> ref = attributeHandlerFor(st, self.get(), evt.type());
     if (!ref) return;
     const std::string origin = el->tagName() + " on" + evt.type() + " attribute";
@@ -191,15 +237,25 @@ void installInlineEventHandler(ObjectBuilder& b, const char* propName, const cha
         [type](Value self_, std::span<const Value> a) {
             HostNodeState* st = nodeStateOf(self_);
             if (!st || !st->el) return ev::undefined();
-            // Remove previous inline listener if set
+            // Any object is held ([LegacyTreatNonObjectAsNull]); one that is
+            // not callable hears nothing (ListenerCall::Handler).
+            Value fn = argAt(a, 0);
+            const bool holds = ev::isObject(fn) || ev::isFunction(fn);
             auto hIt = st->inlineHandles.find(type);
             if (hIt != st->inlineHandles.end() && hIt->second != 0) {
+                // One set over another takes its place among the listeners.
+                auto fIt = st->inlineFns.find(type);
+                if (holds && fIt != st->inlineFns.end()) {
+                    fIt->second->fn.set(fn);
+                    fIt->second->self.set(self_);
+                    fIt->second->realm = currentHostDocument();
+                    return ev::undefined();
+                }
                 st->el->removeEventListener(dom::ListenerHandle{hIt->second});
                 st->inlineHandles.erase(hIt);
                 st->inlineFns.erase(type);
             }
-            Value fn = argAt(a, 0);
-            if (ev::isFunction(fn)) {
+            if (holds) {
                 auto ref = std::make_shared<ListenerRef>();
                 ref->fn.set(fn);
                 ref->self.set(self_);
@@ -208,7 +264,8 @@ void installInlineEventHandler(ObjectBuilder& b, const char* propName, const cha
                 dom::ListenerHandle handle = st->el->addEventListener(
                     type,
                     [ref, origin](dom::Event& evt) {
-                        callBronzeListener(ref->fn, ref->self, evt, origin.c_str(), listenerRealm(*ref));
+                        callBronzeListener(ref->fn, ref->self, evt, origin.c_str(), listenerRealm(*ref),
+                                           ListenerCall::Handler);
                     });
                 if (handle) {
                     st->inlineHandles[type] = handle.id;
@@ -224,16 +281,13 @@ void installInlineEventHandler(ObjectBuilder& b, const char* propName, const cha
 
 }  // namespace
 
+Value attributeHandlerValue(Value element, const std::string& type) {
+    const std::shared_ptr<ListenerRef> ref = attributeHandlerFor(nodeStateOf(element), element, type);
+    return ref ? ref->fn.get() : ev::null();
+}
+
 void installAttributeHandlerHook() {
     dom::setAttributeHandlerHook(&runAttributeHandler);
-}
-
-void setHostFullscreenElement(dom::Element* el) {
-    hostContext().fullscreenElement = el;
-}
-
-dom::Element* hostFullscreenElement() {
-    return hostContext().fullscreenElement;
 }
 
 dom::Element* hostElementOf(Value v) {
@@ -251,7 +305,8 @@ Value hostNodeValue(dom::Node* node) {
     if (node->nodeType() == dom::NodeType::Element)
         return hostElementValue(static_cast<dom::Element*>(node));
 
-    if (node->nodeName() == "#shadow-root")
+    if (node->nodeType() == dom::NodeType::Document) return hostDocumentObject(node->document());
+    if (node->nodeType() == dom::NodeType::DocumentFragment && node->nodeName() == "#shadow-root")
         return hostShadowRootValue(static_cast<dom::ShadowRoot*>(node));
 
     HostNodeState* st = stateFor(node);
@@ -299,7 +354,7 @@ Value hostElementValue(dom::Element* el) {
 void noteHostElementValue(dom::Element* el, Value v) {
     HostNodeState* st = stateFor(el);
     if (!st) return;
-    if (nodeHostClass().unwrap(v) != st) st->pinned = true;
+    if (nodeStateOf(v) != st) st->pinned = true;
     st->jsObj.set(v);
 }
 
@@ -329,7 +384,7 @@ Value makePlainElementValue(dom::Element* el) {
     ObjectBuilder b(makeElementHandleObject(el));
     installElementCore(b, el);
     if (isImgTag(el->tagName())) primeImageFromMarkup(el);
-    return b.get();
+    return indexedElementValue(el, b.get());
 }
 
 void installElementGlobals() {
@@ -347,13 +402,6 @@ void installElementCore(ObjectBuilder& b, dom::Element* el) {
 }
 
 void decorateElementProto(ObjectBuilder& b) {
-    // The event-target trio, shared like everything else here. Passing no
-    // ElementSource makes installElementEventTarget read the receiver, so
-    // `a.addEventListener === b.addEventListener` for any two elements — which
-    // is what the web says and what `document.createElement('img')` has to
-    // satisfy against `new Image()`.
-    installElementEventTarget(b, nullptr, "Element");
-
     // One per event type the ENGINE actually dispatches to an element. A name
     // that is absent reads as `undefined` and an assignment to it goes nowhere,
     // which is the failure a library hits silently — so the list tracks
@@ -366,16 +414,19 @@ void decorateElementProto(ObjectBuilder& b) {
              "pointercancel", "gotpointercapture", "lostpointercapture",
              "keydown", "keyup", "keypress", "beforeinput", "input", "change", "submit", "reset", "invalid", "select",
              "copy", "cut", "paste", "drag", "dragstart", "dragend", "dragenter", "dragover", "dragleave", "drop",
-             "scroll", "scrollend", "focus", "blur", "load", "error",
+             "scroll", "scrollend", "scrollsnapchange", "scrollsnapchanging", "focus", "blur", "load", "error",
              "transitionrun", "transitionstart", "transitionend", "transitioncancel",
              "animationstart", "animationiteration", "animationend", "animationcancel",
              // <dialog>, <details> and popovers
-             "close", "cancel", "toggle", "beforetoggle",
+             "close", "cancel", "toggle", "beforetoggle", "slotchange",
              // media
              "loadstart", "emptied", "loadedmetadata", "durationchange", "loadeddata", "canplay", "canplaythrough",
              "play", "playing", "waiting", "pause", "seeking", "seeked", "timeupdate", "ended", "volumechange", "ratechange",
+             "cuechange",
+             // SVG animation
+             "beginEvent", "endEvent", "repeatEvent",
          }) {
-        installInlineEventHandler(b, (std::string("on") + type).c_str(), type);
+        installInlineEventHandler(b, handlerName(type).c_str(), type);
     }
 
     // DOM §4.9: the namespace the parser or createElementNS gave the element
@@ -418,9 +469,11 @@ void decorateElementProto(ObjectBuilder& b) {
         [](uint64_t, uint64_t selfBits, uint32_t argc, const uint64_t* argv) -> uint64_t {
             HostNodeState* st = nodeStateOf(Value::fromRawBits(selfBits));
             if (!st) return ev::undefined().rawBits();
-            Value v = argc > 0 ? Value::fromRawBits(argv[0]) : ev::undefined();
-            if (st->el && !ev::isObject(v))
-                st->el->setId(ev::isUndefined(v) ? "" : ev::toUtf8(v));
+            const ev::Persistent receiver(Value::fromRawBits(selfBits));
+            const std::string v = hostDomString(argc > 0 ? Value::fromRawBits(argv[0]) : ev::undefined());
+            if (!st->el) return ev::undefined().rawBits();
+            st->el->setId(v);
+            onCustomElementAttributeChanged(st->el, "id", nullptr, v.c_str());
             return ev::undefined().rawBits();
         });
     b.accessorDirect("className",
@@ -432,9 +485,10 @@ void decorateElementProto(ObjectBuilder& b) {
         [](uint64_t, uint64_t selfBits, uint32_t argc, const uint64_t* argv) -> uint64_t {
             HostNodeState* st = nodeStateOf(Value::fromRawBits(selfBits));
             if (!st) return ev::undefined().rawBits();
-            Value v = argc > 0 ? Value::fromRawBits(argv[0]) : ev::undefined();
-            if (st->el && !ev::isObject(v))
-                st->el->setClassName(ev::isUndefined(v) ? "" : ev::toUtf8(v));
+            const ev::Persistent receiver(Value::fromRawBits(selfBits));
+            const std::string v = hostDomString(argc > 0 ? Value::fromRawBits(argv[0]) : ev::undefined());
+            if (st->el) st->el->setClassName(v);
+            runCustomElementReactions();
             return ev::undefined().rawBits();
         });
     b.accessor("textContent",
@@ -446,12 +500,16 @@ void decorateElementProto(ObjectBuilder& b) {
                [](Value self_, std::span<const Value> a) {
                    HostNodeState* st = nodeStateOf(self_);
                    if (!st) return ev::undefined();
-                   Value v = argAt(a, 0);
+                   const ev::Persistent receiver(self_);
+                   const Value v = argAt(a, 0);
                    // `textContent` is DOMString? — a NULLABLE string — so both
                    // null and undefined clear the element rather than writing
                    // their names into it.
-                   if (st->el && !ev::isObject(v))
-                       st->el->setTextContent(hostNullableString(v));
+                   const std::string text = ev::isObject(v) ? hostDomString(v) : hostNullableString(v);
+                   if (!st->el) return ev::undefined();
+                   CustomChildrenReplaced custom(st->el);
+                   st->el->setTextContent(text);
+                   custom.finish();
                    return ev::undefined();
                });
     b.accessor("innerHTML",
@@ -463,54 +521,15 @@ void decorateElementProto(ObjectBuilder& b) {
                [](Value self_, std::span<const Value> a) {
                    HostNodeState* st = nodeStateOf(self_);
                    if (!st) return ev::undefined();
-                   Value v = argAt(a, 0);
+                   const ev::Persistent receiver(self_);
                    // [LegacyNullToEmptyString], like textContent above.
-                   if (st->el && !ev::isObject(v)) {
-                       st->el->setInnerHTML(hostNullableString(v));
-                       upgradeCustomElementsInSubtree(st->el);
-                   }
+                   const std::string html = trustedSinkTextOrEmpty(argAt(a, 0), TrustedKind::Html, "Element innerHTML");
+                   if (!st->el) return ev::undefined();
+                   CustomChildrenReplaced custom(st->el);
+                   st->el->setInnerHTML(html);
+                   custom.finish();
                    return ev::undefined();
                });
-
-    b.accessor("contentEditable",
-               [](Value self_, std::span<const Value>) {
-                   HostNodeState* st = nodeStateOf(self_);
-                   if (!st || !st->el) return ev::fromUtf8("inherit");
-                   if (!st->el->hasAttribute("contenteditable"))
-                       return ev::fromUtf8("inherit");
-                   std::string val = st->el->getAttribute("contenteditable");
-                   if (val.empty() || val == "true")
-                       return ev::fromUtf8("true");
-                   return ev::fromUtf8(val);
-               },
-               [](Value self_, std::span<const Value> a) {
-                   HostNodeState* st = nodeStateOf(self_);
-                   if (!st || !st->el) return ev::undefined();
-                   Value v = argAt(a, 0);
-                   if (!ev::isObject(v)) {
-                       std::string val = ev::isUndefined(v) ? "" : ev::toUtf8(v);
-                       st->el->setAttribute("contenteditable", val);
-                   }
-                   return ev::undefined();
-               });
-
-    b.accessor("isContentEditable",
-               [](Value self_, std::span<const Value>) {
-                   HostNodeState* st = nodeStateOf(self_);
-                   if (!st || !st->el) return ev::fromBool(false);
-                   for (dom::Node* n = st->el; n; n = n->parentNode()) {
-                       if (n->nodeType() == dom::NodeType::Element) {
-                           auto* el = static_cast<dom::Element*>(n);
-                           if (el->hasAttribute("contenteditable")) {
-                               std::string val = el->getAttribute("contenteditable");
-                               if (val == "false") return ev::fromBool(false);
-                               return ev::fromBool(true);
-                           }
-                       }
-                   }
-                   return ev::fromBool(false);
-               },
-               nullptr);
 
     // ---- style, classList, dataset proxies --------------------------------
     decorateElementStyle(b);
@@ -520,12 +539,20 @@ void decorateElementProto(ObjectBuilder& b) {
     b.def("setAttribute", 2, [](Value self_, std::span<const Value> a) {
         HostNodeState* st = nodeStateOf(self_);
         if (!st) return ev::undefined();
-        Value nameV = argAt(a, 0), valV = argAt(a, 1);
-        if (!st->el || ev::isObject(nameV) || ev::isUndefined(nameV))
-            return ev::undefined();
-        std::string name = ev::toUtf8(nameV);
-        std::string val = hostDomString(valV);
+        if (!st->el) return ev::undefined();
+        const ev::Persistent receiver(self_);
+        if (a.size() < 2) return ev::throwTypeError("setAttribute: 2 arguments required");
+        const std::string name = attributeNameArg(st->el, a[0]);
+        requireAttributeName(name);
+        std::string val = trustedAttributeText(st->el, name, argAt(a, 1));
         if (!st->el) return ev::undefined();  // the value's toString may have run script
+        if (const auto* own = dom::firstNamespacedAttribute(st->el, name)) {
+            const std::string ns = own->ns;
+            const CustomAttributeNamespace custom(ns);
+            dom::setNamespacedAttribute(st->el, ns, name, val);
+            runCustomElementReactions();
+            return ev::undefined();
+        }
         std::string oldVal;
         bool had = st->el->hasAttribute(name);
         if (had) oldVal = st->el->getAttribute(name);
@@ -536,27 +563,25 @@ void decorateElementProto(ObjectBuilder& b) {
     b.def("getAttribute", 1, [](Value self_, std::span<const Value> a) {
         HostNodeState* st = nodeStateOf(self_);
         if (!st) return ev::undefined();
-        Value nameV = argAt(a, 0);
-        if (!st->el || ev::isObject(nameV) || ev::isUndefined(nameV))
-            return ev::null();
-        std::string name = ev::toUtf8(nameV);
+        if (!st->el || a.empty()) return ev::null();
+        const std::string name = attributeNameArg(st->el, a[0]);
+        if (const auto* own = dom::firstNamespacedAttribute(st->el, name)) return ev::fromUtf8(own->value);
         if (!st->el->hasAttribute(name)) return ev::null();
         return ev::fromUtf8(st->el->getAttribute(name));
     });
     b.def("hasAttribute", 1, [](Value self_, std::span<const Value> a) {
         HostNodeState* st = nodeStateOf(self_);
         if (!st) return ev::undefined();
-        Value nameV = argAt(a, 0);
-        if (!st->el || ev::isObject(nameV) || ev::isUndefined(nameV))
-            return ev::fromBool(false);
-        return ev::fromBool(st->el->hasAttribute(ev::toUtf8(nameV)));
+        if (!st->el || a.empty()) return ev::fromBool(false);
+        const std::string name = attributeNameArg(st->el, a[0]);
+        return ev::fromBool(st->el->hasAttribute(name) || dom::firstNamespacedAttribute(st->el, name));
     });
     b.def("removeAttribute", 1, [](Value self_, std::span<const Value> a) {
         HostNodeState* st = nodeStateOf(self_);
         if (!st) return ev::undefined();
-        Value nameV = argAt(a, 0);
-        if (st->el && !ev::isObject(nameV) && !ev::isUndefined(nameV)) {
-            std::string name = ev::toUtf8(nameV);
+        if (st->el && !a.empty()) {
+            const std::string name = attributeNameArg(st->el, a[0]);
+            if (removeFirstNamespaced(st->el, name)) return ev::undefined();
             if (st->el->hasAttribute(name)) {
                 std::string oldVal = st->el->getAttribute(name);
                 st->el->removeAttribute(name);
@@ -567,11 +592,13 @@ void decorateElementProto(ObjectBuilder& b) {
     });
     b.def("toggleAttribute", 1, [](Value self_, std::span<const Value> a) {
         HostNodeState* st = nodeStateOf(self_);
-        if (!st || !st->el || a.empty() || ev::isUndefined(a[0])) return ev::fromBool(false);
-        const std::string name = ev::toUtf8(a[0]);
-        const bool had = st->el->hasAttribute(name);
+        if (!st || !st->el || a.empty()) return ev::fromBool(false);
+        const std::string name = attributeNameArg(st->el, a[0]);
+        requireAttributeName(name);
+        const bool had = st->el->hasAttribute(name) || dom::firstNamespacedAttribute(st->el, name);
         const bool want = a.size() >= 2 && !ev::isUndefined(a[1]) ? ev::toBool(a[1]) : !had;
         if (had == want) return ev::fromBool(want);
+        if (!want && removeFirstNamespaced(st->el, name)) return ev::fromBool(false);
         if (want) {
             st->el->setAttribute(name, "");
             onCustomElementAttributeChanged(st->el, name, nullptr, "");
@@ -585,21 +612,14 @@ void decorateElementProto(ObjectBuilder& b) {
     b.def("getAttributeNames", 0, [](Value self_, std::span<const Value>) {
         HostNodeState* st = nodeStateOf(self_);
         if (!st || !st->el) return hostArrayOf(0, [](size_t) { return ev::undefined(); });
-        std::vector<std::string> names;
-        for (const auto& [name, val] : st->el->attributes()) {
-            names.push_back(name);
-        }
-        if (st->el->hasAttribute("style")) {
-            names.push_back("style");
-        }
-        return hostArrayOf(names.size(), [&names](size_t i) {
-            return ev::fromUtf8(names[i]);
-        });
+        const std::vector<dom::AttributeEntry> all = dom::allAttributes(st->el);
+        return hostArrayOf(all.size(), [&all](size_t i) { return ev::fromUtf8(all[i].name); });
     });
     b.def("hasAttributes", 0, [](Value self_, std::span<const Value>) {
         HostNodeState* st = nodeStateOf(self_);
         if (!st || !st->el) return ev::fromBool(false);
-        return ev::fromBool(!st->el->attributes().empty() || st->el->hasAttribute("style"));
+        return ev::fromBool(!st->el->attributes().empty() || st->el->hasAttribute("style") ||
+                            st->el->namespacedAttributes());
     });
     // `attributes` (a NamedNodeMap of Attr nodes) is js/attr.js.
 
@@ -718,11 +738,18 @@ void decorateElementProto(ObjectBuilder& b) {
         std::string tag = a.empty() || ev::isUndefined(a[0]) ? "*" : ev::toUtf8(a[0]);
         return makeLiveHTMLCollection(st->el, st->el->document(), tag);
     });
+    b.def("getElementsByTagNameNS", 2, [](Value self_, std::span<const Value> a) {
+        HostNodeState* st = nodeStateOf(self_);
+        if (!st || !st->el) return ev::throwTypeError("Illegal invocation");
+        return makeLiveCollectionNS(st->el, st->el->document(), a);
+    });
     b.def("getElementsByClassName", 1, [](Value self_, std::span<const Value> a) {
         HostNodeState* st = nodeStateOf(self_);
         if (!st || !st->el) return hostArrayOf(0, [](size_t) { return ev::undefined(); });
-        std::string cls = a.empty() || ev::isUndefined(a[0]) ? "" : ev::toUtf8(a[0]);
-        return makeLiveHTMLCollection(st->el, st->el->document(), "." + cls);
+        const StateRef ref(st);
+        const std::string cls = hostDomString(argAt(a, 0));
+        if (!ref->el) return ev::null();
+        return makeLiveHTMLCollection(ref->el, ref->el->document(), "." + cls);
     });
 
     // ---- geometry, scrolling & the rendered-tree serializations -----------
@@ -753,7 +780,6 @@ void decorateElementProto(ObjectBuilder& b) {
     // ---- interaction, form controls & shadow DOM ------------------------
     decorateElementInteraction(b);
     decorateElementForms(b);
-    decorateElementValidity(b);
     decorateElementShadow(b);
 }
 

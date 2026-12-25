@@ -484,7 +484,13 @@ void Engine::simulatePaste(const std::string& text) {
     impl_->uiDirty_ = true;
 }
 
-std::string Engine::simulateCopy() {
+// The text a copy or cut answers with: its listener's, else the selection's.
+static std::string copiedText(const dom::ClipboardEvent& evt, const std::string& selection) {
+    return evt.defaultPrevented() && evt.formats()->written ? evt.clipboardText() : selection;
+}
+
+std::string Engine::simulateCopy(bool* stored) {
+    if (stored) *stored = false;
     if (!impl_->document_) return "";
 
     auto* activeEl = impl_->document_->activeElement();
@@ -513,12 +519,13 @@ std::string Engine::simulateCopy() {
     clipEvt.setClipboardText(text);
     clipEvt.setIsTrusted(true);
     impl_->dispatchEvent(target, clipEvt);
+    if (stored) *stored = storeCopied(clipEvt, text);
 
-    return text;
+    return copiedText(clipEvt, text);
 }
 
-std::string Engine::simulateCut(
-        const std::function<bool(const std::string&)>& commit) {
+std::string Engine::simulateCut(bool* stored) {
+    if (stored) *stored = false;
     if (!impl_->document_) return "";
 
     auto* activeEl = impl_->document_->activeElement();
@@ -549,7 +556,12 @@ std::string Engine::simulateCut(
     clipEvt.setIsTrusted(true);
     impl_->dispatchEvent(target, clipEvt);
 
-    if (commit && !text.empty() && !commit(text)) return std::string();
+    // Before anything is deleted: the clipboard can refuse a write, and the
+    // text would be gone with nowhere to paste it back from.
+    if (stored) {
+        *stored = storeCopied(clipEvt, text);
+        if (!*stored) return std::string();
+    }
 
     if (!clipEvt.defaultPrevented() && !text.empty() && activeEl) {
         bool cut = false;
@@ -584,7 +596,7 @@ std::string Engine::simulateCut(
         impl_->uiDirty_ = true;
     }
 
-    return text;
+    return copiedText(clipEvt, text);
 }
 
 } // namespace bro::engine

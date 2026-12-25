@@ -5,11 +5,25 @@ add_library(bro_net STATIC
     link.cpp
     net_service.cpp
     capsule.cpp
+    tcp_socket.cpp
     udp_socket.cpp
     rtc/connection.cpp
     rtc/link.cpp
+    rtc/media/allocation.cpp
+    rtc/media/bandwidth.cpp
+    rtc/media/call_media.cpp
+    rtc/media/call_receive.cpp
+    rtc/media/call_stats.cpp
+    rtc/media/fec.cpp
+    rtc/media/frame_buffer.cpp
+    rtc/media/frame_tap.cpp
+    rtc/media/media_types.cpp
+    rtc/media/pacer.cpp
+    rtc/media/rtx.cpp
+    rtc/media/tones.cpp
+    rtc/media/twcc.cpp
+    rtc/media/video_descriptor.cpp
     rtc/names.cpp
-    rtc/rtp_payload.cpp
     rtc/session/data_transport.cpp
     rtc/session/jsep.cpp
     rtc/session/jsep_apply.cpp
@@ -25,14 +39,15 @@ add_library(bro_net STATIC
     rtc/transport/ice_agent.cpp
     rtc/transport/ice_candidate.cpp
     rtc/transport/ice_gathering.cpp
-    rtc/transport/jitter_buffer.cpp
     rtc/transport/peer_transport.cpp
     rtc/transport/rtp.cpp
     rtc/transport/rtp_session.cpp
+    rtc/transport/server_stream.cpp
     rtc/transport/srtp.cpp
     rtc/transport/stun.cpp
     rtc/transport/transport_host.cpp
     rtc/transport/turn_client.cpp
+    rtc/transport/turn_stream.cpp
     bronze_api/net_capsule_api.cpp
 )
 target_include_directories(bro_net PUBLIC
@@ -63,6 +78,18 @@ if(BRO_BUILD_TESTS)
     target_link_libraries(bro_rtc_transport_test PRIVATE bro_net)
     target_compile_features(bro_rtc_transport_test PRIVATE cxx_std_20)
     add_test(NAME bro_rtc_transport_test COMMAND bro_rtc_transport_test)
+
+    # Calls over a network that loses, delays and narrows, by numbers.
+    add_executable(bro_rtc_call_test ${bro_SOURCE_DIR}/tests/unit/test_rtc_call.cpp)
+    target_link_libraries(bro_rtc_call_test PRIVATE bro_net)
+    target_compile_features(bro_rtc_call_test PRIVATE cxx_std_20)
+    add_test(NAME bro_rtc_call_test COMMAND bro_rtc_call_test)
+
+    # The parts of one: packets, repairs, pictures, the rate, and TURN over TCP and TLS.
+    add_executable(bro_rtc_media_test ${bro_SOURCE_DIR}/tests/unit/test_rtc_media.cpp)
+    target_link_libraries(bro_rtc_media_test PRIVATE bro_net OpenSSL::SSL OpenSSL::Crypto)
+    target_compile_features(bro_rtc_media_test PRIVATE cxx_std_20)
+    add_test(NAME bro_rtc_media_test COMMAND bro_rtc_media_test)
 
     add_executable(bro_net_link_test ${bro_SOURCE_DIR}/tests/test_net_link.cpp)
     target_link_libraries(bro_net_link_test PRIVATE bro_net)

@@ -1,4 +1,5 @@
 #include "layout/el_input.h"
+#include "dom/control_state.h"
 #include "dom/element.h"
 #include "dom/element_geometry.h"
 #include "render/renderer.h"
@@ -19,23 +20,25 @@ std::string ElInput::getAttr(const std::string& name) const {
 ElInput::InputType ElInput::inputType(dom::Element* el) const {
     auto* e = el ? el : elem_;
     if (!e) return InputType::Text;
-    std::string type = e->getAttribute("type");
-    if (type.empty()) return InputType::Text;
-    if (type == "password") return InputType::Password;
-    if (type == "button")   return InputType::Button;
-    if (type == "submit")   return InputType::Submit;
-    if (type == "reset")    return InputType::Reset;
-    if (type == "checkbox") return InputType::Checkbox;
-    if (type == "radio")    return InputType::Radio;
-    if (type == "range")    return InputType::Range;
-    if (type == "number")   return InputType::Number;
-    if (type == "color")    return InputType::Color;
-    if (type == "hidden")   return InputType::Hidden;
-    if (type == "email")    return InputType::Email;
-    if (type == "tel")      return InputType::Tel;
-    if (type == "url")      return InputType::Url;
-    if (type == "search")   return InputType::Search;
-    return InputType::Text;
+    using dom::InputKind;
+    switch (dom::inputKindOf(e)) {
+        case InputKind::Password: return InputType::Password;
+        case InputKind::Button:   return InputType::Button;
+        case InputKind::Submit:   return InputType::Submit;
+        case InputKind::Reset:    return InputType::Reset;
+        case InputKind::Checkbox: return InputType::Checkbox;
+        case InputKind::Radio:    return InputType::Radio;
+        case InputKind::Range:    return InputType::Range;
+        case InputKind::Number:   return InputType::Number;
+        case InputKind::Color:    return InputType::Color;
+        case InputKind::Hidden:   return InputType::Hidden;
+        case InputKind::Email:    return InputType::Email;
+        case InputKind::Tel:      return InputType::Tel;
+        case InputKind::Url:      return InputType::Url;
+        case InputKind::Search:   return InputType::Search;
+        case InputKind::Image:    return InputType::Image;
+        default:                  return InputType::Text;
+    }
 }
 
 bool ElInput::isTextType(dom::Element* el) const {
@@ -48,7 +51,7 @@ bool ElInput::isTextType(dom::Element* el) const {
 
 bool ElInput::isButtonType(dom::Element* el) const {
     auto t = inputType(el);
-    return t == InputType::Button || t == InputType::Submit || t == InputType::Reset;
+    return t == InputType::Button || t == InputType::Submit || t == InputType::Reset || t == InputType::Image;
 }
 
 float ElInput::rangeMin() const {
@@ -68,9 +71,7 @@ float ElInput::rangeStep() const {
 }
 
 float ElInput::rangeValue() const {
-    std::string v = getAttr("value");
-    if (!v.empty()) return static_cast<float>(atof(v.c_str()));
-    return (rangeMin() + rangeMax()) / 2.0f;
+    return static_cast<float>(atof(dom::liveValue(elem_).c_str()));
 }
 
 void ElInput::setRangeValue(float v) {
@@ -83,13 +84,18 @@ void ElInput::setRangeValue(float v) {
     if (elem_) {
         char buf[64];
         std::snprintf(buf, sizeof(buf), "%g", static_cast<double>(v));
-        elem_->setAttribute("value", buf);
+        dom::setEditText(elem_, buf);
     }
 }
 
 void ElInput::getContentSize(float& w, float& h, float maxWidth) {
     auto t = inputType(nullptr);
     if (t == InputType::Hidden) { w = 0; h = 0; return; }
+    if (t == InputType::Image && elem_->imageNaturalWidth() > 0 && elem_->imageNaturalHeight() > 0) {
+        w = static_cast<float>(elem_->imageNaturalWidth());
+        h = static_cast<float>(elem_->imageNaturalHeight());
+        return;
+    }
 
     // Read dimensions from computed style (set by UA stylesheet)
     if (elem_) {
@@ -122,7 +128,7 @@ void ElInput::getContentSize(float& w, float& h, float maxWidth) {
         float lineH = 16.0f;
         if (elem_ && renderer_) {
             auto fr = getFontRef();
-            std::string val = elem_->getAttribute("value");
+            std::string val = displayText_();
             if (!val.empty()) labelW = renderer_->measureText(val, fr).width;
             auto lm = render::LineMetrics::from(renderer_->measureText("M", fr));
             if (lm.lineHeight() > 0) lineH = lm.lineHeight();
@@ -150,6 +156,20 @@ void ElInput::getContentSize(float& w, float& h, float maxWidth) {
         auto lm = render::LineMetrics::from(renderer_->measureText("M", fr));
         float lh = std::round(lm.ascent) + std::round(lm.descent) + std::round(lm.leading);
         if (lh > 0) lineH = lh;
+    }
+    if (fitsContent(elem_)) {
+        std::string shown = displayText_();
+        if (shown.empty()) shown = getAttr("placeholder");
+        w = 1.0f;   // the caret
+        if (renderer_ && !shown.empty()) w += std::ceil(renderer_->measureText(shown, getFontRef()).width);
+        switch (dom::inputKindOf(elem_)) {
+            case dom::InputKind::Number: w += kSpinButtonWidth; break;
+            case dom::InputKind::Date: case dom::InputKind::Month: case dom::InputKind::Week:
+            case dom::InputKind::Time: case dom::InputKind::LocalDateTime: w += kPickerButtonWidth; break;
+            default: break;
+        }
+        h = lineH;
+        return;
     }
     w = std::round(sizeAttr * charW + 29.0f);
     // Don't overflow a narrow containing box (preserves the prior clamp for
@@ -179,13 +199,21 @@ render::FontRef ElInput::getFontRef() const {
 }
 
 std::string ElInput::displayText_() const {
-    std::string val = getAttr("value");
+    // An image button says its `alt` when it has no picture and none is coming.
+    if (inputType(nullptr) == InputType::Image)
+        return !elem_->imageOk() && (elem_->imageComplete() || getAttr("src").empty()) ? getAttr("alt") : std::string();
+    std::string val = dom::editText(elem_);
     if (inputType(nullptr) == InputType::Password) {
         size_t codepoints = 0;
         for (unsigned char c : val) {
             if ((c & 0xC0u) != 0x80u) ++codepoints;
         }
         return std::string(codepoints, '*');
+    }
+    // A submit or reset button without a value says what it does.
+    if (elem_ && !elem_->hasAttribute("value")) {
+        if (inputType(nullptr) == InputType::Submit) return "Submit";
+        if (inputType(nullptr) == InputType::Reset) return "Reset";
     }
     return val;
 }

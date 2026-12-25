@@ -1,7 +1,8 @@
-// DOM event object marshaling for bronze listeners: building fresh event
-// objects from dom::Event subclasses (including DataTransfer, TouchList,
-// propagation methods, and target identity) and decorating / cleaning up
-// caller-supplied objects handed to dispatchEvent().
+// The event object bronze listeners are handed: made from the dom::Event on the
+// class it is of (DataTransfer, TouchList and the rest included), or the one a
+// program gave dispatchEvent(), and kept in step with the dispatch. The state
+// Event.prototype reads (type, target, phase, flags) is the runtime's own
+// (embed/embed_events.h); what a kind of event adds is data on the object.
 
 #include "bronze_host/host_dom_events_internal.h"
 #include "bronze_host/bronze_host.h"
@@ -31,8 +32,11 @@
 #include "engine/engine.h"
 #include "engine/game_input.h"
 
+#include "embed/embed_events.h"
+
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -65,13 +69,19 @@ Value windowObjectValue() {
 }
 
 Value eventTargetValue(const dom::Event& e) {
+    if (e.target()) return describeTarget(e.target());
+    if (e.targetIsWindow()) return windowObjectValue();
+    if (e.targetDocument()) return hostDocumentValue(e.targetDocument());
     if (e.targetRoot()) return hostShadowRootValue(e.targetRoot());
-    return e.targetIsWindow() ? windowObjectValue() : describeTarget(e.target());
+    return e.targetNode() ? hostNodeValue(e.targetNode()) : ev::null();
 }
 
 Value eventCurrentTargetValue(const dom::Event& e) {
+    if (e.currentTarget()) return describeTarget(e.currentTarget());
+    if (e.currentTargetIsWindow()) return windowObjectValue();
+    if (e.currentTargetDocument()) return hostDocumentValue(e.currentTargetDocument());
     if (e.currentTargetRoot()) return hostShadowRootValue(e.currentTargetRoot());
-    return e.currentTargetIsWindow() ? windowObjectValue() : describeTarget(e.currentTarget());
+    return e.currentTargetNode() ? hostNodeValue(e.currentTargetNode()) : ev::null();
 }
 
 Value staleEventThrow(const char* method) {
@@ -85,9 +95,9 @@ Value staleEventThrow(const char* method) {
 // Propagation methods
 // ---------------------------------------------------------------------------
 
-// The three write-throughs. `live` is captured by value: the closures outlive
-// the call that installs them (they live on the event object), and the box is
-// what tells them whether the dom::Event still exists.
+// A plain descriptor's methods, which an Event inherits. `live` is captured by
+// value: the closures outlive the call that installs them (they live on the
+// object), and the box is what tells them whether the dom::Event still exists.
 void installEventPropagationMethods(ObjectBuilder& b, const dom_events_detail::LiveEventPtr& live) {
     b.def("preventDefault", 0, [live](Value self_, std::span<const Value>) {
         if (!live->ev) return staleEventThrow("preventDefault");
@@ -105,22 +115,10 @@ void installEventPropagationMethods(ObjectBuilder& b, const dom_events_detail::L
         live->ev->stopImmediatePropagation();
         return ev::undefined();
     });
-    // The path the dispatch walks (dom::composedPath), read when called: the
-    // current target decides which closed shadow trees it may see into.
     // Empty once the listener has returned, as for an event not dispatched.
     b.def("composedPath", 0, [live](Value, std::span<const Value>) {
-        ArrayBuilder arr;
-        if (!live->ev) return arr.get();
-        dom::Document* doc = nullptr;
-        bool window = false;
-        const std::vector<dom::Node*> nodes = dom::composedPath(*live->ev, doc, window);
-        for (dom::Node* n : nodes) {
-            if (n->nodeType() == dom::NodeType::Element) arr.push(describeTarget(static_cast<dom::Element*>(n)));
-            else arr.push(hostNodeValue(n));
-        }
-        if (doc) arr.push(hostDocumentValue(doc));
-        if (window) arr.push(windowObjectValue());
-        return arr.get();
+        if (live->ev) return dom_events_detail::composedPathValue(*live->ev);
+        return ArrayBuilder().get();
     });
 }
 
@@ -274,37 +272,36 @@ void populateDragDataTransfer(ObjectBuilder& b, const dom::DragEvent& drag) {
     // been dispatched to all of them (DragDrop).
 }
 
-}  // namespace
+bool isFocusType(const std::string& t) {
+    return t == "focus" || t == "blur" || t == "focusin" || t == "focusout";
+}
 
-namespace dom_events_detail {
+Value relatedTargetValue(const dom::Event& e) {
+    return e.relatedNode() ? hostNodeValue(e.relatedNode()) : ev::null();
+}
 
-// Every field is read off the dom::Event and copied in. The kind branches are
-// dynamic_casts for the same reason js/event_dispatch.cpp's populateJsEvent
-// uses them: one event hierarchy, and the carrier decides what is there to
-// copy. Order of registration is fixed source order, so the object's shape is
-// the same every run — bronze's inline caches key off it. ALLOCATES heavily.
-Value buildEventValue(dom::Event& e, const LiveEventPtr& live) {
+// The member the related node is.
+const char* relatedMember(const dom::Event& e) { return e.relatedIsSource() ? "source" : "relatedTarget"; }
+
+// An engine event's object. The kind branches are dynamic_casts: one event
+// hierarchy, and the carrier decides what is there to copy. The order is fixed
+// source order, so the object's shape is the same every run — bronze's inline
+// caches key off it. ALLOCATES heavily.
+Value buildEventValue(dom::Event& e) {
     ObjectBuilder b(makeEventInstance(e));
 
-    {
-        Value type = ev::fromUtf8(e.type());
-        b.set("type", type);
+    const bool mouse = dynamic_cast<dom::MouseEvent*>(&e) != nullptr;
+    const bool focus = !mouse && isFocusType(e.type());
+    if (mouse || focus) {
+        Value related = relatedTargetValue(e);
+        b.set("relatedTarget", related);
     }
-    {
-        Value target = eventTargetValue(e);
-        b.set("target", target);
+    if (mouse || focus || dynamic_cast<dom::KeyboardEvent*>(&e) || dynamic_cast<dom::InputEvent*>(&e) ||
+        dynamic_cast<dom::CompositionEvent*>(&e)) {
+        Value view = windowObjectValue();
+        b.set("view", view);
+        if (!mouse) b.set("detail", ev::fromDouble(0));
     }
-    {
-        Value cur = eventCurrentTargetValue(e);
-        b.set("currentTarget", cur);
-    }
-    b.set("eventPhase", ev::fromDouble(e.eventPhase()));
-    b.set("bubbles", ev::fromBool(e.bubbles()));
-    b.set("cancelable", ev::fromBool(e.cancelable()));
-    b.set("composed", ev::fromBool(e.composed()));
-    b.set("defaultPrevented", ev::fromBool(e.defaultPrevented()));
-    b.set("isTrusted", ev::fromBool(e.isTrusted()));
-    b.set("timeStamp", ev::fromDouble(e.timeStamp()));
 
     // CustomEvent first, so `detail` reads as the string payload for a custom
     // event and as the click count for a mouse event — the same two meanings
@@ -328,7 +325,9 @@ Value buildEventValue(dom::Event& e, const LiveEventPtr& live) {
                     }
                 }
             }
-            if (ev::isNull(detail) || ev::isUndefined(detail)) {
+            if (e.type() == "repeatEvent" || e.type() == "beginEvent" || e.type() == "endEvent") {
+                detail = ev::fromDouble(std::atof(det.c_str()));   // SMIL's TimeEvent: a count
+            } else if (ev::isNull(detail) || ev::isUndefined(detail)) {
                 detail = ev::fromUtf8(det);
             }
         }
@@ -377,74 +376,119 @@ Value buildEventValue(dom::Event& e, const LiveEventPtr& live) {
     populateInputAndFormEvents(b, e);
     populateClipboardEvent(b, e);
 
-    installEventPropagationMethods(b, live);
-
     return b.get();
 }
 
-// The object a program handed to dispatchEvent, made usable as THE event.
-//
-// Only the per-dispatch facts are written: which element the event is at now,
-// which phase, whether the default has been prevented, and the three methods
-// that reach the live dom::Event. Everything else — `type`, `bubbles`, and
-// above all `detail` — is left exactly as the program wrote it, which is the
-// whole point. Copying the descriptor into a fresh object would lose object
-// identity, and a `detail` round-tripped through JSON.stringify would lose
-// its contents as well: a function, a DOM node or a class instance in a
-// CustomEvent's payload would arrive as `[object Object]` or vanish.
-Value decorateProvidedEventValue(Value provided, dom::Event& e, const LiveEventPtr& live) {
-    ObjectBuilder b(provided);
-    {
-        Value target = eventTargetValue(e);
-        b.set("target", target);
+}  // namespace
+
+namespace dom_events_detail {
+
+Value composedPathValue(const dom::Event& e) {
+    ArrayBuilder arr;
+    dom::Document* doc = nullptr;
+    bool window = false;
+    const std::vector<dom::Node*> nodes = dom::composedPath(e, doc, window);
+    for (dom::Node* n : nodes) {
+        if (n->nodeType() == dom::NodeType::Element) arr.push(describeTarget(static_cast<dom::Element*>(n)));
+        else arr.push(hostNodeValue(n));
     }
-    {
-        Value cur = eventCurrentTargetValue(e);
-        b.set("currentTarget", cur);
-    }
-    b.set("eventPhase", ev::fromDouble(e.eventPhase()));
-    b.set("defaultPrevented", ev::fromBool(e.defaultPrevented()));
-    b.set("isTrusted", ev::fromBool(e.isTrusted()));
-    installEventPropagationMethods(b, live);
-    return b.get();
+    if (doc) arr.push(hostDocumentValue(doc));
+    if (window) arr.push(windowObjectValue());
+    return arr.get();
 }
 
-// The caller's own object once dispatch returns: it keeps its target (even
-// when no listener ran to see it), and its currentTarget and phase are
-// cleared, which is what the program reads off it after dispatchEvent().
-//
-// The per-dispatch members decorateProvidedEventValue wrote come off again.
-// On a builtin Event (bronze's, whose members are getters over its slots)
-// they would shadow those getters for good — `initEvent` resetting the slot
-// would change nothing a program reads — so the cancellation is recorded
-// through the builtin preventDefault instead. Any other object (a plain
-// descriptor) keeps them as data.
-void finishProvidedEventValue(Value providedIn, const dom::Event& e) {
-    ev::Persistent provided(providedIn);
-    for (const char* key : {"currentTarget", "eventPhase", "defaultPrevented", "isTrusted",
-                            "preventDefault", "stopPropagation", "stopImmediatePropagation",
-                            "composedPath"}) {
-        ev::deleteProperty(provided.get(), key);
-    }
-    {
-        ObjectBuilder b(provided.get());
-        Value target = eventTargetValue(e);
-        b.set("target", target);
-    }
-    ev::Persistent own(ev::getProperty(provided.get(), "preventDefault"));
-    ev::Persistent builtin(ev::undefined());
-    if (ev::GlobalValue eventG = ev::globalValue("Event"); eventG.found && ev::isFunction(eventG.value)) {
-        Value proto = ev::getProperty(eventG.value, "prototype");
-        if (ev::isObject(proto)) builtin.set(ev::getProperty(proto, "preventDefault"));
-    }
-    if (ev::isFunction(builtin.get()) && ev::toBits(own.get()) == ev::toBits(builtin.get())) {
-        if (e.defaultPrevented()) ev::call(builtin.get(), provided.get(), {});
+// A plain descriptor is made usable as the event by writing the per-dispatch
+// facts on it: its `detail` stays exactly what the program put there (a
+// function, a node, a class instance).
+JsEvent::JsEvent(Value provided, const dom::Node* related) : provided_(true) {
+    views_.push_back({currentCompartmentId(), ev::Persistent(provided), related});
+    if (ev::isEvent(provided)) {
+        ev::setEventFlags(provided, ev::EventFlag::Dispatching, true);
         return;
     }
-    ObjectBuilder b(provided.get());
-    b.set("currentTarget", ev::null());
-    b.set("eventPhase", ev::fromDouble(0));
-    b.set("defaultPrevented", ev::fromBool(e.defaultPrevented()));
+    plain_ = std::make_shared<LiveEvent>();
+    ObjectBuilder b(provided);
+    installEventPropagationMethods(b, plain_);
+}
+
+Value JsEvent::enter(dom::Event& e) {
+    current_ = 0;
+    if (!provided_) {
+        const uint64_t compartment = currentCompartmentId();
+        while (current_ < views_.size() && views_[current_].compartment != compartment) ++current_;
+        if (current_ == views_.size()) {
+            ev::Persistent made(buildEventValue(e));
+            ev::setEventFlags(made.get(), ev::EventFlag::Dispatching, true);
+            views_.push_back({compartment, std::move(made), e.relatedNode()});
+        }
+    }
+    View& v = views_[current_];
+    ev::Persistent target(eventTargetValue(e));
+    ev::Persistent at(eventCurrentTargetValue(e));
+    if (v.related != e.relatedNode()) {
+        ObjectBuilder b(v.obj.get());
+        Value related = relatedTargetValue(e);
+        b.set(relatedMember(e), related);
+        v.related = e.relatedNode();
+    }
+    if (plain_) {
+        plain_->ev = &e;
+        ObjectBuilder b(v.obj.get());
+        b.set("target", target.get());
+        b.set("currentTarget", at.get());
+        b.set("eventPhase", ev::fromDouble(e.eventPhase()));
+        b.set("defaultPrevented", ev::fromBool(e.defaultPrevented()));
+        b.set("isTrusted", ev::fromBool(e.isTrusted()));
+        return v.obj.get();
+    }
+    ev::setEventStep(v.obj.get(), target.get(), at.get(), e.eventPhase());
+    ev::setEventFlags(v.obj.get(), ev::EventFlag::Passive, e.inPassiveListener());
+    if (e.defaultPrevented()) ev::setEventFlags(v.obj.get(), ev::EventFlag::Canceled, true);
+    return v.obj.get();
+}
+
+void JsEvent::leave(dom::Event& e) {
+    if (plain_) {
+        plain_->ev = nullptr;
+        return;
+    }
+    const Value obj = views_[current_].obj.get();
+    const uint32_t flags = ev::eventFlags(obj);
+    if (e.inPassiveListener()) ev::setEventFlags(obj, ev::EventFlag::Passive, false);
+    else if ((flags & ev::EventFlag::Canceled) && !e.defaultPrevented()) e.preventDefault();
+    if (flags & ev::EventFlag::StoppedNow) e.stopImmediatePropagation();
+    else if (flags & ev::EventFlag::Stopped) e.stopPropagation();
+}
+
+void JsEvent::dispatchEnded(dom::Event& e) {
+    using namespace ev::EventFlag;
+    for (View& v : views_) {
+        CompartmentScope scope(compartmentById(v.compartment));
+        if (!scope.entered()) continue;
+        ev::Persistent target(eventTargetValue(e));
+        if (v.related != e.relatedNode() ||
+            (e.targetsCleared() && !ev::isUndefined(ev::getProperty(v.obj.get(), relatedMember(e))))) {
+            ObjectBuilder b(v.obj.get());
+            Value related = relatedTargetValue(e);
+            b.set(relatedMember(e), related);
+        }
+        if (!plain_) {
+            ev::setEventStep(v.obj.get(), target.get(), ev::null(), 0);
+            ev::setEventFlags(v.obj.get(), Dispatching | Stopped | StoppedNow | Passive, false);
+            if (e.defaultPrevented()) ev::setEventFlags(v.obj.get(), Canceled, true);
+            continue;
+        }
+        plain_->ev = nullptr;
+        for (const char* key : {"isTrusted", "preventDefault", "stopPropagation", "stopImmediatePropagation",
+                                "composedPath"}) {
+            ev::deleteProperty(v.obj.get(), key);
+        }
+        ObjectBuilder b(v.obj.get());
+        b.set("target", target.get());
+        b.set("currentTarget", ev::null());
+        b.set("eventPhase", ev::fromDouble(0));
+        b.set("defaultPrevented", ev::fromBool(e.defaultPrevented()));
+    }
 }
 
 }  // namespace dom_events_detail

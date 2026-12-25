@@ -11,7 +11,14 @@
 #include "engine/engine.h"
 #include "engine/game_input.h"
 #include "engine/gamepad.h"
+#include "embed/embed_events.h"
+
+#include <cmath>
+#include <map>
+#include <memory>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace bro::bronze_host {
@@ -48,6 +55,129 @@ void decorateGamepadEventProto(ObjectBuilder& b) {
                nullptr);
 }
 
+// ---- GamepadHapticActuator ---------------------------------------------------
+
+HostClass g_actuatorClass;  // its data: the pad's index
+
+constexpr double kLongestEffectMs = 5000.0;  // the delay and the effect
+
+// The effect a pad is playing: another, or reset(), settles its promise.
+struct Playing {
+    uint64_t number = 0;
+    std::shared_ptr<ev::Persistent> promise;
+};
+std::map<int, Playing>& playing() {
+    static auto* m = new std::map<int, Playing>();  // never destroyed: it holds JS values
+    return *m;
+}
+uint64_t g_effects = 0;
+
+void settleEffect(int index, const char* result) {
+    const auto it = playing().find(index);
+    if (it == playing().end()) return;
+    const std::shared_ptr<ev::Persistent> promise = std::move(it->second.promise);
+    playing().erase(it);
+    const ev::Persistent value(ev::fromUtf8(result));
+    ev::resolvePromise(promise->get(), value.get());
+}
+
+bool isPlaying(int index, uint64_t number) {
+    const auto it = playing().find(index);
+    return it != playing().end() && it->second.number == number;
+}
+
+struct Effect {
+    bool triggers = false;
+    double duration = 0, startDelay = 0, strong = 0, weak = 0, left = 0, right = 0;
+};
+
+bool startEffect(int index, const Effect& e) {
+    auto* engine = hostEngine();
+    if (!engine) return false;
+    engine::GameInput& input = engine->gameInput();
+    const int ms = static_cast<int>(e.duration);
+    bool ok = input.gamepadRumble(index, static_cast<float>(e.strong), static_cast<float>(e.weak), ms);
+    if (e.triggers) {
+        ok = input.gamepadRumbleTriggers(index, static_cast<float>(e.left), static_cast<float>(e.right), ms) && ok;
+    }
+    return ok;
+}
+
+Value refuseEffect(const char* name, const char* why) {
+    const ev::Persistent promise(ev::createPromise());
+    const ev::Persistent error(name ? hostMakeDomError(name, why)
+                                    : ev::catchThrow([why]() -> Value { return ev::throwTypeError(why); }).value);
+    ev::rejectPromise(promise.get(), error.get());
+    return promise.get();
+}
+
+Value playEffect(Value self, std::span<const Value> a) {
+    const int* pad = static_cast<const int*>(g_actuatorClass.unwrap(self));
+    if (!pad) return refuseEffect(nullptr, "playEffect: not a GamepadHapticActuator");
+    const int index = *pad;
+    const std::string type = !a.empty() && ev::isString(a[0]) ? ev::toUtf8(a[0]) : std::string();
+    if (type != "dual-rumble" && type != "trigger-rumble")
+        return refuseEffect(nullptr, "playEffect: only \"dual-rumble\" and \"trigger-rumble\" are supported");
+
+    Effect e;
+    e.triggers = type == "trigger-rumble";
+    if (a.size() > 1 && ev::isObject(a[1])) {
+        const auto read = [&a](const char* name, double& into) {
+            const Value v = ev::getProperty(a[1], name);
+            if (!ev::isUndefined(v)) into = ev::isObject(v) ? std::nan("") : ev::toDouble(v);
+        };
+        read("duration", e.duration);
+        read("startDelay", e.startDelay);
+        read("strongMagnitude", e.strong);
+        read("weakMagnitude", e.weak);
+        read("leftTrigger", e.left);
+        read("rightTrigger", e.right);
+    }
+    for (const double magnitude : {e.strong, e.weak, e.left, e.right})
+        if (!(magnitude >= 0.0 && magnitude <= 1.0)) return refuseEffect(nullptr, "playEffect: a magnitude is outside 0 to 1");
+    if (!(e.duration >= 0.0 && e.startDelay >= 0.0 && e.duration + e.startDelay <= kLongestEffectMs))
+        return refuseEffect(nullptr, "playEffect: startDelay and duration are more than 5000 ms together");
+
+    settleEffect(index, "preempted");
+    if (e.startDelay <= 0.0 && !startEffect(index, e))
+        return refuseEffect("NotSupportedError", "playEffect: the gamepad cannot play it, or is gone");
+
+    const uint64_t number = ++g_effects;
+    auto promise = std::make_shared<ev::Persistent>(ev::createPromise());
+    playing()[index] = {number, promise};
+    if (e.startDelay > 0.0) {
+        hostSetTimeout([index, number, e] { if (isPlaying(index, number)) startEffect(index, e); }, e.startDelay);
+    }
+    hostSetTimeout([index, number] { if (isPlaying(index, number)) settleEffect(index, "complete"); },
+                   e.startDelay + e.duration);
+    return promise->get();
+}
+
+Value resetActuator(Value self, std::span<const Value>) {
+    const int* pad = static_cast<const int*>(g_actuatorClass.unwrap(self));
+    if (!pad) return refuseEffect(nullptr, "reset: not a GamepadHapticActuator");
+    const int index = *pad;
+    if (auto* engine = hostEngine()) {
+        engine->gameInput().gamepadRumble(index, 0.0f, 0.0f, 0);
+        engine->gameInput().gamepadRumbleTriggers(index, 0.0f, 0.0f, 0);
+    }
+    settleEffect(index, "preempted");
+    const ev::Persistent promise(ev::createPromise());
+    const ev::Persistent result(ev::fromUtf8("complete"));
+    ev::resolvePromise(promise.get(), result.get());
+    return promise.get();
+}
+
+Value makeActuator(int index) {
+    ObjectBuilder b(g_actuatorClass.createInstance(std::make_unique<int>(index)));
+    b.set("type", ev::fromUtf8("dual-rumble"));
+    const Value effects = hostArrayOf(2, [](size_t i) -> Value {
+        return ev::fromUtf8(i == 0 ? "dual-rumble" : "trigger-rumble");
+    });
+    b.set("effects", effects);
+    return b.get();
+}
+
 }  // namespace
 
 Value buildGamepadSnapshot(const engine::GamepadState& gp) {
@@ -81,72 +211,11 @@ Value buildGamepadSnapshot(const engine::GamepadState& gp) {
     // bro's own: the face-button labels to show ("xbox", "playstation",
     // "nintendo"), the viewer's choice or what the pad's name suggests.
     if (auto* eng = hostEngine()) obj.set("labels", ev::fromUtf8(eng->gameInput().gamepadLabels(index)));
-    ObjectBuilder actuator;
-    actuator.set("type", ev::fromUtf8("dual-rumble"));
-    Value effectsArr = hostArrayOf(2, [](size_t i) -> Value {
-        return ev::fromUtf8(i == 0 ? "dual-rumble" : "trigger-rumble");
-    });
-    actuator.set("effects", effectsArr);
-
-    actuator.def("playEffect", 2, [index](Value, std::span<const Value> a) -> Value {
-        auto* engine = hostEngine();
-        if (!engine) return ev::throwError("playEffect: no engine");
-
-        bool triggerRumble = false;
-        if (a.size() >= 1 && !ev::isObject(a[0]) && !ev::isUndefined(a[0])) {
-            std::string t = ev::toUtf8(a[0]);
-            triggerRumble = (t == "trigger-rumble");
-            if (!triggerRumble && t != "dual-rumble") {
-                return ev::throwTypeError(
-                    "playEffect: only \"dual-rumble\" and \"trigger-rumble\" are supported");
-            }
-        }
-
-        double duration = 0.0, strong = 0.0, weak = 0.0;
-        double leftTrigger = 0.0, rightTrigger = 0.0;
-        if (a.size() >= 2 && ev::isObject(a[1])) {
-            const Value& params = a[1];  // the rooted slot, current across the reads
-            Value v = ev::getProperty(params, "duration");
-            if (!ev::isUndefined(v) && !ev::isObject(v)) duration = ev::toDouble(v);
-            v = ev::getProperty(params, "strongMagnitude");
-            if (!ev::isUndefined(v) && !ev::isObject(v)) strong = ev::toDouble(v);
-            v = ev::getProperty(params, "weakMagnitude");
-            if (!ev::isUndefined(v) && !ev::isObject(v)) weak = ev::toDouble(v);
-            v = ev::getProperty(params, "leftTrigger");
-            if (!ev::isUndefined(v) && !ev::isObject(v)) leftTrigger = ev::toDouble(v);
-            v = ev::getProperty(params, "rightTrigger");
-            if (!ev::isUndefined(v) && !ev::isObject(v)) rightTrigger = ev::toDouble(v);
-        }
-
-        engine::GameInput& input = engine->gameInput();
-        bool ok = input.gamepadRumble(index, static_cast<float>(strong),
-                                      static_cast<float>(weak),
-                                      static_cast<int>(duration));
-        if (triggerRumble) {
-            ok = input.gamepadRumbleTriggers(index,
-                                               static_cast<float>(leftTrigger),
-                                               static_cast<float>(rightTrigger),
-                                               static_cast<int>(duration)) && ok;
-        }
-
-        ev::Persistent p{ev::createPromise()};
-        ev::Persistent result{ev::fromUtf8(ok ? "complete" : "preempted")};
-        ev::resolvePromise(p.get(), result.get());
-        return p.get();
-    });
-
-    actuator.def("reset", 0, [index](Value, std::span<const Value>) -> Value {
-        if (auto* engine = hostEngine()) {
-            engine->gameInput().gamepadRumble(index, 0.0f, 0.0f, 0);
-            engine->gameInput().gamepadRumbleTriggers(index, 0.0f, 0.0f, 0);
-        }
-        ev::Persistent p{ev::createPromise()};
-        ev::Persistent result{ev::fromUtf8("complete")};
-        ev::resolvePromise(p.get(), result.get());
-        return p.get();
-    });
-
-    obj.set("vibrationActuator", actuator.get());
+    // No pad's touch surface is read.
+    const Value touches = makeEmptyArray();
+    obj.set("touches", touches);
+    const Value actuator = makeActuator(index);
+    obj.set("vibrationActuator", actuator);
     return obj.get();
 }
 
@@ -202,19 +271,30 @@ void installGamepadButtonGlobals() {
         nullptr,
         nullptr);
 
+    g_actuatorClass.install("GamepadHapticActuator", 0, nullptr, [](ObjectBuilder& b) {
+        b.def("playEffect", 1, playEffect);
+        b.def("reset", 0, resetActuator);
+    });
+
     g_gamepad_eventClass.install(
         "GamepadEvent", 1,
         [](Value, std::span<const Value> a) -> Value {
             if (a.empty()) return ev::throwTypeError("Failed to construct 'GamepadEvent': 1 argument required");
-            std::string type = ev::toUtf8(a[0]);
-            Value inst = g_gamepad_eventClass.make(nullptr, [](void*) {});
-            ObjectBuilder b(inst);
-            b.set("type", ev::fromUtf8(type));
+            const std::string type = hostDomString(a[0]);
+            uint32_t flags = 0;
+            ev::Persistent pad(ev::null());
             if (a.size() >= 2 && ev::isObject(a[1])) {
-                b.set("gamepad", ev::getProperty(a[1], "gamepad"));
-            } else {
-                b.set("gamepad", ev::null());
+                using namespace ev::EventFlag;
+                if (ev::toBool(ev::getProperty(a[1], "bubbles"))) flags |= Bubbles;
+                if (ev::toBool(ev::getProperty(a[1], "cancelable"))) flags |= Cancelable;
+                if (ev::toBool(ev::getProperty(a[1], "composed"))) flags |= Composed;
+                pad.set(ev::getProperty(a[1], "gamepad"));
+                if (ev::isUndefined(pad.get())) pad.set(ev::null());
+                if (!ev::isNull(pad.get()) && !g_gamepadClass.isInstance(pad.get()))
+                    return ev::throwTypeError("Failed to construct 'GamepadEvent': gamepad is not a Gamepad");
             }
+            ObjectBuilder b(ev::makeEvent(g_gamepad_eventClass.prototype(), type, flags));
+            b.set("gamepad", pad.get());
             return b.get();
         },
         decorateGamepadEventProto);

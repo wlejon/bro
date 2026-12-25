@@ -30,6 +30,13 @@ void i420ToRgba(const uint8_t* y, const uint8_t* u, const uint8_t* v,
                 int width, int height,
                 uint8_t* dst, int dstStride, const YuvColour& colour);
 
+// The same of planes whose U and V are halved across and down by the shifts
+// given: 1, 0 is 4:2:2 and 0, 0 is 4:4:4.
+void yuvToRgba(const uint8_t* y, const uint8_t* u, const uint8_t* v,
+               int strideY, int strideU, int strideV,
+               int width, int height, int acrossShift, int downShift,
+               uint8_t* dst, int dstStride, const YuvColour& colour);
+
 // Same conversion, box-filtered down to dstW x dstH on the way out. For
 // thumbnails: converting a 1440p frame in full and then shrinking it costs
 // 5 ms and 15 MB per thumbnail, while averaging straight out of the planes

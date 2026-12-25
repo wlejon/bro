@@ -295,6 +295,12 @@ public:
     virtual bool isAlwaysOnTop() const = 0;
     virtual void setFullscreen(bool fullscreen) = 0;
     virtual bool isFullscreen() const = 0;
+    /// Keep the display on (true), as a fullscreen window does by itself, or
+    /// let it sleep again. False where the window system would not.
+    virtual bool setKeepAwake(bool on) {
+        (void)on;
+        return false;
+    }
     /// Programmatic minimize / maximize / restore. The resulting transitions
     /// arrive through EventLoop::onMinimized / onMaximized / onRestored.
     virtual void minimize() = 0;

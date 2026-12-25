@@ -24,6 +24,9 @@ public:
     virtual ~Node() = default;
     virtual NodeType nodeType() const = 0;
     virtual std::string nodeName() const = 0;
+    // The DOM's nodeType number, for the kinds the engine has no type for
+    // (xml_nodes.h).
+    virtual int domType() const { return static_cast<int>(nodeType()); }
 
     // Owner document. Every node allocated through Document::allocateNode gets
     // this set, so text and comment nodes can be lifetime-checked (NodeHandle)

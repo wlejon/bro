@@ -1,5 +1,7 @@
 #pragma once
 
+#include "css/mathml_styles.h"
+
 namespace bro::engine {
 
 // Browser-like default stylesheet applied before any app styles.
@@ -22,7 +24,7 @@ html {
 
 /* ---------- Hidden elements ---------- */
 
-head, title, meta, link, style, script, noscript, datalist {
+head, title, meta, link, style, script, noscript, datalist, area {
     display: none;
 }
 
@@ -120,6 +122,10 @@ br { display: inline; }
    current quote-nesting depth. */
 q::before { content: open-quote; }
 q::after  { content: close-quote; }
+
+/* A printed footnote's number in the text and before the note. */
+::footnote-call   { content: counter(footnote); font-size: 0.83em; line-height: 0; vertical-align: super; }
+::footnote-marker { content: counter(footnote) ". "; }
 
 /* ---------- Form controls ---------- */
 
@@ -413,6 +419,32 @@ dialog:modal::backdrop {
     background-color: rgba(0, 0, 0, 0.1);
 }
 
+/* ---------- Fullscreen ---------- */
+/* An element shown fullscreen (host_fullscreen.cpp) covers the window,
+   whatever the page sizes it to otherwise; a picture keeps its proportions. */
+
+:not(:root):fullscreen {
+    position: fixed !important;
+    top: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    left: 0 !important;
+    margin: 0 !important;
+    box-sizing: border-box !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    width: 100% !important;
+    height: 100% !important;
+    transform: none !important;
+    object-fit: contain;
+}
+
+:not(:root):fullscreen::backdrop {
+    background-color: black;
+}
+
 /* ---------- Links ---------- */
 
 a {
@@ -463,12 +495,47 @@ text {
     display: block;
 }
 
-/* SVG <marker> viewports clip their content by default (UA sheet). */
-marker {
+/* SVG viewports clip their content by default (UA sheet). */
+marker, symbol, pattern {
     overflow: hidden;
 }
 
+/* An SVG element is transformed about its user space's origin (CSS Transforms
+   1 §4). layout/svg_image.cpp keeps the same rules for SVG images. */
+g, path, rect, circle, ellipse, line, polyline, polygon, text, tspan, use, image, foreignObject, switch, svg a, svg svg {
+    transform-origin: 0 0;
+}
+
 )CSS" R"CSS(
+/* ---------- Ruby ---------- */
+
+ruby { display: ruby; }
+rt {
+    display: ruby-text;
+    font-size: 50%;
+    line-height: normal;
+    white-space: nowrap;
+    text-indent: 0;
+    text-emphasis-style: none;
+}
+rp { display: none; }
+
+/* An image button is its picture, with no box of a field about it. */
+input[type="image"] {
+    padding: 0;
+    border: none;
+    background-color: transparent;
+    cursor: pointer;
+}
+input[type="image"]:disabled {
+    background-color: transparent;
+    cursor: default;
+}
+input[type="image"]:focus-visible {
+    outline: 2px solid #1a73e8;
+    outline-offset: 1px;
+}
+
 /* ---------- View transitions ---------- */
 
 /* engine/view_transitions.cpp sets the --ua-vt- values on each pseudo-element
@@ -541,6 +608,6 @@ marker {
     from { transform: none; width: 0; height: 0; }
 }
 
-)CSS";
+)CSS" HTMLAYOUT_MATHML_STYLES;
 
 } // namespace bro::engine

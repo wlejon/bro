@@ -6,13 +6,15 @@
 #include <css/cascade.h>
 
 #include <cstdint>
+#include <functional>
+#include <limits>
 #include <set>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
-namespace bro::dom { class Element; class Document; }
+namespace bro::dom { class Element; class Document; class Event; }
 
 namespace bro::dom {
 
@@ -84,6 +86,10 @@ struct PendingCSSEvent {
     std::string name;   // property name (transitions) or animation name (animations)
     double elapsedTime; // seconds
     PseudoId pseudo = PseudoId::None;
+    // When it was due, on the engine's clock (WebAnimation::scheduledAt), and
+    // its animation's place among its element's: the order of dispatch.
+    double when = -std::numeric_limits<double>::infinity();
+    uint64_t order = 0;
 };
 
 // Manages CSS transitions for all elements.
@@ -279,5 +285,31 @@ private:
     const htmlayout::css::KeyframeBlock* findKeyframes(const std::string& name) const;
     void dropLayer(const AnimTarget& target, CssAnimationLayer& layer, double now, bool fireCancel);
 };
+
+// Where an animation's event goes among those sent together (Web Animations
+// §4.4.18, "update animations and send events"): by the time it was due, then
+// in composite order (transitions, CSS animations, script's; tree order; place
+// on the element), an animation's own finish/cancel/remove before the CSS
+// events of the same moment.
+struct AnimationEventKey {
+    double when = -std::numeric_limits<double>::infinity();
+    bool css = false;                      // a transition* or animation* event
+    int kind = 2;                          // 0 a transition's, 1 a CSS animation's, 2 script's
+    const dom::Element* element = nullptr; // alive while eventOrder reads it
+    PseudoId pseudo = PseudoId::None;
+    uint64_t order = 0;
+    std::string name;                      // a transition's property
+};
+// The indices of `keys` in the order of dispatch.
+std::vector<size_t> eventOrder(const std::vector<AnimationEventKey>& keys);
+
+// The key of a queued CSS event, and its dispatch.
+AnimationEventKey cssEventKey(const PendingCSSEvent& ev, bool ofTransition);
+void dispatchCssEvent(dom::Element* target, const PendingCSSEvent& ev, bool ofTransition,
+                      const std::function<void(dom::Element*, Event&)>& dispatch);
+
+// Take the events both have queued and hand each to `dispatch`, in that order.
+void dispatchCssEvents(TransitionManager& transitions, AnimationManager& animations,
+                       const std::function<void(dom::Element*, Event&)>& dispatch);
 
 } // namespace bro::dom

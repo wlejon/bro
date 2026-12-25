@@ -31,6 +31,14 @@ struct HeadlessHooks {
     /// --profile-compare <before> <after>: prints what changed. The exit code.
     std::function<int(const std::string& before, const std::string& after)> compareProfiles;
 
+    /// --remote-debugging-port=<port> (docs/devtools-protocol.md): takes the
+    /// port, before the Engine is made (false: it is none); serves on it once
+    /// the page is up (false ends the run); and, for a run with no script,
+    /// keeps the page running until it is closed. Unset: the option is an error.
+    std::function<bool(const std::string& port)> requestDevTools;
+    std::function<bool(Engine&)> serveDevTools;
+    std::function<void(Engine&)> runForDevTools;
+
     /// Run once the Engine is up and its first run() has returned — virtual
     /// time rebased, the app's document laid out — and before the headless
     /// globals go in or any script evaluates: the seam a host with native

@@ -10,6 +10,7 @@
 #include "layout/el_input.h"
 #include "layout/el_textarea.h"
 #include "css/cascade.h"
+#include "platform/clipboard.h"
 #include "platform/keyboard.h"
 #include "platform/keys.h"
 #include <algorithm>
@@ -64,6 +65,16 @@ dom::KeyboardEvent makeKeyboardEvent(const char* type,
         evt.setLocation(3);
 
     return evt;
+}
+
+bool storeCopied(const dom::ClipboardEvent& evt, const std::string& selection) {
+    if (!evt.defaultPrevented()) return !selection.empty() && platform::setClipboardText(selection);
+    const dom::ClipboardFormats& set = *evt.formats();
+    if (!set.written || set.byType.empty()) return false;
+    std::vector<platform::ClipboardData> items;
+    for (const auto& [type, text] : set.byType)
+        items.push_back({type, std::vector<uint8_t>(text.begin(), text.end())});
+    return platform::clipboard().setData(items);
 }
 
 int platformToDomButton(int platformButton) {

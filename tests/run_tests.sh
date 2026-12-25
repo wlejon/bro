@@ -157,7 +157,7 @@ fi
 TEST_APP="$(to_win_path "$SCRIPT_DIR/test_app")"
 # The capabilities a JS test's run is granted (src/engine/capabilities.cpp's
 # catalogue): those a user decides, and those only a host can grant.
-ASK_GRANTS="files,net,spawn,mic,env,mpris,wl,displays,clip,pulse,remote,screen,schedule,sys.power,sys.audio,sys.network,sys.bluetooth,sys.notifications,sys.tray,sys.processes,sys.journal,sys.disks"
+ASK_GRANTS="files,net,spawn,mic,serial,hid,midi,bluetooth,env,mpris,wl,displays,clip,pulse,remote,screen,schedule,sys.power,sys.audio,sys.network,sys.bluetooth,sys.notifications,sys.tray,sys.processes,sys.journal,sys.disks"
 SHELL_GRANTS="shell,compositor,seat,cred,portal,permissions"
 
 # --- Staleness gate ---------------------------------------------------------
@@ -354,7 +354,7 @@ done
 
 # bro's C++ test binaries, built beside bro-headless (src/*/CMakeLists.txt,
 # BRO_BUILD_TESTS). Listed by name so a renamed or dropped one is noticed here.
-NATIVE_TESTS=(bro_vulkan_test bro_gfx_test bro_coverage_test bro_vulkan_scene_test bro_vulkan_scene_passes_test
+NATIVE_TESTS=(bro_vulkan_test bro_gfx_test bro_coverage_test bro_woff_test bro_vulkan_scene_test bro_vulkan_scene_passes_test
               bro_vulkan_webgl_test bro_webgl_ring_test bro_tile_test bro_mediaclocktest
               bro_mediabackendtest bro_mp4_test bro_videoencodetest bro_hwdecodetest bro_terminal_test
               bro_a11y_test bro_vulkan_dmabuf_test bro_nested_compositor_test
@@ -371,7 +371,7 @@ NATIVE_TESTS=(bro_vulkan_test bro_gfx_test bro_coverage_test bro_vulkan_scene_te
               bro_host_class_realm_test bro_host_context_test bro_bind_test bro_voxel_dag_test
               bro_software_cursor_test bro_window_fit_test bro_cocoa_window_test bro_desktop_mac_test
               bro_linux_services_test bro_title_bar_test bro_wgsl_test bro_wgsl_spirv_test
-              bro_webgpu_core_test)
+              bro_webgpu_core_test bro_linalg_test)
 BRO_DIR="$(dirname "$BRO")"
 EXE_SUFFIX=""
 [[ "$BRO" == *.exe ]] && EXE_SUFFIX=".exe"
@@ -544,13 +544,13 @@ run_one_test() {
             EXTRA_ENV+=( "BRO_HEADLESS_COMPOSITOR=1" "BC_TEST_CLIENT_DIR=$(bc_client_dir)" )
             ;;
     esac
-    # bro.conf tests write settings, bro.models tests install models, and
-    # appview tests record an inline app's permission decisions: into a
-    # scratch BRO_APP_HOME, never the user's own settings.ini, models folder or
-    # grant store.
+    # bro.conf tests write settings, bro.models tests install models, appview
+    # tests record an inline app's permission decisions, and devices tests the
+    # devices they were given: into a scratch BRO_APP_HOME, never the user's own
+    # settings.ini, models folder or grant store.
     local CONF_HOME=""
     case "$REL" in
-        models/*|appview/*)
+        models/*|appview/*|devices/*)
             CONF_HOME=$(mktemp -d "${TMPDIR:-/tmp}/bro_conf.XXXXXX")
             EXTRA_ENV+=( "BRO_APP_HOME=$(to_win_path "$CONF_HOME")" )
             ;;

@@ -1,4 +1,5 @@
 #include "layout/el_svg.h"
+#include "layout/svg_common.h"
 #include "layout/svg_paint.h"
 #include "dom/element.h"
 #include "render/renderer.h"
@@ -19,9 +20,8 @@ void ElSvg::parseAttributes() {
     auto attrLength = [&](const char* name) -> float {
         const std::string& v = elem_->getAttribute(name);
         if (v.empty() || v.find('%') != std::string::npos) return -1.0f;
-        char* end = nullptr;
-        float f = std::strtof(v.c_str(), &end);
-        return (end == v.c_str() || f < 0) ? -1.0f : f;
+        const float f = svgcommon::lengthOf(v, elem_, 0.0f, -1.0f);
+        return f < 0 ? -1.0f : f;
     };
     float attrW = attrLength("width");
     float attrH = attrLength("height");
@@ -68,6 +68,7 @@ void ElSvg::parseAttributes() {
 }
 
 void ElSvg::getContentSize(float& w, float& h) {
+    parseAttributes();   // they may have changed since
     w = intrinsicWidth_;
     h = intrinsicHeight_;
 }

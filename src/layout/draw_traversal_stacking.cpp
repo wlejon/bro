@@ -159,7 +159,7 @@ std::unique_ptr<StackingContext> DrawTraversal::buildStackingContextTree(
     std::unordered_set<const dom::Element*> topLayerSet;
     topLayerSCs_.clear();
     if (dom::Document* doc = root->document(); doc && doc->documentElement() == root) {
-        for (const auto& e : doc->topLayer()) topLayerSet.insert(e.element);
+        for (const dom::Element* e : doc->topLayerPainted()) topLayerSet.insert(e);
     }
     // The shell's window frames, painted with their windows instead.
     std::unordered_set<const dom::Element*> frameSet;
@@ -221,16 +221,19 @@ std::unique_ptr<StackingContext> DrawTraversal::buildStackingContextTree(
                 const std::vector<ClipRect>& ancestorClips,
                 bool inPositionedNonSC) -> bool {
         if (!elem) return false;
+        // Neither it nor anything in it is lifted out of the flow, as it was.
+        if (canSkipScanned && elem->stackScanClear()) return false;
         auto& style = elem->computedStyle();
 
-        // display:none → don't paint, don't descend
+        // display:none → don't paint, don't descend. Flow-collapsed content
+        // (closed <details> body) and what a line clamp cut never paint either.
         auto dispIt = style.find("display");
-        if (dispIt != style.end() && dispIt->second == "none") return false;
-
-        // Flow-collapsed content (closed <details> body) never paints
         auto fcIt = style.find("-x-flow-collapse");
-        if (fcIt != style.end() && fcIt->second == "collapse") return false;
-        if (elem->layoutBox().clampHidden) return false;
+        if ((dispIt != style.end() && dispIt->second == "none") ||
+            (fcIt != style.end() && fcIt->second == "collapse") || elem->layoutBox().clampHidden) {
+            elem->setStackScan(scanEpoch, false, true);
+            return false;
+        }
 
         static const std::vector<ClipRect> kNoClips;
         StackingContext topHolder;
@@ -349,7 +352,7 @@ std::unique_ptr<StackingContext> DrawTraversal::buildStackingContextTree(
         elem->forEachComposedChild([&](dom::Element* child) {
             if (visit(child, descendantSC, childOffX, childOffY, childClips, childInPositionedNonSC)) foundAny = true;
         });
-        elem->setStackScan(scanEpoch, foundAny);
+        elem->setStackScan(scanEpoch, foundAny, !isSC && !positioned && !isFloat && !box.anchor);
 
         if (inTopLayer && !topHolder.children.empty()) {
             topLayerSCs_[elem] = std::move(topHolder.children.back());

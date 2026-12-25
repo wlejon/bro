@@ -41,12 +41,21 @@ std::string offsetPathTransform(const htmlayout::layout::LayoutNode& node, const
 std::string elementTransformString(const Element* el, const htmlayout::css::ComputedStyle& style, float bw, float bh,
                                    PseudoId pseudo = PseudoId::None);
 
-/// Values between two of a motion property (offset-*), or of translate, rotate
-/// or scale, whose shapes a component-by-component blend does not join. False
-/// when the pair can only flip.
+/// A transform-origin or a perspective-origin as three lengths from the top
+/// left (keywords as percentages, a missing depth as 0px), and written again.
+bool originParts(const std::string& property, const std::string& value, std::string (&out)[3]);
+std::string originText(const std::string (&parts)[3]);
+
+/// Values between two of a motion property (offset-*), of translate, rotate or
+/// scale, or of transform-origin or perspective-origin, whose shapes a
+/// component-by-component blend does not join. False when the pair can only flip.
 bool isMotionProperty(const std::string& property);
 bool interpolateMotionValue(const std::string& property, const std::string& from, const std::string& to, float t,
                             std::string& out);
+
+/// translate, scale or rotate as a computed style has it: the components at the
+/// end that do nothing left out, calc() of lengths and percentages summed.
+std::string individualTransformText(const std::string& property, const std::string& value);
 
 /// A value split at spaces outside parentheses and quotes.
 std::vector<std::string> splitValueWords(std::string_view value);

@@ -9,13 +9,13 @@
 //   named      by an mDNS name that the caller resolves
 //   media      RTP arrives, what was lost is sent again, and plays in order
 //   restarts   ICE starts over while the data goes on
+//   hands over ICE starts over for another peer, with another certificate
 //   lets go    a peer that is gone is not sent to for long
 //   trusts     only the certificate that was announced
 //   no harm    damaged, repeated and foreign datagrams change nothing
 //
 //   bro_rtc_transport_test [part]    a part by its name, or all of them
 
-#include "net/rtc/transport/jitter_buffer.h"
 #include "net/rtc/transport/peer_transport.h"
 #include "net/rtc/transport/rtp_session.h"
 
@@ -96,7 +96,7 @@ struct Side {
     NetAddress address;  // as the network sees it
     std::unique_ptr<PeerTransport> t;
     std::unique_ptr<RtpSession> rtp;
-    AudioJitterBuffer jitter{JitterConfig{48000, 300 * kMs, 400 * kMs, 256}};
+    std::vector<std::pair<int, Micros>> heard;  // what each RTP packet says, and when it came
     std::vector<Candidate> found;
     std::vector<std::string> data;
     std::set<TransportState> states;
@@ -120,7 +120,7 @@ struct Side {
         r.resend = [this](uint32_t ssrc, uint16_t sequence) { return t->resendRtp(ssrc, sequence, w.now); };
         r.packet = [this](const RtpPacket& p, Micros now) {
             ++packets;
-            jitter.insert(p.sequence, p.timestamp, p.payload, now);
+            heard.emplace_back(std::stoi(textOf(p.payload)), now);
         };
         rtp = std::make_unique<RtpSession>(RtpSessionConfig{"side", 1'700'000'000 * kSec, kSec}, std::move(r));
         w.at[address.toString()] = [this](const NetAddress& from, ByteView d) { t->receive(from, d, w.now); };
@@ -451,21 +451,12 @@ void media() {
     constexpr uint32_t kCount = 300;
     for (uint32_t i = 0; i < kCount; ++i)
         w.later(i * 20 * kMs, [&, i] { a.rtp->send(ssrc, 111, 5000 + i * 960, i == 0, bytesOf(std::to_string(i)), w.now); });
-    std::vector<int> played;
-    uint32_t lost = 0;
-    std::function<void()> pull = [&] {
-        while (const auto out = b.jitter.next(w.now)) {
-            if (out->kind == AudioJitterBuffer::Output::Kind::Lost) ++lost;
-            else played.push_back(std::stoi(textOf(out->payload)));
-        }
-        w.later(10 * kMs, pull);
-    };
-    pull();
+    const Micros began = w.now;
     w.run(8 * kSec, [] { return false; });
-    PROMISE("media", std::is_sorted(played.begin(), played.end()) &&
-                         std::adjacent_find(played.begin(), played.end()) == played.end(), "out of order, or twice");
-    PROMISE("media", played.size() >= kCount - 8 && lost <= 8,
-            std::to_string(played.size()) + " played, " + std::to_string(lost) + " lost");
+    std::set<int> inTime;  // within the 300 ms a call can wait
+    for (const auto& [n, at] : b.heard)
+        if (at <= began + n * 20 * kMs + 300 * kMs) inTime.insert(n);
+    PROMISE("media", inTime.size() >= kCount - 8, std::to_string(inTime.size()) + " of " + std::to_string(kCount) + " came in time");
     const auto sent = a.rtp->sendStats(ssrc);
     const auto got = b.rtp->receiveStats(ssrc);
     PROMISE("media", sent && got && sent->packets == kCount && sent->resent > 0 && got->nacked > 0, "nothing was sent again");
@@ -497,6 +488,37 @@ void restarts() {
         return way && way->remote == b.address && both(a, b, TransportState::Connected);
     }), "the new way was not found");
     talk(w, a, b, "afterwards");
+}
+
+void handsOver() {
+    // To one with another certificate; what the first still says is nobody's any more.
+    for (const bool honest : {true, false}) {
+        World w;
+        Side a(w, "192.168.1.10:5000", offering()), b(w, "192.168.1.11:5001", answering()), c(w, "192.168.1.12:5002", answering());
+        join(w, a, b);
+        talk(w, a, b, "first");
+        a.found.clear();
+        a.data.clear();
+        a.t->ice().restart(w.now);
+        c.t->ice().gather(w.now);
+        c.t->ice().setRemote(a.t->ice().local(), w.now);
+        c.t->setRemote(DtlsRole::Client, {a.t->fingerprint()}, w.now);
+        const CertFingerprint print = honest ? c.t->fingerprint() : Certificate::make()->fingerprint();
+        PROMISE("hands over", a.t->renew(DtlsRole::Server, {print}, w.now), "it was refused");
+        PROMISE("hands over", !a.t->sendData(bytesOf("x")) && !a.t->srtpProfile(), "the first is still sent to");
+        a.t->ice().setRemote(c.t->ice().local(), w.now);
+        b.t->sendData(bytesOf("me again"));
+        b.t->close(w.now);
+        const TransportState end = honest ? TransportState::Connected : TransportState::Failed;
+        PROMISE("hands over", w.run(20 * kSec, [&] {
+            trickle(w, a, c);
+            trickle(w, c, a);
+            return a.t->state() == end && (!honest || c.t->state() == end);
+        }), "it did not come to its end: " + a.t->error() + " / " + c.t->error());
+        PROMISE("hands over", a.data.empty(), "the first was heard");
+        if (honest) talk(w, a, c, "second");
+        else PROMISE("hands over", !a.t->sendData(bytesOf("x")), "it sends to one it does not trust");
+    }
 }
 
 void letsGo() {
@@ -570,7 +592,7 @@ int main(int argc, char** argv) {
     const std::vector<std::pair<std::string, void (*)()>> parts = {
         {"formats", formats},     {"joins", joins},       {"both offer", bothOffer}, {"reflexive", reflexive},
         {"relayed", relayed},     {"named", named},       {"media", media},          {"restarts", restarts},
-        {"lets go", letsGo},      {"trusts", trusts},     {"no harm", noHarm},
+        {"hands over", handsOver}, {"lets go", letsGo},   {"trusts", trusts},       {"no harm", noHarm},
     };
     bool any = false;
     for (const auto& [name, part] : parts) {

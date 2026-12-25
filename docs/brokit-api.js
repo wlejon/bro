@@ -13,6 +13,7 @@
 //     const net = require('net');         // raw TCP client + server
 //     const dgram = require('dgram');     // raw UDP sockets
 //     const http = require('http');       // HTTP/1.1 server + client (llhttp)
+//     const zlib = require('zlib');       // gzip, zlib, DEFLATE, Brotli, Zstandard
 //     const sqlite = require('sqlite');   // SQLite DatabaseSync (node:sqlite)
 //     const events = require('events');   // EventEmitter
 //     const util = require('util');       // format, inspect, promisify, types, ...
@@ -20,6 +21,14 @@
 //     const buffer = require('buffer');   // Buffer
 //     const crypto = require('crypto');   // createHash, createHmac, randomBytes, ...; webcrypto, subtle
 //     const download = require('download'); // brokit's own: a URL to a file on a native thread
+//   and the rest of Node's, each loaded when first required: assert,
+//   async_hooks, console, constants, diagnostics_channel, dns, https, module,
+//   perf_hooks, process, punycode, querystring, readline, stream,
+//   string_decoder, test, timers, tls, tty, v8, vm, worker_threads, and
+//   assert/strict, dns/promises, fs/promises, path/posix, path/win32,
+//   readline/promises, stream/promises, stream/consumers, stream/web,
+//   timers/promises, util/types. They are as Node documents them; brokit's
+//   docs/node.md lists what differs (https and tls are clients only).
 //
 //   These are not globals, in any kind of script: a page <script>, a
 //   headless classic script, a headless ES module script (one with a
@@ -100,6 +109,11 @@ fs.utimesSync(path, atime, mtime);       // set access/modify times: a Date or s
 fs.lutimesSync(path, atime, mtime);      //   the same on a symlink itself, not its target
 fs.truncateSync(path, len);              // cut or zero-extend to len bytes (default 0)
 fs.symlinkSync(target, path, type);      // path becomes a link to target; type 'file' | 'dir' | 'junction' (Windows)
+fs.readlinkSync(path);                   // → what a symbolic link points to
+fs.linkSync(existingPath, newPath);      // newPath becomes a second name of the same file (a hard link)
+fs.accessSync(path, mode);               // throws when path cannot be reached so; mode: fs.constants (default F_OK)
+fs.opendirSync(path);                    // → Dir: readSync() → Dirent or null at the end, closeSync(), and
+                                         //   `for await (const entry of dir)`, which closes it
 
 // ── File descriptors (sync) ──
 //
@@ -126,6 +140,8 @@ fs.writeSync(fd, string, position, encoding);
                                          // → bytes written. encoding: 'utf8' (default), 'latin1'/'binary',
                                          //   'hex', 'base64', 'ascii', 'ucs2'/'utf16le'; position null = where
                                          //   the last write stopped
+fs.readvSync(fd, buffers, position);     // readSync into each of an array of buffers in turn → bytes read in all
+fs.writevSync(fd, buffers, position);    // writeSync of each in turn → bytes written in all
 fs.fsyncSync(fd);                        // flush the fd's writes to the disk (fdatasyncSync: data only);
 fs.fdatasyncSync(fd);                    //   EBADF for an fd that is not open. A durable replace is
                                          //   write temp, fsyncSync, closeSync, renameSync
@@ -170,6 +186,17 @@ fs.write(fd, bufferOrString, ..., callback?);  // the writeSync forms; callback(
 fs.fsync(fd, callback?);                 // the flush waits on the fs threads
 fs.fdatasync(fd, callback?);
 fs.mkdtemp(prefix, callback?);           // callback(err, path)
+fs.readlink(path, callback?);
+fs.link(existingPath, newPath, callback?);
+fs.opendir(path, callback?);             // callback(err, dir)
+fs.cp(src, dest, options, callback?);    // cpSync's options
+fs.watchFile(path, options, listener);   // listener(now, before), the file's Stats, when it changes; options.interval ms
+fs.unwatchFile(path, listener?);
+
+// ── Streams (Node's, of require('stream')) ──
+
+fs.createReadStream(path, options);      // → Readable; options: { start, end (inclusive), encoding, highWaterMark }
+fs.createWriteStream(path, options);     // → Writable; options: { flags: 'w' | 'a' | ..., start, encoding }
 
 // ── Promises ──
 
@@ -189,6 +216,10 @@ fs.promises.chmod(path, mode);
 fs.promises.realpath(path);
 fs.promises.access(path);               // resolves or rejects with ENOENT
 fs.promises.mkdtemp(prefix);
+fs.promises.readlink(path);
+fs.promises.link(existingPath, newPath);
+fs.promises.opendir(path);              // → Dir
+fs.promises.cp(src, dest, options);
 
 // ── Constants ──
 
@@ -286,6 +317,10 @@ os.version();            // → 'Windows 11 Pro', '#47-Ubuntu SMP ...', 'Darwin 
 os.machine();            // → 'x86_64' | 'arm64' | 'aarch64' | ...
 os.endianness();         // → 'LE'
 os.constants.signals;    // → { SIGHUP: 1, SIGINT: 2, SIGKILL: 9, SIGTERM: 15, ... }
+os.constants.errno;      // → { ENOENT: 2, EACCES: 13, ... }
+os.constants.priority;   // → { PRIORITY_LOW: 19, PRIORITY_NORMAL: 0, PRIORITY_HIGH: -14, ... }
+os.getPriority();        // → this process's priority, -20 (highest) to 19
+os.setPriority(priority); //  sets it; another process's cannot be read or set
 os.devNull;              // '\\\\.\\nul' on Windows, '/dev/null' elsewhere
 
 
@@ -296,11 +331,13 @@ os.devNull;              // '\\\\.\\nul' on Windows, '/dev/null' elsewhere
 const cp = require('child_process');
 
 cp.execSync(command, options?);                    // → stdout string. Throws on non-zero exit. BLOCKS
-cp.exec(command, options?, callback?);             // callback(err, stdout, stderr) or Promise<{ stdout, stderr }>
+cp.exec(command, options?, callback?);             // callback(err, stdout, stderr) and the ChildProcess returned, or
+                                                   // without one Promise<{ stdout, stderr }> with it as .child
                                                    // strings; options.encoding 'buffer' (or null) gives Buffers
 cp.execFileSync(file, args?, options?);            // like execSync but takes file + args array. BLOCKS
 cp.execFile(file, args?, options?, callback?);     // async version of execFileSync
-cp.spawnSync(command, args?, options?);            // → { stdout, stderr, status, ... }. BLOCKS
+cp.spawnSync(command, args?, options?);            // → { stdout, stderr, status, signal, error }. BLOCKS. A program
+                                                   // that is not there: error.code 'ENOENT'. options.input: text or bytes
 cp.spawn(file, args?, options?);                   // → ChildProcess (non-blocking, see below)
 
 // ── Which of these involves a shell (it matters) ──
@@ -322,26 +359,28 @@ cp.spawn(file, args?, options?);                   // → ChildProcess (non-bloc
 
 // ── cp.spawn: long-running children ──
 //
-// options: { cwd, env, stdio, encoding, highWaterMark, stdoutFile, stderrFile, detached }
+// options: { cwd, env, stdio, encoding, highWaterMark, stdoutFile, stderrFile, detached,
+//            shell, timeout, killSignal, signal (an AbortSignal) }
 //   A child ends with the app: when bro exits, however it exits (quit,
 //   crash, killed), its children and their descendants are killed (Windows:
 //   a kill-on-close job object; Linux: PR_SET_PDEATHSIG; macOS: not yet).
 //   This diverges from Node, where children outlive the parent.
 //   detached      true: the child outlives the app (own process group /
 //                 session; leaves the app's job). For launching other apps.
-//   stdio         'pipe' to stream output and write stdin. DEFAULT IS 'ignore'
-//                 (no pipes at all) - this diverges from Node deliberately, so
-//                 an existing caller that never reads can't silently buffer,
-//                 and a GUI child keeps its own window. Opt in explicitly.
-//                 Node's array form ([stdin, stdout, stderr]) pipes all three
-//                 when any entry is 'pipe', else none.
+//   stdio         'pipe', the default as in Node: stream the output and write
+//                 stdin. A child that reads its stdin waits for .stdin.end().
+//                 'ignore' opens no pipes: give it to a child that outlives the
+//                 app, or whose output is of no use. Node's array form ([stdin, stdout, stderr]) says it for each:
+//                 'pipe', 'ignore' (that stream is null), 'inherit' (printed as
+//                 this process's own output), a file descriptor or a stream.
 //   encoding      with stdio:'pipe', 'utf8' delivers decoded strings (UTF-8
 //                 safe across chunk boundaries). Default is binary: Buffers
 //                 (Uint8Arrays, which is what raw pixel/audio streams need,
 //                 whose toString() is the text), as in Node.
 //   highWaterMark per-stream buffer cap, default 8 MB. When full the reader
-//                 stops and the child blocks in write() - real backpressure.
-//                 Draining happens automatically on the poll tick. A single
+//                 stops and the child blocks in write() - real backpressure,
+//                 which a paused stdout or a slow pipe() brings about too. What
+//                 nobody reads at all is dropped once a stream is full. A single
 //                 read never overshoots it, so a very small value also caps
 //                 read size and costs throughput: for raw video, size it to a
 //                 few frames (w*h*4 bytes each) rather than leaving the
@@ -349,16 +388,21 @@ cp.spawn(file, args?, options?);                   // → ChildProcess (non-bloc
 //                 the ~237 MB/s a 1080p30 RGBA feed needs.
 //   env           REPLACES the child environment (Node semantics).
 //   stdoutFile /  redirect output to files instead (truncate on open; same
-//   stderrFile    path for both = combined log). Ignored when stdio:'pipe'.
+//   stderrFile    path for both = combined log). stdio is then 'ignore' unless
+//                 given; with an explicit stdio:'pipe' the files are not written.
 //
-// ChildProcess:
-//   .pid .killed .exitCode .signal
-//   .kill(signal?)                       // 'SIGTERM' default, 'SIGKILL' to force
+// ChildProcess, an EventEmitter:
+//   .pid .killed .exitCode .signal .signalCode .spawnfile .spawnargs
+//   .kill(signal?)                       // 'SIGTERM' default, 'SIGKILL' to force; 0 asks whether it runs
+//   .ref() / .unref()                    // whether it keeps a bare script waiting
+//   .on('spawn', () => {})
+//   .on('error', (err) => {})            // it could not be started (code 'ENOENT', 'EACCES'), was aborted, or
+//                                        // lost its permission. A start that is refused throws from spawn()
 //   .on('exit',  (code, signal) => {})   // process is gone
 //   .on('close', (code, signal) => {})   // gone AND both pipes drained to EOF
-//   with stdio:'pipe':
-//   .stdout / .stderr   .on('data', chunk) / .on('end') / .setEncoding(enc)
-//   .stdin              .write(stringOrBytes) → bytes written; .end() sends EOF
+//   with stdio:'pipe', Node's streams (pipe(), pipeline(), for await):
+//   .stdout / .stderr   Readable: .on('data', chunk) / .on('end') / .setEncoding(enc)
+//   .stdin              Writable, but .write(stringOrBytes) → bytes written, or -1; .end() sends EOF
 //
 // Every byte the child wrote is delivered before 'close' fires. Polling adapts:
 // ~4 ms while bytes flow, 25 ms idle piped, 100 ms unpiped.
@@ -394,10 +438,10 @@ dec.stdin.end();                           // EOF - tools reading pipe:0 need th
 // explicitly. A listener is a real port on the user's machine. Pass
 // '0.0.0.0' (or an interface address) only when you mean to expose it.
 //
-// v1 notes:
-//   - Backpressure-naive: write() buffers unboundedly in native code and
-//     always returns true; there is no 'drain' event. Do not stream gigabytes.
-//   - allowHalfOpen is always false (Node's default): a received FIN auto-ends
+// Notes:
+//   - A socket is a Duplex of require('stream'): write() → false when what waits
+//     is much, 'drain' when it has gone; pipe(), pipeline(), for await.
+//   - allowHalfOpen is false unless given, as in Node: a received FIN auto-ends
 //     the write side once pending data flushes.
 //   - DNS in connect() resolves synchronously (instant for IPs/localhost; a
 //     remote hostname blocks the JS thread for the lookup).
@@ -409,12 +453,12 @@ const net = require('net');
 const server = net.createServer((socket) => { /* per-connection */ });
 server.listen(port, host?, cb?);   // port 0 → ephemeral; host default 127.0.0.1
 server.address();                  // → { address, port, family } (real port after listen)
-server.close(cb?);                 // stops accepting; existing sockets live on
+server.close(cb?);                 // stops accepting; existing sockets live on, and 'close' comes after the last
 server.on('listening' | 'connection' | 'close' | 'error', fn);
 
 // ── Client / socket ──
 const sock = net.connect(port, host?, cb?);  // also net.createConnection; host default 127.0.0.1
-sock.write(data);                  // string (UTF-8) | ArrayBuffer | TypedArray → true
+sock.write(data);                  // string (UTF-8) | Buffer | TypedArray → whether to go on writing at once
 sock.end(data?, cb?);              // flush, then FIN (graceful close)
 sock.destroy();                    // immediate teardown
 sock.address();                    // → { address, port, family }
@@ -426,8 +470,10 @@ sock.on('data', (chunk) => {});    // chunk: Buffer (a Uint8Array subclass)
 sock.on('end', fn);                // peer sent FIN
 sock.on('close', (hadError) => {});// always last
 sock.on('error', (err) => {});     // followed by close(true)
-// No-op compat shims: setNoDelay, setKeepAlive, setTimeout, pause, resume,
-// ref, unref.
+sock.setTimeout(ms, fn?);          // 'timeout' after so long with nothing sent or received
+sock.pause(); sock.resume();
+sock.ref(); sock.unref();          // whether it keeps a bare script waiting
+// setNoDelay and setKeepAlive are taken and change nothing.
 
 net.isIP(s);                       // → 4 | 6 | 0
 net.isIPv4(s); net.isIPv6(s);      // → boolean
@@ -498,6 +544,36 @@ http.get('http://127.0.0.1:' + httpSrv.address().port + '/test', (res) => {
     res.on('data', (chunk) => {});
     res.on('end', () => httpSrv.close());
 });
+// res.pipe(writable, { end: true }) writes the body to anything with write() and end().
+// As in Node a Content-Encoding is left on the body, unless the request has
+// `decompress: true` (brokit's own option): then gzip, deflate, br and zstd are
+// asked for (or what the request's Accept-Encoding says) and taken off as the
+// body comes. A damaged body is an 'error' on res, and no 'end'.
+http.get({ hostname: '127.0.0.1', port: 8080, path: '/big.json', decompress: true }, (res) => {});
+
+
+// -----------------------------------------------------------------------------
+// zlib, require('zlib') / require('node:zlib'), Node's compression module
+// -----------------------------------------------------------------------------
+// Each of gzip/gunzip, deflate/inflate, deflateRaw/inflateRaw, unzip,
+// brotliCompress/brotliDecompress and zstdCompress/zstdDecompress comes as
+// nameSync(data, options) → Buffer, name(data, options, (err, buffer) => {})
+// and a stream, createName(options). Callbacks and streams do their work on the
+// calling thread. Not there: DEFLATE's preset dictionaries (`dictionary` is
+// Zstandard's only); its windowBits, memLevel and strategy are checked and
+// change nothing.
+
+const zlib = require('zlib');
+
+zlib.gunzipSync(zlib.gzipSync('text', { level: 9 })).toString();
+zlib.brotliCompressSync(bytes, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } });   // 0 to 11 (11)
+zlib.zstdCompressSync(bytes, { params: { [zlib.constants.ZSTD_c_compressionLevel]: 10 } }); // 1 to 22 (3)
+zlib.brotliDecompressSync(packed, { maxOutputLength: 1 << 20 });   // more than that throws ERR_BUFFER_TOO_LARGE
+const gz = zlib.createGzip();
+gz.on('data', (piece) => {});                // also 'end', 'error', pipe(), for await
+gz.write('part'); gz.flush(); gz.end();
+zlib.crc32('text');                          // → number; crc32(more, before) goes on
+// Damaged data: err.code 'Z_DATA_ERROR'; data cut short: 'Z_BUF_ERROR'.
 
 
 // -----------------------------------------------------------------------------
@@ -543,6 +619,24 @@ nodeCrypto.randomUUID();
 nodeCrypto.timingSafeEqual(a, b);            // equal-length byte inputs, else RangeError
 nodeCrypto.webcrypto === crypto;             // true; nodeCrypto.subtle === crypto.subtle
 
+// Keys: createSecretKey, createPrivateKey, createPublicKey (PEM, DER or JWK, with
+// a passphrase), generateKey and generateKeyPair (and ...Sync): KeyObjects, with
+// export(). X509Certificate reads a certificate.
+const pair = nodeCrypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+const signature = nodeCrypto.sign('sha256', data, pair.privateKey);   // or createSign
+nodeCrypto.verify('sha256', data, pair.publicKey, signature);         // or createVerify
+nodeCrypto.publicEncrypt(rsaPublicKey, data);   // OAEP; privateDecrypt reads it
+nodeCrypto.diffieHellman({ privateKey, publicKey });                  // or createECDH(curve)
+
+// Ciphers: getCiphers() names them, getCipherInfo(name) describes one.
+const cipher = nodeCrypto.createCipheriv('aes-256-gcm', key32, iv12);
+const sealed = Buffer.concat([cipher.update(data), cipher.final()]);
+const tag = cipher.getAuthTag();                // createDecipheriv: setAuthTag(tag)
+nodeCrypto.pbkdf2Sync(password, salt, 600000, 32, 'sha256');
+nodeCrypto.hkdfSync('sha256', key, salt, info, 32);
+nodeCrypto.randomInt(6);                        // 0 to 5; randomFill(buffer) fills one
+// scrypt too, but not on Windows, whose own cryptography has none.
+
 
 // -----------------------------------------------------------------------------
 // download, require('download'), a URL to a file (brokit's own, not Node's)
@@ -584,6 +678,58 @@ const got = await download('https://example.com/weights.safetensors', '/models/x
 // http(s) or a dest that is not a path.
 
 
+// -----------------------------------------------------------------------------
+// mail, require('mail'), messages and mail servers (brokit's own, not Node's)
+// -----------------------------------------------------------------------------
+// Also `brokit.mail`. Building, answering and signing in send nothing: only
+// send() does. Connections use TLS ('tls'), STARTTLS ('starttls'), or neither
+// ('none'); a password goes unencrypted to this machine only, unless
+// `allowInsecure`. Sign-in: SCRAM-SHA-256, SCRAM-SHA-1, PLAIN, LOGIN, or an
+// access token ({ user, accessToken }; mail.oauth2({...}) refreshes one).
+
+const mail = require('mail');
+
+const message = mail.parse(bytes);           // subject, from, to, date, text, html, reply, attachments, calendars, ...
+const built = mail.build({ from: 'Ann <ann@example.com>', to: 'bob@example.com', subject: 'Hi', text: 'Hello',
+                           attachments: [{ filename: 'a.txt', content: 'x' }] });   // { bytes, envelope, messageId }
+mail.build(mail.reply(message, { from: 'ann@example.com', text: 'Yes.' }));         // { all: true } answers everybody
+mail.threads([message]);                     // conversations: [{ message, subject, children }]
+mail.splitReply(message.text);               // { reply, signature, quoted }
+
+const auth = { user: 'ann@example.com', pass: appPassword };
+const imap = await new mail.ImapClient({ host: 'imap.example.com', auth }).connect();
+await imap.folders();                        // [{ path, name, role, selectable, ... }]
+await imap.open('INBOX');
+const uids = await imap.search({ unseen: true, from: 'bob' });
+for await (const m of imap.fetch(uids)) console.log(m.uid, m.envelope.subject);
+//   A slow loop holds the server up: at most `buffer` bytes (an option, 1 MiB) wait for it.
+await imap.message(uids[0]);                 // whole and parsed; reading marks nothing as read
+await imap.setFlags(uids, { add: 'seen' });
+await imap.idle({ timeout: 60000 });         // { reason: 'change' | 'timeout' | 'abort' | 'command', changes }
+await mail.send({ host: 'smtp.example.com', auth }, built);     // { accepted, rejected, response, messageId }
+// Also SmtpClient, Pop3Client, JmapClient, readMbox, appendMbox, Maildir.
+
+
+// -----------------------------------------------------------------------------
+// calendar, require('calendar'), events, invitations and contacts
+// -----------------------------------------------------------------------------
+// Also `brokit.calendar`.
+
+const calendar = require('calendar');
+
+const event = calendar.event({ summary: 'Tea', start: '2026-03-02T15:00', duration: 'PT1H', zone: 'Europe/Paris', rule: 'FREQ=WEEKLY' });
+event.occurrences(new Date(2026, 2, 1), new Date(2026, 3, 1));  // [{ event, start, end, instance, changed }]
+String(event);                               // an .ics file; calendar.parse(text).events reads one
+calendar.fromMail(message);                  // the invitation a mail carries, or null
+// calendar.invite, cancel and reply give options for mail.build; none is sent.
+
+const dav = new calendar.CalDavClient({ url: 'https://dav.example.com/', auth });
+const [home] = await dav.calendars();
+await dav.events(home, '2026-03-01', '2026-04-01');             // [{ url, etag, events, data }]
+await dav.put(home, event);                  // code ERR_DAV_CHANGED when it is there already
+// Also CardDavClient, card, parseCards, busy, free.
+
+
 // =============================================================================
 // WEB-COMPATIBLE GLOBALS
 // =============================================================================
@@ -601,6 +747,9 @@ fetch(url, options?);    // → Promise<Response>
 //   signal, AbortSignal (aborts an in-flight request with AbortError)
 //   mode, credentials, cache, redirect, referrer
 // Note: brokit's fetch does NOT implement keepalive or integrity.
+// gzip, deflate, br and zstd bodies are asked for and decoded as they stream (at
+// most 1 GiB decoded); a damaged one errors the body with a TypeError. Your own
+// Accept-Encoding header is sent instead; with a Range header, none is asked for.
 // url: http(s), data:, blob:, file:, a path (relative to the app folder, or a
 // mount such as /app/...), or the page's own absolute URL `bro://app/<path>`
 // (what `new URL(x, location.href)` makes), which reads the app folder's file
@@ -674,6 +823,19 @@ crypto.subtle.verify(algorithm, key, signature, data);
 crypto.subtle.encrypt(algorithm, key, data);
 crypto.subtle.decrypt(algorithm, key, data);
 crypto.subtle.exportKey(format, key);
+crypto.subtle.deriveBits(algorithm, baseKey, length);      // → Promise<ArrayBuffer>
+crypto.subtle.deriveKey(algorithm, baseKey, derivedKeyType, extractable, usages);
+crypto.subtle.wrapKey(format, key, wrappingKey, wrapAlgorithm);
+crypto.subtle.unwrapKey(format, wrapped, unwrappingKey, unwrapAlgorithm, keyAlgorithm, extractable, usages);
+// Formats: 'raw', 'jwk', 'spki', 'pkcs8'. Algorithms:
+//   digest          SHA-1, SHA-256, SHA-384, SHA-512
+//   sign, verify    HMAC, RSASSA-PKCS1-v1_5, RSA-PSS, ECDSA, Ed25519
+//   encrypt         AES-GCM, AES-CBC, AES-CTR, RSA-OAEP
+//   wrap            those, and AES-KW
+//   derive          ECDH, X25519, HKDF, PBKDF2
+// Curves: P-256, P-384, P-521. The operating system's cryptography does the work
+// on Windows, OpenSSL elsewhere. Not on Windows: Ed25519 (a NotSupportedError).
+// A CryptoKey goes through postMessage and into IndexedDB, extractable or not.
 
 
 // -----------------------------------------------------------------------------
@@ -703,13 +865,14 @@ new WritableStream({ start, write, close, abort });
 // Writer: write(chunk), close(), abort(), releaseLock()
 
 // ── Compression Streams ──
-// Incremental DEFLATE codec (miniz-backed) behind the web-standard classes.
+// Incremental codecs behind the web-standard classes.
 // format: 'gzip' (RFC 1952) | 'deflate' (ZLIB-wrapped, RFC 1950) |
-//         'deflate-raw' (raw DEFLATE, RFC 1951), anything else → TypeError.
+//         'deflate-raw' (raw DEFLATE, RFC 1951) | 'brotli' (RFC 7932) |
+//         'zstd' (RFC 8878), anything else → TypeError.
 // Chunks written must be BufferSource (ArrayBuffer or view); other types
 // error the stream with TypeError. Output arrives as Uint8Array chunks as
-// the codec produces them (bounded ≤64 KiB, nothing buffers whole inputs).
-// Decompression errors (corrupt data, truncated stream, trailing garbage,
+// the codec produces them (nothing buffers whole inputs), at most 256 MB
+// decompressed. Decompression errors (corrupt data, truncated stream, trailing garbage,
 // gzip crc/size mismatch) error the stream with TypeError.
 
 new CompressionStream(format);           // { readable, writable }
@@ -728,7 +891,7 @@ const ws = new WebSocket(url, protocols?);
 ws.readyState;           // WebSocket.CONNECTING (0), OPEN (1), CLOSING (2), CLOSED (3)
 ws.send(data);           // string, ArrayBuffer, or Uint8Array, of any size; never waits:
                          // what the network does not take at once goes as it can, in order
-ws.bufferedAmount;       // bytes sent that the network has not taken yet
+ws.bufferedAmount;       // bytes sent that the network has not taken yet; falls between frames, never within one
 ws.close(code?, reason?); // after all that was sent before it
 ws.onopen = fn;
 ws.onclose = fn;         // event: { code, reason, wasClean }
@@ -827,6 +990,8 @@ const tail = b.slice(7);      // Blob of 'world'
 // -----------------------------------------------------------------------------
 
 new FormData();
+new FormData(form, submitter?);   // what the form would submit, with the button that submits it. The form hears
+                                  // `formdata` first, whose listeners may change event.formData
 // Methods: append, set, get, getAll, has, delete, entries, forEach, keys, values
 
 
@@ -891,7 +1056,11 @@ localStorage.length;
 
 indexedDB.open(name, version?);          // → IDBOpenDBRequest
 indexedDB.deleteDatabase(name);          // → IDBOpenDBRequest
+indexedDB.databases();                   // → Promise<{ name, version }[]>
+indexedDB.cmp(a, b);                     // → -1, 0 or 1, in key order
 // Full IDBDatabase / IDBTransaction / IDBObjectStore / IDBCursor API.
+// transaction(names, mode, { durability }): 'strict' is on the disk before
+// `complete`; 'default' and 'relaxed' leave that to the system.
 // objectStoreNames / indexNames are DOMStringLists: the names (an array), with
 // contains(name) and item(i).
 
@@ -981,15 +1150,12 @@ navigator.onLine;
 
 
 // -----------------------------------------------------------------------------
-// TreeWalker / NodeFilter
+// TreeWalker / NodeIterator / NodeFilter
 // -----------------------------------------------------------------------------
 //
-// DOM TreeWalker, implemented in JS over standard Node properties
-// (childNodes, parentNode, nodeType). Works on bro's DOM and on any tree
-// that exposes those members. Also installed as document.createTreeWalker
-// when a document object is present.
+// The web's (DOM Traversal), in a page.
 
-new TreeWalker(root, whatToShow?, filter?);
+document.createTreeWalker(root, whatToShow?, filter?);
 // whatToShow: bitmask of NodeFilter.SHOW_* (default SHOW_ALL)
 // filter:     function(node) → NodeFilter.FILTER_*  (or { acceptNode: fn })
 //
@@ -1000,7 +1166,11 @@ new TreeWalker(root, whatToShow?, filter?);
 //   nextSibling(), previousSibling(),
 //   nextNode(), previousNode()
 
-NodeFilter.SHOW_ALL;          // 0xFFFFFFFF
+document.createNodeIterator(root, whatToShow?, filter?);
+// nextNode(), previousNode(); referenceNode, pointerBeforeReferenceNode.
+// Its place stays in the tree as nodes are removed.
+
+NodeFilter.SHOW_ALL;         // 0xFFFFFFFF
 NodeFilter.SHOW_ELEMENT;      // 0x1
 NodeFilter.SHOW_TEXT;         // 0x4
 NodeFilter.SHOW_COMMENT;      // 0x80
@@ -1011,7 +1181,7 @@ NodeFilter.FILTER_REJECT;     // 2, skip node and its subtree
 NodeFilter.FILTER_SKIP;       // 3, skip node, but recurse into children
 
 // Example, collect every <a> under document.body
-const walker = new TreeWalker(
+const walker = document.createTreeWalker(
   document.body,
   NodeFilter.SHOW_ELEMENT,
   (n) => n.tagName === 'A' ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP,

@@ -1,6 +1,7 @@
 // The UI event CLASSES a page constructs: UIEvent, MouseEvent, KeyboardEvent,
 // InputEvent, FocusEvent, WheelEvent, PointerEvent, DragEvent,
-// CompositionEvent, AnimationEvent, TransitionEvent, ClipboardEvent,
+// CompositionEvent, TextEvent, BeforeUnloadEvent, DeviceMotionEvent,
+// DeviceOrientationEvent, AnimationEvent, AnimationPlaybackEvent, TransitionEvent, ClipboardEvent,
 // SubmitEvent, ErrorEvent, HashChangeEvent, PopStateEvent, FormDataEvent,
 // ProgressEvent, PromiseRejectionEvent — over bronze's builtin `Event`
 // (its runtime/builtin_web_events.cpp), so `new MouseEvent('click')
@@ -11,12 +12,10 @@
 // reads its dictionary members off `opts` with the spec's defaults and puts
 // them on the instance as plain data properties. That is what a program
 // needs from `new KeyboardEvent('keydown', {key: 'a'})` — an object it can
-// hand to `dispatchEvent`, whose reader takes `type`, `bubbles`,
-// `cancelable`, `detail`, `key` and `code` off it (host_dom_events.cpp) and
-// builds the engine's own dom::Event for the walk. The event a LISTENER
-// receives is not one of these: it is the per-dispatch copy that file
-// describes, born from the engine's event, which is why nothing here has to
-// agree with the engine about a field the engine did not send.
+// hand to `dispatchEvent`, whose reader (host_event_spec.cpp) builds the
+// engine's own dom::Event from it for the walk; listeners receive the object
+// itself. An event the engine raises is made on these classes' prototypes
+// without running their constructors (host_dom_events_object.cpp).
 //
 // HOW IT IS SHIPPED. Compiled by bronze at build time (bro_compile_js in
 // ../CMakeLists.txt, against js/module.globals) and entered from
@@ -37,26 +36,79 @@
     const flag = (opts, k) => !!(opts && opts[k]);
     const ref = (opts, k) => (opts && opts[k] !== undefined) ? opts[k] : null;
 
+    // The modifiers with no member of their own (`modifierCapsLock: true`), on
+    // the events that were given one.
+    const MODIFIERS = Symbol('modifiers');
+    const OTHER_MODIFIERS = ['AltGraph', 'CapsLock', 'Fn', 'FnLock', 'Hyper', 'NumLock', 'ScrollLock', 'Super',
+                             'Symbol', 'SymbolLock'];
+    const RANGES = Symbol('targetRanges');
+    const hide = (o, key, value) =>
+        Object.defineProperty(o, key, { value, writable: true, enumerable: false, configurable: true });
+
+    function keepModifiers(event, opts) {
+        if (!opts) return;
+        let on = null;
+        for (let i = 0; i < OTHER_MODIFIERS.length; i++) {
+            if (opts['modifier' + OTHER_MODIFIERS[i]]) (on || (on = [])).push(OTHER_MODIFIERS[i]);
+        }
+        if (on) hide(event, MODIFIERS, on);
+    }
+
     function modifierState(key) {
         switch (key) {
             case 'Alt': return this.altKey;
             case 'Control': return this.ctrlKey;
             case 'Shift': return this.shiftKey;
             case 'Meta': return this.metaKey;
-            default: return false;
+            default: return this[MODIFIERS] !== undefined && this[MODIFIERS].includes(String(key));
         }
     }
 
+    // A window, this one or a frame's: its own `window`.
+    function viewOf(view) {
+        if (view === undefined || view === null) return null;
+        if (view !== g && (typeof view !== 'object' || view.window !== view)) {
+            throw new TypeError("UIEvent: member view is not of type Window");
+        }
+        return view;
+    }
+
+    // The element that asked for a toggle or a command.
+    function sourceOf(opts, name) {
+        const source = opts ? opts.source : undefined;
+        if (source === undefined || source === null) return null;
+        if (!(source instanceof g.Element)) throw new TypeError(name + ': member source is not of type Element');
+        return source;
+    }
+
+    // The legacy init*Event methods: `event` reinitialized with `type`,
+    // `bubbles` and `cancelable`. False while it is being dispatched, when
+    // they do nothing.
+    function reinit(event, args, method) {
+        if (args.length < 1) throw new TypeError(method + ': 1 argument required, but only 0 present');
+        const dispatching = event.eventPhase !== 0;
+        event.initEvent(args[0], !!args[1], !!args[2]);
+        return !dispatching;
+    }
+
     class UIEvent extends Event {
-        constructor(type, opts) {
+        constructor(type, opts = undefined) {
             super(type, opts);
-            this.view = ref(opts, 'view');
+            this.view = opts ? viewOf(opts.view) : null;
             this.detail = num(opts, 'detail', 0);
+        }
+        // The pseudo-element an event was at; none is hit-tested here.
+        get pseudoTarget() { return null; }
+        initUIEvent(type, bubbles = false, cancelable = false, view = null, detail = 0) {
+            view = viewOf(view);
+            if (!reinit(this, arguments, 'initUIEvent')) return;
+            this.view = view;
+            this.detail = detail | 0;
         }
     }
 
     class MouseEvent extends UIEvent {
-        constructor(type, opts) {
+        constructor(type, opts = undefined) {
             super(type, opts);
             this.screenX = num(opts, 'screenX', 0);
             this.screenY = num(opts, 'screenY', 0);
@@ -77,12 +129,31 @@
             this.altKey = flag(opts, 'altKey');
             this.metaKey = flag(opts, 'metaKey');
             this.relatedTarget = ref(opts, 'relatedTarget');
+            keepModifiers(this, opts);
+        }
+        initMouseEvent(type, bubbles = false, cancelable = false, view = null, detail = 0, screenX = 0, screenY = 0,
+                       clientX = 0, clientY = 0, ctrlKey = false, altKey = false, shiftKey = false, metaKey = false,
+                       button = 0, relatedTarget = null) {
+            view = viewOf(view);
+            if (!reinit(this, arguments, 'initMouseEvent')) return;
+            this.view = view;
+            this.detail = detail | 0;
+            this.screenX = screenX | 0;
+            this.screenY = screenY | 0;
+            this.clientX = this.pageX = this.x = clientX | 0;
+            this.clientY = this.pageY = this.y = clientY | 0;
+            this.ctrlKey = !!ctrlKey;
+            this.altKey = !!altKey;
+            this.shiftKey = !!shiftKey;
+            this.metaKey = !!metaKey;
+            this.button = (button << 16) >> 16;
+            this.relatedTarget = relatedTarget === undefined ? null : relatedTarget;
         }
     }
     MouseEvent.prototype.getModifierState = modifierState;
 
     class KeyboardEvent extends UIEvent {
-        constructor(type, opts) {
+        constructor(type, opts = undefined) {
             super(type, opts);
             this.key = str(opts, 'key', '');
             this.code = str(opts, 'code', '');
@@ -97,26 +168,43 @@
             this.keyCode = num(opts, 'keyCode', 0);
             this.charCode = num(opts, 'charCode', 0);
             this.which = num(opts, 'which', this.keyCode);
+            keepModifiers(this, opts);
+        }
+        initKeyboardEvent(type, bubbles = false, cancelable = false, view = null, key = '', location = 0,
+                          ctrlKey = false, altKey = false, shiftKey = false, metaKey = false) {
+            view = viewOf(view);
+            if (!reinit(this, arguments, 'initKeyboardEvent')) return;
+            this.view = view;
+            this.key = String(key);
+            this.location = location >>> 0;
+            this.ctrlKey = !!ctrlKey;
+            this.altKey = !!altKey;
+            this.shiftKey = !!shiftKey;
+            this.metaKey = !!metaKey;
         }
     }
     KeyboardEvent.prototype.getModifierState = modifierState;
-    KeyboardEvent.DOM_KEY_LOCATION_STANDARD = 0;
-    KeyboardEvent.DOM_KEY_LOCATION_LEFT = 1;
-    KeyboardEvent.DOM_KEY_LOCATION_RIGHT = 2;
-    KeyboardEvent.DOM_KEY_LOCATION_NUMPAD = 3;
+    const LOCATIONS = ['STANDARD', 'LEFT', 'RIGHT', 'NUMPAD'];
+    for (let i = 0; i < LOCATIONS.length; i++) {
+        const desc = { value: i, writable: false, enumerable: true, configurable: false };
+        Object.defineProperty(KeyboardEvent, 'DOM_KEY_LOCATION_' + LOCATIONS[i], desc);
+        Object.defineProperty(KeyboardEvent.prototype, 'DOM_KEY_LOCATION_' + LOCATIONS[i], desc);
+    }
 
     class InputEvent extends UIEvent {
-        constructor(type, opts) {
+        constructor(type, opts = undefined) {
             super(type, opts);
             this.data = (opts && opts.data !== undefined) ? opts.data : null;
             this.inputType = str(opts, 'inputType', '');
             this.isComposing = flag(opts, 'isComposing');
             this.dataTransfer = ref(opts, 'dataTransfer');
+            if (opts && opts.targetRanges) hide(this, RANGES, Array.from(opts.targetRanges));
         }
+        getTargetRanges() { return this[RANGES] === undefined ? [] : this[RANGES].slice(); }
     }
 
     class FocusEvent extends UIEvent {
-        constructor(type, opts) {
+        constructor(type, opts = undefined) {
             super(type, opts);
             this.relatedTarget = ref(opts, 'relatedTarget');
         }
@@ -161,9 +249,65 @@
     }
 
     class CompositionEvent extends UIEvent {
-        constructor(type, opts) {
+        constructor(type, opts = undefined) {
             super(type, opts);
             this.data = str(opts, 'data', '');
+        }
+        initCompositionEvent(type, bubbles = false, cancelable = false, view = null, data = '') {
+            view = viewOf(view);
+            if (!reinit(this, arguments, 'initCompositionEvent')) return;
+            this.view = view;
+            this.data = String(data);
+        }
+    }
+
+    // Only document.createEvent makes these two.
+    class TextEvent extends UIEvent {
+        constructor() {
+            throw new TypeError('Illegal constructor');
+        }
+        initTextEvent(type, bubbles = false, cancelable = false, view = null, data = 'undefined') {
+            view = viewOf(view);
+            if (!reinit(this, arguments, 'initTextEvent')) return;
+            this.view = view;
+            this.data = String(data);
+        }
+    }
+
+    const RETURN_VALUE = Symbol('returnValue');
+    class BeforeUnloadEvent extends Event {
+        constructor() {
+            throw new TypeError('Illegal constructor');
+        }
+        // Text to ask the user with, unlike Event's: setting it cancels nothing.
+        get returnValue() { return this[RETURN_VALUE] === undefined ? '' : this[RETURN_VALUE]; }
+        set returnValue(text) { hide(this, RETURN_VALUE, String(text)); }
+    }
+
+    // Constructed by pages alone: no motion sensor is read.
+    class DeviceMotionEvent extends Event {
+        constructor(type, opts = undefined) {
+            super(type, opts);
+            const axes = (v, keys) => {
+                if (v === undefined || v === null) return null;
+                const out = {};
+                for (const k of keys) out[k] = v[k] === undefined || v[k] === null ? null : +v[k];
+                return out;
+            };
+            this.acceleration = axes(opts && opts.acceleration, ['x', 'y', 'z']);
+            this.accelerationIncludingGravity = axes(opts && opts.accelerationIncludingGravity, ['x', 'y', 'z']);
+            this.rotationRate = axes(opts && opts.rotationRate, ['alpha', 'beta', 'gamma']);
+            this.interval = num(opts, 'interval', 0);
+        }
+    }
+
+    class DeviceOrientationEvent extends Event {
+        constructor(type, opts = undefined) {
+            super(type, opts);
+            this.alpha = num(opts, 'alpha', null);
+            this.beta = num(opts, 'beta', null);
+            this.gamma = num(opts, 'gamma', null);
+            this.absolute = flag(opts, 'absolute');
         }
     }
 
@@ -173,6 +317,15 @@
             this.animationName = str(opts, 'animationName', '');
             this.elapsedTime = num(opts, 'elapsedTime', 0);
             this.pseudoElement = str(opts, 'pseudoElement', '');
+        }
+    }
+
+    // An Animation's finish, cancel and remove (host_web_animations.cpp).
+    class AnimationPlaybackEvent extends Event {
+        constructor(type, opts) {
+            super(type, opts);
+            this.currentTime = ref(opts, 'currentTime');
+            this.timelineTime = ref(opts, 'timelineTime');
         }
     }
 
@@ -204,14 +357,24 @@
             super(type, opts);
             this.oldState = str(opts, 'oldState', '');
             this.newState = str(opts, 'newState', '');
+            this.source = sourceOf(opts, 'ToggleEvent');
         }
     }
 
     class CommandEvent extends Event {
         constructor(type, opts) {
             super(type, opts);
-            this.command = str(opts, 'command', '');
-            this.source = ref(opts, 'source');
+            const command = opts ? opts.command : undefined;
+            this.command = command === undefined ? '' : String(command);
+            this.source = sourceOf(opts, 'CommandEvent');
+        }
+    }
+
+    class SnapEvent extends Event {
+        constructor(type, opts) {
+            super(type, opts);
+            this.snapTargetBlock = ref(opts, 'snapTargetBlock');
+            this.snapTargetInline = ref(opts, 'snapTargetInline');
         }
     }
 
@@ -242,13 +405,14 @@
         }
     }
 
-    // The spec makes `formData` a required member; the old runtime defaulted
-    // it to null instead of throwing, and pages written against that still
-    // construct one bare, so the default stays.
     class FormDataEvent extends Event {
         constructor(type, opts) {
             super(type, opts);
-            this.formData = ref(opts, 'formData');
+            const formData = opts ? opts.formData : undefined;
+            if (typeof g.FormData !== 'function' || !(formData instanceof g.FormData)) {
+                throw new TypeError('FormDataEvent: the `formData` member is required, and is a FormData');
+            }
+            this.formData = formData;
         }
     }
 
@@ -343,6 +507,15 @@
             this.url = str(opts, 'url', '');
             this.storageArea = ref(opts, 'storageArea');
         }
+        initStorageEvent(type, bubbles = false, cancelable = false, key = null, oldValue = null, newValue = null,
+                         url = '', storageArea = null) {
+            if (!reinit(this, arguments, 'initStorageEvent')) return;
+            this.key = key;
+            this.oldValue = oldValue;
+            this.newValue = newValue;
+            this.url = String(url);
+            this.storageArea = storageArea;
+        }
     }
 
     // CSSOM View 4.2: a MediaQueryList's change (host_matchmedia.cpp).
@@ -354,6 +527,15 @@
         }
     }
 
+    // A text track came or went (js/text_tracks.js).
+    class TrackEvent extends Event {
+        constructor(type, opts) {
+            super(type, opts);
+            Object.defineProperty(this, 'track', { value: ref(opts, 'track'), enumerable: true });
+        }
+    }
+
+    g.TrackEvent = TrackEvent;
     g.UIEvent = UIEvent;
     g.MouseEvent = MouseEvent;
     g.KeyboardEvent = KeyboardEvent;
@@ -363,12 +545,18 @@
     g.PointerEvent = PointerEvent;
     g.DragEvent = DragEvent;
     g.CompositionEvent = CompositionEvent;
+    g.TextEvent = TextEvent;
+    g.BeforeUnloadEvent = BeforeUnloadEvent;
+    g.DeviceMotionEvent = DeviceMotionEvent;
+    g.DeviceOrientationEvent = DeviceOrientationEvent;
     g.AnimationEvent = AnimationEvent;
+    g.AnimationPlaybackEvent = AnimationPlaybackEvent;
     g.TransitionEvent = TransitionEvent;
     g.ClipboardEvent = ClipboardEvent;
     g.SubmitEvent = SubmitEvent;
     g.ToggleEvent = ToggleEvent;
     g.CommandEvent = CommandEvent;
+    g.SnapEvent = SnapEvent;
     g.ErrorEvent = ErrorEvent;
     g.HashChangeEvent = HashChangeEvent;
     g.PopStateEvent = PopStateEvent;

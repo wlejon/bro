@@ -25,7 +25,9 @@ assert(meas.entryType === 'measure' && Math.abs(meas.duration - 100) < 1e-6,
 assert(performance.getEntriesByType('mark').length === 2, 'two marks');
 assert(performance.getEntriesByName('a-b').length === 1, 'getEntriesByName finds the measure');
 assert(performance.getEntriesByName('a', 'mark').length === 1, 'getEntriesByName with a type');
-assert(performance.getEntries().length === 3, 'getEntries lists all three');
+// (The engine's own entries, the navigation and the paints, are listed too.)
+const mine = () => performance.getEntries().filter((e) => e.entryType === 'mark' || e.entryType === 'measure');
+assert(mine().length === 3, 'getEntries lists all three');
 const objMeas = performance.measure('obj', { start: 'a', duration: 30 });
 assert(Math.abs(objMeas.duration - 30) < 1e-6 && objMeas.startTime === t0, 'measure() options form');
 let threw = false;
@@ -35,14 +37,14 @@ performance.clearMarks('a');
 assert(performance.getEntriesByType('mark').length === 1, 'clearMarks(name) removes one');
 performance.clearMarks();
 performance.clearMeasures();
-assert(performance.getEntries().length === 0, 'clearMarks()/clearMeasures() empty the list');
+assert(mine().length === 0,'clearMarks()/clearMeasures() empty the list');
 assert(typeof m1.toJSON().name === 'string', 'entries serialize');
 
 // --- navigator ----------------------------------------------------------------
 assert(Number.isInteger(navigator.hardwareConcurrency) && navigator.hardwareConcurrency >= 1, 'hardwareConcurrency');
 assert(Array.isArray(navigator.languages) && navigator.languages[0] === 'en-US', 'languages');
 assert(navigator.onLine === true, 'onLine');
-assert(navigator.cookieEnabled === false, 'cookieEnabled');
+assert(navigator.cookieEnabled === true, 'cookieEnabled');
 assert(navigator.product === 'Gecko' && navigator.productSub === '20030107' && navigator.vendor === '', 'product/productSub/vendor');
 assert(typeof navigator.mediaDevices === 'object' && typeof navigator.mediaDevices.enumerateDevices === 'function', 'mediaDevices');
 let devices = null;

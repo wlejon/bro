@@ -112,6 +112,8 @@ double hostClockMs();
 // that really is off-thread must add the lock AND state what it protects.
 void postHostTask(std::function<void()> task);
 void drainHostTasks();
+// The same as a microtask: when the script under way returns. (host_platform.cpp)
+void queueHostMicrotask(std::function<void()> task);
 
 // A DEADLINE for host work, on the same table and the same clock the app's own
 // setTimeout uses — so a host-scheduled abort and an app-scheduled one are

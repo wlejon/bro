@@ -3,8 +3,8 @@
 // the same paths in tests/net/test_net_channels_clone.js; this covers the
 // worker channel and the worker-side (worker -> main) writer.
 //
-// The serializer caps recursion at depth 64 (both writer and reader) and
-// rejects functions with a TypeError instead of silently cloning them as {}.
+// The serializer caps recursion at depth 64 (both writer and reader, a
+// TypeError) and rejects functions with a DataCloneError.
 // Circular references clone as cycles, as structuredClone's do.
 
 const workerPath = '../workers/worker_clone_errors.js';
@@ -35,11 +35,19 @@ function expectTypeError(fn, what) {
 }
 
 // =========================================================================
-// main -> worker: function anywhere in the graph throws TypeError
+// main -> worker: function anywhere in the graph throws DataCloneError
 // =========================================================================
-expectTypeError(() => w.postMessage(() => 1), 'bare function');
-expectTypeError(() => w.postMessage({ fn: () => 1 }), 'function in object');
-expectTypeError(() => w.postMessage({ arr: [1, { deep: () => 1 }] }), 'function nested in array');
+function expectCloneError(fn, what) {
+    let threw = null;
+    try { fn(); } catch (e) { threw = e; }
+    assert(threw instanceof DOMException && threw.name === 'DataCloneError',
+           what + ' rejected with DataCloneError (got ' + threw + ')');
+}
+expectCloneError(() => w.postMessage(() => 1), 'bare function');
+expectCloneError(() => w.postMessage({ fn: () => 1 }), 'function in object');
+expectCloneError(() => w.postMessage({ arr: [1, { deep: () => 1 }] }), 'function nested in array');
+expectCloneError(() => w.postMessage(Symbol('s')), 'symbol');
+expectCloneError(() => w.postMessage(document.body), 'DOM node');
 
 // =========================================================================
 // main -> worker: nesting beyond the depth limit throws TypeError
@@ -92,7 +100,7 @@ expectTypeError(() => w.postMessage({ arr: [1, { deep: () => 1 }] }), 'function 
     w.postMessage({ cmd: 'postFunction' });
     const r = waitReply('worker-side function post');
     assert(r.result === 'threw', 'worker postMessage(function) threw (got ' + r.result + ')');
-    assert(r.name === 'TypeError', 'worker-side rejection is a TypeError (got ' + r.name + ')');
+    assert(r.name === 'DataCloneError', 'worker-side rejection is a DataCloneError (got ' + r.name + ')');
 }
 {
     w.postMessage({ cmd: 'postDeep', depth: 100 });

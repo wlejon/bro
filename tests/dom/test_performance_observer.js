@@ -16,5 +16,5 @@ o.disconnect();
 performance.mark('d');
 advanceTime(16);
 assert(got.length === 1, 'and no more after disconnect');
-assert(PerformanceObserver.supportedEntryTypes.join() === 'mark,measure', 'what it knows');
+assert(['mark', 'measure'].every((t) => PerformanceObserver.supportedEntryTypes.includes(t)), 'what it knows');
 console.log('performance observer ok');

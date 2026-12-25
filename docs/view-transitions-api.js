@@ -35,7 +35,8 @@
  *   :active-view-transition and :active-view-transition-type(a, b) match the
  *   root from startViewTransition until the end.
  *
- * IT ENDS when no animation of the pseudo-elements is running or paused. It
+ * IT ENDS when no animation of the pseudo-elements is running or paused and
+ * every promise given to waitUntil() has settled. It
  * is skipped (the page is changed all the same, `ready` rejects, `finished`
  * resolves) by skipTransition() and by another startViewTransition
  * (AbortError), when the viewport changes size, the window loses the focus
@@ -134,3 +135,10 @@ ViewTransition.prototype.types = null;
 
 /** Go to the end at once. The callback is still called, if it has not been. */
 ViewTransition.prototype.skipTransition = function() {};
+
+/**
+ * Keep the transition, its last frame showing, until the promise settles
+ * either way: `finished` waits for every promise given and for the animations.
+ * @param {Promise<any>} promise
+ */
+ViewTransition.prototype.waitUntil = function(promise) {};

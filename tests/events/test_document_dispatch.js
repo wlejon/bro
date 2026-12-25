@@ -8,11 +8,8 @@
 // non-bubbling event could not reach a document listener at all, and nothing
 // could say "this happened to the page" rather than "this happened to a div".
 //
-// Exercises document API (js_document_dispatchEvent) against
-// src/dom/event_dispatch.cpp. Document listeners are stored on documentElement,
-// so dispatching is delegated there and the event takes the ordinary
-// propagation path: window capture, the document's listeners at target, then
-// the bubble back out to window.
+// The event takes the ordinary path: window capture, the document's listeners
+// at target, then the bubble back out to window.
 
 const root = document.getElementById('root');
 root.innerHTML = '<div id="child">child</div>';
@@ -88,7 +85,7 @@ document.addEventListener('doc-detail', function (e) { detail = e.detail; });
 document.dispatchEvent(new CustomEvent('doc-detail', { detail: { n: 42 } }));
 assert(detail !== null && detail.n === 42, 'CustomEvent detail reached the listener');
 
-// ====== once, and a listener added on documentElement directly =============
+// ====== once, and a listener on documentElement ============================
 
 let onceCount = 0;
 document.addEventListener('doc-once', function () { onceCount++; }, { once: true });
@@ -96,12 +93,13 @@ document.dispatchEvent(new Event('doc-once'));
 document.dispatchEvent(new Event('doc-once'));
 assert(onceCount === 1, 'once: true is honoured (got ' + onceCount + ')');
 
-// document.addEventListener stores on documentElement, so the two are one
-// list — a listener registered either way must see a document dispatch.
+// The root element is the document's child: an event at the document is not
+// its, not even in the capture phase.
 let rootSaw = 0;
 document.documentElement.addEventListener('doc-root', function () { rootSaw++; });
-document.dispatchEvent(new Event('doc-root'));
-assert(rootSaw === 1, 'a listener on documentElement sees a document dispatch');
+document.documentElement.addEventListener('doc-root', function () { rootSaw++; }, true);
+document.dispatchEvent(new Event('doc-root', { bubbles: true }));
+assert(rootSaw === 0, 'a listener on documentElement does not see a document dispatch');
 
 // ====== an element dispatch still bubbles to the document ==================
 // The route that already worked must be untouched.

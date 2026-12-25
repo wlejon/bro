@@ -2,6 +2,7 @@
 // movement and hit-testing, selection, and the undo history behind them.
 #include "layout/el_input.h"
 #include "layout/control_text.h"
+#include "dom/control_state.h"
 #include "dom/element.h"
 #include "platform/keys.h"
 #include "util/time.h"
@@ -10,20 +11,21 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 namespace bro::layout {
 
 void ElInput::armChange(dom::Element* el) {
-    change_.arm(el ? el->getAttribute("value") : std::string());
+    change_.arm(el ? dom::editText(el) : std::string());
 }
 
 void ElInput::spliceValue(dom::Element* el, const std::string& value,
                           int selStart, int selEnd) {
     if (!el) return;
-    const std::string before = el->getAttribute("value");
+    const std::string before = dom::editText(el);
     const TextUndoStack::Sel selBefore{sel_.anchor, sel_.caret};
     comp_ = {};   // the script owns the value now
-    el->setAttribute("value", value);
+    dom::setLiveValue(el, value);
     setSelectionRange(selStart, selEnd);
     undo_.record(before, selBefore, value, {sel_.anchor, sel_.caret},
                  TextUndoStack::Kind::Discrete, util::currentTimeMs());
@@ -32,7 +34,7 @@ void ElInput::spliceValue(dom::Element* el, const std::string& value,
 
 bool ElInput::takeChange(dom::Element* el) {
     if (!el || !isTextType(el)) return false;
-    return change_.take(el->getAttribute("value"));
+    return change_.take(dom::editText(el));
 }
 
 // ---------------------------------------------------------------------------
@@ -53,7 +55,7 @@ KeyHandleResult ElInput::handleKeyDown(dom::Element* el, int keycode, int mod) {
         if (keycode == platform::kc::Left || keycode == platform::kc::Down) {
             float v = std::clamp(rangeValue() - rangeStep(), rangeMin(), rangeMax());
             char buf[64]; snprintf(buf, sizeof(buf), "%g", static_cast<double>(v));
-            el->setAttribute("value", buf);
+            dom::setEditText(el, buf);
             r.handled = true;
             r.dispatchInput = true;
             return r;
@@ -61,7 +63,7 @@ KeyHandleResult ElInput::handleKeyDown(dom::Element* el, int keycode, int mod) {
         if (keycode == platform::kc::Right || keycode == platform::kc::Up) {
             float v = std::clamp(rangeValue() + rangeStep(), rangeMin(), rangeMax());
             char buf[64]; snprintf(buf, sizeof(buf), "%g", static_cast<double>(v));
-            el->setAttribute("value", buf);
+            dom::setEditText(el, buf);
             r.handled = true;
             r.dispatchInput = true;
             return r;
@@ -72,7 +74,7 @@ KeyHandleResult ElInput::handleKeyDown(dom::Element* el, int keycode, int mod) {
     if (!isTextType(el)) return r;
 
     // Text editing
-    std::string val = el->getAttribute("value");
+    std::string val = dom::editText(el);
     const int len = static_cast<int>(val.size());
     sel_.clampTo(len);
     const int pos = sel_.caret;
@@ -95,7 +97,7 @@ KeyHandleResult ElInput::handleKeyDown(dom::Element* el, int keycode, int mod) {
         std::string v = val;
         TextUndoStack::Sel s{sel_.anchor, sel_.caret};
         if (isRedo ? undo_.redo(v, s) : undo_.undo(v, s)) {
-            el->setAttribute("value", v);
+            dom::setEditText(el, v);
             sel_.set(s.anchor, s.caret);
             sel_.clampTo(static_cast<int>(v.size()));
             ensureCaretVisible();
@@ -116,7 +118,7 @@ KeyHandleResult ElInput::handleKeyDown(dom::Element* el, int keycode, int mod) {
     if (keycode == platform::kc::Backspace) {
         if (readOnly) { r.handled = true; return r; }
         if (deleteSelection_(val, r.inputData)) {
-            el->setAttribute("value", val);
+            dom::setEditText(el, val);
             r.dispatchInput = true;
             r.inputType = "deleteContentBackward";
         } else if (pos > 0) {
@@ -124,7 +126,7 @@ KeyHandleResult ElInput::handleKeyDown(dom::Element* el, int keycode, int mod) {
             r.inputData = val.substr(prev, pos - prev);
             val.erase(prev, pos - prev);
             setCursorPos(prev);
-            el->setAttribute("value", val);
+            dom::setEditText(el, val);
             r.dispatchInput = true;
             r.inputType = "deleteContentBackward";
             kind = TextUndoStack::Kind::Backspace;
@@ -133,14 +135,14 @@ KeyHandleResult ElInput::handleKeyDown(dom::Element* el, int keycode, int mod) {
     } else if (keycode == platform::kc::Delete) {
         if (readOnly) { r.handled = true; return r; }
         if (deleteSelection_(val, r.inputData)) {
-            el->setAttribute("value", val);
+            dom::setEditText(el, val);
             r.dispatchInput = true;
             r.inputType = "deleteContentForward";
         } else if (pos < len) {
             int next = utf8Next(val, pos);
             r.inputData = val.substr(pos, next - pos);
             val.erase(pos, next - pos);
-            el->setAttribute("value", val);
+            dom::setEditText(el, val);
             r.dispatchInput = true;
             r.inputType = "deleteContentForward";
             kind = TextUndoStack::Kind::DeleteForward;
@@ -173,7 +175,7 @@ KeyHandleResult ElInput::handleKeyDown(dom::Element* el, int keycode, int mod) {
         if (!minStr.empty()) v = std::max(v, rangeMin());
         if (!maxStr.empty()) v = std::min(v, rangeMax());
         char buf[64]; snprintf(buf, sizeof(buf), "%g", static_cast<double>(v));
-        el->setAttribute("value", buf);
+        dom::setEditText(el, buf);
         setCursorPos(static_cast<int>(strlen(buf)));
         r.handled = true;
         r.dispatchInput = true;
@@ -209,7 +211,7 @@ KeyHandleResult ElInput::handleKeyDown(dom::Element* el, int keycode, int mod) {
     // Single recording chokepoint for every value edit above. A handled key
     // that changed nothing (caret moves, Ctrl+A, Escape) breaks coalescing
     // instead — the caret is no longer where the run left it.
-    const std::string afterVal = el->getAttribute("value");
+    const std::string afterVal = dom::editText(el);
     if (afterVal != beforeVal) {
         undo_.record(beforeVal, selBefore, afterVal,
                      {sel_.anchor, sel_.caret}, kind, util::currentTimeMs());
@@ -248,7 +250,7 @@ KeyHandleResult ElInput::insertText_(dom::Element* el, const std::string& text,
         }
     }
 
-    std::string val = el->getAttribute("value");
+    std::string val = dom::editText(el);
     sel_.clampTo(static_cast<int>(val.size()));
 
     const std::string beforeVal = val;
@@ -261,7 +263,7 @@ KeyHandleResult ElInput::insertText_(dom::Element* el, const std::string& text,
     int pos = sel_.caret;
     val.insert(pos, text);
     setCursorPos(pos + static_cast<int>(text.size()));
-    el->setAttribute("value", val);
+    dom::setEditText(el, val);
     ensureCaretVisible();
 
     // A plain character insertion coalesces with the run before it; a paste
@@ -293,7 +295,7 @@ KeyHandleResult ElInput::compositionUpdate(dom::Element* el,
     // still runs through insertText_'s numeric filter.
     if (inputType(el) == InputType::Number) return r;
 
-    std::string val = el->getAttribute("value");
+    std::string val = dom::editText(el);
     const int len = static_cast<int>(val.size());
     sel_.clampTo(len);
 
@@ -320,7 +322,7 @@ KeyHandleResult ElInput::compositionUpdate(dom::Element* el,
     comp_.preedit = text;
     // Caret at the IME's composition cursor within the preedit.
     sel_.collapseTo(comp_.start + utf8ByteForCodepoint(text, cursorCp));
-    el->setAttribute("value", val);
+    dom::setEditText(el, val);
     ensureCaretVisible();
 
     r.handled = true;
@@ -335,7 +337,7 @@ KeyHandleResult ElInput::compositionCommit(dom::Element* el,
     KeyHandleResult r;
     if (!comp_.active || !el || el->hasAttribute("disabled") || el->hasAttribute("readonly")) return r;
 
-    std::string val = el->getAttribute("value");
+    std::string val = dom::editText(el);
     // Guard against out-of-band writes that bypassed clearHistory().
     const int len = static_cast<int>(val.size());
     comp_.start = std::clamp(comp_.start, 0, len);
@@ -345,7 +347,7 @@ KeyHandleResult ElInput::compositionCommit(dom::Element* el,
               static_cast<size_t>(comp_.length));
     val.insert(static_cast<size_t>(comp_.start), text);
     sel_.collapseTo(comp_.start + static_cast<int>(text.size()));
-    el->setAttribute("value", val);
+    dom::setEditText(el, val);
     ensureCaretVisible();
 
     // ONE discrete entry: pre-composition state → committed state. record()
@@ -367,7 +369,7 @@ KeyHandleResult ElInput::compositionCancel(dom::Element* el) {
     KeyHandleResult r;
     if (!comp_.active || !el) return r;
 
-    el->setAttribute("value", comp_.beforeVal);
+    dom::setEditText(el, comp_.beforeVal);
     sel_.set(comp_.selBefore.anchor, comp_.selBefore.caret);
     sel_.clampTo(static_cast<int>(comp_.beforeVal.size()));
     comp_ = {};
@@ -440,7 +442,7 @@ int ElInput::caretIndexFromPoint(float px, float /*py*/) {
         // The mask is one '*' per value *byte*, so a display index is already a
         // value byte index — but it can land inside a multi-byte character.
         // Snap back to that character's first byte.
-        std::string val = getAttr("value");
+        std::string val = dom::editText(elem_);
         int len = static_cast<int>(val.size());
         idx = std::clamp(idx, 0, len);
         while (idx > 0 && idx < len && !isUtf8Boundary(val, static_cast<size_t>(idx))) --idx;
@@ -459,7 +461,7 @@ void ElInput::caretToPoint(float px, float py, bool extend) {
 void ElInput::selectWordAtPoint(float px, float py) {
     if (!isTextType(nullptr)) return;
     undo_.breakCoalescing();
-    std::string val = getAttr("value");
+    std::string val = dom::editText(elem_);
     int lo = 0, hi = 0;
     wordBoundsAt(val, caretIndexFromPoint(px, py), lo, hi);
     sel_.set(lo, hi);
@@ -504,29 +506,29 @@ void ElInput::ensureCaretVisible() {
     elem_->setScrollLeftValue(scrollX_);
 }
 
-void ElInput::setSelectionRange(int start, int end) {
+void ElInput::setSelectionRange(int start, int end, bool backward) {
     undo_.breakCoalescing();   // programmatic selection change ends the run
-    const std::string val = getAttr("value");
+    const std::string val = dom::editText(elem_);
     const int len = static_cast<int>(val.size());
     start = std::clamp(start, 0, len);
     end = std::clamp(end, 0, len);
     if (end <= start) {
-        int p = utf8SnapBack(val, start);
-        sel_.collapseTo(p);
+        sel_.collapseTo(utf8SnapBack(val, end));
     } else {
         sel_.set(utf8SnapBack(val, start), utf8SnapFwd(val, end));
+        if (backward) std::swap(sel_.anchor, sel_.caret);
     }
     ensureCaretVisible();
 }
 
 void ElInput::selectAll() {
     undo_.breakCoalescing();
-    sel_.set(0, static_cast<int>(getAttr("value").size()));
+    sel_.set(0, static_cast<int>(dom::editText(elem_).size()));
 }
 
 std::string ElInput::selectedText() const {
     if (sel_.collapsed()) return "";
-    std::string val = getAttr("value");
+    std::string val = dom::editText(elem_);
     int len = static_cast<int>(val.size());
     int s = std::clamp(sel_.start(), 0, len);
     int e = std::clamp(sel_.end(), 0, len);
@@ -535,13 +537,13 @@ std::string ElInput::selectedText() const {
 
 bool ElInput::cutSelection(dom::Element* el) {
     if (!el || el->hasAttribute("disabled") || el->hasAttribute("readonly") || sel_.collapsed()) return false;
-    std::string val = el->getAttribute("value");
+    std::string val = dom::editText(el);
     sel_.clampTo(static_cast<int>(val.size()));
     const std::string beforeVal = val;
     const TextUndoStack::Sel selBefore{sel_.anchor, sel_.caret};
     std::string removed;
     if (!deleteSelection_(val, removed)) return false;
-    el->setAttribute("value", val);
+    dom::setEditText(el, val);
     ensureCaretVisible();
     // Cut is always its own history entry; undo restores the cut text AND
     // the selection that covered it.

@@ -357,7 +357,8 @@ public:
             return {};   // bare specifier or URL
         }
         if (isFile(out)) return {};
-        for (const char* suffix : {".js", ".mjs", ".ts", ".mts", "/index.js", "/index.ts"}) {
+        for (const char* suffix : {".js", ".mjs", ".ts", ".mts", ".tsx", ".jsx", "/index.js", "/index.ts", "/index.tsx",
+                                   "/index.jsx"}) {
             fs::path alt = fs::path(out.string() + suffix);
             if (isFile(alt)) { out = alt; return {}; }
         }
@@ -366,6 +367,8 @@ public:
             fs::path tsAlt = out;
             tsAlt.replace_extension(ext == ".mjs" ? ".mts" : ".ts");
             if (isFile(tsAlt)) { out = tsAlt; return {}; }
+            tsAlt.replace_extension(".tsx");
+            if (ext == ".js" && isFile(tsAlt)) { out = tsAlt; return {}; }
         }
         return "missing";
     }

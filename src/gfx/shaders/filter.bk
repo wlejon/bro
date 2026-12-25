@@ -24,6 +24,7 @@ const STEP_NOISE: u32 = 7u;
 const STEP_REPEAT: u32 = 8u;
 const STEP_DISPLACE: u32 = 9u;
 const STEP_LIGHT: u32 = 10u;
+const STEP_CONVOLVE: u32 = 11u;
 
 fn f(at: u32) -> f32 { return bitcast<f32>(words[at as i32]); }
 fn i(at: u32) -> i32 { return bitcast<i32>(words[at as i32]); }
@@ -205,6 +206,31 @@ fn light(at: u32, p: vec2<i32>) -> vec4<f32> {
     return vec4<f32>(c, max(c.x, max(c.y, c.z)));
 }
 
+// 13: the kernel's size, 15: the pixel of it that is this one, 17: the steps,
+// 19: the tile rule beyond 20 on, the edges; 24: the alpha as it was, 25: what
+// the sum is multiplied by, 26: added, by the alpha, 27 on: the kernel, its last
+// entry first.
+fn convolve(at: u32, p: vec2<i32>) -> vec4<f32> {
+    let wide = i(at + 13u);
+    let high = i(at + 14u);
+    let tile = i(at + 19u);
+    let keep = i(at + 24u) != 0;
+    let own = get(at, p);
+    var sum = vec4<f32>(0.0);
+    for (var y: i32 = 0; y < high; y += 1) {
+        for (var x: i32 = 0; x < wide; x += 1) {
+            let qx = place(tile, p.x + (x - i(at + 15u)) * i(at + 17u), i(at + 20u), i(at + 22u));
+            let qy = place(tile, p.y + (y - i(at + 16u)) * i(at + 18u), i(at + 21u), i(at + 23u));
+            var q = get(at, vec2<i32>(qx, qy));
+            if (keep) { q = straight(q); }
+            sum += q * f(at + 27u + ((y * wide + x) as u32));
+        }
+    }
+    let v = clamp(sum * f(at + 25u) + vec4<f32>(f(at + 26u) * own.w), vec4<f32>(0.0), vec4<f32>(1.0));
+    if (keep) { return vec4<f32>(v.xyz * own.w, own.w); }
+    return min(v, vec4<f32>(v.w));
+}
+
 @fragment fn filter_frag(@location(0) @flat a: vec4<u32>, push: Push) {
     let at = a.w;
     let pixel = frag_coord().xy + push.origin;
@@ -247,6 +273,8 @@ fn light(at: u32, p: vec2<i32>) -> vec4<f32> {
         c = get(at, vec2<i32>(floor(pixel + d)));
     } else if (step == STEP_LIGHT) {
         c = light(at, p);
+    } else if (step == STEP_CONVOLVE) {
+        c = convolve(at, p);
     }
     set_frag_output(0, c);
 }

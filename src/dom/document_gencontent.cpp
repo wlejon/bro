@@ -11,6 +11,7 @@
 #include "dom/document_internal.h"
 #include "dom/css_transitions.h"
 #include "dom/element_ref_adapter.h"
+#include "dom/paged_content.h"
 #include "dom/web_animations.h"
 #include "layout/counter_style.h"
 #include "layout/formatting_context.h"
@@ -131,6 +132,13 @@ struct Document::GenContentState {
         stack.back().value += value;
     }
 
+    // Every counter's values, outermost first.
+    void noteCounters(PagedContent::Counters& to) const {
+        to.clear();
+        for (const auto& [name, stack] : counters)
+            for (const CounterEntry& e : stack) to[name].push_back(e.value);
+    }
+
     static void resolveTextParts(Document& doc);
     static void resolveTextPart(Document& doc, Element* elem, int part, bool applies);
 };
@@ -235,6 +243,16 @@ void Document::GenContentState::resolveTextParts(Document& doc) {
     }
 }
 
+// A footnote's call is laid out among its parent's children.
+static void markCallDirty(Element* note) {
+    if (Element* parent = note->layoutParent()) parent->markLayoutDirty();
+}
+
+static void dropFootnoteCall(Element* elem) {
+    markCallDirty(elem);
+    elem->clearPseudo("footnote-call");
+}
+
 static void clearPseudosRecursive(Node* n) {
     if (!n || n->nodeType() != NodeType::Element) return;
     auto* el = static_cast<Element*>(n);
@@ -293,6 +311,8 @@ void Document::resolveGeneratedContent() {
     // a ::before paid a whole pseudo style a frame for nothing.
     GenContentState st;   // counter state goes unread on this path
     for (auto* elem : pseudoRestyled_) {
+        if (pagedContent_ && isFootnote(elem)) statefulGenContent_ = true;   // they are numbered
+        if (!pagedContent_ && elem->hasFootnoteCall()) dropFootnoteCall(elem);
         const auto& style = elem->computedStyle();
         auto dispIt = style.find("display");
         if (dispIt != style.end() && dispIt->second == "none") {
@@ -338,7 +358,15 @@ void Document::resolveGeneratedContentRecursive(Element* elem, int depth, GenCon
     bool isNone = (dispIt != style.end() && dispIt->second == "none");
 
     // The element's own counter operations (reset before increment).
+    const bool footnote = pagedContent_ && !isNone && isFootnote(elem);
+    if (footnote) st.increment("footnote", 1, depth);
     if (!isNone) applyCounterOps(elem, style, depth, st);
+    if (footnote) {
+        applyPseudo(elem, "footnote-call", depth, st);
+    } else if (elem->hasFootnoteCall()) {
+        layoutDirty_ = true;
+        dropFootnoteCall(elem);
+    }
 
     // display:none paints nothing, pseudo-elements included. Otherwise leave the
     // existing pseudo state alone — applyPseudo diffs against it to decide
@@ -350,6 +378,8 @@ void Document::resolveGeneratedContentRecursive(Element* elem, int depth, GenCon
     // after the element's own increment so counter() sees the post-increment
     // value, matching the "first child" model.
     if (!isNone) applyPseudo(elem, "before", depth + 1, st);
+    if (pagedContent_ && !isNone)
+        if (const std::string& id = elem->getAttribute("id"); !id.empty()) st.noteCounters(pagedContent_->targets[id]);
 
     // Recurse into real children in document order.
     if (!isNone) {
@@ -379,9 +409,13 @@ void Document::applyPseudo(Element* elem, const char* which, int depth, GenConte
     // `:hover::before { content: "..." }` would restyle paint-only, skip layout
     // entirely, and never actually show up (or, once shown, never go away).
     const PseudoId pseudo = which[0] == 'b' ? PseudoId::Before : PseudoId::After;
+    const bool call = which[0] == 'f';   // ::footnote-call, which nothing animates
+    // The rules that make it: a printed footnote begins with its ::footnote-marker.
+    const char* const rules = pagedContent_ && which[0] == 'b' && isFootnote(elem) ? "footnote-marker" : which;
     auto dropPseudo = [&] {
         if (!elem->hasPseudo(which)) return;
-        if (elem->pseudoAnimated()) {
+        if (call) markCallDirty(elem);
+        if (elem->pseudoAnimated() && !call) {
             if (transitionManager_) transitionManager_->dropPseudo(elem, pseudo, transitionTime_);
             if (animationManager_) animationManager_->dropPseudo(elem, pseudo, transitionTime_);
         }
@@ -392,11 +426,18 @@ void Document::applyPseudo(Element* elem, const char* which, int depth, GenConte
 
     // Cheapest possible miss: a sheet with no ::after rule shouldn't cost an
     // adapter allocation per element just to be told nothing matched.
-    if (!cascade_.hasPseudoElementRules(which)) { dropPseudo(); return; }
+    if (!cascade_.hasPseudoElementRules(rules)) { dropPseudo(); return; }
     auto* adapter = ElementRefAdapter::getOrCreate(elem);
     perf_.pseudoResolves++;
-    auto pseudoStyle = cascade_.resolvePseudo(*adapter, which, elem->computedStyle());
+    // A footnote's call inherits from what the note is in, where it stands.
+    const Element* over = call && elem->layoutParent() ? elem->layoutParent() : elem;
+    auto pseudoStyle = cascade_.resolvePseudo(*adapter, rules, over->computedStyle());
     resolveColorSchemeValues(pseudoStyle);
+    if (const auto size = pseudoStyle.find("font-size");
+        size != pseudoStyle.end() && !size->second.ends_with("px")) {
+        htmlayout::css::setLengthRootFontSize(rootFontSize_);
+        computeFontSize(pseudoStyle, over->computedStyle());
+    }
     auto cIt = pseudoStyle.find("content");
     if (cIt == pseudoStyle.end()) { dropPseudo(); return; }
     const std::string& raw = cIt->second;
@@ -407,7 +448,10 @@ void Document::applyPseudo(Element* elem, const char* which, int depth, GenConte
     // resolveGeneratedContent). Latched on the RESOLVED value, not on the
     // stylesheet: the UA sheet's `q::before { content: open-quote }` means every
     // document has such a rule, but only one with an actual <q> in it pays.
-    if (!statefulGenContent_ && htmlayout::css::Cascade::contentIsStateful(raw))
+    // On paper, so is what comes back from the pages made of the document.
+    const bool paged = pagedContent_ && (raw.find("target-") != std::string::npos || raw.find("leader(") != std::string::npos);
+    if (paged) pagedContent_->used = true;
+    if (!statefulGenContent_ && (paged || htmlayout::css::Cascade::contentIsStateful(raw)))
         statefulGenContent_ = true;
 
     // A pseudo-element can itself carry counter-reset / counter-increment; it
@@ -499,6 +543,13 @@ void Document::applyPseudo(Element* elem, const char* which, int depth, GenConte
                 size_t b = name.find_last_not_of(" \t");
                 if (a != std::string::npos) name = name.substr(a, b - a + 1);
                 out += st.countersValue(name, sep, type);
+            } else if (pagedContent_ && tok.starts_with("target-")) {
+                out += targetContent(*this, elem, tok, args, *pagedContent_);
+            } else if (pagedContent_ && tok == "leader") {
+                PagedContent::Leader& leader = pagedContent_->leaders[{elem, which}];
+                leader.text = leaderText(args);
+                for (int n = 0; n < leader.count; ++n) out += leader.text;
+                if (leader.indent > 0) pseudoStyle["margin-left"] = std::to_string(leader.indent) + "px";
             }
             // url(...) and other functions contribute no text.
             continue;
@@ -519,10 +570,12 @@ void Document::applyPseudo(Element* elem, const char* which, int depth, GenConte
     }
 
     // Its transitions and animations, as an element's (document_style.cpp).
-    if (transitionManager_ && elem->hasPseudo(which))
-        transitionManager_->onStyleChange(elem, elem->pseudoStyle(which), pseudoStyle, transitionTime_, pseudo);
-    if (animationManager_) animationManager_->onStyleChange(elem, pseudoStyle, transitionTime_, pseudo);
-    if (webAnimationManager_) webAnimationManager_->applyOverrides(elem, pseudoStyle, transitionTime_, pseudo);
+    if (!call) {
+        if (transitionManager_ && elem->hasPseudo(which))
+            transitionManager_->onStyleChange(elem, elem->pseudoStyle(which), pseudoStyle, transitionTime_, pseudo);
+        if (animationManager_) animationManager_->onStyleChange(elem, pseudoStyle, transitionTime_, pseudo);
+        if (webAnimationManager_) webAnimationManager_->applyOverrides(elem, pseudoStyle, transitionTime_, pseudo);
+    }
 
     // Same paint-only test the real elements get: a pseudo whose text changed —
     // or appeared — has moved geometry and needs a layout; one that only changed
@@ -532,6 +585,7 @@ void Document::applyPseudo(Element* elem, const char* which, int depth, GenConte
                             /*wantLayout=*/true).layoutAffecting) {
         layoutDirty_ = true;
         elem->markLayoutDirty();
+        if (call) markCallDirty(elem);
     }
 
     elem->setPseudo(which, std::move(out), std::move(pseudoStyle));

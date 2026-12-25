@@ -23,8 +23,15 @@ assert(c.length === 8, 'length tracks data');
 assert(c.substringData(0, 4) === 'repl', 'substringData basic');
 assert(c.substringData(4, 4) === 'aced', 'substringData mid');
 assert(c.substringData(0, 100) === 'replaced', 'substringData past end returns rest');
-// past end returns empty (per impl)
-assert(c.substringData(100, 1) === '', 'substringData past length returns empty');
+// An offset past the end is an IndexSizeError, and changes nothing.
+function pastTheEnd(what, call) {
+    const before = c.data;
+    let name = 'nothing';
+    try { call(); } catch (e) { name = e.name; }
+    assert(name === 'IndexSizeError', what + ' past the end throws IndexSizeError, got ' + name);
+    assert(c.data === before, what + ' past the end changes nothing');
+}
+pastTheEnd('substringData', () => c.substringData(100, 1));
 
 // appendData
 c.data = 'foo';
@@ -34,16 +41,13 @@ assert(c.data === 'foobar', 'appendData');
 // insertData
 c.insertData(3, 'BAZ');
 assert(c.data === 'fooBAZbar', 'insertData mid');
-c.insertData(100, 'X'); // past length clamps to end
-assert(c.data === 'fooBAZbarX', 'insertData past length appends');
+pastTheEnd('insertData', () => c.insertData(100, 'X'));
 
 // deleteData
 c.data = 'abcdefgh';
 c.deleteData(2, 3);
 assert(c.data === 'abfgh', 'deleteData');
-c.data = 'short';
-c.deleteData(100, 2); // past length: no-op
-assert(c.data === 'short', 'deleteData past length is no-op');
+pastTheEnd('deleteData', () => c.deleteData(100, 2));
 
 // replaceData
 c.data = 'hello';

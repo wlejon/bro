@@ -9,6 +9,7 @@
 #include "dom/element.h"
 #include "dom/element_geometry.h"
 #include "dom/shadow_root.h"
+#include "dom/svg_animation.h"
 #include "dom/text_node.h"
 #include "layout/draw_traversal.h"
 #include "layout/element_ref_adapter.h"
@@ -188,7 +189,7 @@ void Engine::Impl::runLayoutPass(const LayoutPassSnapshot& snap) {
             // No compositor layers while the top layer is in use: a promoted
             // layer composites over the whole base, and the top layer has to
             // stay above everything. Those animations re-record instead.
-            const bool topLayerActive = !document_->topLayer().empty();
+            const bool topLayerActive = !document_->topLayerPainted().empty();
             bool baseAnimated = false;
             auto paintIn = [&](dom::Element* e) {
                 // A non-promoted animation (width/left/color/…) can change
@@ -199,9 +200,16 @@ void Engine::Impl::runLayoutPass(const LayoutPassSnapshot& snap) {
             };
             // CSS animations and transitions are Web Animations records: the
             // web manager's active list covers them.
+            // (What is inside an <svg> has no box of its own to composite. SVG's
+            // own animations marked what they moved as they were sampled.)
+            if (auto* svg = document_->svgAnimations(); svg && svg->takeChanged()) baseAnimated = true;
+            const auto insideSvg = [](const dom::Element* e) {
+                const dom::Element* p = e->parentElement();
+                return e->ns() == dom::Element::Namespace::SVG && p && p->ns() == dom::Element::Namespace::SVG;
+            };
             for (auto* e : webAnimationManager_.activeThisTick()) {
                 if (!topLayerActive && dom::isTransformOpacityOnly(e, webAnimationManager_) &&
-                    !subtreeHasBackdropFilter(e))
+                    !insideSvg(e) && !subtreeHasBackdropFilter(e))
                     raster_.promotedElements.insert(e);
                 else
                     paintIn(e);

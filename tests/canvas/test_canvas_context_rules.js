@@ -6,8 +6,7 @@
 //   - fillStyle / strokeStyle read back as "rgba(r,g,b,a.aa)" with a two-decimal
 //     alpha, the format canvas libraries parse;
 //   - an unknown lineCap / lineJoin string is ignored (the old value stays);
-//   - getLineDash returns the list as set — an odd-length list is not doubled
-//     at set time (the painter doubles it, as the spec says).
+//   - setLineDash puts a list of odd length twice, and getLineDash says so.
 
 // --- context type lock ------------------------------------------------------
 {
@@ -115,11 +114,11 @@
 
     ctx.setLineDash([4, 2, 1]);
     const dash = ctx.getLineDash();
-    assert(Array.isArray(dash) && dash.length === 3 && dash[0] === 4 && dash[1] === 2 && dash[2] === 1,
-           'odd-length dash list reads back as set, got ' + JSON.stringify(dash));
+    assert(Array.isArray(dash) && dash.join() === '4,2,1,4,2,1',
+           'an odd-length dash list reads back doubled, got ' + JSON.stringify(dash));
     ctx.setLineDash([]);
     assert(ctx.getLineDash().length === 0, 'empty dash list clears');
-    // Stroking with an odd list must still paint (the painter doubles it).
+    // Stroking with an odd list paints.
     ctx.setLineDash([3]);
     ctx.strokeStyle = 'black';
     ctx.beginPath(); ctx.moveTo(0, 16); ctx.lineTo(32, 16); ctx.stroke();

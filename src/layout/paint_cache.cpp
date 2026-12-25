@@ -82,8 +82,8 @@ PaintCache* DrawTraversal::beginPaintCache(dom::Element* root) {
     ctx.fontGeneration = render::fontGeneration();
     ctx.snapScale = snapScale_;
     if (dom::Document* doc = root->document(); doc && doc->documentElement() == root)
-        for (const auto& e : doc->topLayer())
-            ctx.topLayerHash = mixHash(ctx.topLayerHash, reinterpret_cast<uintptr_t>(e.element));
+        for (const dom::Element* e : doc->topLayerPainted())
+            ctx.topLayerHash = mixHash(ctx.topLayerHash, reinterpret_cast<uintptr_t>(e));
     if (shellClientWindows_ && clientSlots_)
         for (const auto& s : *clientSlots_)
             ctx.frameHash = mixHash(ctx.frameHash, reinterpret_cast<uintptr_t>(s.frame));

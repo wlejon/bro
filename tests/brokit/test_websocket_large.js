@@ -42,19 +42,20 @@ assert(heard.client.length === 1 && heard.client[0] === 'in three parts', 'as on
 
 // A handler that throws.
 let after = 0;
-const error = console.error, reported = [];
-console.error = (...a) => reported.push(a.map(String).join(' '));
+const reported = [];
+const hear = (e) => { reported.push(e.message); e.preventDefault(); };
+window.addEventListener('error', hear);
 ws.addEventListener('message', () => { throw new Error('a handler fails'); });
 ws.addEventListener('message', () => { after++; });
 there.send('once more');
 assert(waitUntil(() => after === 1), 'the handler after it still runs');
-console.error = error;
-assert(reported.some((r) => r.includes('a handler fails')), 'and the error is told: ' + JSON.stringify(reported));
+assert(reported.some((r) => r.includes('a handler fails')), 'and the window hears the error: ' + JSON.stringify(reported));
 
 heard.server.length = 0;
 ws.send(big);
 ws.close(4001, 'done');
 assert(waitUntil(() => closed), 'it closes');
+window.removeEventListener('error', hear);
 assert(heard.server.length === 1 && same(heard.server[0], big), 'after all that was sent had arrived');
 assert(closed.code === 4001 && closed.reason === 'done', `with its code and reason: ${closed.code} ${closed.reason}`);
 wss.close();

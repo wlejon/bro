@@ -126,12 +126,38 @@ TransportHost::Peer* TransportHost::add(TransportConfig config, PeerTransport::C
         config.ice.hosts = {self};
         config.ice.allowLoopback = true;
     }
-    callbacks.send = [to = socket.get()](const NetAddress& address, ByteView d) { to->send(address, d); };
     auto peer = std::make_unique<Peer>();
     peer->socket = std::move(socket);
+    for (IceServer& s : config.ice.servers) {
+        if (s.way == ServerWay::Udp) continue;
+        const size_t index = peer->streams.size();
+        peer->streams.push_back({s, nullptr});  // opened when something is sent
+        s.address = standInFor(index);
+    }
+    callbacks.send = [this, to = peer.get()](const NetAddress& address, ByteView d) { send(*to, address, d); };
     peer->transport = std::make_unique<PeerTransport>(std::move(config), std::move(callbacks));
     peers_.push_back(std::move(peer));
     return peers_.back().get();
+}
+
+void TransportHost::open(Peer& peer, size_t i) {
+    const IceServer& s = peer.streams[i].server;
+    peer.streams[i].stream = std::make_unique<ServerStream>(s.address, s.way, s.host, i, waiter_, now());
+}
+
+void TransportHost::send(Peer& peer, const NetAddress& to, ByteView datagram) {
+    for (size_t i = 0; i < peer.streams.size(); ++i) {
+        if (to != standInFor(i)) continue;
+        // (After one that ended the agent asks again only when it restarts.)
+        const auto& stream = peer.streams[i].stream;
+        if (!stream || stream->over()) {
+            if (peer.gone) return;
+            open(peer, i);
+        }
+        stream->send(datagram);
+        return;
+    }
+    peer.socket->send(to, datagram);
 }
 
 void TransportHost::remove(Peer* peer) {
@@ -141,6 +167,14 @@ void TransportHost::remove(Peer* peer) {
 }
 
 void TransportHost::receive(Peer& peer) {
+    for (size_t i = 0; i < peer.streams.size() && !peer.gone; ++i) {
+        ServerStream* const stream = peer.streams[i].stream.get();
+        if (!stream) continue;
+        const bool alive = stream->poll(now(), [&](ByteView message) {
+            if (!peer.gone) peer.transport->receive(standInFor(i), message, now());
+        });
+        if (!alive && !peer.gone) peer.transport->ice().serverLost(standInFor(i), now());
+    }
     NetAddress from;
     for (int i = 0; i < kMostAtOnce && !peer.gone; ++i) {
         const auto size = peer.socket->receive(from, buffer_);
@@ -176,6 +210,8 @@ void TransportHost::run() {
         for (const auto& p : peers_) {
             at = std::min(at, p->transport->wake());
             if (p->session) at = std::min(at, p->session->wake());
+            for (const auto& s : p->streams)
+                if (s.stream) at = std::min(at, s.stream->wake());
         }
         waiter_.wait(peers_.empty() ? -1 : std::clamp<Micros>(at - now(), 0, kLongestSleep));
     }

@@ -1,6 +1,9 @@
 #pragma once
 
+#include "css/zoom.h"
 #include "layout/box.h"
+#include "layout/long_flow.h"
+#include "dom/box_sync.h"
 #include "dom/element.h"
 #include "dom/element_scroll.h"
 #include "dom/element_geometry.h"
@@ -84,10 +87,24 @@ public:
     LayoutNode* parent() const override { return parent_; }
 
     std::span<LayoutNode* const> children() const override {
-        childrenView_.clear();
-        childrenView_.reserve(children_.size());
-        for (auto& child : children_) {
-            childrenView_.push_back(child.get());
+        if (childrenStale_ || callEpoch_ != dom::Element::footnoteCallEpoch()) {
+            callEpoch_ = dom::Element::footnoteCallEpoch();
+            childrenView_.clear();
+            childrenView_.reserve(children_.size());
+            size_t calls = 0;
+            for (auto& child : children_) {
+                // A footnote's call stands where the footnote is in the text.
+                if (child->elem_ && child->elem_->hasFootnoteCall()) {
+                    if (calls == calls_.size() || calls_[calls]->pseudoHost_ != child->elem_)
+                        calls_.insert(calls_.begin() + static_cast<std::ptrdiff_t>(calls),
+                                      makePseudo(child->elem_, "footnote-call"));
+                    calls_[calls]->parent_ = const_cast<LayoutNodeAdapter*>(this);
+                    childrenView_.push_back(calls_[calls++].get());
+                }
+                childrenView_.push_back(child.get());
+            }
+            calls_.resize(calls);
+            childrenStale_ = false;
         }
         return std::span<LayoutNode* const>{childrenView_.data(), childrenView_.size()};
     }
@@ -134,7 +151,19 @@ public:
         return elem_ ? dom::offsetPathTransform(*this, elem_->document(), borderBoxW, borderBoxH) : std::string();
     }
 
+    // In layout's own px: what holds pixels or a document is scaled by the
+    // element's whole zoom (a form control's size comes of its font's, which is).
     bool intrinsicSize(float& w, float& h, float maxWidth) const override {
+        if (!naturalSize(w, h, maxWidth)) return false;
+        if (hasIntrinsicRatio() || elem_->isFrameHost()) {
+            const float zoom = static_cast<float>(htmlayout::css::totalZoom(&elem_->computedStyle()));
+            w *= zoom;
+            h *= zoom;
+        }
+        return true;
+    }
+
+    bool naturalSize(float& w, float& h, float maxWidth) const {
         if (!elem_) return false;
         if (auto* ctrl = elem_->replacedControl()) {
             ctrl->intrinsicSize(w, h, maxWidth);
@@ -159,6 +188,17 @@ public:
         // An <appview> is the same box around an app. A stopped one showing
         // its shadow tree (bro's error card) is an ordinary box around that.
         if (elem_->isFrameHost() && (elem_->iframeDoc() || !elem_->hasShadow())) {
+            // The natural size of the picture an <embed> or <object> shows
+            // (engine/iframe.cpp), one axis given scaling the other.
+            const float natW = static_cast<float>(elem_->imageNaturalWidth());
+            const float natH = static_cast<float>(elem_->imageNaturalHeight());
+            if (natW > 0 && natH > 0) {
+                const float attrW = parseFiniteNonNeg(elem_->getAttribute("width"), -1.0f);
+                const float attrH = parseFiniteNonNeg(elem_->getAttribute("height"), -1.0f);
+                w = attrW >= 0 ? attrW : attrH >= 0 ? attrH * natW / natH : natW;
+                h = attrH >= 0 ? attrH : attrW >= 0 ? attrW * natH / natW : natH;
+                return true;
+            }
             w = parseFiniteNonNeg(elem_->getAttribute("width"), 300.0f);
             h = parseFiniteNonNeg(elem_->getAttribute("height"), 150.0f);
             return true;
@@ -170,8 +210,13 @@ public:
         if (elem_->tagName() == "img" || elem_->tagName() == "IMG") {
             float attrW = parseFiniteNonNeg(elem_->getAttribute("width"), -1.0f);
             float attrH = parseFiniteNonNeg(elem_->getAttribute("height"), -1.0f);
+            // (Of the <picture>'s <source> it shows, if that has them.)
+            const ImageChoice& choice = static_cast<const Element*>(elem_)->imageChoice();
+            if (choice.sized) { attrW = choice.width; attrH = choice.height; }
             float intrW = -1.0f, intrH = -1.0f;
-            std::string src = elem_->getAttribute("src");
+            std::string src = !elem_->imageProbedSrc().empty() ? elem_->imageProbedSrc() : elem_->getAttribute("src");
+            // A srcset's density or a lazy image's wait is in its natural size.
+            if (choice.density != 1.0 || choice.deferred) src.clear();
             // Extract intrinsic w/h from an SVG data URL by string-parsing the
             // outer <svg ...> width/height attributes. We don't render the SVG
             // here; we just need its declared intrinsic size for layout.
@@ -251,6 +296,9 @@ public:
                 h = intrH > 0 ? intrH : 0.0f;
                 return true;
             }
+            // A lazy one has a place, by which it is told to be near the
+            // viewport, before it has a size.
+            if (choice.deferred) { w = h = 0.0f; return true; }
             return false;
         }
         return false;
@@ -264,7 +312,10 @@ public:
         if (!elem_) return false;
         std::string_view tag = elem_->tagName();
         return tag == "img" || tag == "IMG" || tag == "canvas" || tag == "CANVAS" ||
-               tag == "video" || tag == "VIDEO" || tag == "svg" || tag == "SVG";
+               tag == "video" || tag == "VIDEO" || tag == "svg" || tag == "SVG" ||
+               (elem_->imageNaturalWidth() > 0 && elem_->imageNaturalHeight() > 0 && isImageButton(elem_)) ||
+               ((tag == "embed" || tag == "EMBED" || tag == "object" || tag == "OBJECT") &&
+                elem_->imageNaturalWidth() > 0 && elem_->isFrameHost());
     }
 
     // Carry the DOM's per-element invalidation into the layout tree. Two kinds:
@@ -306,13 +357,19 @@ public:
         // Nothing under this element is marked for layout (Element::
         // notePathDirty): its subtree has no flags to consume. An anonymous
         // node has no element to ask, and a subtree just rebuilt is walked.
+        std::vector<const dom::Node*> marked;
+        bool fewMarked = elem_ && elem_->takeMarkedChildren(/*style=*/false, marked);
         bool descend = !elem_ || elem_->takeLayoutDescendantDirty();
         if (elem_ && elem_->takeStructureDirty()) {
             descend = true;
+            fewMarked = false;
             auto old = std::move(children_);
             children_.clear();
+            childrenStale_ = true;
             buildChildren(this, elem_, &old, &ctx);   // clears the flag on everything it builds
+            childrenStale_ = true;
             parkLeftovers(old, ctx);
+            for (LayoutNodeAdapter* n = this; n; n = n->parent_) n->unsyncedBelow_ = true;
             htmlayout::layout::markDirty(this);
             rebuilds++;
         }
@@ -321,8 +378,7 @@ public:
         // A transform moved where it is hit: its cached hit bounds, and every
         // ancestor's that unions them, are recomputed by the coming pass.
         if (elem_ && elem_->takeHitBoundsDirty())
-            for (htmlayout::layout::LayoutNode* n = this; n; n = n->parent())
-                n->box.hitBounds.width = -1.0f;
+            htmlayout::layout::markHitBoundsDirty(this);
         // A widget-replaced element keeps its DOM children out of the layout
         // tree (see buildChildren), so no layout node exists to consume those
         // children's dirty flags. Rewriting an <option>'s label — or restyling
@@ -333,6 +389,11 @@ public:
         if (elem_ && widgetHidesChildren(elem_) && takeSubtreeDirty(elem_))
             htmlayout::layout::markDirty(this);
         if (!descend) return rebuilds;
+        std::vector<LayoutNodeAdapter*> few;
+        if (fewMarked && childrenFor(marked, few)) {
+            for (LayoutNodeAdapter* child : few) rebuilds += child->markDirtyFromElements(ctx);
+            return rebuilds;
+        }
         for (auto& child : children_) rebuilds += child->markDirtyFromElements(ctx);
         return rebuilds;
     }
@@ -355,7 +416,37 @@ public:
         return dirty;
     }
 
-    // Write layout results back to the DOM element/text node
+    // Write the last layoutTree()'s results back to the DOM, going only where
+    // it derived boxes again, or cleared or cut them, or where there are nodes
+    // never written. A box it left alone may have been moved by its parent, and
+    // is written if so. Returns how many boxes were looked at.
+    uint64_t syncChangedBoxes() {
+        const uint32_t pass = htmlayout::layout::currentLayoutPass();
+        if (pseudoHost_ || !synced_ || clearedPass == pass) return syncBoxToElement();
+        if (textNode_) {
+            textNode_->setLayoutBox(box);
+            return 1;
+        }
+        bool changed = unsyncedBelow_ || changedPass == pass || lastLayoutPass == pass;
+        const BoxDelta delta = changed ? BoxDelta::Changed : boxDelta(elem_->layoutBox(), box);
+        if (delta != BoxDelta::Same) elem_->setLayoutBox(box);
+        if (delta != BoxDelta::Changed) return 1;
+
+        uint64_t looked = 1;
+        const std::vector<uint32_t>* visited =
+            unsyncedBelow_ || !calls_.empty() ? nullptr : htmlayout::layout::longFlowVisited(this);
+        unsyncedBelow_ = false;
+        if (visited) {
+            for (uint32_t i : *visited) looked += children_[i]->syncChangedBoxes();
+        } else {
+            for (auto& child : children_) looked += child->syncChangedBoxes();
+        }
+        for (auto& call : calls_) looked += call->syncBoxToElement();
+        if (pseudoBeforeAdapter_) looked += pseudoBeforeAdapter_->syncBoxToElement();
+        if (pseudoAfterAdapter_)  looked += pseudoAfterAdapter_->syncBoxToElement();
+        return looked;
+    }
+
     // Write layout results back to the DOM element/text node
     void syncBoxToElementQuiet() {
         if (pseudoHost_ && !pseudoIsText_) {
@@ -374,11 +465,16 @@ public:
             textNode_->setLayoutBox(box);
         }
         for (auto& child : children_) child->syncBoxToElementQuiet();
+        for (auto& call : calls_) call->syncBoxToElementQuiet();
         if (pseudoBeforeAdapter_) pseudoBeforeAdapter_->syncBoxToElementQuiet();
         if (pseudoAfterAdapter_)  pseudoAfterAdapter_->syncBoxToElementQuiet();
     }
 
-    void syncBoxToElement() {
+    // This node's and everything's below it. Returns how many.
+    uint64_t syncBoxToElement() {
+        uint64_t written = 1;
+        synced_ = true;
+        unsyncedBelow_ = false;
         if (pseudoHost_ && !pseudoIsText_) {
             // Pseudo-element wrapper: stash its computed box on the host
             // so the draw traversal can paint background/borders/text.
@@ -390,12 +486,12 @@ public:
             auto& hostBox = pseudoHost_->pseudoBoxMut(pseudoWhich_);
             htmlayout::layout::LayoutBox before = std::move(hostBox);
             hostBox = box;
-            for (auto& child : children_) child->syncBoxToElement();
+            for (auto& child : children_) written += child->syncBoxToElement();
             if (dom::paintGeometryDiffers(before, pseudoHost_->pseudoBox(pseudoWhich_)))
                 pseudoHost_->notePaintChanged();
-            if (pseudoBeforeAdapter_) pseudoBeforeAdapter_->syncBoxToElement();
-            if (pseudoAfterAdapter_)  pseudoAfterAdapter_->syncBoxToElement();
-            return;
+            if (pseudoBeforeAdapter_) written += pseudoBeforeAdapter_->syncBoxToElement();
+            if (pseudoAfterAdapter_)  written += pseudoAfterAdapter_->syncBoxToElement();
+            return written;
         } else if (pseudoHost_ && pseudoIsText_) {
             // Pseudo-text: lift placed text runs onto the host's pseudoBox
             // so the draw traversal can render them without walking into
@@ -407,11 +503,11 @@ public:
         } else if (textNode_) {
             textNode_->setLayoutBox(box);
         }
-        for (auto& child : children_) {
-            child->syncBoxToElement();
-        }
-        if (pseudoBeforeAdapter_) pseudoBeforeAdapter_->syncBoxToElement();
-        if (pseudoAfterAdapter_)  pseudoAfterAdapter_->syncBoxToElement();
+        for (auto& child : children_) written += child->syncBoxToElement();
+        for (auto& call : calls_) written += call->syncBoxToElement();
+        if (pseudoBeforeAdapter_) written += pseudoBeforeAdapter_->syncBoxToElement();
+        if (pseudoAfterAdapter_)  written += pseudoAfterAdapter_->syncBoxToElement();
+        return written;
     }
 
     // Map a layout-tree node back to its backing DOM element. All nodes in
@@ -467,6 +563,22 @@ private:
     }
 
     using AdapterList = std::vector<std::unique_ptr<LayoutNodeAdapter>>;
+
+    // The layout nodes of some of the element's own children. False when one
+    // has none here, or the two lists do not run alike.
+    bool childrenFor(const std::vector<const dom::Node*>& nodes, std::vector<LayoutNodeAdapter*>& out) const {
+        const auto& kids = elem_->childNodes();
+        for (const dom::Node* n : nodes) {
+            const auto it = std::find(kids.begin(), kids.end(), n);
+            if (it == kids.end()) return false;
+            // Its place here is its place there less the empty texts before it.
+            size_t i = std::min(static_cast<size_t>(it - kids.begin()) + 1, children_.size());
+            while (i > 0 && children_[i - 1]->elem_ != n) --i;
+            if (i == 0) return false;
+            out.push_back(children_[i - 1].get());
+        }
+        return true;
+    }
 
     // A fresh layout node for this element: give it a generation of its own
     // and drop whatever the element had parked, which is now stale.
@@ -559,6 +671,18 @@ private:
         }
     }
 
+    // What was laid out in `elem` no longer is (an <object>'s fallback, once
+    // its page has loaded): no box, and no layout node to come back to.
+    static void dropBoxesBelow(dom::Element* elem) {
+        for (dom::Node* kid : elem->childNodes()) {
+            if (kid->nodeType() != dom::NodeType::Element) continue;
+            auto* e = static_cast<dom::Element*>(kid);
+            e->setLayoutBox({});
+            e->setLayoutGen(++nextGen());
+            dropBoxesBelow(e);
+        }
+    }
+
     static void buildChildren(LayoutNodeAdapter* parent, dom::Element* elem,
                               AdapterList* oldList = nullptr, RebuildContext* ctx = nullptr) {
         // Building an element's layout children straight from the DOM is exactly
@@ -593,7 +717,10 @@ private:
             // markup children (fallback content) are not laid out by the host.
             // A stopped one with a shadow root lays that out instead: bro's
             // error card for an app it stopped (host_appview.cpp).
-            if (dom::Element::isFrameHostTag(tag) && (elem->iframeDoc() || !elem->hasShadow())) return;
+            if (elem->isFrameHost() && (elem->iframeDoc() || !elem->hasShadow())) {
+                dropBoxesBelow(elem);
+                return;
+            }
             // <terminal> paints its own screen; markup inside it is not content.
             if (tag == "terminal" || tag == "TERMINAL") return;
             // <remoteview> shows a remote screen; markup inside it neither.
@@ -629,18 +756,8 @@ private:
                 auto* childElem = static_cast<dom::Element*>(childNode);
 
                 // Replace <slot> elements with their assigned nodes or fallback
-                if (childElem->tagName() == "SLOT" && enclosingSR) {
-                    auto assigned = enclosingSR->assignedNodes(childElem);
-                    if (!assigned.empty()) {
-                        for (auto* n : assigned) {
-                            addNodeToParent(parent, n, childElem);
-                        }
-                    } else {
-                        // Fallback: use slot's own children
-                        for (auto* n : childElem->childNodes()) {
-                            addNodeToParent(parent, n, childElem);
-                        }
-                    }
+                if (enclosingSR && dom::ShadowRoot::isSlot(childElem)) {
+                    for (auto* n : dom::ShadowRoot::flattenedNodes(childElem)) addNodeToParent(parent, n, childElem);
                     continue;
                 }
 
@@ -699,6 +816,15 @@ private:
     uint64_t parkedParentGen_ = 0;
     uint64_t parkedEpoch_ = 0;
     mutable std::vector<LayoutNode*> childrenView_;
+    mutable bool childrenStale_ = true;   // childrenView_ is not children_
+    // The ::footnote-call boxes among the children, and the count of all such
+    // when childrenView_ was made.
+    mutable std::vector<std::unique_ptr<LayoutNodeAdapter>> calls_;
+    mutable uint32_t callEpoch_ = 0;
+    // For syncChangedBoxes: whether this node's box was ever written to its
+    // element, and whether one below it may not have been.
+    bool synced_ = false;
+    bool unsyncedBelow_ = false;
 
     // Synthetic ::before / ::after wrappers (only set on element-kind adapters
     // whose host has resolved pseudo content). The wrappers live outside

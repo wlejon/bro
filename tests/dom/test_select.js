@@ -32,24 +32,15 @@ if (s.options && typeof s.options.length === 'number') {
 // =========================================================================
 s.value = 'c';
 assert(s.value === 'c', 'value setter updates, got: ' + s.value);
-// The selected attribute should have been moved
+// The selection moves; the selected attribute, the default, stays.
 const opts = s.querySelectorAll('option');
 assert(opts.length === 3, '3 options');
-// Now 'c' should have selected attr; 'b' should not
-let cSel = false, bSel = false;
-for (const o of opts) {
-    if (o.getAttribute('value') === 'c' && o.hasAttribute('selected')) cSel = true;
-    if (o.getAttribute('value') === 'b' && o.hasAttribute('selected')) bSel = true;
-}
-assert(cSel, 'c marked selected after value=c');
-assert(!bSel, 'b no longer selected');
+assert(opts[2].selected && !opts[1].selected, 'c is selected after value=c, b no longer');
+assert(opts[1].defaultSelected && !opts[2].defaultSelected, 'b is still the default');
 
-// Setting unknown value is no-op (per spec — first option becomes selected
-// or selectedIndex stays). Just verify no crash.
-const prev = s.value;
+// A value no option has selects none.
 s.value = 'xyz';
-// Either reverts or accepts; just verify it's a string
-assert(typeof s.value === 'string', 'value stays a string');
+assert(s.value === '' && s.selectedIndex === -1, 'none selected, got: ' + s.selectedIndex);
 
 // =========================================================================
 // Click to open dropdown (smoke test — covers dropdown_overlay code)

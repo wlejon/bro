@@ -65,6 +65,22 @@ bool eqLayerSource(const LayerSource& a, const LayerSource& b) {
         a);
 }
 
+// Whether two blobs hold the same glyphs in the same places: how text drawn
+// without its string (Renderer::drawTextBlob) is compared.
+bool eqBlob(const TextBlob* a, const TextBlob* b) {
+    if (!a || !b) return a == b;
+    if (a->runs.size() != b->runs.size()) return false;
+    for (size_t i = 0; i < a->runs.size(); ++i) {
+        const TextBlob::Run& p = a->runs[i];
+        const TextBlob::Run& q = b->runs[i];
+        if (p.font.face != q.font.face || p.font.size != q.font.size || p.glyphs != q.glyphs || p.at.size() != q.at.size())
+            return false;
+        for (size_t k = 0; k < p.at.size(); ++k)
+            if (p.at[k].x != q.at[k].x || p.at[k].y != q.at[k].y) return false;
+    }
+    return true;
+}
+
 // Whether two commands, each read against its own buffer, draw the same.
 bool sameCommand(const CommandBuffer& A, const DrawCommand& a, const CommandBuffer& B, const DrawCommand& b) {
     if (a.index() != b.index()) return false;
@@ -82,6 +98,7 @@ bool sameCommand(const CommandBuffer& A, const DrawCommand& a, const CommandBuff
                        eqColor(x.color, y.color) &&
                        (x.blobIndex == CommandBuffer::kNoTextBlob) == (y.blobIndex == CommandBuffer::kNoTextBlob) &&
                        eqArena(A, x.textOffset, x.textLen, B, y.textOffset, y.textLen, 1) &&
+                       (x.textLen || eqBlob(A.textBlobAt(x.blobIndex), B.textBlobAt(y.blobIndex))) &&
                        eqArena(A, x.familyOffset, x.familyLen, B, y.familyOffset, y.familyLen, 1) &&
                        eqArena(A, x.featuresOffset, x.featuresLen, B, y.featuresOffset, y.featuresLen, 1);
             } else if constexpr (std::is_same_v<T, Cmd_DrawPicture>) {

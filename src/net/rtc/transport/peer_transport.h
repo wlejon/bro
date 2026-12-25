@@ -58,6 +58,10 @@ public:
     /// certificate has to be. The handshake starts once ICE has found a way.
     /// False when it was said already, or there are no fingerprints.
     bool setRemote(DtlsRole ours, std::vector<CertFingerprint> fingerprints, Micros now);
+    /// Another peer from now on (RFC 8842): its DTLS begins anew when ICE, which
+    /// was restarted for it, has found the way to it, and nothing the one before
+    /// sends is taken any more. Not from inside a callback.
+    bool renew(DtlsRole ours, std::vector<CertFingerprint> fingerprints, Micros now);
 
     /// False when it is not connected, or the packet is too big or malformed.
     bool sendData(ByteView data);
@@ -70,6 +74,8 @@ public:
     TransportState state() const { return state_; }
     const std::string& error() const { return dtls_.error(); }
     std::optional<SrtpProfile> srtpProfile() const { return profile_; }
+    /// As DER; empty before DTLS has it.
+    ByteBuffer peerCertificate() const { return dtls_.peerCertificate(); }
     void close(Micros now);
 
     void receive(const NetAddress& from, ByteView datagram, Micros now);

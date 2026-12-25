@@ -67,7 +67,10 @@ bool WebAnimationManager::syncToTimeline(WebAnimation& a) {
 
 void WebAnimationManager::setTimeline(WebAnimation& a, std::shared_ptr<ProgressTimeline> timeline, double now) {
     if (a.timeline == timeline) return;
-    applyPendingRate(a, now);
+    applyPendingRate(a);
+    if (a.pending == WebAnimPending::Play && !a.timeline) a.state = WebAnimState::Running;
+    a.pending = WebAnimPending::None;
+    a.noTimeline = false;
     const std::optional<double> ct = a.currentTimeMs(now);
     const double end = a.endTimeMs();
     const double progress = ct && std::isfinite(end) && end > 0 ? *ct / end : 0.0;
@@ -79,6 +82,10 @@ void WebAnimationManager::setTimeline(WebAnimation& a, std::shared_ptr<ProgressT
         a.timeline->sample();
         a.autoAlignStart = true;
         if (a.state == WebAnimState::Finished) a.state = WebAnimState::Running;
+        if (a.state == WebAnimState::Paused) {
+            a.hasHoldTime = true;
+            a.hasStartTime = false;
+        }
         syncToTimeline(a);
         if (a.state == WebAnimState::Paused) a.holdTime = progress * a.endTimeMs();
         return;
@@ -97,6 +104,8 @@ void WebAnimationManager::setTimeline(WebAnimation& a, std::shared_ptr<ProgressT
         if (a.hasHoldTime) a.holdTime = at;
         else a.startTime = now - at / a.playbackRate;
     }
+    a.hasPreviousTime = false;
+    updateFinishedState(a, now, false);
 }
 
 void WebAnimationManager::setRange(WebAnimation& a, const TimelineRangeEdge& start, const TimelineRangeEdge& end) {

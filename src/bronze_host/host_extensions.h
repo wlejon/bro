@@ -10,6 +10,8 @@
 
 #include "embed/embed.h"
 
+#include <functional>
+#include <memory>
 #include <mutex>
 #include <span>
 #include <string>
@@ -154,6 +156,15 @@ void setSteamHooks(void (*drainFn)(), void (*cleanupFn)());
 using VisionProbeFn = bronze::Value (*)(bronze::Value, std::span<const bronze::Value>);
 void setVisionProbeHook(VisionProbeFn fn);
 bronze::Value invokeVisionProbe(bronze::Value self, std::span<const bronze::Value> args);
+
+// RTCRtpScriptTransform (the net pack, host_rtc_transform.cpp). `pipe` goes to
+// `worker` with what `dataAndTransfer` says, a value and its transfer list;
+// false when that is no Worker. There beginRtcTransform makes the event of it,
+// undefined when the worker may not have the pack.
+bool postRtcTransform(bronze::Value worker, std::shared_ptr<void> pipe, std::span<const bronze::Value> dataAndTransfer);
+using RtcTransformFn = bronze::Value (*)(std::shared_ptr<void> pipe, bronze::Value data);
+void setRtcTransformHook(RtcTransformFn fn);
+bronze::Value beginRtcTransform(std::shared_ptr<void> pipe, bronze::Value data);
 
 // Core worker helpers implemented in `packs/core_*.cpp`.
 void installWorkerCoreMediaApis();

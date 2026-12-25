@@ -1,8 +1,12 @@
 #pragma once
 
+#include "css/container_query.h"
 #include "css/selector.h"
+#include "dom/control_state.h"
 #include "dom/element.h"
 #include "dom/element_internals.h"
+#include "dom/element_state.h"
+#include "dom/namespaced_attributes.h"
 #include "dom/node.h"
 #include "dom/node_handle.h"
 #include "dom/shadow_root.h"
@@ -26,6 +30,8 @@ public:
     std::string_view tagName() const override {
         return elem_ ? std::string_view{elem_->tagName()} : std::string_view{};
     }
+
+    bool isMathML() const override { return elem_ && elem_->ns() == dom::Element::Namespace::MathML; }
 
     std::string_view id() const override {
         return elem_ ? std::string_view{elem_->id()} : std::string_view{};
@@ -89,6 +95,36 @@ public:
             childrenView_.push_back(getOrCreate(child));
         }
         return std::span<ElementRef* const>{childrenView_.data(), childrenView_.size()};
+    }
+
+    // The elements under its parent node, be that a shadow root (whose host is
+    // what parent() answers) or a fragment.
+    std::span<ElementRef* const> siblings() const override {
+        siblingsView_.clear();
+        if (!elem_ || !elem_->parentNode()) return {};
+        appendElements(elem_->parentNode(), siblingsView_);
+        return std::span<ElementRef* const>{siblingsView_.data(), siblingsView_.size()};
+    }
+    std::span<ElementRef* const> shadowChildren() const override {
+        shadowView_.clear();
+        if (!elem_ || !elem_->shadowRoot()) return {};
+        appendElements(elem_->shadowRoot(), shadowView_);
+        return std::span<ElementRef* const>{shadowView_.data(), shadowView_.size()};
+    }
+
+    bool inNamespace(std::string_view uri) const override {
+        if (!elem_) return false;
+        if (elem_->ns() == dom::Element::Namespace::HTML) return uri == dom::Element::kHtmlNamespace;
+        return elem_->namespaceURI() == uri;
+    }
+    bool attributeInNamespace(std::string_view uri, std::string_view name, std::string& value) const override {
+        if (!elem_) return false;
+        for (AttributeEntry& a : allAttributes(elem_)) {
+            if (a.ns != uri || attributeLocalName(a.ns, a.name) != name) continue;
+            value = std::move(a.value);
+            return true;
+        }
+        return false;
     }
 
     // What :empty asks. A text node with no data does not count (Selectors:
@@ -163,8 +199,17 @@ public:
         }
         return false;
     }
+    // The focused element, and the hosts of the shadow trees it is in.
     bool isFocused() const override {
-        return elem_ && elem_->document() && elem_ == elem_->document()->activeElement();
+        if (!elem_) return false;
+        const dom::Element* active = focusedIn(elem_->document());
+        if (!active || elem_ == active) return active != nullptr;
+        if (!elem_->hasShadow()) return false;
+        for (const dom::ShadowRoot* root = active->containingShadowRoot(); root && root->host();
+             root = root->host()->containingShadowRoot()) {
+            if (root->host() == elem_) return true;
+        }
+        return false;
     }
     bool isActive() const override { return elem_ && elem_ == activeElement_.get(); }
 
@@ -178,7 +223,7 @@ public:
 
     bool isFocusWithin() const override {
         if (!elem_ || !elem_->document()) return false;
-        auto* active = elem_->document()->activeElement();
+        auto* active = focusedIn(elem_->document());
         if (!active) return false;
         dom::Node* node = active;
         while (node) {
@@ -220,6 +265,10 @@ public:
     bool computedStyleValue(std::string_view property, std::string& out) const override {
         out.clear();
         if (!elem_) return false;
+        if (property.starts_with(htmlayout::css::kScrollStatePrefix)) {
+            out = scrollStateOf(elem_, property.substr(htmlayout::css::kScrollStatePrefix.size()));
+            return true;
+        }
         const auto& cs = elem_->computedStyle();
         const std::string* v = nullptr;
         if (htmlayout::css::ComputedStyle::isCustom(property)) {
@@ -232,65 +281,45 @@ public:
     }
 
     bool isChecked() const override {
-        if (!elem_) return false;
-        return elem_->hasAttribute("checked");
+        if (isHtmlTag(elem_, "OPTION")) return isSelected(elem_);
+        if (!isHtmlTag(elem_, "INPUT")) return false;
+        const InputKind kind = inputKindOf(elem_);
+        return (kind == InputKind::Checkbox || kind == InputKind::Radio) && dom::isChecked(elem_);
     }
     bool isDisabled() const override {
-        if (!elem_) return false;
+        if (!canBeDisabled(elem_)) return false;
         if (elem_->hasAttribute("disabled")) return true;
+        if (isHtmlTag(elem_, "OPTION")) return isOptionDisabled(elem_);
         // A control in a <fieldset disabled>.
-        const std::string& tag = elem_->tagName();
-        return (tag == "INPUT" || tag == "BUTTON" || tag == "SELECT" || tag == "TEXTAREA" || tag == "FIELDSET" ||
-                isFormAssociatedCustom(elem_)) && isDisabledControl(elem_);
+        return !isHtmlTag(elem_, "OPTGROUP") && isDisabledControl(elem_);
     }
-    bool isEnabled() const override { return !isDisabled(); }
+    bool isEnabled() const override { return canBeDisabled(elem_) && !isDisabled(); }
 
-    bool isRequired() const override {
-        if (!elem_) return false;
-        return elem_->hasAttribute("required");
+    bool isRequired() const override { return canBeRequired() && elem_->hasAttribute("required"); }
+    bool isOptional() const override {
+        return (isHtmlTag(elem_, "INPUT") || isHtmlTag(elem_, "SELECT") || isHtmlTag(elem_, "TEXTAREA")) && !isRequired();
     }
-    bool isOptional() const override { return !isRequired(); }
-    int validity() const override {
-        if (!elem_) return 0;
-        if (Document* doc = elem_->document()) doc->refreshValidity();
-        return elem_->validity().state;
-    }
-    int range() const override {
-        if (!elem_) return 0;
-        if (Document* doc = elem_->document()) doc->refreshValidity();
-        return elem_->validity().range;
-    }
+    int validity() const override { return elem_ ? elem_->currentValidity().state : 0; }
+    int range() const override { return elem_ ? elem_->currentValidity().range : 0; }
     bool userTouched() const override { return elem_ && elem_->userTouched(); }
     bool hasCustomState(std::string_view name) const override { return dom::hasCustomState(elem_, name); }
 
-    bool isReadOnly() const override {
-        if (!elem_) return false;
-        return elem_->hasAttribute("readonly");
-    }
-    bool isReadWrite() const override {
-        if (!elem_) return false;
-        std::string tag = elem_->tagName();
-        if (tag == "INPUT" || tag == "input" || tag == "TEXTAREA" || tag == "textarea")
-            return !isReadOnly() && !isDisabled();
-        return elem_->hasAttribute("contenteditable");
+    // :defined: every element but one that names a custom element whose class
+    // has not made it one.
+    bool isDefined() const override {
+        if (!elem_ || elem_->customDefined() || elem_->ns() != dom::Element::Namespace::HTML) return true;
+        return elem_->tagName().find('-') == std::string::npos && !elem_->hasAttribute("is");
     }
 
-    bool isPlaceholderShown() const override {
-        if (!elem_) return false;
-        if (!elem_->hasAttribute("placeholder")) return false;
-        const std::string& tag = elem_->tagName();
-        if (tag == "TEXTAREA" || tag == "textarea") {
-            return elem_->hasAttribute("value")
-                       ? elem_->getAttribute("value").empty()
-                       : elem_->textContent().empty();
-        }
-        return elem_->getAttribute("value").empty();
-    }
+    bool isReadOnly() const override { return elem_ && !dom::isReadWrite(elem_); }
+    bool isReadWrite() const override { return dom::isReadWrite(elem_); }
+    bool isPlaceholderShown() const override { return showsPlaceholder(elem_); }
+    bool isIndeterminate() const override { return matchesIndeterminate(elem_); }
 
-    bool isIndeterminate() const override {
-        if (!elem_) return false;
-        return elem_->hasAttribute("indeterminate");
-    }
+    bool isDefault() const override { return isDefaultControl(elem_); }
+    bool hasSlotted() const override { return slotIsFilled(elem_); }
+    bool isRightToLeft() const override { return dom::isRightToLeft(elem_); }
+    uint64_t identity() const override { return elem_ ? elem_->nodeId() : 0; }
 
     bool isTarget() const override { return false; } // no URL fragment tracking
 
@@ -309,6 +338,10 @@ public:
         for (const auto& e : elem_->document()->topLayer())
             if (e.element == elem_) return e.popover;
         return false;
+    }
+
+    bool isFullscreen() const override {
+        return elem_ && elem_->document() && elem_->document()->isFullscreen(elem_);
     }
 
     // :active-view-transition and :active-view-transition-type() match the
@@ -407,12 +440,26 @@ public:
     }
 
 private:
+    static void appendElements(const dom::Node* parent, std::vector<ElementRef*>& out) {
+        for (auto* node : parent->childNodes())
+            if (node->nodeType() == dom::NodeType::Element) out.push_back(getOrCreate(static_cast<dom::Element*>(node)));
+    }
+    // What has the focus: the body only when it can take it, not where it
+    // merely stands for nothing having it (document.activeElement).
+    static dom::Element* focusedIn(const dom::Document* doc) {
+        dom::Element* active = doc ? doc->activeElement() : nullptr;
+        return active && active == doc->body() && !active->hasAttribute("tabindex") ? nullptr : active;
+    }
+    bool canBeRequired() const {
+        return isHtmlTag(elem_, "SELECT") || isHtmlTag(elem_, "TEXTAREA") ||
+               (isHtmlTag(elem_, "INPUT") && requiredApplies(inputKindOf(elem_)));
+    }
     bool isDocumentElement() const {
         return elem_ && elem_->document() && elem_->document()->documentElement() == elem_;
     }
 
     dom::Element* elem_;
-    mutable std::vector<ElementRef*> childrenView_;
+    mutable std::vector<ElementRef*> childrenView_, siblingsView_, shadowView_;
 
     static inline thread_local dom::ElementHandle hoveredElement_{};
     static inline thread_local dom::ElementHandle activeElement_{};

@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace bro::engine {
 
@@ -106,6 +107,17 @@ bool TouchInput::dispatchPointerEvent(const char* type, const Contact& c, bool c
         pe.setIsPrimaryPointer(c.primary);
         pe.setPressure(ends ? 0.0 : static_cast<double>(c.pressure));
         applyMouseOffset(pe, target);
+        if (isMove && c.reports.size() > 1) {
+            std::vector<dom::PointerPoint> points;
+            for (const platform::PointerSample& s : c.reports) {
+                dom::PointerPoint p;
+                p.clientX = static_cast<double>(s.x);
+                p.clientY = static_cast<double>(s.y - static_cast<float>(engine_.contentTop()));
+                p.pressure = static_cast<double>(s.pressure);
+                points.push_back(p);
+            }
+            pe.setCoalescedPoints(std::move(points));
+        }
         dom::dispatchDomEvent(target, pe);
         prevented = pe.defaultPrevented();
     }
@@ -296,9 +308,14 @@ void TouchInput::move(uint64_t fingerId, float x, float y, float pressure) {
     }
 
     const Contact snapshot = *live;
+    live->reports.clear();
     dispatchPointerEvent("pointermove", snapshot, /*cancelable=*/true);
     dispatchTouchEvent("touchmove", snapshot, /*cancelable=*/true);
     gestureUpdate(fingerId);   // gesturechange when a founding finger moved
+}
+
+void TouchInput::samples(uint64_t fingerId, const std::vector<platform::PointerSample>& reports) {
+    if (Contact* live = byFinger(fingerId)) live->reports = reports;
 }
 
 void TouchInput::up(uint64_t fingerId, float x, float y) {

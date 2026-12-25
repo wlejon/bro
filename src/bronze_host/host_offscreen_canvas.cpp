@@ -115,16 +115,19 @@ void decorate(ObjectBuilder& b) {
     b.def("getContext", 1, [](Value self, std::span<const Value> a) -> Value {
         auto* oc = offscreenCanvasOf(self);
         if (!oc) return ev::throwTypeError("Illegal invocation");
+        const Rooted root(self);
+        const std::string type = hostDomString(argAt(a, 0));
+        // (Read before anything is decided: its getters are script.)
+        const Canvas2DSettings settings = type == "2d" ? readCanvas2DSettings(argAt(a, 1)) : Canvas2DSettings{};
         if (oc->detached) return stateError("OffscreenCanvas.getContext: it was transferred to another thread");
-        const std::string type = ev::toUtf8(argAt(a, 0));
         if (type == "webgpu")
             LOG_WARN("OffscreenCanvas.getContext('webgpu') is null: WebGPU draws to a <canvas> of the page, or to textures");
         if (type != "2d") return ev::null();
-        ev::Persistent canvas(self);
+        ev::Persistent canvas(root.get());
         const Value existing = ev::getProperty(canvas.get(), "__bro_ctx2d__");
         if (ev::isObject(existing)) return existing;
         sceneOf(oc);
-        ev::Persistent ctx(makeCanvas2DContextValue(canvas.get(), nullptr, oc->scene));
+        ev::Persistent ctx(makeCanvas2DContextValue(canvas.get(), nullptr, oc->scene, settings));
         ev::setProperty(canvas.get(), "__bro_ctx2d__", ctx.get());
         return ctx.get();
     });

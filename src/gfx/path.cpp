@@ -323,10 +323,16 @@ struct SvgReader {
     void skipSeparators() { while (p < end && (isSpace(*p) || *p == ',')) ++p; }
     float number() {
         skipSeparators();
-        if (p < end && *p == '+') ++p;
+        const char* digits = p < end && (*p == '+' || *p == '-') ? p + 1 : p;
+        // (from_chars knows "inf", "nan" and "5.", which are no numbers here)
+        if (digits >= end || !((*digits >= '0' && *digits <= '9') || *digits == '.')) {
+            ok = false;
+            return 0;
+        }
+        if (*p == '+') ++p;
         double v = 0;
         const auto r = std::from_chars(p, end, v);
-        if (r.ptr == p || r.ec == std::errc::invalid_argument) {
+        if (r.ptr == p || r.ec == std::errc::invalid_argument || r.ptr[-1] == '.') {
             ok = false;
             return 0;
         }
@@ -351,6 +357,17 @@ struct SvgReader {
 
 std::optional<Path> parseSvgPath(std::string_view d) {
     Path out;
+    if (!readSvgPath(d, out) && out.empty()) return std::nullopt;
+    return out;
+}
+
+std::optional<Path> wholeSvgPath(std::string_view d) {
+    Path out;
+    if (!readSvgPath(d, out)) return std::nullopt;
+    return out;
+}
+
+bool readSvgPath(std::string_view d, Path& out) {
     SvgReader in{d.data(), d.data() + d.size()};
     Point first, at, control;
     char op = 0, previous = 0;
@@ -360,11 +377,12 @@ std::optional<Path> parseSvgPath(std::string_view d) {
         if (in.p >= in.end || *in.p == 0) break;
         const char ch = *in.p;
         if ((ch >= '0' && ch <= '9') || ch == '-' || ch == '+' || ch == '.') {
-            if (op == 0 || op == 'Z') return std::nullopt;
+            if (op == 0 || op == 'Z') return false;
         } else {
             op = ch;
             relative = op >= 'a' && op <= 'z';
             if (relative) op = static_cast<char>(op - 'a' + 'A');
+            if (previous == 0 && op != 'M') return false;
             ++in.p;
         }
         const char now = op;
@@ -420,12 +438,12 @@ std::optional<Path> parseSvgPath(std::string_view d) {
                 out.close();
                 at = first;
                 break;
-            default: return std::nullopt;
+            default: return false;
         }
-        if (!in.ok) return std::nullopt;
+        if (!in.ok) return false;
         previous = now;
     }
-    return out;
+    return true;
 }
 
 std::string toSvgPath(const Path& p) {

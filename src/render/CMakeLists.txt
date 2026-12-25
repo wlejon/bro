@@ -80,6 +80,7 @@ add_library(bro_render STATIC
     font_family.cpp
     system_fonts.cpp
     hb_font.cpp
+    math_font.cpp
     shaped_run.cpp
     drawing.cpp
     filter_chain.cpp
@@ -102,7 +103,7 @@ if(WIN32)
 endif()
 target_include_directories(bro_render PUBLIC ${bro_SOURCE_DIR}/src)
 target_include_directories(bro_render PRIVATE ${RENDER_GEN_DIR})
-target_link_libraries(bro_render PUBLIC bro_vulkan bro_gfx bro_gfx_gpu bro_platform bro_util bro_bidi broimage::broimage Vulkan::Vulkan)
+target_link_libraries(bro_render PUBLIC htmlayout bro_vulkan bro_gfx bro_gfx_gpu bro_platform bro_util bro_bidi broimage::broimage Vulkan::Vulkan)
 target_link_libraries(bro_render PRIVATE brokernel bro_harfbuzz)
 
 # AVIF's AV1 decode: dav1d, registered with broimage, which reads the HEIF

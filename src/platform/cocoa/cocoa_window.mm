@@ -211,6 +211,7 @@ CocoaWindow::~CocoaWindow() {
         applyRelative();
         stop();
         keepAwake(false);
+        setKeepAwake(false);
         flash(false);
         std::erase(g_windows, this);
         const bool wasKey = m_window.keyWindow;
@@ -518,6 +519,19 @@ void CocoaWindow::keepAwake(bool on) {
         [NSProcessInfo.processInfo endActivity:m_awake];
         m_awake = nil;
     }
+}
+
+bool CocoaWindow::setKeepAwake(bool on) {
+    if (on == (m_askedAwake != nil)) return true;
+    if (on) {
+        m_askedAwake = [NSProcessInfo.processInfo
+            beginActivityWithOptions:NSActivityUserInitiated | NSActivityIdleDisplaySleepDisabled
+                              reason:@"The app keeps the display on"];
+    } else {
+        [NSProcessInfo.processInfo endActivity:m_askedAwake];
+        m_askedAwake = nil;
+    }
+    return true;
 }
 
 void CocoaWindow::sync() {

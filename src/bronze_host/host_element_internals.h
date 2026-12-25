@@ -18,7 +18,11 @@ void tellFormState(dom::Element* el);
 // An attribute of `el` changed: `form` and `disabled` move the above, and a
 // <fieldset>'s `disabled` that of the controls in it.
 void noteFormAttribute(dom::Element* el, const std::string& name);
-// formResetCallback: its form was reset.
+// Something came into or left a tree that may decide the form or the being
+// disabled of controls elsewhere: an id, or a <legend>.
+void noteDistantFormChange();
+// formResetCallback: its form was reset. It runs with the next
+// runCustomElementReactions(), or when the script under way returns.
 void resetCustomControl(dom::Element* el);
 
 void installElementInternalsModule();

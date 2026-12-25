@@ -39,6 +39,8 @@ using Value = bronze::Value;
 // natively: wrapper handles and the closures behind style, classList and
 // dataset — is zero too.
 struct SweepGroup;
+struct CustomElementState;  // host_custom_elements.h
+struct AttrElements;        // host_attr_elements.cpp
 
 // A listener's function and receiver, shared by the engine-side closure that
 // calls it and the bookkeeping that finds it again, so the detached-tree sweep
@@ -61,11 +63,13 @@ struct HostNodeState {
     ev::Persistent jsObj;
     ev::Persistent styleObj;
     ev::Persistent classListObj;
-    ev::Persistent computedObj;
     ev::Persistent datasetObj;
     // childNodes / children (host_dom_lists.h): live, one object per node.
     ev::Persistent childNodesObj;
     ev::Persistent childrenObj;
+    // The other objects an element answers with every time it is asked
+    // (relList, table.rows), by name: hostCachedMember (host_dom_lists.h).
+    ev::Persistent membersObj;
     std::unordered_map<std::string, uint64_t> inlineHandles;
     std::unordered_map<std::string, std::shared_ptr<ListenerRef>> inlineFns;
     // Event handler content attributes compiled (host_element.cpp): per
@@ -78,7 +82,6 @@ struct HostNodeState {
     bool sweepAlone = false;           // tested in a group of its own
     bool hasStyle = false;
     bool hasClassList = false;
-    bool hasComputed = false;
     bool hasDataset = false;
     bool fromImageConstructor = false;
     // <dialog> only (host_dialog.cpp): `returnValue`, and whether it was
@@ -86,9 +89,15 @@ struct HostNodeState {
     // check each other against.
     bool dialogModal = false;
     std::string dialogReturnValue;
+    // `nonce` as the page set it, and the attribute's value then.
+    std::unique_ptr<std::pair<std::string, std::string>> nonce;
     // Non-null only for an <img>: its src, its size and its RGBA. Owned here
     // so it dies with the node's entry.
     std::unique_ptr<HostImage> image;
+    // Non-null only for an element that is, or may become, a custom one.
+    std::shared_ptr<CustomElementState> custom;
+    // The elements script made attributes of this one name; null for none.
+    std::shared_ptr<AttrElements> attrElements;
 };
 
 // The entry for `node`, created on first ask. Never null for a non-null node.
@@ -131,31 +140,54 @@ Value makeCharacterDataValue(dom::Node* node);
 // when inserted. Nothing but the node surface, which is all a fragment has.
 Value makeFragmentValue(dom::Node* frag);
 
-// The NODE half of the tree surface — parentNode, childNodes, the child edges
-// and siblings, the four mutators, contains, cloneNode, remove. Installed on
-// every wrapper kind, because every one of them is a Node. The element-only
-// extras (`children`, `firstElementChild`, querySelector…) stay in
-// installElementCore beside it.
+// The NODE half of the tree surface: parentNode, childNodes, the child edges
+// and siblings, cloneNode, and what the two below install. On Node.prototype.
 void installNodeTree(ObjectBuilder& b);
+// moveBefore, for the nodes that are parents (host_move_before.cpp).
+void installMoveBefore(ObjectBuilder& b);
+// host_node_query.cpp: contains, isEqualNode, compareDocumentPosition,
+// getRootNode, normalize, the namespace lookups.
+void installNodeQueries(ObjectBuilder& b);
+// host_node_insert.cpp: appendChild and the other mutators of Node; append,
+// prepend, replaceChildren (elements, fragments, documents); before, after,
+// replaceWith, remove (elements, character data, doctypes).
+void installNodeMutators(ObjectBuilder& b);
+void installParentNodeMethods(ObjectBuilder& b);
+void installChildNodeMethods(ObjectBuilder& b);
+// host_character_data.cpp: the prototypes' members.
+void decorateCharacterDataProto(ObjectBuilder& b);
+void decorateTextProto(ObjectBuilder& b);
+void decorateProcessingInstructionProto(ObjectBuilder& b);
+// host_node.cpp: DocumentFragment.prototype's.
+void decorateFragmentProto(ObjectBuilder& b);
+
+// In its document's tree, through shadow roots to their hosts (isConnected).
+bool hostIsConnected(dom::Node* node);
 
 // Insert `child` under `parent` before `ref` (append when `ref` is null),
-// unparenting it first and spilling a DocumentFragment's children in its place
-// — the one insertion path all four mutators funnel through, so the fragment
-// rule and the reparent rule are stated once.
+// unparenting it first and spilling a DocumentFragment's children in its
+// place, with the callbacks and scripts that owes. An insertion the DOM does
+// not allow does nothing: the script's own calls throw first.
 void hostInsertNode(dom::Node* parent, dom::Node* child, dom::Node* ref);
+// Take `n` out of its parent or document, telling its custom elements.
+void hostRemoveNode(dom::Node* n);
+// DOM "replace all": `node`, a fragment's children, or nothing, for every
+// child of `parent`.
+void hostReplaceChildren(dom::Node* parent, dom::Node* node);
+
+// hostNodeOf, and for a document object its document's node
+// (dom::Document::documentNode).
+dom::Node* hostAnyNodeOf(Value v);
+// The document `v` is the object of, or null.
+dom::Document* hostDocumentOfValue(Value v);
+
+// host_traversal.cpp: what js/traversal.js walks with, on `__bro_dom_extras`.
+void installTraversalHooks(ObjectBuilder& b);
 
 // ---------------------------------------------------------------------------
 // The document's own children (host_document_node.cpp)
 // ---------------------------------------------------------------------------
 
-// Whether `n` is a child of its document — its doctype or its document
-// element. Neither has a parentNode in the dom tree; the host answers the
-// document for them.
-bool hostIsDocumentChild(const dom::Node* n);
-// The document's children in order: the doctype, then the document element.
-std::vector<dom::Node*> hostDocumentChildren(dom::Document* doc);
-// Take a document child out of its document (a no-op for any other node).
-void hostDetachFromDocument(dom::Node* n);
 // The document object for `doc` in this realm (the app's is `document`).
 Value hostDocumentObject(dom::Document* doc);
 // A DocumentType wrapper.

@@ -40,6 +40,19 @@ if (!bro.a11y.available) {
     assert(bro.a11y.findNodesByName('Dynamic Action').length === 0,
            'removed button pruned from a11y tree');
 
+    // A formula is one node, named by its text.
+    const formulas = document.createElement('p');
+    formulas.innerHTML = 'Area <math><mfrac><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><mn>2</mn></mfrac></math> '
+        + '<math><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover><msup><mi>i</mi><mn>2</mn></msup></math> '
+        + '<math alttext="one half"><mfrac><mn>1</mn><mn>2</mn></mfrac></math> '
+        + '<math><mover><mi>x</mi><mo>^</mo></mover><mo>=</mo><msqrt><mi>y</mi><mo>−</mo><mn>1</mn></msqrt></math>';
+    document.body.appendChild(formulas);
+    flush();
+    for (const name of ['(a + b)/2', '∑_(i = 1)^n i^2', 'one half', 'hat(x) = √(y − 1)'])
+        assert(bro.a11y.findNodesByName(name).length === 1, 'a formula is named ' + name);
+    document.body.removeChild(formulas);
+    flush();
+
     // 3. Custom roles
     assert(typeof bro.a11y.registerCustomRole === 'function', 'registerCustomRole is function');
     assert(typeof bro.a11y.getCustomRoles === 'function', 'getCustomRoles is function');

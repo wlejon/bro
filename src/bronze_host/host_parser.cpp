@@ -18,6 +18,7 @@
 
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_node_sweep.h"
+#include "bronze_host/host_trusted_types.h"
 
 namespace bro::bronze_host {
 
@@ -66,6 +67,7 @@ void teardownParsedDoc(dom::Document* doc) {
 dom::Document* parseIntoNewDocument(const std::string& html) {
     auto doc = std::make_unique<dom::Document>();
     dom::Document* ptr = doc.get();
+    ptr->setHasWindow(false);
     doc->parse(html);
     // The parsing compartment's: its code alone may wrap and walk it.
     noteDocumentOwner(ptr, currentCompartment());
@@ -76,6 +78,7 @@ dom::Document* parseIntoNewDocument(const std::string& html) {
 dom::Document* newEmptyDocument() {
     auto doc = std::make_unique<dom::Document>();
     dom::Document* ptr = doc.get();
+    ptr->setHasWindow(false);
     noteDocumentOwner(ptr, currentCompartment());
     parsedDocs().push_back(ParsedDocEntry{std::move(doc), currentCompartmentId()});
     return ptr;
@@ -87,6 +90,7 @@ namespace {
 dom::Document* parseXmlIntoNewDocument(const std::string& xml) {
     auto doc = std::make_unique<dom::Document>();
     dom::Document* ptr = doc.get();
+    ptr->setHasWindow(false);
     doc->parseXml(xml);
     noteDocumentOwner(ptr, currentCompartment());
     parsedDocs().push_back(ParsedDocEntry{std::move(doc), currentCompartmentId()});
@@ -177,9 +181,6 @@ void clearParsedDocumentsForCompartment(uint64_t compartmentId) {
 namespace {
 
 Value parserParseFromString(Value, std::span<const Value> a) {
-    Value htmlV = argAt(a, 0);
-    if (ev::isObject(htmlV))
-        return ev::throwTypeError("parseFromString: markup must be a string");
     Value mimeV = argAt(a, 1);
     if (!ev::isString(mimeV))
         return ev::throwTypeError("parseFromString: mimeType must be a string");
@@ -191,7 +192,9 @@ Value parserParseFromString(Value, std::span<const Value> a) {
         mime != "image/svg+xml") {
         return ev::throwTypeError("parseFromString: '" + mime + "' is not a supported mimeType");
     }
-    const std::string html = ev::isUndefined(htmlV) ? std::string() : ev::toUtf8(htmlV);
+    const std::string html = ev::isUndefined(argAt(a, 0))
+                                 ? std::string()
+                                 : trustedSinkText(argAt(a, 0), TrustedKind::Html, "DOMParser parseFromString");
     dom::Document* doc = mime == "text/html" ? parseIntoNewDocument(html)
                                              : parseXmlIntoNewDocument(html);
     doc->setContentType(mime);

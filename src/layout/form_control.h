@@ -3,15 +3,10 @@
 // The IDL properties of a form control — `value`, `selectedIndex`, `options` —
 // as engine operations rather than as binding code.
 //
-// None of these is a plain attribute read. `input.value` lives in the value
-// attribute but a programmatic write also has to clear the control's undo
-// history and re-arm its change event; `select.value` means "the value of the
-// selected option", where the selection may live in a laid-out ElSelect or, if
-// no layout pass has touched the element yet, only in the `selected`
-// attributes; `textarea.value` starts as textContent and becomes the value
-// attribute the moment anything edits it; `select.selectedIndex` has the same
-// laid-out/not-yet-laid-out split, with a pending slot on the element bridging
-// the two.
+// None of these is a plain attribute read: the state is the control's own
+// (dom/control_state.h), and a programmatic write of a value also clears the
+// control's undo history and re-arms its change event. `select.value` is the
+// value of the selected option.
 //
 // Form control property operations live here at the engine layer so all
 // callers share the same state transitions.
@@ -59,10 +54,8 @@ struct DatalistOption {
 };
 std::vector<DatalistOption> datalistOptions(dom::Element* datalist);
 
-// The selected index, from the laid-out control when there is one and from the
-// DOM (pending assignment, then `selected` attributes, then "first option")
-// when there is not. -1 for a <select> with no options, and for anything that
-// is not a <select>.
+// The selected index; -1 for a <select> with none selected, and for anything
+// that is not a <select>.
 int selectedIndex(dom::Element* el);
 void setSelectedIndex(dom::Element* el, int index);
 

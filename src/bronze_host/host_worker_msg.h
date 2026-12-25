@@ -15,8 +15,13 @@
 namespace brotable {
 class TableSnapshot;
 }
+namespace bronze::embed {
+struct SharedWasm;
+}
 
 namespace bro::bronze_host {
+
+struct HostVideoFrame;
 
 // An ImageBitmap in a message: its pixels by reference (they are immutable),
 // so neither the post nor the receipt copies them.
@@ -69,8 +74,11 @@ struct Message {
     mutable std::vector<ByteBlock> buffers;
     std::vector<SharedBufferSlot> sharedBuffers;
     std::vector<SerializedImage> transferredImages;
+    std::vector<std::shared_ptr<const HostVideoFrame>> videoFrames;   // their pixels by reference too
     std::vector<OffscreenTransfer> offscreens;
     std::vector<std::shared_ptr<const brotable::TableSnapshot>> sharedSnapshots;
+    // WebAssembly.Modules and shared WebAssembly.Memorys.
+    std::vector<std::shared_ptr<const bronze::embed::SharedWasm>> sharedWasm;
     bool isError = false;
     std::string errorMessage;
     std::string errorFilename;
@@ -88,6 +96,9 @@ struct Message {
     // The MessagePorts of the transfer list, in its order: the message event's
     // `ports`, whether the value names them or not. Consumed likewise.
     mutable std::vector<PortEnd> ports;
+    // Of an RTCRtpScriptTransform: this is the event `rtctransform` with it,
+    // and no message (beginRtcTransform, host_extensions.h).
+    std::shared_ptr<void> rtcTransform;
 };
 
 // The structured-clone writer. `val` and every entry of `transfers` need only

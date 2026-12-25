@@ -9,6 +9,7 @@
 #include "embed/embed_host_class.h"
 #include "embed/embed_object_builder.h"
 
+#include <span>
 #include <string>
 #include <vector>
 
@@ -17,10 +18,6 @@ class Document;
 class Element;
 struct AbsoluteRect;
 }  // namespace bro::dom
-
-namespace bro::layout {
-struct ValidityReport;
-}
 
 namespace bro::bronze_host {
 
@@ -87,10 +84,6 @@ void installElementGlobals();
 Value makePlainElementValue(dom::Element* el);
 Value makeCanvasElementValue(dom::Element* el);
 
-// Fullscreen element tracking (host_element.cpp owns it).
-void setHostFullscreenElement(dom::Element* el);
-dom::Element* hostFullscreenElement();
-
 // The host object this layer handed the program for `el` — the canvas value
 // from document.createElement('canvas') — or undefined for an element it
 // never wrapped. This is what makes `event.target === canvas` true inside a
@@ -111,15 +104,26 @@ void decorateElementStyle(ObjectBuilder& b);
 Value makeDatasetObject(HostNodeState* st);
 // A DOMTokenList over the element's `attr` (classList: "class", relList: "rel").
 Value makeTokenListObject(HostNodeState* st, const std::string& attr);
+// The element's one DOMTokenList over `attr`, other than classList.
+Value reflectedTokenList(HostNodeState* st, const char* attr);
 void decorateElementDataset(ObjectBuilder& b);
 
 void decorateElementForms(ObjectBuilder& b);
 void decorateInputProto(ObjectBuilder& b);  // HTMLInputElement.prototype
+void decorateTextareaProto(ObjectBuilder& b);  // HTMLTextAreaElement.prototype
 void decorateInputNumbers(ObjectBuilder& b);  // valueAsNumber and its kin (host_input_numbers.cpp)
+// host_form_controls.cpp: `labels` of the labelable elements; showPicker of an
+// input and a select.
+void decorateLabels(ObjectBuilder& b);
+void decorateInputPickers(ObjectBuilder& b);
+void decorateInputPicture(ObjectBuilder& b);  // an image button's width and height (host_element_image.cpp)
+void decorateSelectProto(ObjectBuilder& b);
+// host_table_elements.cpp: rows, cells, captions and their methods.
+void decorateTableProto(ObjectBuilder& b);
+void decorateTableSectionProto(ObjectBuilder& b);
+void decorateTableRowProto(ObjectBuilder& b);
+void decorateTableCellProto(ObjectBuilder& b);
 void decorateCanvasProto(ObjectBuilder& b);  // HTMLCanvasElement.prototype (dom_canvas.cpp)
-void decorateElementValidity(ObjectBuilder& b);
-// The ValidityState `validity` answers with.
-Value makeValidityObject(const layout::ValidityReport& report);
 void decorateElementMutate(ObjectBuilder& b);
 void decorateElementNamespacedAttributes(ObjectBuilder& b);  // host_element_attrs_ns.cpp
 void decorateElementInteraction(ObjectBuilder& b);
@@ -154,5 +158,8 @@ std::vector<dom::AbsoluteRect> clientRectsOf(dom::Element* el);
 // on top of this realm's RegExp. Called once, when the host globals go in.
 void installHostPatternTester();
 Value makeLiveHTMLCollection(dom::Element* root, dom::Document* fixed, std::string selector);
+// getElementsByTagNameNS(namespace, localName) under `root`, or in the whole
+// document without one.
+Value makeLiveCollectionNS(dom::Element* root, dom::Document* fixed, std::span<const Value> args);
 
 }  // namespace bro::bronze_host

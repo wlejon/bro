@@ -58,6 +58,7 @@ struct WindowHost {
     WindowHostOptions opts; // requested state; geometry queried live once created
     bool pendingCreate = true;
     bool pendingClose = false;
+    bool pendingLoad = false;   // opts.src is another page now
     bool focused = false;
     bool minimized = false;
     bool occluded = false;
@@ -97,7 +98,7 @@ struct WindowHost {
     render::LayerSurface spare;
     int surfW = 0, surfH = 0;
     PublishedFrame published;                  // what WindowHosts::present presents
-    SubDocRecord recorded;                     // recordSubDoc / replaySubDoc
+    SubDocRecord recorded;                     // recordHostedDoc / replaySubDoc
 
     // Presentation (windowed): the window's own swapchain and presenter,
     // which draw the published frame over clearColor. Declared after
@@ -145,6 +146,9 @@ public:
     // next processPending, the raster-idle point.
     uint64_t open(const WindowHostOptions& opts);
     void close(uint64_t id);
+    // Queued too: the window's document goes, and `src`'s is made in its
+    // place, in the same window. One that does not load leaves it as it is.
+    void navigate(uint64_t id, const std::string& src);
     void processPending();
     void destroyAll();
 
@@ -170,6 +174,7 @@ private:
     void setVisibility(WindowHost& h, bool visible);
     void applyChildManifestDefaults(WindowHost& h, const std::string& appDir);
     void createPresenter(WindowHost& h);
+    SubDocSource loadSource(const WindowHost& h) const;
     void createDoc(WindowHost& h, SubDocSource& source);
     void teardownDoc(WindowHost& h);
     void release(WindowHost& h);

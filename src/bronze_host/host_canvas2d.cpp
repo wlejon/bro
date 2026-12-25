@@ -1,9 +1,12 @@
 #include "bronze_host/host_canvas2d.h"
 #include "bronze_host/host_offscreen_canvas.h"
 #include "gfx/gpu.h"
+#include "bronze_host/host_canvas2d_font.h"
 #include "bronze_host/host_canvas2d_matrix.h"
+#include "bronze_host/host_canvas2d_pixels.h"
 #include "bronze_host/host_canvas_gradient.h"
 #include "bronze_host/host_canvas_pattern.h"
+#include "bronze_host/host_canvas_source.h"
 #include "bronze_host/host_canvas_path2d.h"
 #include "bronze_host/host_canvas2d_paths.h"
 #include "bronze_host/host_builder.h"
@@ -74,26 +77,51 @@ canvas::FilterColor filterCurrentColor(dom::Element* el, const std::string& valu
 }
 
 canvas::FilterLengthContext filterLengthContext(dom::Element* el) {
+    const CanvasLengths of = canvasLengthsOf(el);
     canvas::FilterLengthContext cx;
-    engine::Engine* eng = hostEngine();
-    el = liveCanvasElementFor(el);
-    dom::Document* doc = el ? el->document() : nullptr;
-    if (!eng || !doc) return cx;
-    cx.viewportW = static_cast<float>(eng->contentWidth());
-    cx.viewportH = static_cast<float>(eng->contentHeight());
-    if (auto* wh = eng->windowHosts().forDocument(doc)) {
-        cx.viewportW = static_cast<float>(wh->boxW);
-        cx.viewportH = static_cast<float>(wh->boxH);
-    } else if (auto* ifr = eng->iframes().forDocument(doc)) {
-        cx.viewportW = static_cast<float>(ifr->boxW);
-        cx.viewportH = static_cast<float>(ifr->boxH);
-    }
-    if (dom::Element* root = doc->documentElement()) {
-        const std::string fs = layout::computedProperty(root, "font-size", eng->textMetrics());
-        const float v = std::strtof(fs.c_str(), nullptr);
-        if (v > 0) cx.rootFontSize = v;
-    }
+    cx.viewportW = of.viewportW;
+    cx.viewportH = of.viewportH;
+    cx.rootFontSize = of.rootFontSize;
     return cx;
+}
+
+// drawImage along one axis: the part [s, s + sn) of a picture `size` long, to
+// go to [d, d + dn). A negative length names the same stretch from its other
+// end, and what of the part is beyond the picture takes its share of the place
+// with it. False when nothing is left to draw.
+bool fitDrawnAxis(float& s, float& sn, float& d, float& dn, float size) {
+    if (!std::isfinite(s) || !std::isfinite(sn) || !std::isfinite(d) || !std::isfinite(dn)) return false;
+    if (sn < 0) { s += sn; sn = -sn; }
+    if (dn < 0) { d += dn; dn = -dn; }
+    if (sn == 0 || dn == 0) return false;
+    const float scale = dn / sn;
+    if (s < 0) {
+        d -= s * scale;
+        dn += s * scale;
+        sn += s;
+        s = 0;
+    }
+    if (const float beyond = s + sn - size; beyond > 0) {
+        sn -= beyond;
+        dn -= beyond * scale;
+    }
+    return sn > 0 && dn > 0;
+}
+
+// drawFocusIfNeeded: the ring in the colour of the outline a focused control
+// has, whatever the context's own state is.
+void drawFocusRing(canvas::CanvasScene& cs, const gfx::Path* path) {
+    cs.save();
+    cs.setGlobalAlpha(1.0f);
+    cs.setGlobalCompositeOperation(0);
+    cs.setShadowColor(0, 0, 0, 0);
+    cs.setFilter("none");
+    cs.setLineDash({});
+    cs.setLineWidth(2.0f);
+    cs.setStrokeColor(0x1a, 0x73, 0xe8, 0xff);
+    if (path) cs.stroke(*path);
+    else cs.stroke();
+    cs.restore();
 }
 
 Value setCanvasStyle(HostCanvas2DCell* cell, bool fill, std::span<const Value> a) {
@@ -445,6 +473,7 @@ void installCanvas2DContextClass() {
     textProp<&canvas::CanvasScene::letterSpacing, &canvas::CanvasScene::setLetterSpacing>(cls, "letterSpacing", "0px");
     textProp<&canvas::CanvasScene::wordSpacing, &canvas::CanvasScene::setWordSpacing>(cls, "wordSpacing", "0px");
     textProp<&canvas::CanvasScene::fontKerning, &canvas::CanvasScene::setFontKerning>(cls, "fontKerning", "auto");
+    textProp<&canvas::CanvasScene::textRendering, &canvas::CanvasScene::setTextRendering>(cls, "textRendering", "auto");
 
     cls.rawProp("font",
         [](Value self, std::span<const Value>) -> Value {
@@ -457,7 +486,7 @@ void installCanvas2DContextClass() {
             auto* cell = unwrapCanvas2D(self);
             if (!cell) return ev::throwTypeError("Illegal invocation");
             if (auto* cs = cell->scene(); cs && !a.empty()) {
-                cs->setFont(ev::toUtf8(a[0]));
+                cs->setFont(canvasFontInPx(ev::toUtf8(a[0]), cell->el));
             }
             return ev::undefined();
         });
@@ -662,13 +691,17 @@ void installCanvas2DContextClass() {
         gfx::ImageRef img;
         gfx::PreloadRef upload;
         int turned = 0;   // clockwise, for a video to be seen upright
+        int shownW = 0, shownH = 0;   // the size a VideoFrame says it has, else 0: its picture's
         if (auto* bmp = hostImageBitmapOfMut(src)) {
-            if (bmp->closed) return ev::undefined();
+            if (bmp->closed)
+                return ev::throwValue(hostMakeDomError("InvalidStateError", "drawImage: the ImageBitmap is closed or transferred"));
             img = bmp->image();
             upload = bmp->upload;
         } else if (const HostVideoFrame* frame = hostVideoFrameOf(src)) {
             if (!frame->picture) return ev::throwValue(hostMakeDomError("InvalidStateError", "drawImage: the VideoFrame is closed"));
             img = frame->image();
+            shownW = frame->displayWidth;
+            shownH = frame->displayHeight;
         } else if (const HostImage* el = hostImageOf(src)) {
             if (el->ok && (img = el->picture()) && int64_t(img->width()) * img->height() >= gfx::kWorthPreloading) {
                 upload = gfx::Gpu::preload(img);
@@ -676,21 +709,21 @@ void installCanvas2DContextClass() {
         } else if (canvas::CanvasScene* off = offscreenSceneOf(src)) {
             img = off->snapshotImage();
         } else if (dom::Element* srcEl = hostElementOf(src)) {
-            if (auto* srcCs = static_cast<canvas::CanvasScene*>(srcEl->canvasScene())) {
+            if (isGpuCanvas(srcEl)) {
+                img = gpuCanvasPicture(srcEl);
+            } else if (auto* srcCs = static_cast<canvas::CanvasScene*>(srcEl->canvasScene())) {
                 img = srcCs->snapshotImage();
-            } else if (srcEl->webgpuContext()) {
-                std::vector<uint8_t> px;
-                int w = 0, h = 0;
-                if (readWebGPUCanvas(srcEl, px, w, h))
-                    img = gfx::Image::copy(px.data(), w, h, static_cast<size_t>(w) * 4, false);
             } else if (auto* vc = srcEl->videoControl()) {
                 img = vc->picture();
                 turned = vc->videoRotation();
+            } else if (const auto& req = srcEl->imageRequest(); req && srcEl->tagName() == "image") {   // SVG's
+                if (req->ready()) img = render::pictureOf(req->image());
             }
         }
         if (!img) return ev::undefined();
         const bool quarter = turned == 90 || turned == 270;
-        const int imgW = quarter ? img->height() : img->width(), imgH = quarter ? img->width() : img->height();
+        const int imgW = shownW ? shownW : quarter ? img->height() : img->width();
+        const int imgH = shownH ? shownH : quarter ? img->width() : img->height();
 
         float sx = 0, sy = 0, sw = static_cast<float>(imgW), sh = static_cast<float>(imgH);
         float dx = 0, dy = 0, dw = static_cast<float>(imgW), dh = static_cast<float>(imgH);
@@ -713,6 +746,9 @@ void installCanvas2DContextClass() {
             dx = static_cast<float>(ev::toDouble(a[1]));
             dy = static_cast<float>(ev::toDouble(a[2]));
         }
+        if (!fitDrawnAxis(sx, sw, dx, dw, static_cast<float>(imgW)) ||
+            !fitDrawnAxis(sy, sh, dy, dh, static_cast<float>(imgH)))
+            return ev::undefined();
 
         if (turned) {
             // The part asked for, found in the picture as it lies, and drawn
@@ -730,92 +766,41 @@ void installCanvas2DContextClass() {
             cs->restore();
             return ev::undefined();
         }
+        if (shownW && shownH && (shownW != img->width() || shownH != img->height())) {
+            const float kx = static_cast<float>(img->width()) / shownW, ky = static_cast<float>(img->height()) / shownH;
+            sx *= kx, sw *= kx;
+            sy *= ky, sh *= ky;
+        }
         cs->drawImage(std::move(img), sx, sy, sw, sh, dx, dy, dw, dh, std::move(upload));
         return ev::undefined();
     });
 
-    cls.rawMethod("getImageData", 4, [](Value self, std::span<const Value> a) -> Value {
+    installCanvas2DPixels(cls);
+
+    // (element), or (path, element).
+    cls.rawMethod("drawFocusIfNeeded", 1, [](Value self, std::span<const Value> a) -> Value {
         auto* cell = unwrapCanvas2D(self);
         if (!cell) return ev::throwTypeError("Illegal invocation");
-        int x = a.size() > 0 ? satCast<int>(ev::toDouble(a[0])) : 0;
-        int y = a.size() > 1 ? satCast<int>(ev::toDouble(a[1])) : 0;
-        int w = a.size() > 2 ? satCast<int>(ev::toDouble(a[2])) : 1;
-        int h = a.size() > 3 ? satCast<int>(ev::toDouble(a[3])) : 1;
-        if (w == 0 || h == 0) {
-            return ev::throwValue(hostMakeDomError(
-                "IndexSizeError", "getImageData: the source width or height is 0"));
-        }
-        if (w < 0) { x = satCast<int>(static_cast<double>(x) + w); w = satCast<int>(-static_cast<double>(w)); }
-        if (h < 0) { y = satCast<int>(static_cast<double>(y) + h); h = satCast<int>(-static_cast<double>(h)); }
-        if (!rgbaBufferFits(w, h)) {
-            return ev::throwRangeError("getImageData: " + std::to_string(w) + "x" +
-                                       std::to_string(h) + " is larger than one ImageData can hold");
-        }
-        std::vector<uint8_t> pixels;
-        if (auto* cs = cell->scene()) pixels = cs->getImageData(x, y, w, h);
-        if (pixels.empty()) pixels.resize(static_cast<size_t>(w) * h * 4, 0);
-        return makeImageDataValue(w, h, pixels.data());
-    });
-
-    cls.rawMethod("createImageData", 2, [](Value self, std::span<const Value> a) -> Value {
-        if (!unwrapCanvas2D(self)) return ev::throwTypeError("Illegal invocation");
-        int w = 1, h = 1;
-        if (a.size() >= 2) {
-            w = satCast<int>(ev::toDouble(a[0]));
-            h = satCast<int>(ev::toDouble(a[1]));
-        } else if (a.size() == 1 && ev::isObject(a[0])) {
-            w = satCast<int>(ev::toDouble(ev::getProperty(a[0], "width")));
-            h = satCast<int>(ev::toDouble(ev::getProperty(a[0], "height")));
-        }
-        if (w == 0 || h == 0) {
-            return ev::throwValue(hostMakeDomError(
-                "IndexSizeError", "createImageData: the width or height is 0"));
-        }
-        if (w < 0) w = satCast<int>(-static_cast<double>(w));
-        if (h < 0) h = satCast<int>(-static_cast<double>(h));
-        if (!rgbaBufferFits(w, h)) {
-            return ev::throwRangeError("createImageData: " + std::to_string(w) + "x" +
-                                       std::to_string(h) + " is larger than one ImageData can hold");
-        }
-        return makeImageDataValue(w, h, nullptr);
-    });
-
-    cls.rawMethod("putImageData", 7, [](Value self, std::span<const Value> a) -> Value {
-        auto* cell = unwrapCanvas2D(self);
-        if (!cell) return ev::throwTypeError("Illegal invocation");
+        const HostCanvasPath2D* path = a.empty() ? nullptr : hostCanvasPath2DOf(a[0]);
+        dom::Element* target = a.size() > (path ? 1u : 0u) ? hostElementOf(a[path ? 1 : 0]) : nullptr;
+        if (!target) return ev::throwTypeError("drawFocusIfNeeded: an element is needed");
         auto* cs = cell->scene();
-        if (a.size() < 3 || !cs) return ev::undefined();
-        int dx = satCast<int>(ev::toDouble(a[1]));
-        int dy = satCast<int>(ev::toDouble(a[2]));
-        const bool dirty = a.size() >= 7;
-        int dirtyX = dirty ? satCast<int>(ev::toDouble(a[3])) : 0;
-        int dirtyY = dirty ? satCast<int>(ev::toDouble(a[4])) : 0;
-        int dirtyW = dirty ? satCast<int>(ev::toDouble(a[5])) : 0;
-        int dirtyH = dirty ? satCast<int>(ev::toDouble(a[6])) : 0;
-        int w = satCast<int>(ev::toDouble(ev::getProperty(a[0], "width")));
-        int h = satCast<int>(ev::toDouble(ev::getProperty(a[0], "height")));
-        Value dataVal = ev::getProperty(a[0], "data");
-        auto info = ev::typedArrayInfo(dataVal);
-        if (info.data && w > 0 && h > 0 &&
-            (!rgbaBufferFits(w, h) ||
-             static_cast<uint64_t>(info.byteLength) < static_cast<uint64_t>(w) * h * 4)) {
-            return ev::throwTypeError("putImageData: the image data's data holds fewer than "
-                                      "width*height*4 bytes");
-        }
-        if (info.data && w > 0 && h > 0) {
-            if (dirty) {
-                cs->putImageData(info.data, w, h, dx, dy, dirtyX, dirtyY, dirtyW, dirtyH);
-            } else {
-                cs->putImageData(info.data, w, h, dx, dy);
-            }
+        const dom::Element* canvas = liveCanvasElementFor(cell->el);
+        if (!cs || !canvas || !target->document() || target->document()->activeElement() != target) return ev::undefined();
+        for (const dom::Element* p = target->parentElement(); p; p = p->parentElement()) {
+            if (p != canvas) continue;
+            drawFocusRing(*cs, path ? &path->path : nullptr);
+            break;
         }
         return ev::undefined();
     });
 
     cls.install();
+    g_canvas2DContextClass.alias("OffscreenCanvasRenderingContext2D");
 }
 
-Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el, std::shared_ptr<canvas::CanvasScene> own) {
+Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el, std::shared_ptr<canvas::CanvasScene> own,
+                               const Canvas2DSettings& settings) {
     ev::Persistent canvasRoot(canvasVal);
     installCanvas2DContextClass();
 
@@ -849,6 +834,7 @@ Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el, std::shared_pt
     cell->own = std::move(own);
     cell->tracker = std::move(tracker);
     cell->styles = std::move(styles);
+    cell->settings = settings;
 
     ObjectBuilder b(g_canvas2DContextClass.make(cell, canvas2dCellDtor, ev::Finalize::Deferred));
     b.set("canvas", canvasRoot.get());

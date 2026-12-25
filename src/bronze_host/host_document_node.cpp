@@ -1,13 +1,11 @@
 // The document as a node, and the documents a page can make.
 //
-// A dom::Document is not a dom::Node: its children — the doctype and the
-// document element — have no parentNode in the dom tree. This layer answers
-// the DOM's shape over that: `document.childNodes` / `firstChild` /
-// `lastChild` / `doctype`, `documentElement.parentNode === document`, the
-// siblings between the two, and appendChild / insertBefore / removeChild /
-// replaceChild on a document (one element, one doctype before it, as DOM §4.2.3
-// pre-insertion validity has it). DocumentType nodes (`<!DOCTYPE>`) are
-// dom::DocumentType.
+// A dom::Document is not a dom::Node: its children (the doctype, the document
+// element, comments and processing instructions beside them) have no
+// parentNode in the dom tree, but are in order under Document::documentNode().
+// What Node.prototype does it does to that node; here is what a document
+// answers of its own: childNodes, firstChild, lastChild, doctype, cloneNode,
+// and the factories only it has.
 //
 // document.implementation is a DOMImplementation: createHTMLDocument(title),
 // createDocument(namespace, qualifiedName, doctype) (an XMLDocument, its
@@ -30,8 +28,11 @@
 #include "dom/document.h"
 #include "dom/document_type.h"
 #include "dom/element.h"
+#include "dom/insertion.h"
+#include "dom/xml_nodes.h"
 #include "engine/engine.h"
 
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -43,47 +44,27 @@ namespace {
 constexpr const char* kXhtmlNs = "http://www.w3.org/1999/xhtml";
 constexpr const char* kSvgNs = "http://www.w3.org/2000/svg";
 
-Value hierarchyError(const std::string& what) {
-    return ev::throwValue(hostMakeDomError("HierarchyRequestError", what));
-}
-
 std::string optionalString(Value v) {
     return (ev::isUndefined(v) || ev::isNull(v)) ? std::string() : ev::toUtf8(v);
 }
 
-// Pre-insertion validity for a document parent (DOM §4.2.3 steps 2-6): an
-// element or a doctype, at most one of each, the doctype before the element.
-// `replacing` is the child a replaceChild takes out; `before` the reference
-// child. Returns an error message, or empty when the insertion is valid.
-std::string documentInsertionError(dom::Document* doc, dom::Node* node, dom::Node* before, dom::Node* replacing) {
-    dom::Element* el = doc->documentElement();
-    dom::DocumentType* dt = doc->doctype();
-    if (replacing == el) el = nullptr;
-    if (replacing == dt) dt = nullptr;
-    if (node == el) el = nullptr;
-    if (node == dt) dt = nullptr;
-    switch (node->nodeType()) {
-        case dom::NodeType::Element:
-            if (el) return "Only one element on document allowed.";
-            if (before && before == doc->doctype() && !replacing) return "Can't insert an element before a doctype.";
-            return {};
-        case dom::NodeType::DocumentType:
-            if (dt) return "Only one doctype on document allowed.";
-            if (el && (!before || before != el)) return "Can't insert a doctype after an element.";
-            return {};
-        default:
-            return "Nodes of type '" + node->nodeName() + "' may not be inserted inside nodes of type '#document'.";
-    }
+// `node`, moved out of wherever it was, as `doc`'s last child.
+void attachToDocument(dom::Document* doc, dom::Node* node) {
+    if (node) dom::insertUnder(doc->documentNode(), node, nullptr);
 }
 
-// Put `node` into `doc` as its doctype or its element, moving it out of
-// wherever it was (another document included) first.
-void attachToDocument(dom::Document* doc, dom::Node* node) {
-    hostDetachFromDocument(node);
-    if (dom::Node* p = node->parentNode()) p->removeChild(node);
-    if (node->document() != doc) node = doc->adoptNode(node);
-    if (node->nodeType() == dom::NodeType::Element) doc->setDocumentElement(static_cast<dom::Element*>(node));
-    else doc->setDoctype(static_cast<dom::DocumentType*>(node));
+// An XML name, by what a processing instruction's target needs of one: ASCII
+// punctuation other than : _ - . is out, and a digit, - or . does not begin it.
+bool isName(const std::string& s) {
+    if (s.empty()) return false;
+    for (size_t i = 0; i < s.size(); ++i) {
+        const auto c = static_cast<unsigned char>(s[i]);
+        const bool starts = c >= 0x80 || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == ':' || c == '_';
+        if (!starts && (i == 0 || !((c >= '0' && c <= '9') || c == '-' || c == '.'))) return false;
+    }
+    // U+00B7, U+00D7 and U+00F7: the first only after another, the rest never.
+    return s.rfind("\xC2\xB7", 0) != 0 && s.find("\xC3\x97") == std::string::npos &&
+           s.find("\xC3\xB7") == std::string::npos;
 }
 
 // A document of the given kind: an HTML document parsed from markup, or an
@@ -113,27 +94,6 @@ Value implementationFor(dom::Document* fixed);
 
 }  // namespace
 
-bool hostIsDocumentChild(const dom::Node* n) {
-    if (!n || n->parentNode()) return false;
-    dom::Document* doc = n->document();
-    return doc && (n == doc->documentElement() || n == doc->doctype());
-}
-
-std::vector<dom::Node*> hostDocumentChildren(dom::Document* doc) {
-    std::vector<dom::Node*> out;
-    if (!doc) return out;
-    if (doc->doctype()) out.push_back(doc->doctype());
-    if (doc->documentElement()) out.push_back(doc->documentElement());
-    return out;
-}
-
-void hostDetachFromDocument(dom::Node* n) {
-    if (!hostIsDocumentChild(n)) return;
-    dom::Document* doc = n->document();
-    if (n == doc->documentElement()) doc->setDocumentElement(nullptr);
-    else doc->setDoctype(nullptr);
-}
-
 Value hostDocumentObject(dom::Document* doc) {
     if (!doc) return ev::null();
     if (hostEngine() && doc == hostEngine()->document()) {
@@ -145,12 +105,12 @@ Value hostDocumentObject(dom::Document* doc) {
 
 Value makeDocumentTypeValue(dom::Node* node) {
     HostNodeState* st = hostNodeStateFor(node);
-    ObjectBuilder b(documentTypeHostClass().make(st, stateHandleDtor(st)));
-    b.set("nodeType", ev::fromDouble(10));
-    return b.get();
+    return documentTypeHostClass().make(st, stateHandleDtor(st));
 }
 
 void decorateDocumentTypeProto(ObjectBuilder& b) {
+    b.accessor("nodeType", [](Value, std::span<const Value>) { return ev::fromDouble(10); }, nullptr);
+    installChildNodeMethods(b);
     auto field = [&b](const char* name, const std::string& (dom::DocumentType::*get)() const) {
         b.accessor(name, [get](Value self_, std::span<const Value>) {
             HostNodeState* st = hostNodeStateOfValue(self_);
@@ -176,7 +136,6 @@ void decorateDocumentNode(ObjectBuilder& b, dom::Document* fixed) {
     for (const char* name : {"parentNode", "parentElement", "ownerDocument", "previousSibling", "nextSibling"}) {
         b.accessor(name, [](Value, std::span<const Value>) { return ev::null(); }, nullptr);
     }
-    b.accessor("isConnected", [](Value, std::span<const Value>) { return ev::fromBool(true); }, nullptr);
     b.accessor("doctype", [fixed](Value, std::span<const Value>) {
         dom::Document* doc = documentFor(fixed);
         return doc ? hostNodeValue(doc->doctype()) : ev::null();
@@ -185,74 +144,74 @@ void decorateDocumentNode(ObjectBuilder& b, dom::Document* fixed) {
         dom::Document* doc = documentFor(fixed);
         return ev::fromUtf8(doc ? doc->contentType() : std::string("text/html"));
     }, nullptr);
-    b.accessor("childNodes", [fixed](Value, std::span<const Value>) {
-        return makeLiveNodeList([fixed]() { return hostDocumentChildren(documentFor(fixed)); });
-    }, nullptr);
+    // Appending, inserting, contains and the other questions of a node are
+    // Node.prototype's, which take a document for its documentNode().
+    installParentNodeMethods(b);
+    installMoveBefore(b);
+    b.def("hasFocus", 0, [fixed](Value, std::span<const Value>) {
+        // Of the page in a focused window: a document made by a script is in none.
+        engine::Engine* e = hostEngine();
+        dom::Document* doc = documentFor(fixed);
+        return ev::fromBool(e && doc && (doc == e->document() || !isParsedDocument(doc)) && e->isWindowFocused());
+    });
+    {
+        auto made = std::make_shared<ev::Persistent>();
+        b.accessor("childNodes", [fixed, made](Value, std::span<const Value>) {
+            if (!ev::isObject(made->get())) {
+                made->set(makeLiveNodeList([fixed]() {
+                    dom::Document* doc = documentFor(fixed);
+                    return doc ? doc->topLevelNodes() : std::vector<dom::Node*>();
+                }));
+            }
+            return made->get();
+        }, nullptr);
+    }
     auto edge = [&b, fixed](const char* name, bool first) {
         b.accessor(name, [fixed, first](Value, std::span<const Value>) {
-            std::vector<dom::Node*> kids = hostDocumentChildren(documentFor(fixed));
-            if (kids.empty()) return ev::null();
-            return hostNodeValue(first ? kids.front() : kids.back());
+            dom::Document* doc = documentFor(fixed);
+            if (!doc || doc->topLevelNodes().empty()) return ev::null();
+            return hostNodeValue(first ? doc->topLevelNodes().front() : doc->topLevelNodes().back());
         }, nullptr);
     };
     edge("firstChild", true);
     edge("lastChild", false);
-    b.def("hasChildNodes", 0, [fixed](Value, std::span<const Value>) {
-        return ev::fromBool(!hostDocumentChildren(documentFor(fixed)).empty());
-    });
-    b.def("getRootNode", 0, [](Value self_, std::span<const Value>) { return self_; });
+    for (const char* name : {"firstElementChild", "lastElementChild"}) {
+        b.accessor(name, [fixed](Value, std::span<const Value>) {
+            dom::Document* doc = documentFor(fixed);
+            return hostElementValue(doc ? doc->documentElement() : nullptr);
+        }, nullptr);
+    }
+    b.accessor("childElementCount", [fixed](Value, std::span<const Value>) {
+        dom::Document* doc = documentFor(fixed);
+        return ev::fromDouble(doc && doc->documentElement() ? 1 : 0);
+    }, nullptr);
 
-    // insertBefore(node, ref) / appendChild(node): a fragment's children
-    // one by one, each validated.
-    auto insert = [fixed](Value nodeV, dom::Node* ref, dom::Node* replacing) -> Value {
+    b.def("createProcessingInstruction", 2, [fixed](Value, std::span<const Value> a) {
         dom::Document* doc = documentFor(fixed);
-        dom::Node* node = hostNodeOf(nodeV);
-        if (!doc || !node) return ev::throwTypeError("parameter 1 is not of type 'Node'.");
-        std::vector<dom::Node*> nodes;
-        if (node->nodeType() == dom::NodeType::DocumentFragment) nodes = node->childNodes();
-        else nodes.push_back(node);
-        for (dom::Node* n : nodes) {
-            std::string err = documentInsertionError(doc, n, ref, replacing);
-            if (!err.empty()) return hierarchyError("Failed to execute 'insertBefore' on 'Node': " + err);
+        if (!doc) return ev::null();
+        if (a.size() < 2)
+            return ev::throwTypeError("Failed to execute 'createProcessingInstruction' on 'Document': 2 arguments required.");
+        const std::string target = hostDomString(a[0]), data = hostDomString(a[1]);
+        if (!isName(target) || data.find("?>") != std::string::npos) {
+            return ev::throwValue(hostMakeDomError(
+                "InvalidCharacterError", "Failed to execute 'createProcessingInstruction' on 'Document': the target "
+                                         "('" + target + "') is not a name, or the data holds '?>'."));
         }
-        if (replacing) hostDetachFromDocument(replacing);
-        for (dom::Node* n : nodes) attachToDocument(doc, n);
-        return nodeV;
-    };
-    b.def("appendChild", 1, [insert](Value, std::span<const Value> a) { return insert(argAt(a, 0), nullptr, nullptr); });
-    b.def("insertBefore", 2, [insert, fixed](Value, std::span<const Value> a) {
-        dom::Node* ref = hostNodeOf(argAt(a, 1));
-        if (ref && !(hostIsDocumentChild(ref) && ref->document() == documentFor(fixed))) {
-            return ev::throwValue(hostMakeDomError("NotFoundError", "The node before which the new node is to be inserted is not a child of this node."));
-        }
-        return insert(argAt(a, 0), ref, nullptr);
+        return hostNodeValue(doc->createProcessingInstruction(target, data));
     });
-    b.def("replaceChild", 2, [insert, fixed](Value, std::span<const Value> a) {
-        dom::Node* old = hostNodeOf(argAt(a, 1));
-        if (!old || !(hostIsDocumentChild(old) && old->document() == documentFor(fixed))) {
-            return ev::throwValue(hostMakeDomError("NotFoundError", "The node to be replaced is not a child of this node."));
-        }
-        insert(argAt(a, 0), old, old);
-        return argAt(a, 1);
-    });
-    b.def("removeChild", 1, [fixed](Value, std::span<const Value> a) {
-        dom::Node* node = hostNodeOf(argAt(a, 0));
-        if (!node || !(hostIsDocumentChild(node) && node->document() == documentFor(fixed))) {
-            return ev::throwValue(hostMakeDomError("NotFoundError", "The node to be removed is not a child of this node."));
-        }
-        hostDetachFromDocument(node);
-        return argAt(a, 0);
-    });
-    b.def("append", 1, [insert](Value, std::span<const Value> a) {
-        for (const Value& v : a) insert(v, nullptr, nullptr);
-        return ev::undefined();
-    });
-    b.def("contains", 1, [fixed](Value, std::span<const Value> a) {
-        dom::Node* n = hostNodeOf(argAt(a, 0));
+    b.def("createCDATASection", 1, [fixed](Value, std::span<const Value> a) {
         dom::Document* doc = documentFor(fixed);
-        if (!n || !doc) return ev::fromBool(false);
-        while (n->parentNode()) n = n->parentNode();
-        return ev::fromBool(n->document() == doc && hostIsDocumentChild(n));
+        if (!doc) return ev::null();
+        if (!doc->isXml()) {
+            return ev::throwValue(hostMakeDomError("NotSupportedError", "Failed to execute 'createCDATASection' on "
+                                                                        "'Document': this is an HTML document."));
+        }
+        const std::string data = hostDomString(argAt(a, 0));
+        if (data.find("]]>") != std::string::npos) {
+            return ev::throwValue(hostMakeDomError("InvalidCharacterError", "Failed to execute 'createCDATASection' on "
+                                                                            "'Document': the data holds ']]>'."));
+        }
+        return hostNodeValue(doc->createCDataSection(data));
     });
     b.def("cloneNode", 1, [fixed](Value, std::span<const Value> a) {
         dom::Document* src = documentFor(fixed);
@@ -263,7 +222,7 @@ void decorateDocumentNode(ObjectBuilder& b, dom::Document* fixed) {
         doc->setContentType(src->contentType());
         doc->setUrl(isParsedDocument(src) ? src->url() : documentUrl(src));
         if (deep) {
-            for (dom::Node* kid : hostDocumentChildren(src)) attachToDocument(doc, doc->cloneNode(kid, true));
+            for (dom::Node* kid : src->topLevelNodes()) attachToDocument(doc, doc->cloneNode(kid, true));
         }
         return hostDocumentValue(doc);
     });
@@ -280,8 +239,15 @@ Value implementationFor(dom::Document* fixed) {
         dom::Document* doc = documentFor(fixed);
         if (!doc) return ev::null();
         if (a.size() < 3) return ev::throwTypeError("Failed to execute 'createDocumentType' on 'DOMImplementation': 3 arguments required.");
-        return hostNodeValue(doc->createDocumentType(ev::toUtf8(argAt(a, 0)), ev::toUtf8(argAt(a, 1)),
-                                                     ev::toUtf8(argAt(a, 2))));
+        const std::string name = hostDomString(argAt(a, 0)), publicId = hostDomString(argAt(a, 1)),
+                          systemId = hostDomString(argAt(a, 2));
+        // DOM's "valid doctype name": any without white space, NUL or '>'.
+        for (const char c : name) {
+            if (c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r' || c == '\0' || c == '>')
+                return ev::throwValue(
+                    hostMakeDomError("InvalidCharacterError", "'" + name + "' is not a valid doctype name."));
+        }
+        return hostNodeValue(doc->createDocumentType(name, publicId, systemId));
     });
     impl.def("createDocument", 2, [](Value, std::span<const Value> a) {
         const std::string ns = optionalString(argAt(a, 0));

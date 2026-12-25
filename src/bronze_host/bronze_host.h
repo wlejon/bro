@@ -109,7 +109,6 @@ void cleanupCanvasForElement(dom::Element* el);
 
 /// DOM event listener cleanup.
 void clearAllElementListeners();
-void clearElementListeners(dom::Element* el);
 void clearElementListenersForDocument(dom::Document* doc);
 
 /// Custom elements registry reset.

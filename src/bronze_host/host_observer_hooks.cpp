@@ -7,6 +7,9 @@
 //   unobserveMutations(node, subtree)  ...until the last interest in it goes
 //   takeMutations()                    every notice since the last take, as
 //                                      plain records, and the queue emptied
+//   mutationStamp()                    how many removals from watched subtrees
+//                                      there have been
+//   endMutationTurn()                  removed subtrees are watched no more
 //   onMutation(fn)                     fn() runs at the FIRST notice after each
 //                                      take — the JS queues its delivery
 //                                      microtask from it
@@ -27,7 +30,8 @@
 // the question has a right answer — a removal notice fires before the detach
 // and the removed subtree has no ancestors afterwards — and it is what lets
 // the JavaScript apply each observer's own options without re-deriving the
-// ancestry from a tree that has moved on.
+// ancestry from a tree that has moved on. What a removed subtree was watched
+// by still hits, until the turn ends, with a stamp in `stamps` (struct Hit).
 //
 // NODES ARE HELD AS REGISTRY ENTRIES (HostNodeState*), never as raw
 // dom::Node*: a node removed in one turn can be freed before the record
@@ -59,6 +63,8 @@
 #include <memory>
 
 #include "dom/document.h"
+#include "dom/document_type.h"
+#include "dom/namespaced_attributes.h"
 #include "dom/node.h"
 #include "util/log.h"
 
@@ -80,6 +86,14 @@ struct Watch {
     int subtree = 0;
 };
 
+// A watched node a notice hit. With a stamp it hit only through a subtree that
+// was taken out from under `st` since observers were last notified: the count
+// of removals then, by which the JavaScript knows the registrations that stood.
+struct Hit {
+    HostNodeState* st = nullptr;
+    uint64_t stamp = 0;
+};
+
 // One notice, copied out: MutationNotice borrows its strings for the duration
 // of the call and its nodes for no longer than the tree keeps them.
 struct RawRecord {
@@ -89,14 +103,19 @@ struct RawRecord {
     std::vector<HostNodeState*> removed;
     HostNodeState* previousSibling = nullptr;
     HostNodeState* nextSibling = nullptr;
-    std::string attributeName;
+    std::string attributeName;  // local
+    std::string attributeNamespace;
     std::string oldValue;
     bool hasOldValue = false;
-    std::vector<HostNodeState*> nodes;  // the watched nodes this one hit
+    std::vector<Hit> nodes;  // the watched nodes this one hit
 };
 
 struct HookState {
     std::unordered_map<HostNodeState*, Watch> watches;
+    // DOM's transient registered observers: a node removed from a watched
+    // subtree, and what watched it, until endMutationTurn.
+    std::unordered_map<HostNodeState*, std::vector<Hit>> transients;
+    uint64_t removals = 0;
     std::vector<RawRecord> queue;
     // Set when onMutation has been called for the current batch; cleared by
     // takeMutations. One JS call per batch rather than one per notice.
@@ -133,7 +152,7 @@ HookState* existingState() {
 }
 
 bool isAncestorOf(dom::Node* maybeAncestor, dom::Node* node) {
-    for (dom::Node* p = node->parentNode(); p; p = p->parentNode()) {
+    for (dom::Node* p = dom::treeParent(node); p; p = dom::treeParent(p)) {
         if (p == maybeAncestor) return true;
     }
     return false;
@@ -160,17 +179,40 @@ void onDomMutation(dom::Document*, const dom::Document::MutationNotice& notice) 
 }
 
 void noticeFor(HookState& s, const dom::Document::MutationNotice& notice) {
-    std::vector<HostNodeState*> matched;
+    std::vector<Hit> matched, subtrees;
     for (auto& [st, w] : s.watches) {
         dom::Node* watched = st->node;
         if (!watched) continue;  // freed since observe()
-        if (watched == notice.target) {
-            matched.push_back(st);
-        } else if (w.subtree > 0 && isAncestorOf(watched, notice.target)) {
-            matched.push_back(st);
+        if (watched != notice.target && (w.subtree == 0 || !isAncestorOf(watched, notice.target))) continue;
+        matched.push_back({st, 0});
+        if (w.subtree > 0) subtrees.push_back({st, 0});
+    }
+    if (!s.transients.empty()) {
+        for (dom::Node* p = notice.target; p; p = dom::treeParent(p)) {
+            auto it = s.transients.find(hostNodeStateIfAny(p));
+            if (it == s.transients.end()) continue;
+            matched.insert(matched.end(), it->second.begin(), it->second.end());
+            subtrees.insert(subtrees.end(), it->second.begin(), it->second.end());
         }
     }
     if (matched.empty()) return;
+    if (!subtrees.empty() && (notice.removed || (notice.removedList && !notice.removedList->empty()))) {
+        ++s.removals;
+        for (Hit& h : subtrees)
+            if (h.stamp == 0) h.stamp = s.removals;
+        const auto keep = [&](dom::Node* n) {
+            std::vector<Hit>& held = s.transients[hostNodeStateFor(n)];
+            // One for each watched node: a later stamp says all an earlier did.
+            for (const Hit& h : subtrees) {
+                const auto same = std::find_if(held.begin(), held.end(), [&h](const Hit& k) { return k.st == h.st; });
+                if (same == held.end()) held.push_back(h);
+                else same->stamp = std::max(same->stamp, h.stamp);
+            }
+        };
+        if (notice.removed) keep(notice.removed);
+        if (notice.removedList)
+            for (dom::Node* n : *notice.removedList) keep(n);
+    }
 
     RawRecord rec;
     rec.kind = notice.kind;
@@ -186,7 +228,13 @@ void noticeFor(HookState& s, const dom::Document::MutationNotice& notice) {
     rec.previousSibling =
         notice.previousSibling ? hostNodeStateFor(notice.previousSibling) : nullptr;
     rec.nextSibling = notice.nextSibling ? hostNodeStateFor(notice.nextSibling) : nullptr;
-    if (notice.attributeName) rec.attributeName = *notice.attributeName;
+    if (notice.attributeNamespace) {
+        rec.attributeNamespace = *notice.attributeNamespace;
+        rec.attributeName = *notice.attributeName;
+    } else if (notice.attributeName) {
+        rec.attributeNamespace = dom::impliedAttributeNamespace(*notice.attributeName);
+        rec.attributeName = dom::attributeLocalName(rec.attributeNamespace, *notice.attributeName);
+    }
     if (notice.oldValue) {
         rec.oldValue = *notice.oldValue;
         rec.hasOldValue = true;
@@ -246,12 +294,17 @@ Value makeRawRecordValue(const RawRecord& rec) {
     b.set("nextSibling", nodeSlot(rec.nextSibling));
     b.set("attributeName",
           rec.attributeName.empty() ? ev::null() : ev::fromUtf8(rec.attributeName));
+    b.set("attributeNamespace",
+          rec.attributeNamespace.empty() ? ev::null() : ev::fromUtf8(rec.attributeNamespace));
     // null rather than "": an attribute that had no previous value and one
     // whose old value nobody asked for read the same on the web, and the
     // JavaScript decides which observers see it at all.
     b.set("oldValue", rec.hasOldValue ? ev::fromUtf8(rec.oldValue) : ev::null());
-    const std::vector<HostNodeState*>& nodes = rec.nodes;
-    b.set("nodes", hostArrayOf(nodes.size(), [&nodes](size_t i) { return nodeSlot(nodes[i]); }));
+    const std::vector<Hit>& nodes = rec.nodes;
+    b.set("nodes", hostArrayOf(nodes.size(), [&nodes](size_t i) { return nodeSlot(nodes[i].st); }));
+    b.set("stamps", hostArrayOf(nodes.size(), [&nodes](size_t i) {
+              return ev::fromDouble(static_cast<double>(nodes[i].stamp));
+          }));
     return b.get();
 }
 
@@ -260,7 +313,7 @@ Value makeRawRecordValue(const RawRecord& rec) {
 // ---------------------------------------------------------------------------
 
 Value observeMutations(Value, std::span<const Value> a) {
-    dom::Node* node = hostNodeOf(argAt(a, 0));
+    dom::Node* node = hostAnyNodeOf(argAt(a, 0));
     if (!node) {
         return ev::throwTypeError("__bro_observers.observeMutations: target must be a node");
     }
@@ -272,7 +325,7 @@ Value observeMutations(Value, std::span<const Value> a) {
 }
 
 Value unobserveMutations(Value, std::span<const Value> a) {
-    dom::Node* node = hostNodeOf(argAt(a, 0));
+    dom::Node* node = hostAnyNodeOf(argAt(a, 0));
     HookState* s = existingState();
     if (!node || !s) return ev::undefined();
     const bool subtree = boolAt(a, 1);
@@ -295,6 +348,15 @@ Value takeMutations(Value, std::span<const Value>) {
     batch.swap(s.queue);
     return hostArrayOf(batch.size(),
                        [&batch](size_t i) { return makeRawRecordValue(batch[i]); });
+}
+
+Value mutationStamp(Value, std::span<const Value>) {
+    return ev::fromDouble(static_cast<double>(state().removals));
+}
+
+Value endMutationTurn(Value, std::span<const Value>) {
+    state().transients.clear();
+    return ev::undefined();
 }
 
 Value onMutation(Value, std::span<const Value> a) {
@@ -330,6 +392,7 @@ void resetHostObservers() {
     HookState* s = existingState();
     if (!s) return;
     s->watches.clear();
+    s->transients.clear();
     s->queue.clear();
     s->signalled = false;
     if (!ev::isFunction(s->onReset.get())) return;
@@ -345,6 +408,8 @@ void installObserverHooks() {
     b.def("observeMutations", 2, observeMutations);
     b.def("unobserveMutations", 2, unobserveMutations);
     b.def("takeMutations", 0, takeMutations);
+    b.def("mutationStamp", 0, mutationStamp);
+    b.def("endMutationTurn", 0, endMutationTurn);
     b.def("onMutation", 1, onMutation);
     b.def("onFrame", 1, onFrame);
     b.def("onReset", 1, onReset);
@@ -360,12 +425,17 @@ bool hostObserversHold(const HostNodeState* st) {
     auto names = [key](const std::vector<HostNodeState*>& v) {
         return std::find(v.begin(), v.end(), key) != v.end();
     };
+    auto hits = [key](const std::vector<Hit>& v) {
+        return std::any_of(v.begin(), v.end(), [key](const Hit& h) { return h.st == key; });
+    };
     for (auto& [id, s] : hooks->states) {
         if (!s) continue;
-        if (s->watches.count(key)) return true;
+        if (s->watches.count(key) || s->transients.count(key)) return true;
+        for (const auto& [removed, by] : s->transients)
+            if (hits(by)) return true;
         for (const RawRecord& rec : s->queue) {
             if (rec.target == key || rec.previousSibling == key || rec.nextSibling == key) return true;
-            if (names(rec.added) || names(rec.removed) || names(rec.nodes)) return true;
+            if (names(rec.added) || names(rec.removed) || hits(rec.nodes)) return true;
         }
     }
     return false;

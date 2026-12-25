@@ -10,14 +10,16 @@
 namespace bro::video {
 
 /// How a picture held in memory is laid out: WebCodecs' VideoPixelFormat, the
-/// ones bro keeps frames in. The colours of the RGB ones are not multiplied by alpha.
-enum class PictureFormat : uint8_t { I420, I420A, NV12, RGBA, RGBX, BGRA, BGRX };
+/// ones bro keeps frames in. The colours of the RGB ones are not multiplied by
+/// alpha. The planar YUV ones have more than eight bits where the picture's
+/// colour does.
+enum class PictureFormat : uint8_t { I420, I420A, NV12, RGBA, RGBX, BGRA, BGRX, I422, I422A, I444, I444A };
 
 /// A picture that does not change, shared by whoever shows, copies or encodes it.
 struct Picture {
     PictureFormat format = PictureFormat::RGBA;
     int width = 0, height = 0;
-    util::YuvColour colour;       // of the YUV formats, eight bits
+    util::YuvColour colour;       // of the YUV formats; over eight bits, a sample is two bytes
     std::vector<uint8_t> bytes;   // the planes, one after another, rows packed
 };
 using PictureRef = std::shared_ptr<const Picture>;
@@ -30,9 +32,10 @@ struct PicturePlane {
 };
 
 /// The planes of `format` at this size (up to four); how many there are.
-int picturePlanes(PictureFormat format, int width, int height, PicturePlane out[4]);
-size_t pictureBytes(PictureFormat format, int width, int height);
+int picturePlanes(PictureFormat format, int width, int height, PicturePlane out[4], int depth = 8);
+size_t pictureBytes(PictureFormat format, int width, int height, int depth = 8);
 bool pictureIsRgb(PictureFormat format);
+bool pictureHasAlpha(PictureFormat format);
 
 /// BT.709, 16 to 235: what the encoders are given and say they were given.
 util::YuvColour encodedColour();

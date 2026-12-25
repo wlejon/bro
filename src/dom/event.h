@@ -1,12 +1,26 @@
 #pragma once
-#include <string>
-#include <vector>
 #include <cstdint>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace bro::dom {
 
+class Document;
 class Element;
+class Event;
+class Node;
 class ShadowRoot;
+
+/// What a script layer keeps with an event for one dispatch: the object its
+/// listeners are handed. The dispatch ends it once the last listener has run
+/// (target, relatedTarget and current target as they are left), and lets go.
+class EventHostObject {
+public:
+    virtual ~EventHostObject() = default;
+    virtual void dispatchEnded(Event& event) = 0;
+};
 
 class Event {
 public:
@@ -36,12 +50,44 @@ public:
     ShadowRoot* targetRoot() const { return targetRoot_; }
     ShadowRoot* currentTargetRoot() const { return currentTargetRoot_; }
 
-    void setTarget(Element* t) { target_ = t; targetIsWindow_ = false; targetRoot_ = nullptr; }
-    void setCurrentTarget(Element* t) { currentTarget_ = t; currentTargetIsWindow_ = false; currentTargetRoot_ = nullptr; }
-    void setTargetToWindow() { target_ = nullptr; targetIsWindow_ = true; targetRoot_ = nullptr; }
-    void setCurrentTargetToWindow() { currentTarget_ = nullptr; currentTargetIsWindow_ = true; currentTargetRoot_ = nullptr; }
-    void setTargetToRoot(ShadowRoot* r) { target_ = nullptr; targetIsWindow_ = false; targetRoot_ = r; }
-    void setCurrentTargetToRoot(ShadowRoot* r) { currentTarget_ = nullptr; currentTargetIsWindow_ = false; currentTargetRoot_ = r; }
+    // So is the document, the step between <html> and the window.
+    Document* targetDocument() const { return targetDocument_; }
+    Document* currentTargetDocument() const { return currentTargetDocument_; }
+
+    // A text node, comment or fragment as the (current) target; the element
+    // and shadow root accessors above read null for it.
+    Node* targetNode() const { return targetNode_; }
+    Node* currentTargetNode() const { return currentTargetNode_; }
+
+    // Whether the current target was in a shadow tree when the dispatch began.
+    bool currentTargetInShadowTree() const { return currentTargetInShadowTree_; }
+    void setCurrentTargetInShadowTree(bool v) { currentTargetInShadowTree_ = v; }
+
+    void setTarget(Element* t) { clearTarget(); target_ = t; }
+    void setCurrentTarget(Element* t) { clearCurrentTarget(); currentTarget_ = t; }
+    void setTargetToWindow() { clearTarget(); targetIsWindow_ = true; }
+    void setCurrentTargetToWindow() { clearCurrentTarget(); currentTargetIsWindow_ = true; }
+    void setTargetToRoot(ShadowRoot* r) { clearTarget(); targetRoot_ = r; }
+    void setCurrentTargetToRoot(ShadowRoot* r) { clearCurrentTarget(); currentTargetRoot_ = r; }
+    void setTargetToDocument(Document* d) { clearTarget(); targetDocument_ = d; }
+    void setCurrentTargetToDocument(Document* d) { clearCurrentTarget(); currentTargetDocument_ = d; }
+    void setTargetToNode(Node* n) { clearTarget(); targetNode_ = n; }
+    void setCurrentTargetToNode(Node* n) { clearCurrentTarget(); currentTargetNode_ = n; }
+
+    // The other node of a mouse or focus event (mouseover's previous target,
+    // blur's next). As each listener sees it: the dispatch retargets it to
+    // the listener's own tree, as it does the target.
+    Node* relatedNode() const { return relatedNode_; }
+    void setRelatedNode(Node* n) { relatedNode_ = n; }
+    Element* relatedTarget() const;
+    void setRelatedTarget(Element* e);
+    // A command or toggle event's `source` is its related node: retargeted
+    // like one, but the event is also dispatched where the source retargets to
+    // the target itself (a button in the shadow tree of what it opens), and
+    // keeps it when the dispatch clears the targets.
+    bool relatedIsSource() const { return relatedIsSource_; }
+    void setSource(Node* n) { relatedNode_ = n; relatedIsSource_ = true; }
+
     void setComposed(bool v) { composed_ = v; }
     void setIsTrusted(bool v) { isTrusted_ = v; if (v) composed_ = true; }
     void setEventPhase(int v) { eventPhase_ = v; }
@@ -50,15 +96,55 @@ public:
     void stopImmediatePropagation();
     bool propagationStopped() const { return propagationStopped_; }
     bool immediatePropagationStopped() const { return immediatePropagationStopped_; }
+    // The dispatch's end: the event may be dispatched again.
+    void clearPropagationStop() { propagationStopped_ = immediatePropagationStopped_ = false; }
+    // While a passive listener runs, preventDefault() does nothing.
+    bool inPassiveListener() const { return inPassiveListener_; }
+    void setInPassiveListener(bool v) { inPassiveListener_ = v; }
+
+    // The dispatch left target and related target null, since they were inside
+    // a shadow tree.
+    bool targetsCleared() const { return targetsCleared_; }
+    void setTargetsCleared(bool v) { targetsCleared_ = v; }
+
+    EventHostObject* hostObject() const { return hostObject_.get(); }
+    void setHostObject(std::shared_ptr<EventHostObject> o) { hostObject_ = std::move(o); }
+    std::shared_ptr<EventHostObject> takeHostObject() { return std::move(hostObject_); }
 
 private:
+    void clearTarget() {
+        target_ = nullptr;
+        targetRoot_ = nullptr;
+        targetDocument_ = nullptr;
+        targetNode_ = nullptr;
+        targetIsWindow_ = false;
+    }
+    void clearCurrentTarget() {
+        currentTarget_ = nullptr;
+        currentTargetRoot_ = nullptr;
+        currentTargetDocument_ = nullptr;
+        currentTargetNode_ = nullptr;
+        currentTargetIsWindow_ = false;
+        currentTargetInShadowTree_ = false;
+    }
+
     std::string type_;
     Element* target_ = nullptr;
     Element* currentTarget_ = nullptr;
     ShadowRoot* targetRoot_ = nullptr;
     ShadowRoot* currentTargetRoot_ = nullptr;
+    Document* targetDocument_ = nullptr;
+    Document* currentTargetDocument_ = nullptr;
+    Node* targetNode_ = nullptr;
+    Node* currentTargetNode_ = nullptr;
+    Node* relatedNode_ = nullptr;
+    std::shared_ptr<EventHostObject> hostObject_;
+    bool inPassiveListener_ = false;
+    bool targetsCleared_ = false;
+    bool relatedIsSource_ = false;
     bool targetIsWindow_ = false;
     bool currentTargetIsWindow_ = false;
+    bool currentTargetInShadowTree_ = false;
     bool bubbles_;
     bool cancelable_;
     bool composed_ = false;
@@ -87,6 +173,15 @@ private:
     std::string detail_;
 };
 
+// What a pointer reported at one moment. Pressure below 0 means "derive from
+// the buttons" (0.5 while any is held, else 0), the mouse's convention.
+struct PointerPoint {
+    double clientX = 0, clientY = 0;
+    double pressure = -1.0;
+    double tangentialPressure = 0;
+    double tiltX = 0, tiltY = 0, twist = 0;  // degrees
+};
+
 class MouseEvent : public Event {
 public:
     MouseEvent(const std::string& type, bool bubbles = true, bool cancelable = true);
@@ -109,7 +204,6 @@ public:
     bool shiftKey() const { return shiftKey_; }
     bool altKey() const { return altKey_; }
     bool metaKey() const { return metaKey_; }
-    Element* relatedTarget() const { return relatedTarget_; }
 
     void setClientX(double v) { clientX_ = v; }
     void setClientY(double v) { clientY_ = v; }
@@ -128,7 +222,6 @@ public:
     void setShiftKey(bool v) { shiftKey_ = v; }
     void setAltKey(bool v) { altKey_ = v; }
     void setMetaKey(bool v) { metaKey_ = v; }
-    void setRelatedTarget(Element* v) { relatedTarget_ = v; }
 
     // PointerEvent payload — MouseEvent doubles as the C++ carrier for
     // synthesized pointer events ("pointerdown"/"pointermove"/…, see
@@ -140,6 +233,22 @@ public:
     const std::string& pointerType() const { return pointerType_; }
     bool isPrimaryPointer() const { return isPrimaryPointer_; }
     double pressure() const { return pressure_; }
+    double tangentialPressure() const { return tangentialPressure_; }
+    double tiltX() const { return tiltX_; }
+    double tiltY() const { return tiltY_; }
+    double twist() const { return twist_; }
+    // Everything of `p` but where it was.
+    void setPointerPoint(const PointerPoint& p) {
+        pressure_ = p.pressure;
+        tangentialPressure_ = p.tangentialPressure;
+        tiltX_ = p.tiltX;
+        tiltY_ = p.tiltY;
+        twist_ = p.twist;
+    }
+    // The reports this move stands for, oldest first, its own the last; empty
+    // when it is the only one.
+    const std::vector<PointerPoint>& coalescedPoints() const { return coalesced_; }
+    void setCoalescedPoints(std::vector<PointerPoint> points) { coalesced_ = std::move(points); }
     void setPointerId(int v) { pointerId_ = v; }
     void setPointerType(const std::string& v) { pointerType_ = v; }
     void setIsPrimaryPointer(bool v) { isPrimaryPointer_ = v; }
@@ -163,11 +272,13 @@ private:
     bool shiftKey_ = false;
     bool altKey_ = false;
     bool metaKey_ = false;
-    Element* relatedTarget_ = nullptr;
     int pointerId_ = 1;                  // mouse pointer
     std::string pointerType_ = "mouse";
     bool isPrimaryPointer_ = true;
     double pressure_ = -1.0;             // <0: derive from buttons
+    double tangentialPressure_ = 0.0;
+    double tiltX_ = 0.0, tiltY_ = 0.0, twist_ = 0.0;
+    std::vector<PointerPoint> coalesced_;
 };
 
 class KeyboardEvent : public Event {
@@ -211,12 +322,6 @@ class FocusEvent : public Event {
 public:
     FocusEvent(const std::string& type, bool bubbles = false, bool cancelable = false);
     ~FocusEvent() override = default;
-
-    Element* relatedTarget() const { return relatedTarget_; }
-    void setRelatedTarget(Element* v) { relatedTarget_ = v; }
-
-private:
-    Element* relatedTarget_ = nullptr;
 };
 
 class WheelEvent : public MouseEvent {
@@ -326,19 +431,50 @@ struct ClipboardItem {
     std::string text;
 };
 
+// The text formats of an event's clipboardData, shared with the script object
+// for it: what a copy or cut listener sets there is what the engine puts on
+// the clipboard.
+struct ClipboardFormats {
+    std::vector<std::pair<std::string, std::string>> byType;  // MIME type, text
+    bool written = false;                                     // a listener set or cleared one
+
+    std::string get(const std::string& type) const {
+        for (const auto& f : byType)
+            if (f.first == type) return f.second;
+        return std::string();
+    }
+    void set(const std::string& type, const std::string& text) {
+        for (auto& f : byType) {
+            if (f.first != type) continue;
+            f.second = text;
+            return;
+        }
+        byType.emplace_back(type, text);
+    }
+    // Every format, for an empty `type`.
+    void clear(const std::string& type) {
+        for (size_t i = byType.size(); i-- > 0;)
+            if (type.empty() || byType[i].first == type) byType.erase(byType.begin() + static_cast<ptrdiff_t>(i));
+    }
+};
+
 class ClipboardEvent : public Event {
 public:
     ClipboardEvent(const std::string& type, bool bubbles = true, bool cancelable = true);
     ~ClipboardEvent() override = default;
 
-    const std::string& clipboardText() const { return clipboardText_; }
-    void setClipboardText(const std::string& v) { clipboardText_ = v; }
+    std::string clipboardText() const { return formats_->get("text/plain"); }
+    void setClipboardText(const std::string& v) {
+        if (v.empty()) formats_->clear("text/plain");
+        else formats_->set("text/plain", v);
+    }
+    const std::shared_ptr<ClipboardFormats>& formats() const { return formats_; }
 
     const std::vector<ClipboardItem>& items() const { return items_; }
     void addItem(ClipboardItem item) { items_.push_back(std::move(item)); }
 
 private:
-    std::string clipboardText_;
+    std::shared_ptr<ClipboardFormats> formats_ = std::make_shared<ClipboardFormats>();
     std::vector<ClipboardItem> items_;
 };
 
@@ -375,12 +511,23 @@ class CommandEvent : public Event {
 public:
     explicit CommandEvent(const std::string& type) : Event(type, false, true) {}
     const std::string& command() const { return command_; }
-    Element* source() const { return source_; }
-    void setCommand(std::string command, Element* source) { command_ = std::move(command); source_ = source; }
+    void setCommand(std::string command) { command_ = std::move(command); }
 
 private:
     std::string command_;
-    Element* source_ = nullptr;
+};
+
+/// scrollsnapchange and scrollsnapchanging: the elements a scroller snaps to.
+class SnapEvent : public Event {
+public:
+    SnapEvent(const std::string& type, bool bubbles) : Event(type, bubbles, false) {}
+    Element* snapTargetBlock() const { return block_; }
+    Element* snapTargetInline() const { return inline_; }
+    void setSnapTargets(Element* block, Element* inlineOne) { block_ = block; inline_ = inlineOne; }
+
+private:
+    Element* block_ = nullptr;
+    Element* inline_ = nullptr;
 };
 
 class DragEvent : public MouseEvent {

@@ -931,3 +931,26 @@ bro.math.gridCellCenter = function(grid, col, row) {};
  */
 bro.math.dotRows = function(queries, rows, dim) {};
 
+// ── Formulas ────────────────────────────────────────────────────────────────
+
+/**
+ * LaTeX math as MathML markup, for innerHTML. Fractions, roots, scripts, sums
+ * and integrals with limits, matrices, cases, aligned, accents, Greek,
+ * operators, \text, \left \right, \mathbb and its kin. A command it does not
+ * know is an <merror> with its name; it never throws on bad LaTeX.
+ *
+ * <math> is laid out as MathML Core says, inline on the text's baseline or on
+ * a line of its own (display="block"), in the font family `math`: Cambria Math,
+ * STIX Two Math, Latin Modern Math or Noto Sans Math, whichever is installed.
+ * Its elements take CSS, math-style, math-depth, math-shift and
+ * `font-size: math` included. Its accessible name, and what the agent view
+ * shows, is its alttext or the formula as a line: "x^2 = (a + b)/2".
+ * @param {string} text with or without its dollar signs ($..$, $$..$$)
+ * @param {{display?: boolean}} [options] display: a formula on its own line;
+ *   without it, $$..$$ is one and anything else is inline
+ * @returns {string} a <math> element
+ * @example
+ * p.innerHTML = 'Roots: ' + bro.math.fromLatex('x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}');
+ */
+bro.math.fromLatex = function(text, options) {};
+

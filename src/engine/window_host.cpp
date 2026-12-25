@@ -134,6 +134,21 @@ void WindowHosts::close(uint64_t id) {
     engine_.requestPresent();
 }
 
+void WindowHosts::navigate(uint64_t id, const std::string& src) {
+    WindowHost* host = byId(id);
+    if (!host || host->pendingClose) return;
+    host->opts.src = src;
+    // One not made yet simply starts with it.
+    host->pendingLoad = !host->pendingCreate;
+    engine_.requestPresent();
+}
+
+SubDocSource WindowHosts::loadSource(const WindowHost& h) const {
+    const std::string& base = engine_.manifest().basePath;
+    if (h.opts.src.compare(0, 11, "about:blank") == 0) return blankSource(base);
+    return loadSubDocSource(base, h.opts.src, &engine_.assetMounts(), "bro.window.open");
+}
+
 // Document first (frees DOM state the raster thread replays), then the
 // surfaces. The window goes with the host.
 void WindowHosts::release(WindowHost& h) {
@@ -178,8 +193,7 @@ void WindowHosts::processPending() {
         // Load the child app BEFORE opening its OS window: a src that doesn't
         // resolve should never flash an empty window, and the app's own
         // bro.json is what fills in the window options open() left unset.
-        SubDocSource source = loadSubDocSource(engine_.manifest().basePath, h->opts.src,
-                                               &engine_.assetMounts(), "bro.window.open");
+        SubDocSource source = loadSource(*h);
         if (!source.ok) {
             failed.push_back(h->id);
             continue;
@@ -245,6 +259,21 @@ void WindowHosts::processPending() {
                  h->opts.hidden ? ", hidden" : "");
         createDoc(*h, source);
         if (!h->document) failed.push_back(h->id);
+    }
+    // Another page in a window that stays.
+    for (size_t i = 0; i < hosts_.size(); ++i) {
+        WindowHost* h = hosts_[i].get();
+        if (!h->pendingLoad || h->pendingClose || !h->window) continue;
+        h->pendingLoad = false;
+        SubDocSource source = loadSource(*h);
+        if (!source.ok) continue;
+        teardownDoc(*h);
+        h->canvasScenes.clear();
+        h->cmdBuffer.clear();
+        h->recorded = {};
+        h->controlDragElement.reset();
+        h->pressedButtons = 0;
+        createDoc(*h, source);
     }
     for (uint64_t id : failed) {
         for (size_t i = 0; i < hosts_.size(); ++i) {
@@ -454,10 +483,10 @@ void WindowHosts::displayScaleChanged(uint32_t windowId) {
 void WindowHosts::setVisibility(WindowHost& h, bool visible) {
     if (h.pageVisible == visible) return;
     h.pageVisible = visible;
-    if (!h.document || !h.document->documentElement()) return;
+    if (!h.document) return;
     dom::Event evt("visibilitychange", /*bubbles=*/true, /*cancelable=*/false);
     evt.setIsTrusted(true);
-    dom::dispatchDomEvent(h.document->documentElement(), evt);
+    dom::dispatchDocumentEvent(h.document.get(), evt);
 }
 
 bool Engine::documentPageVisible(const dom::Document* doc) const {
@@ -514,12 +543,15 @@ void WindowHosts::createDoc(WindowHost& h, SubDocSource& source) {
     SubDocRef ref = h.subDoc();
     buildSubDocDocument(ref, source, engine.effectiveColorScheme(), engine.viewerPrefs(),
                         static_cast<float>(h.displayScale), [&engine] { return engine.clock().now(); });
+    if (h.document->url().empty()) {
+        if (const std::string url = engine.appUrlForPath(source.resolvedSrc); !url.empty())
+            h.document->setUrl(url + source.urlSuffix);
+    }
 
     runSubDocScripts(ref, source, &engine, /*isChild=*/true);
 
     finishSubDocLoad(ref, source, engine.renderer(), engine.audioEngineSource(),
                      *engine.textMetrics());
-    warnNestedIframes(ref, "bro.window");
 
     LOG_INFO("bro.window: loaded document '%s' (%dx%d, id=%llu)",
              source.appDir.c_str(), h.boxW, h.boxH,
@@ -532,6 +564,8 @@ void WindowHosts::createDoc(WindowHost& h, SubDocSource& source) {
 void WindowHosts::teardownDoc(WindowHost& h) {
     if (!h.document) return;
     h.hoveredElement.reset();
+    engine_.iframes().removeFramesOf(h.document.get());
+    engine_.impl_->releaseCanvasesOf(h.document.get());
     teardownSubDoc(h.subDoc());
 }
 

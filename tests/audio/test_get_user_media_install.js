@@ -1,7 +1,5 @@
-// navigator.mediaDevices.getUserMedia reaches broaudio's capture whichever
-// installs first: the navigator (with its rejecting stub) or broaudio's
-// installAudio (which defines the global __nativeGetUserMedia and, when the
-// navigator already exists, puts it on navigator.mediaDevices).
+// navigator.mediaDevices.getUserMedia brings in the audio API and calls the
+// global __nativeGetUserMedia, whichever of the two was touched first.
 //
 // The real call opens the default capture device, so this test never makes
 // it; it swaps the native global for a stand-in and checks the route.

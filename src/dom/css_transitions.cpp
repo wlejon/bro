@@ -5,9 +5,13 @@
 // transitioncancel events.
 
 #include "dom/css_transitions.h"
+#include "dom/control_state.h"
 #include "dom/element.h"
 #include "dom/document.h"
+#include "dom/event.h"
+#include "dom/node_handle.h"
 #include "dom/css_interpolation.h"
+#include "dom/transition_values.h"
 #include "dom/view_transition.h"
 #include "dom/web_animations.h"
 
@@ -33,18 +37,19 @@ TransitionLists parseTransitionLists(const htmlayout::css::ComputedStyle& style)
     auto tdIt = style.find("transition-duration");
     if (tpIt == style.end() || tdIt == style.end() || tpIt->second == "none") return out;
     out.durations = splitCSS(tdIt->second);
-    // Every duration zero (and so every combined duration, the delays being
-    // irrelevant then): nothing can run.
-    if (std::all_of(out.durations.begin(), out.durations.end(),
-                    [](const std::string& d) { return parseDurationMs(d) <= 0.0; })) {
+    // Every duration and delay zero (or less): nothing can run. (A delay alone
+    // holds the old value until it is over.)
+    const auto none = [](const std::string& d) { return parseDurationMs(d) <= 0.0; };
+    auto delIt = style.find("transition-delay");
+    if (delIt != style.end() && delIt->second != "0s") out.delays = splitCSS(delIt->second);
+    if (std::all_of(out.durations.begin(), out.durations.end(), none) &&
+        std::all_of(out.delays.begin(), out.delays.end(), none)) {
         out.durations.clear();
         return out;
     }
     out.properties = splitCSS(tpIt->second);
     auto tfIt = style.find("transition-timing-function");
     if (tfIt != style.end()) out.timings = splitCSS(tfIt->second);
-    auto delIt = style.find("transition-delay");
-    if (delIt != style.end()) out.delays = splitCSS(delIt->second);
     auto tbIt = style.find("transition-behavior");
     if (tbIt != style.end()) out.behaviors = splitCSS(tbIt->second);
     return out;
@@ -127,6 +132,7 @@ void TransitionManager::start(const AnimTarget& target, ElementTransitions& et,
     // The start value holds through the delay (CSS Transitions 2: a
     // transition's effect fills backwards).
     rec.fill = WebAnimFill::Backwards;
+    rec.fillAuto = rec.durationAuto = false;
     // The transition-timing-function eases the one keyframe interval; the
     // effect's own easing stays linear.
     WebAnimKeyframe k0, k1;
@@ -158,7 +164,7 @@ void TransitionManager::cancel(const AnimTarget& target, RunningTransition& run,
             // has not ended: it ends in a transitioncancel.
             if (run.lastPhase >= 0 && (ph == WebAnimPhase::Before || ph == WebAnimPhase::Active))
                 pendingEvents_.push_back({target.elem, "transitioncancel", run.property,
-                                          activeElapsed(*rec, local) / 1000.0, target.pseudo});
+                                          activeElapsed(*rec, local) / 1000.0, target.pseudo, now, rec->cssGeneration});
         }
         web_->cancelFromMarkup(run.id);
     }
@@ -176,15 +182,18 @@ bool TransitionManager::advance(const AnimTarget& target, ElementTransitions& et
     const double intervalStart = std::max(std::min(-rec->delay, active), 0.0) / 1000.0;
     const double intervalEnd =
         std::max(std::min(rec->endTimeMs() - rec->delay, active), 0.0) / 1000.0;
+    auto queueAt = [&](const char* type, double elapsed, double when) {
+        pendingEvents_.push_back({target.elem, type, run.property, elapsed, target.pseudo, when, rec->cssGeneration});
+    };
     auto queue = [&](const char* type, double elapsed) {
-        pendingEvents_.push_back({target.elem, type, run.property, elapsed, target.pseudo});
+        queueAt(type, elapsed, rec->scheduledAt(rec->delay + elapsed * 1000.0));
     };
 
     // CSS Transitions 2 §6.1: the events follow the phase, so a script seek,
     // finish() or cancel() drives them as well as the clock.
     WebAnimPhase prev = static_cast<WebAnimPhase>(run.lastPhase);
     if (run.lastPhase < 0) {
-        if (ph != WebAnimPhase::Idle) queue("transitionrun", intervalStart);
+        if (ph != WebAnimPhase::Idle) queueAt("transitionrun", intervalStart, rec->scheduledAt(0));
         prev = WebAnimPhase::Before;
     }
     switch (ph) {
@@ -207,7 +216,7 @@ bool TransitionManager::advance(const AnimTarget& target, ElementTransitions& et
         case WebAnimPhase::Idle:
             if (run.lastPhase >= 0 &&
                 (prev == WebAnimPhase::Before || prev == WebAnimPhase::Active))
-                queue("transitioncancel", run.lastElapsed);
+                queueAt("transitioncancel", run.lastElapsed, now);
             break;
     }
     run.lastPhase = static_cast<int>(ph);
@@ -270,6 +279,9 @@ void TransitionManager::onStyleChange(dom::Element* elem,
 
     std::vector<std::pair<std::string, std::string>> completed = std::move(et.completed);
     et.completed.clear();
+    const std::vector<std::string> added = completeAfterChangeStyle(
+        oldStyle, newStyle, lists.properties,
+        [&](const std::string& p) { return !skipProperty(p) && matchIndex(lists, p) >= 0; });
 
     for (auto& entry : newStyle) {
         const std::string& prop = entry.first;
@@ -289,6 +301,9 @@ void TransitionManager::onStyleChange(dom::Element* elem,
 
         auto oldIt = oldStyle.find(prop);
         std::string oldVal = oldIt != oldStyle.end() ? oldIt->second : std::string();
+        const bool custom = htmlayout::css::ComputedStyle::isCustom(prop);
+        if (custom && oldVal.empty())
+            if (const std::string* was = oldStyle.customProperty(prop)) oldVal = *was;
         const size_t i = static_cast<size_t>(idx);
         // Times the viewer's animation speed (Document::animationScale).
         const double viewer = elem->document() ? elem->document()->animationScale() : 1.0;
@@ -299,44 +314,52 @@ void TransitionManager::onStyleChange(dom::Element* elem,
         const TimingFunction timing = lists.timings.empty()
                                           ? TimingFunction::ease()
                                           : parseTimingFunction(lists.timings[i % lists.timings.size()]);
-        const bool canRun = duration + delay > 0 && duration > 0;
+        const bool canRun = duration + delay > 0;
         // A pair only a discrete flip can join (display, `auto` → a length,
         // two keywords) transitions only under transition-behavior:
         // allow-discrete; otherwise the value changes at once.
         const bool discreteOk = allowsDiscrete(lists, i);
         auto transitionable = [&](const std::string& from) {
-            return discreteOk || isInterpolable(from, newVal, prop);
+            if (discreteOk) return true;
+            if (custom) return customValueBlends(newStyle, prop, from, newVal);
+            return isInterpolable(sizeEndpoint(newStyle, prop, from), sizeEndpoint(newStyle, prop, newVal), prop);
+        };
+        // The record runs between the ends as they blend; the values compared
+        // with the next style are the ones the cascade gives.
+        auto run = [&](const std::string& from, double ms, double wait, const std::string& adjustedStart, double factor) {
+            start(target, et, prop, sizeEndpoint(newStyle, prop, from), sizeEndpoint(newStyle, prop, newVal), ms, wait,
+                  timing, currentTime, adjustedStart, factor);
+            et.running.back().endValue = newVal;
         };
 
         if (runIt != et.running.end()) {
-            RunningTransition& run = *runIt;
-            if (run.endValue == newVal) {
+            RunningTransition& under = *runIt;
+            if (under.endValue == newVal) {
                 // Already heading there: the record keeps interpolating.
                 newStyle[prop] = oldVal;
                 continue;
             }
             // The target moved mid-transition: the running transition is
             // cancelled and a new one starts from where it had got to.
-            WebAnimation* rec = web_->find(run.id);
+            WebAnimation* rec = web_->find(under.id);
             std::string current = oldVal;
             std::vector<std::pair<std::string, std::string>> vals;
             if (rec && web_->effectValues(*rec, newStyle, currentTime, vals) && !vals.empty())
                 current = vals.front().second;
-            const bool reversing = run.reversingAdjustedStart == newVal;
+            const bool reversing = under.reversingAdjustedStart == newVal;
             double factor = 1.0;
             if (reversing && rec) {
                 // Reversing shortening (CSS Transitions §3.1): going back to
                 // where it came from takes as long as the way there took.
                 const double p = transformedProgress(*rec, currentTime);
-                factor = std::clamp(std::abs(p * run.shorteningFactor + 1.0 - run.shorteningFactor),
+                factor = std::clamp(std::abs(p * under.shorteningFactor + 1.0 - under.shorteningFactor),
                                     0.0, 1.0);
             }
-            const std::string adjustedStart = reversing ? run.endValue : current;
-            cancel(target, run, currentTime);
+            const std::string adjustedStart = reversing ? under.endValue : current;
+            cancel(target, under, currentTime);
             et.running.erase(runIt);
             if (current == newVal || !canRun || !transitionable(current)) continue;
-            start(target, et, prop, current, newVal, duration * factor,
-                  delay < 0 ? delay * factor : delay, timing, currentTime, adjustedStart, factor);
+            run(current, duration * factor, delay < 0 ? delay * factor : delay, adjustedStart, factor);
             newStyle[prop] = oldVal;
             continue;
         }
@@ -352,17 +375,19 @@ void TransitionManager::onStyleChange(dom::Element* elem,
         if (web_->animatesProperty(elem, prop, pseudo)) continue;
         if (oldVal.empty()) {
             // A property missing from the computed style is at its initial
-            // value (the cascade stores only what is set or inherited); the
-            // transform identity takes the target's shape.
+            // value (the cascade stores only what is set or inherited).
             oldVal = initialValueForProperty(prop, newVal);
             if (oldVal.empty()) oldVal = htmlayout::css::initialValue(prop);
             if (oldVal.empty() || oldVal == newVal) continue;
         }
         if (!transitionable(oldVal)) continue;
-        start(target, et, prop, oldVal, newVal, duration, delay, timing, currentTime, oldVal, 1.0);
+        run(oldVal, duration, delay, oldVal, 1.0);
         // It shows its start value until the record's interpolation applies.
         newStyle[prop] = oldVal;
     }
+    for (const std::string& name : added)
+        if (std::none_of(et.running.begin(), et.running.end(), [&](const RunningTransition& r) { return r.property == name; }))
+            newStyle.erase(name);
 
     // A running transition whose property left the computed style entirely.
     eraseIf(et.running, [&](RunningTransition& r) {
@@ -398,8 +423,9 @@ bool TransitionManager::tick(double currentTime) {
         // display:none on an ancestor takes the element out of the
         // rendering without re-resolving it: its transitions are cancelled.
         // Re-resolved (hidden), it drops the value the transition last applied
-        // for its own, so being shown again is no style change.
-        if (inDisplayNoneSubtree(elem)) {
+        // for its own, so being shown again is no style change. Taken out of
+        // the document, the same.
+        if (!isConnected(elem) || inDisplayNoneSubtree(elem)) {
             for (RunningTransition& r : et.running) cancel(target, r, currentTime);
             if (!et.running.empty()) elem->markDirty();
             it = elements_.erase(it);
@@ -454,6 +480,79 @@ void TransitionManager::forgetDocument(const dom::Document* doc) {
         it = elements_.erase(it);
     }
     eraseIf(pendingEvents_, [&](const PendingCSSEvent& ev) { return belongs(ev.element); });
+}
+
+// ---------------------------------------------------------------------------
+// Dispatch
+// ---------------------------------------------------------------------------
+
+std::vector<size_t> eventOrder(const std::vector<AnimationEventKey>& keys) {
+    std::vector<size_t> at(keys.size());
+    for (size_t i = 0; i < at.size(); ++i) at[i] = i;
+    if (keys.size() < 2) return at;
+    std::unordered_map<const dom::Element*, std::vector<int>> paths;
+    for (const AnimationEventKey& k : keys)
+        if (k.kind != 2 && k.element && !paths.count(k.element)) paths.emplace(k.element, treePath(k.element));
+    std::stable_sort(at.begin(), at.end(), [&](size_t x, size_t y) {
+        const AnimationEventKey &a = keys[x], &b = keys[y];
+        // (Times worked out from a start time and an end: to 0.1 us.)
+        const double ta = std::round(a.when * 1e4), tb = std::round(b.when * 1e4);
+        if (ta != tb) return ta < tb;
+        if (a.css != b.css) return b.css;
+        if (a.kind != b.kind) return a.kind < b.kind;
+        if (a.kind != 2) {
+            if (a.element != b.element) {
+                const std::vector<int> &pa = paths[a.element], &pb = paths[b.element];
+                if (pa != pb) return pa < pb;
+            }
+            if (a.pseudo != b.pseudo) return a.pseudo < b.pseudo;
+        }
+        if (a.order != b.order) return a.order < b.order;
+        return a.name < b.name;
+    });
+    return at;
+}
+
+AnimationEventKey cssEventKey(const PendingCSSEvent& ev, bool ofTransition) {
+    return {ev.when,   true,     ofTransition ? 0 : 1, ev.element,
+            ev.pseudo, ev.order, ofTransition ? ev.name : std::string()};
+}
+
+void dispatchCssEvent(dom::Element* target, const PendingCSSEvent& ev, bool ofTransition,
+                      const std::function<void(dom::Element*, Event&)>& dispatch) {
+    if (ofTransition) {
+        TransitionEvent event(ev.type, true, false);
+        event.setPropertyName(ev.name);
+        event.setElapsedTime(ev.elapsedTime);
+        event.setPseudoElement(pseudoName(ev.pseudo));
+        event.setIsTrusted(true);
+        dispatch(target, event);
+    } else {
+        AnimationEvent event(ev.type, true, false);
+        event.setAnimationName(ev.name);
+        event.setElapsedTime(ev.elapsedTime);
+        event.setPseudoElement(pseudoName(ev.pseudo));
+        event.setIsTrusted(true);
+        dispatch(target, event);
+    }
+}
+
+void dispatchCssEvents(TransitionManager& transitions, AnimationManager& animations,
+                       const std::function<void(dom::Element*, Event&)>& dispatch) {
+    std::vector<PendingCSSEvent> due = transitions.takePendingEvents();
+    const size_t ofTransitions = due.size();
+    for (PendingCSSEvent& ev : animations.takePendingEvents()) due.push_back(std::move(ev));
+    if (due.empty()) return;
+
+    std::vector<AnimationEventKey> keys;
+    // A listener may take the target of a later one away.
+    std::vector<ElementHandle> targets;
+    for (size_t i = 0; i < due.size(); ++i) {
+        keys.push_back(cssEventKey(due[i], i < ofTransitions));
+        targets.emplace_back(due[i].element->document(), due[i].element);
+    }
+    for (const size_t i : eventOrder(keys))
+        if (dom::Element* target = targets[i].get()) dispatchCssEvent(target, due[i], i < ofTransitions, dispatch);
 }
 
 } // namespace bro::dom

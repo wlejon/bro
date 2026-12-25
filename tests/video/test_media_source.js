@@ -205,5 +205,110 @@ for (const [type, file] of [[WEBM, files.webm], [MP4, files.pieces]]) {
     v.remove();
 }
 
+// ---- types ----------------------------------------------------------------------
+
+for (const type of ['video/webm', 'video/webm;', 'video/webm;codecs', 'video/webm;codecs=', 'video/webm;codecs=""', 'video/webm;codecs=","',
+    'audio/webm;aaacodecsbbb=opus', 'audio/webm;codecs="vp8"', 'video/mp4;codecs="vp8"', 'video/webm;codecs="mp4a.40.2"',
+    'audio/mp4;codecs="mp4a.40"', 'audio/aac;codecs="aac"', null]) {
+    assert(!MediaSource.isTypeSupported(type), `not supported: ${type}`);
+}
+for (const type of ['VIDEO/WEBM;CODECS="vp8"', 'video/webm; codecs="opus, vp9"', 'audio/webm;codecs=opus;test="6"', 'video/mp4',
+    'audio/mp4;codecs="mp4a.40.2"', 'audio/mp4;codecs="Opus"', 'audio/aac']) {
+    assert(MediaSource.isTypeSupported(type), `supported: ${type}`);
+}
+
+{
+    // The order of events, and what is refused.
+    const { v, source, events } = open();
+    const buffer = source.addSourceBuffer(WEBM), bytes = bytesOf(files.webm), heard = [];
+    for (const type of ['updatestart', 'update', 'updateend', 'abort']) {
+        buffer.addEventListener(type, (e) => heard.push(e.isTrusted ? type : 'untrusted ' + type));
+    }
+    throwsNamed('TypeError', () => buffer.appendBuffer(null), 'no bytes');
+    throwsNamed('TypeError', () => buffer.appendBuffer(new Uint8Array(new SharedArrayBuffer(4))), 'shared bytes');
+    throwsNamed('TypeError', () => source.endOfStream(null), 'null is no error');
+    throwsNamed('TypeError', () => source.removeSourceBuffer(null), 'nor a buffer');
+    throwsNamed('TypeError', () => { source.duration = NaN; }, 'nor NaN a duration');
+    throwsNamed('TypeError', () => source.setLiveSeekableRange(2, 1), 'a range that ends before it starts');
+
+    buffer.appendBuffer(bytes);
+    buffer.abort();
+    assert(!buffer.updating && source.activeSourceBuffers.length === 0, 'called off');
+    until(() => heard.length >= 3, 'its events');
+    assert(heard.join() === 'updatestart,abort,updateend', `in order: ${heard}`);
+
+    let metadataFirst = false;
+    buffer.addEventListener('update', () => { metadataFirst = events.includes('loadedmetadata'); }, { once: true });
+    append(buffer, bytes.subarray(0, bytes.length >> 1));
+    assert(metadataFirst, 'loadedmetadata comes before update');
+    throwsNamed('InvalidStateError', () => { buffer.mode = 'sequence'; }, 'within a cluster');
+    throwsNamed('InvalidStateError', () => { buffer.timestampOffset = 1; }, 'within a cluster');
+    buffer.abort();
+    buffer.mode = 'sequence';
+    assert(buffer.mode === 'sequence' && buffer.buffered instanceof TimeRanges, 'and after it');
+
+    // The source has one element at a time, whatever URL it goes by.
+    const second = URL.createObjectURL(source), other = element();
+    assert(second !== URL.createObjectURL(source), 'each URL is another');
+    other.src = second;
+    until(() => other.error, 'the second element fails');
+    assert(other.error.code === 4 && source.readyState === 'open', `as a source it cannot have: ${other.error.code}`);
+
+    v.removeAttribute('src');
+    v.load();
+    assert(source.readyState === 'closed' && source.sourceBuffers.length === 0, 'closed at once');
+    v.remove();
+    other.remove();
+}
+
+{
+    // Bytes that are none, before there are any tracks: nothing to play at all.
+    const { v, source } = open();
+    append(source.addSourceBuffer(WEBM), new Uint8Array(64).fill(1));
+    until(() => v.error && source.readyState === 'closed', 'closed after the error');
+    assert(v.error.code === 4, `a source that cannot be played: ${v.error.code}`);
+    v.remove();
+}
+
+{
+    // AAC in ADTS frames: one frame of silence, over and over, behind an ID3 tag.
+    const payload = [0x01, 0x18, 0x20, 0x07], size = 7 + payload.length;
+    const frame = [0xff, 0xf1, 0x4c, 0x40, size >> 3, (size & 7) << 5 | 0x1f, 0xfc, ...payload];
+    const { v, source } = open(), buffer = source.addSourceBuffer('audio/aac');
+    assert(buffer.mode === 'sequence', 'one after another');
+    throwsNamed('TypeError', () => { buffer.mode = 'segments'; }, 'it says no times');
+    const bytes = new Uint8Array([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 2, 0, 0].concat(...Array.from({ length: 94 }, () => frame)));
+    append(buffer, bytes.subarray(0, 500));
+    append(buffer, bytes.subarray(500));
+    assert(buffer.buffered.length === 1, `one stretch: ${buffer.buffered.length}`);
+    near(buffer.buffered.end(0), 94 * 1024 / 48000, 0.001, 'as many frames as were given');
+    v.remove();
+}
+
+{
+    // A managed source says when it wants more, and what changed.
+    const v = element(), source = new ManagedMediaSource(), heard = [];
+    assert(source instanceof MediaSource && source.streaming === false && source.onstartstreaming === null, 'a MediaSource');
+    source.onstartstreaming = () => heard.push('start');
+    source.onendstreaming = () => heard.push('end');
+    v.src = URL.createObjectURL(source);
+    until(() => source.streaming, 'it wants something');
+    const buffer = source.addSourceBuffer(WEBM), changes = [];
+    assert(buffer instanceof ManagedSourceBuffer, 'its buffers are managed');
+    buffer.onbufferedchange = (e) => changes.push(e);
+    append(buffer, bytesOf(files.webm));
+    until(() => changes.length === 1, 'the page hears what came');
+    assert(changes[0].addedRanges.length === 1 && changes[0].removedRanges.length === 0, 'one stretch');
+    source.endOfStream();
+    until(() => !source.streaming, 'it has all there is');
+    changes.length = 0;
+    buffer.remove(0, Infinity);
+    until(() => changes.length > 0 && source.streaming, 'and wants more once it is gone');
+    assert(changes[0].addedRanges.length === 0 && changes[0].removedRanges.length === 1, 'what went');
+    assert(heard.join() === 'start,end,start', `in order: ${heard}`);
+    throwsNamed('TypeError', () => new BufferedChangeEvent('x', { addedRanges: {} }), 'no TimeRanges');
+    v.remove();
+}
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('test_media_source PASSED');

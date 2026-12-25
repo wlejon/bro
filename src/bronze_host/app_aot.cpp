@@ -14,6 +14,7 @@
 #include "dom/document.h"
 #include "engine/app_exe.h"
 #include "engine/app_runtime.h"
+#include "embed/embed_debug.h"
 #include "util/log.h"
 #include "util/process_spawn.h"
 #include "util/sha.h"
@@ -557,6 +558,9 @@ std::optional<bronze::eval::LoadedModule> loadAotUnitForDir(engine::Engine& engi
                                                              bronze::eval::EvalOptions& opts, int ordinal,
                                                              bool allowHarvest) {
     if (dir.empty() || !allowHarvest) return std::nullopt;
+    // Debugged code is compiled here, with its checks; the module and its
+    // profile stay as they are, for the launches without a debugger.
+    if (bronze::embed::debug::attached()) return std::nullopt;
     if (engine.aotRequired()) {
         std::lock_guard<std::mutex> lock(s_rebuildMutex);
         s_skipAutoRebuild = true;
@@ -793,7 +797,7 @@ std::optional<bronze::eval::LoadedModule> loadWorkerAotUnit(engine::Engine& engi
                                                             const std::string& overrideAotDir,
                                                             const std::string& overrideAppDir) {
     const std::string& dir = !overrideAotDir.empty() ? overrideAotDir : engine.aotDir();
-    if (dir.empty()) return std::nullopt;
+    if (dir.empty() || bronze::embed::debug::attached()) return std::nullopt;
     const std::string appDir = !overrideAppDir.empty() ? overrideAppDir : engine.appDir();
     const std::string id = workerUnitId(opts.filename, moduleScript);
     const fs::path record = recordPath(dir, id);

@@ -55,6 +55,10 @@ enum Tag : uint8_t {
     kTransferTensor  = 0x1C,  // u32 index in Message::transferredTensors
     kFileSystemHandle = 0x1E, // u32 length + describeFileSystemHandle's text
     kMessagePort     = 0x1F,  // u32 index in Message::ports
+    kSharedWasm      = 0x20,  // u32 index in Message::sharedWasm
+    kCryptoKey       = 0x21,  // u32 length + brokit's cryptoKeyToBytes (never on a wire)
+    kVideoFrame      = 0x22,  // u32 index in Message::videoFrames
+    kMediaData       = 0x23,  // a value: an AudioData or a chunk, as js/webcodecs_data.js packs it
 };
 
 inline constexpr uint32_t kLiteralKey = 0xFFFFFFFFu;

@@ -107,6 +107,10 @@ public:
     /// A registered command's handler and usage (to wrap it); a null handler when there is none.
     Handler handler(const std::string& name, std::string* usage = nullptr) const;
     void addTicker(Ticker ticker) { tickers_.push_back(std::move(ticker)); }
+    /// Runs at every pump() for as long as the engine does, and asks for no
+    /// frame: another endpoint's queue (src/cdp), which wakes the main loop
+    /// itself when something arrives.
+    void addPump(std::function<void()> pump) { pumps_.push_back(std::move(pump)); }
     /// Whether a ticker is running: every frame is then needed.
     bool hasTickers() const { return !tickers_.empty(); }
 
@@ -164,6 +168,7 @@ private:
     std::unique_ptr<AgentInbox> inbox_;
     std::map<std::string, Command> commands_;
     std::vector<Ticker> tickers_;
+    std::vector<std::function<void()>> pumps_;
     std::mutex postedMutex_;
     std::vector<Posted> posted_;  // under postedMutex_
 };

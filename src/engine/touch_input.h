@@ -33,6 +33,7 @@
 //     lifetime. Pointer and touch events are unaffected.
 
 #include "dom/node_handle.h"
+#include "platform/pointer_sample.h"
 
 #include <cstdint>
 #include <vector>
@@ -53,12 +54,16 @@ public:
         bool moved = false;         // travelled past the tap slop
         bool compatSuppressed = false;  // preventDefault on pointerdown/touchstart
         dom::ElementHandle startTarget;
+        std::vector<platform::PointerSample> reports;  // since the last move
     };
 
     explicit TouchInput(Engine& engine);
 
     void down(uint64_t fingerId, float x, float y, float pressure = 1.0f);
     void move(uint64_t fingerId, float x, float y, float pressure = 1.0f);
+    // The finger's reports behind the move that follows, which its
+    // pointermove answers from getCoalescedEvents().
+    void samples(uint64_t fingerId, const std::vector<platform::PointerSample>& reports);
     void up(uint64_t fingerId, float x, float y);
     void cancel(uint64_t fingerId, float x, float y);
 

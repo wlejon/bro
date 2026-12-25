@@ -13,6 +13,7 @@
 #include "bronze_host/eval.h"
 #include "bronze_host/eval_jit.h"
 #include "bronze_host/host_appview.h"
+#include "api/api.h"  // brokit::api::enableAsyncContext
 #include "bronze_host/host_brokit.h"
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_js_modules.h"
@@ -237,6 +238,12 @@ Compartment* currentCompartment() {
 
 bool inChildCompartment() { return currentCompartment()->kind != CompartmentKind::App; }
 
+bool mayDrawWithGpu() {
+    const Compartment* c = currentCompartment();
+    if (c->kind == CompartmentKind::App) return true;
+    return c->kind != CompartmentKind::Panel && sameApp(c, &appCompartment());
+}
+
 const engine::AppRuntimeInfo& compartmentApp() {
     Compartment* c = currentCompartment();
     return c && c->app ? *c->app : engine::currentApp();
@@ -338,8 +345,9 @@ Compartment* createCompartment(engine::Engine& engine, CompartmentSetup setup) {
         if (owner->realm) ev::joinRealmGroup(c->realm, owner->realm);
     }
     // Another app runs in time slices on a fiber of its own, so it cannot
-    // stall its host page. Its scripts compile on that stack, hence its size.
-    if (c->kind == CompartmentKind::AppView) {
+    // stall its host page, and so does each frame in it. Its scripts compile
+    // on that stack, hence its size.
+    if (c->kind == CompartmentKind::AppView || (c->parent && c->parent->fiber)) {
         ev::CompartmentOptions opts;
         opts.sliceMs = g_appViewSliceMs;
         opts.stackBytes = size_t{8} << 20;
@@ -791,7 +799,8 @@ void leaveJobContext(uint64_t) {
 }  // namespace
 
 void installJobCompartmentHooks() {
-    ev::setJobContextHooks(&captureJobContext, &enterJobContext, &leaveJobContext);
+    // Through brokit, so that AsyncLocalStorage follows promises too.
+    brokit::api::enableAsyncContext(&captureJobContext, &enterJobContext, &leaveJobContext);
 }
 
 bool isDeadCompartmentJobError(Value v) {

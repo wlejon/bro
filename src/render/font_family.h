@@ -51,7 +51,7 @@ CustomFontMatch matchCustomFontFace(const FontFaceList& faces, std::string_view 
 // A CSS font-family value, possibly a comma-separated list with quotes and
 // spaces ("system-ui, -apple-system, Segoe UI, sans-serif"), as the font to draw
 // with. Each name is tried in order: among `faces` (a page's, or null), then as
-// a generic keyword (sans-serif, serif, monospace, cursive, fantasy, system-ui)
+// a generic keyword (sans-serif, serif, monospace, cursive, fantasy, system-ui, math)
 // standing for one of the platform's families, then as a family installed.
 // Failing all of them it is the platform's default.
 gfx::Font resolveFont(std::string_view cssFamily, float size, gfx::FontStyle style, const FontFaceList* faces,

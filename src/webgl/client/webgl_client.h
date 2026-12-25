@@ -289,6 +289,10 @@ public:
     /// Empty without a backend. The first frame end after attach() or
     /// resize() never lags (the front before it may be gone).
     render::LayerImage endFrame(bool mayLag);
+    /// Whether endFrame() would have anything new to show.
+    bool frameWaiting() const {
+        return attached_ && (framesEncoded_ == rebuiltAt_ || channel_.ring.written() != frameEndAt_);
+    }
     /// Submit what is recorded and wait until the WebGL thread has replayed
     /// it (not for the GPU): the frame's end, so what a frame encoded is
     /// replayed and submitted with that frame. Nothing to wait for when no

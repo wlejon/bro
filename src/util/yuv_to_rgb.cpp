@@ -185,6 +185,26 @@ void i420ToRgba(const uint8_t* y, const uint8_t* u, const uint8_t* v,
     });
 }
 
+void yuvToRgba(const uint8_t* y, const uint8_t* u, const uint8_t* v,
+               int strideY, int strideU, int strideV,
+               int width, int height, int acrossShift, int downShift,
+               uint8_t* dst, int dstStride, const YuvColour& colour) {
+    if (acrossShift == 1 && downShift == 1)
+        return i420ToRgba(y, u, v, strideY, strideU, strideV, width, height, dst, dstStride, colour);
+    if (dstStride <= 0) dstStride = width * 4;
+    with(colour, [&](const auto& to) {
+        using S = typename std::decay_t<decltype(to)>::Sample;
+        for (int row = 0; row < height; ++row) {
+            const S* yRow = rowOf<S>(y, strideY, row);
+            const S* uRow = rowOf<S>(u, strideU, row >> downShift);
+            const S* vRow = rowOf<S>(v, strideV, row >> downShift);
+            uint8_t* out = dst + static_cast<size_t>(row) * dstStride;
+            for (int col = 0; col < width; ++col, out += 4)
+                to.put(yRow[col], to.chroma(uRow[col >> acrossShift], vRow[col >> acrossShift]), out);
+        }
+    });
+}
+
 void i420ToRgbaScaled(const uint8_t* y, const uint8_t* u, const uint8_t* v,
                       int strideY, int strideU, int strideV,
                       int srcW, int srcH,

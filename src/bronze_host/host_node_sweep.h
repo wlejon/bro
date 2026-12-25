@@ -126,10 +126,14 @@ NodeRegistryStats hostNodeRegistryStats();
 
 // ---- listeners (host_dom_events.cpp, host_element.cpp) ---------------------
 
-// Every ListenerRef on `el`: addEventListener registrations first, then the
+// Every ListenerRef on `node`: addEventListener registrations first, then the
 // inline on<type> handlers.
-void forEachElementListenerRef(dom::Element* el,
-                               const std::function<void(const std::shared_ptr<ListenerRef>&)>& fn);
+void forEachListenerRef(dom::Node* node, const std::function<void(const std::shared_ptr<ListenerRef>&)>& fn);
+// The addEventListener registrations on `doc` and on its window.
+void forEachDocumentListenerRef(dom::Document* doc,
+                                const std::function<void(const std::shared_ptr<ListenerRef>&)>& fn);
+// A freed node's registrations go with it.
+void clearNodeListeners(dom::Node* node);
 
 // ---- MutationObserver (host_observer_hooks.cpp) ----------------------------
 

@@ -41,6 +41,18 @@
  * `Atomics.wait` promptly, and any runtime fault terminates only the Worker
  * (delivering an `error` event to the host page).
  *
+ * An error nothing caught in a worker, out of its script, a message handler or a
+ * listener, or given to `reportError(e)`, is an `error` event there first. Its
+ * `onerror` is called as the window's is, `(message, filename, lineno, colno,
+ * error)`, and a listener gets the event, with `error`. Answering true from
+ * `onerror`, or `preventDefault()`, ends it there; otherwise the page's Worker
+ * hears `error`, with the message and file but not `error` itself. (A throw in a
+ * timer's callback goes to the console.)
+ *
+ * Listeners on either side take `once`, `signal` and objects with
+ * `handleEvent`. A message that does not read back in the realm it was sent to
+ * is `messageerror`.
+ *
  * `process.exit()` in a worker ends that worker, not the app.
  *
  * A worker has `navigator.storage` and takes file system handles posted to it;
@@ -80,7 +92,7 @@
  *   const { async, value } = Atomics.waitAsync(ctrl, 0, 0);
  *   if (async) await value; // wakes immediately when worker calls Atomics.notify(ctrl, 0, 1)
  */
-class Worker {
+class Worker extends EventTarget {
 
   /**
    * @param {string|URL} url  a path relative to the app directory
@@ -122,7 +134,8 @@ class Worker {
    * the same way and detached on the sender. A `SharedArrayBuffer` shares
    * backing memory directly across main and Worker threads without copying
    * (supporting `Atomics.wait`/`notify`/`waitAsync`); listing one in
-   * `transfer` throws a `TypeError`. Transferring an ImageBitmap moves its
+   * `transfer` throws a DataCloneError, as does a function, a DOM node or
+   * anything else that cannot be cloned. Transferring an ImageBitmap moves its
    * pixels; a Mesh must be transferred (it moves by pointer). A MessagePort
    * must be transferred too: it keeps its other end wherever that is, and the
    * event's `ports` lists those that came.

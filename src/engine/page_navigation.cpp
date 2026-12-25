@@ -2,7 +2,8 @@
 // The app's pages are its folder's files under `bro://app/`: the app document
 // shows one of them (pageUrl_, the folder's index.html at first), and
 // navigating it loads another in its place, as a reload of the app realm.
-// An iframe's document navigates its frame alone.
+// An iframe's document navigates its frame alone, a secondary window's its
+// window.
 
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
@@ -10,6 +11,7 @@
 #include "platform/system_info.h"
 #include "util/asset_path.h"
 #include "util/log.h"
+#include "util/object_url.h"
 #include "util/remote_asset.h"
 
 #include <filesystem>
@@ -112,6 +114,19 @@ bool Engine::navigateDocument(dom::Document* doc, const std::string& url) {
         LOG_INFO("navigation to '%s' opened in the system browser", url.c_str());
         return true;
     }
+    // A page of a frame's own making, or a blank one (iframe.cpp); the app's
+    // own document is a file of its folder.
+    const bool made = util::isObjectURL(url) || url.compare(0, 11, "about:blank") == 0;
+    if (IframeDoc* frame = made ? impl_->iframes_->forDocument(doc) : nullptr) {
+        dom::Element* frameEl = frame->element.get();
+        if (frameEl) impl_->iframes_->navigate(frameEl, url);
+        return frameEl != nullptr;
+    }
+    WindowHost* const host = impl_->windowHosts_->forDocument(doc);
+    if (host && made) {
+        impl_->windowHosts_->navigate(host->id, url);
+        return true;
+    }
     const std::string path = pathForAppUrl(url);
     std::error_code ec;
     if (path.empty() || !fs::exists(path, ec)) {
@@ -121,6 +136,10 @@ bool Engine::navigateDocument(dom::Document* doc, const std::string& url) {
     if (doc == impl_->document_.get()) {
         impl_->pageUrl_ = url;
         requestAppReload();
+        return true;
+    }
+    if (host) {
+        impl_->windowHosts_->navigate(host->id, path + url.substr(std::min(url.size(), url.find_first_of("?#"))));
         return true;
     }
     if (IframeDoc* frame = impl_->iframes_->forDocument(doc)) {

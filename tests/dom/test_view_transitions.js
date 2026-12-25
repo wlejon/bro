@@ -93,6 +93,21 @@ assert(waitUntil(() => goneReady.name === 'resolved'), 'it runs');
 card.remove();
 assert(waitUntil(() => goneDone.name === 'resolved') && document.activeViewTransition === null, 'and ends');
 
+// waitUntil keeps it past its animations, a rejected promise as a settled one.
+let release, refuse;
+const kept = document.startViewTransition(), keptDone = rejection(kept.finished);
+kept.waitUntil(new Promise((r) => { release = r; }));
+kept.waitUntil(new Promise((_, r) => { refuse = r; }));
+advanceTime(3000);
+flush();
+assert(keptDone.name === '' && document.activeViewTransition === kept, 'it waits');
+release();
+advanceTime(100);
+flush();
+assert(keptDone.name === '', 'for both');
+refuse(new Error('no'));
+assert(waitUntil(() => keptDone.name === 'resolved') && document.activeViewTransition === null, 'and then ends');
+
 let threw = '';
 try { document.startViewTransition(5); } catch (e) { threw = e.name; }
 assert(threw === 'TypeError', threw);

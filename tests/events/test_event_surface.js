@@ -43,7 +43,7 @@ input.addEventListener('focus', probe('focus'));
 input.addEventListener('keydown', probe('keydown'));
 b.addEventListener('synthetic', probe('dispatchEvent(Event)'));
 b.addEventListener('custom', probe('dispatchEvent(CustomEvent)'));
-window.addEventListener('storage', probe('storage'));
+window.addEventListener('hashchange', probe('hashchange'));
 const mql = matchMedia('(min-width: 500px)');
 mql.addEventListener('change', probe('matchMedia change'));
 
@@ -53,14 +53,13 @@ input.focus();
 keyDown('KeyA');
 b.dispatchEvent(new Event('synthetic', { bubbles: true, cancelable: true }));
 b.dispatchEvent(new CustomEvent('custom', { detail: 1 }));
-localStorage.setItem('event_surface_probe', String(Date.now()));
-localStorage.removeItem('event_surface_probe');
+location.hash = 'event-surface';
 resize(innerWidth >= 500 ? 400 : 600, innerHeight);
 advanceTime(16);
 flush();
 
 const expected = ['click', 'mousedown', 'wheel', 'focus', 'keydown', 'dispatchEvent(Event)',
-                  'dispatchEvent(CustomEvent)', 'storage', 'matchMedia change'];
+                  'dispatchEvent(CustomEvent)', 'hashchange', 'matchMedia change'];
 for (const name of expected) {
     assert(name in seen, name + ': the listener ran');
     if (name in seen) assert(seen[name].length === 0, name + ': ' + seen[name].join('; '));
@@ -75,9 +74,9 @@ for (const name of ['click', 'dispatchEvent(Event)']) {
     assert(p[p.length - 2] === document && p[p.length - 1] === window,
            name + ': composedPath ends document, window (' + p.length + ' entries)');
 }
-assert(facts['storage'] && facts['storage'].isTrusted === true, 'storage: isTrusted');
-assert(facts['storage'] && facts['storage'].path.length === 1 && facts['storage'].path[0] === window,
-       'storage: composedPath is [window]');
+assert(facts['hashchange'] && facts['hashchange'].isTrusted === true, 'hashchange: isTrusted');
+assert(facts['hashchange'] && facts['hashchange'].path.length === 1 && facts['hashchange'].path[0] === window,
+       'hashchange: composedPath is [window]');
 assert(facts['matchMedia change'] && facts['matchMedia change'].target === mql, 'matchMedia change: target is the list');
 assert(mql instanceof EventTarget, 'a MediaQueryList is an EventTarget');
 

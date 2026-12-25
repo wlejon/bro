@@ -1,5 +1,7 @@
 #include "layout/el_select.h"
+#include "layout/control_text.h"
 #include "layout/draw_traversal.h"
+#include "dom/control_state.h"
 #include "dom/element.h"
 #include "dom/element_geometry.h"
 #include "dom/text_node.h"
@@ -19,66 +21,21 @@ ElSelect::ElSelect(render::Renderer* renderer)
 
 std::vector<ElSelect::Option> ElSelect::getOptions() const {
     std::vector<Option> opts;
-    if (!elem_) return opts;
-
-    auto collect = [&](auto&& self, dom::Element* parent) -> void {
-        for (auto* child : parent->children()) {
-            const std::string& tag = child->tagName();
-            if (tag == "OPTGROUP" || tag == "optgroup") {
-                self(self, child);
-                continue;
-            }
-            if (tag != "OPTION" && tag != "option") continue;
-
-            Option opt;
-            opt.value = child->getAttribute("value");
-
-            std::string text = child->textContent();
-            while (!text.empty() && (text.front() == ' ' || text.front() == '\n' || text.front() == '\t'))
-                text.erase(text.begin());
-            while (!text.empty() && (text.back() == ' ' || text.back() == '\n' || text.back() == '\t'))
-                text.pop_back();
-            opt.text = text;
-
-            if (!child->hasAttribute("value")) opt.value = opt.text;
-
-            {
-                const auto& style = child->computedStyle();
-                auto tt = style.find("text-transform");
-                if (tt != style.end() && !tt->second.empty())
-                    opt.text = DrawTraversal::applyTextTransform(opt.text, tt->second);
-            }
-            opts.push_back(std::move(opt));
-        }
-    };
-    collect(collect, elem_);
+    for (const dom::Element* o : dom::optionsOf(elem_)) {
+        Option opt{dom::optionValue(o), dom::optionLabel(o)};
+        const auto& style = o->computedStyle();
+        auto tt = style.find("text-transform");
+        if (tt != style.end() && !tt->second.empty())
+            opt.text = DrawTraversal::applyTextTransform(opt.text, tt->second, o);
+        opts.push_back(std::move(opt));
+    }
     return opts;
 }
 
-void ElSelect::initSelectedIndex() {
-    if (!elem_) return;
-    if (elem_->hasPendingSelectedIndex()) {
-        selectedIndex_ = elem_->pendingSelectedIndex();
-        return;
-    }
-    int idx = 0;
-    auto findSel = [&](auto&& self, dom::Element* parent) -> bool {
-        for (auto* child : parent->children()) {
-            const std::string& tag = child->tagName();
-            if (tag == "OPTGROUP" || tag == "optgroup") {
-                if (self(self, child)) return true;
-                continue;
-            }
-            if (tag != "OPTION" && tag != "option") continue;
-            if (child->hasAttribute("selected")) {
-                selectedIndex_ = idx;
-                return true;
-            }
-            ++idx;
-        }
-        return false;
-    };
-    findSel(findSel, elem_);
+int ElSelect::selectedIndex() const { return dom::selectedIndexOf(elem_); }
+
+void ElSelect::setSelectedIndex(int idx) {
+    if (elem_) dom::setSelectedIndexOf(elem_, idx);
 }
 
 render::FontRef ElSelect::getFontRef() const {
@@ -107,6 +64,11 @@ void ElSelect::getContentSize(float& w, float& h) {
     auto lm = render::LineMetrics::from(renderer_->measureText("M", fontRef));
 
     auto opts = getOptions();
+    if (fitsContent(elem_)) {   // the option shown only
+        const int shown = selectedIndex();
+        if (shown >= 0 && shown < static_cast<int>(opts.size())) opts = {opts[static_cast<size_t>(shown)]};
+        else opts.clear();
+    }
     float maxW = 0.0f;
     for (auto& opt : opts) {
         if (!opt.text.empty()) {
@@ -182,8 +144,8 @@ void ElSelect::draw(render::Renderer* renderer,
     renderer_->setClip(x, y, w, h);
 
     auto opts = getOptions();
-    int idx = std::clamp(selectedIndex_, 0, std::max(0, static_cast<int>(opts.size()) - 1));
-    if (!opts.empty() && idx < static_cast<int>(opts.size())) {
+    const int idx = selectedIndex();
+    if (idx >= 0 && idx < static_cast<int>(opts.size())) {
         // The label stops short of the arrow, cut with an ellipsis where it
         // does not fit (as Chromium draws it). Clipped only to the box, a long
         // value ran under the arrow and the two read as one smudge.

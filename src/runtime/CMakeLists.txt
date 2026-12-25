@@ -63,7 +63,7 @@ set(_bro_engine_archives
     bro_canvas bro_webgl bro_webgpu bro_wgsl bro_wgsl_spirv bro_audio_inference bro_engine bro_bronze_host bro_bronze_js)
 set(_bro_optional_core_archives
     bro_tile bro_tilecache brotable bro_terminal bro_a11y bro_compositor bro_dynamics bro_scene
-    bro_video bro_eye bro_avif broimage brodbus
+    bro_video bro_eye bro_avif bro_pdf_read bro_pdf_write bro_pdf_edit bro_pdf_check bro_geo bro_linalg bro_cad bro_lottie broimage brodbus
     brotensor_core brotensor_api bromesh brass)
 # With static packs brotensor's own interface whole-archives its backends (kept,
 # as static embedders register them through it); naming them here as well would

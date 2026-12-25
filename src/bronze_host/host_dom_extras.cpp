@@ -16,6 +16,7 @@
 //   parseHTMLUnsafe(html)               a new document
 //   treeVersion(node)                   a number that differs once the node's
 //                                       document has been changed
+//   isNode, following, position...      js/traversal.js's (host_traversal.cpp)
 
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_class.h"
@@ -26,8 +27,10 @@
 #include "bronze_host/host_node.h"
 #include "bronze_host/host_range.h"
 #include "bronze_host/host_runtime.h"
+#include "bronze_host/host_trusted_types.h"
 #include "bronze_host/host_values.h"
 
+#include "dom/control_state.h"
 #include "dom/declarative_shadow.h"
 #include "dom/document.h"
 #include "dom/element.h"
@@ -128,9 +131,7 @@ struct CaretHit {
 };
 
 // A text field's text, which its offsets count in.
-std::string fieldText(dom::Element* el) {
-    return el->hasAttribute("value") || !el->textareaControl() ? el->getAttribute("value") : el->textContent();
-}
+std::string fieldText(dom::Element* el) { return dom::editText(el); }
 
 // An element with a picture or a control for content: a caret stands beside
 // it, never in it.
@@ -195,6 +196,7 @@ void installDomExtrasHooks() {
 
     ObjectBuilder b;
     defineHighlightHooks(b);
+    installTraversalHooks(b);
 
     b.def("caretFromPoint", 2, [](Value, std::span<const Value> a) -> Value {
         engine::Engine* e = hostEngine();
@@ -224,7 +226,8 @@ void installDomExtrasHooks() {
     });
 
     b.def("parseHTMLUnsafe", 1, [](Value, std::span<const Value> a) -> Value {
-        dom::Document* doc = parseIntoNewDocument(ev::toUtf8(argAt(a, 0)));
+        dom::Document* doc =
+            parseIntoNewDocument(trustedSinkText(argAt(a, 0), TrustedKind::Html, "Document parseHTMLUnsafe"));
         dom::attachDeclarativeShadowRoots(doc);
         doc->setContentType("text/html");
         return hostDocumentValue(doc);

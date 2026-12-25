@@ -28,9 +28,48 @@ PseudoId idOf(std::string text) {
 
 }  // namespace
 
+namespace {
+
+struct Fixed {
+    PseudoId id;
+    const char* name;
+    bool oneColon;  // CSS 2's, which one colon spells too
+};
+constexpr Fixed kFixed[] = {
+    {PseudoId::Before, "::before", true},
+    {PseudoId::After, "::after", true},
+    {PseudoId::Marker, "::marker", false},
+    {PseudoId::FirstLine, "::first-line", true},
+    {PseudoId::FirstLetter, "::first-letter", true},
+    {PseudoId::Placeholder, "::placeholder", false},
+    {PseudoId::Selection, "::selection", false},
+    {PseudoId::Backdrop, "::backdrop", false},
+    {PseudoId::FileSelectorButton, "::file-selector-button", false},
+};
+
+}  // namespace
+
+bool parsePseudo(std::string_view text, PseudoId& out) {
+    // The name ignores case; what is in the parentheses is the page's own.
+    std::string s(text);
+    const size_t open = s.find('(');
+    for (size_t i = 0; i < s.size() && i < open; ++i)
+        if (s[i] >= 'A' && s[i] <= 'Z') s[i] = static_cast<char>(s[i] - 'A' + 'a');
+    for (const Fixed& f : kFixed) {
+        if (s == f.name || (f.oneColon && s == f.name + 1)) {
+            out = f.id;
+            return true;
+        }
+    }
+    const PseudoId id = viewTransitionPseudo(s);
+    if (id == PseudoId::None) return false;
+    out = id;
+    return true;
+}
+
 const char* pseudoName(PseudoId p) {
-    if (p == PseudoId::Before) return "::before";
-    if (p == PseudoId::After) return "::after";
+    for (const Fixed& f : kFixed)
+        if (p == f.id) return f.name;
     if (!isViewTransitionPseudo(p)) return "";
     const Names& n = names();
     const size_t i = static_cast<uint32_t>(p) - static_cast<uint32_t>(PseudoId::FirstViewTransition);

@@ -18,7 +18,9 @@ const HostClass& dataTransferHostClass();
 const HostClass& svgElementHostClass();
 const HostClass& characterDataHostClass();
 const HostClass& textHostClass();
+const HostClass& cdataSectionHostClass();
 const HostClass& commentHostClass();
+const HostClass& processingInstructionHostClass();
 const HostClass& documentFragmentHostClass();
 const HostClass& documentTypeHostClass();
 const HostClass& domImplementationHostClass();
@@ -28,6 +30,8 @@ const HostClass& domImplementationHostClass();
 // `new Document()`.
 void decorateDocumentNode(ObjectBuilder& b, dom::Document* fixed);
 void decorateDocumentTypeProto(ObjectBuilder& b);
+// host_document_members.cpp: body, head, title, the collections and the like.
+void decorateDocumentMembers(ObjectBuilder& b, dom::Document* fixed);
 Value documentConstructor(Value, std::span<const Value>);
 // The interface prototype for a document object: HTMLDocument or XMLDocument.
 Value documentInterfaceProto(const dom::Document* doc);
@@ -39,6 +43,8 @@ Value elementInterfaceProto(const dom::Element* el);
 void decorateDocumentProto(ObjectBuilder& b);
 
 void installHtmlInterfaces();
+// Elements by id as globals (host_named_access.cpp), once per process.
+void installNamedAccess();
 // Node.prototype inherits EventTarget.prototype (bronze's builtin).
 void chainNodeOntoEventTarget();
 // Registers HTMLRemoteViewElement's prototype decorator (supplied by the

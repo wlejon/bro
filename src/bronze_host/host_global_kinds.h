@@ -4,7 +4,7 @@
 // attribute kinds of the Window's (and a WorkerGlobalScope's) members, over
 // bronze's host-global kinds (embed.h, GlobalKind / registerGlobalAccessor).
 //
-//   readonly attribute (document, navigator, history, customElements, ...):
+//   readonly attribute (document, navigator, history, ...):
 //     registerHostGlobal(name, v, GlobalKind::Readonly). A sloppy write is a
 //     no-op, a strict one a TypeError, and the bare name keeps answering.
 //   [Replaceable] (self, parent, frames, screen, performance, ...) and every

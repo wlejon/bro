@@ -34,54 +34,29 @@
     'use strict';
 
     const g = globalThis;
-    const state = new WeakMap();   // Notification -> { listeners, closed, id }
+    const state = new WeakMap();   // Notification -> { heard, handlers, closed, id }
+    const EARLIER = {};            // the constructor's title for one posted before: shown nowhere
     const tagIds = new Map();      // tag -> the native id it was last shown with
     const live = new Map();        // native id -> the Notification the page holds
     const MAX_ACTIONS = 4;
 
-    function makeEvent(type, target, extra) {
-        let ev = null;
-        if (typeof g.Event === 'function') {
-            try { ev = new g.Event(type); } catch (e) { ev = null; }
+    function makeEvent(type, extra) {
+        const ev = new g.Event(type);
+        for (const k of Object.keys(extra || {})) {
+            Object.defineProperty(ev, k, { value: extra[k], enumerable: true, configurable: true });
         }
-        if (!ev) ev = { type };
-        try {
-            if (target) {
-                Object.defineProperty(ev, 'target', { value: target, configurable: true });
-                Object.defineProperty(ev, 'currentTarget', { value: target, configurable: true });
-            }
-            if (extra) {
-                for (const k of Object.keys(extra)) {
-                    Object.defineProperty(ev, k, { value: extra[k], enumerable: true, configurable: true });
-                }
-            }
-        } catch (e) { /* the Event's own accessors stay */ }
         return ev;
     }
 
     function listens(target, type) {
-        if (typeof target['on' + type] === 'function') return true;
-        const s = state.get(target);
-        const list = s && s.listeners.get(type);
-        return !!(list && list.size);
+        return state.get(target).heard.some((h) => h.type === type);
     }
 
     function fire(target, type, extra) {
-        const ev = makeEvent(type, target, extra);
-        const handler = target['on' + type];
-        if (typeof handler === 'function') {
-            try { handler.call(target, ev); } catch (e) { console.error(e); }
-        }
         const s = state.get(target);
-        const list = s && s.listeners.get(type);
-        if (list) {
-            for (const l of Array.from(list)) {
-                try {
-                    if (typeof l === 'function') l.call(target, ev);
-                    else if (l && typeof l.handleEvent === 'function') l.handleEvent(ev);
-                } catch (e) { console.error(e); }
-            }
-        }
+        const once = s.heard.filter((h) => h.type === type && h.once);
+        target.dispatchEvent(makeEvent(type, extra));
+        s.heard = s.heard.filter((h) => !once.includes(h));
     }
 
     // An icon as a file the desktop can read: an absolute path as it is, an
@@ -145,7 +120,7 @@
     function rebuild(payload) {
         let p = {};
         try { p = JSON.parse(payload) || {}; } catch (e) { p = {}; }
-        const n = Object.create(Notification.prototype);
+        const n = new Notification(EARLIER);
         const def = (name, value) => Object.defineProperty(n, name, { value, enumerable: true, configurable: true });
         def('title', typeof p.title === 'string' ? p.title : '');
         def('body', typeof p.body === 'string' ? p.body : '');
@@ -164,19 +139,13 @@
             action: String(a.action), title: String(a.title), icon: a.icon ? String(a.icon) : '',
         })) : []));
         def('vibrate', Object.freeze([]));
-        n.onclick = null;
-        n.onshow = null;
-        n.onerror = null;
-        n.onclose = null;
-        state.set(n, { listeners: new Map(), closed: true, id: 0 });
         return n;
     }
 
     function dispatchOnWindow(type, extra) {
         const target = g.window || g;
         if (!target || typeof target.dispatchEvent !== 'function') return;
-        const ev = makeEvent(type, null, extra);
-        try { target.dispatchEvent(ev); } catch (e) { console.error(e); }
+        target.dispatchEvent(makeEvent(type, extra));
     }
 
     // host_notification.cpp: the user clicked (type 'click', with `action`)
@@ -210,14 +179,15 @@
     }
     g.__bro_notificationActivated = activated;
 
-    class Notification {
+    class Notification extends g.EventTarget {
         constructor(title, options) {
-            if (new.target === undefined) {
-                throw new TypeError("Failed to construct 'Notification': Please use the 'new' operator.");
-            }
             if (arguments.length < 1) {
                 throw new TypeError("Failed to construct 'Notification': 1 argument required, but only 0 present.");
             }
+            super();
+            const s = { heard: [], handlers: {}, closed: title === EARLIER, id: 0 };
+            state.set(this, s);
+            if (title === EARLIER) return;
             const o = options === undefined || options === null ? {} : options;
             if (typeof o !== 'object') {
                 throw new TypeError("Failed to construct 'Notification': The options are not an object.");
@@ -238,12 +208,6 @@
             def('timestamp', typeof o.timestamp === 'number' ? o.timestamp : Date.now());
             def('actions', Object.freeze(normalizeActions(o.actions)));
             def('vibrate', Object.freeze([]));
-            this.onclick = null;
-            this.onshow = null;
-            this.onerror = null;
-            this.onclose = null;
-            const s = { listeners: new Map(), closed: false, id: 0 };
-            state.set(this, s);
 
             let id = 0;
             const bro = g.bro;
@@ -285,27 +249,26 @@
             g.setTimeout(function () { fire(self, 'close'); }, 0);
         }
 
-        addEventListener(type, listener) {
-            if (listener === null || listener === undefined) return;
+        // EventTarget's own, with a note of who listens: a click nobody here
+        // listens for goes to window.
+        addEventListener(type, listener, options) {
+            super.addEventListener(type, listener, options);
+            const o = options && typeof options === 'object' ? options : { capture: !!options };
+            if (!listener || (o.signal && o.signal.aborted)) return;
+            const entry = { type: String(type), listener, capture: !!o.capture, once: !!o.once };
             const s = state.get(this);
-            if (!s) return;
-            const key = String(type);
-            if (!s.listeners.has(key)) s.listeners.set(key, new Set());
-            s.listeners.get(key).add(listener);
-        }
-
-        removeEventListener(type, listener) {
-            const s = state.get(this);
-            const list = s && s.listeners.get(String(type));
-            if (list) list.delete(listener);
-        }
-
-        dispatchEvent(event) {
-            if (!event || typeof event.type !== 'string') {
-                throw new TypeError("Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.");
+            if (s.heard.some((h) => h.type === entry.type && h.listener === listener && h.capture === entry.capture)) return;
+            s.heard.push(entry);
+            if (o.signal) {
+                o.signal.addEventListener('abort', () => { s.heard = s.heard.filter((h) => h !== entry); }, { once: true });
             }
-            fire(this, event.type);
-            return true;
+        }
+
+        removeEventListener(type, listener, options) {
+            super.removeEventListener(type, listener, options);
+            const capture = !!(options && typeof options === 'object' ? options.capture : options);
+            const s = state.get(this);
+            s.heard = s.heard.filter((h) => !(h.type === String(type) && h.listener === listener && h.capture === capture));
         }
 
         static get permission() { return 'granted'; }
@@ -318,6 +281,18 @@
         }
 
         static get maxActions() { return MAX_ACTIONS; }
+    }
+    for (const type of ['click', 'show', 'error', 'close']) {
+        Object.defineProperty(Notification.prototype, 'on' + type, {
+            get() { return state.get(this).handlers[type] || null; },
+            set(fn) {
+                const handlers = state.get(this).handlers;
+                if (handlers[type]) this.removeEventListener(type, handlers[type]);
+                handlers[type] = typeof fn === 'function' ? fn : null;
+                if (handlers[type]) this.addEventListener(type, handlers[type]);
+            },
+            enumerable: true, configurable: true,
+        });
     }
     Object.defineProperty(Notification.prototype, Symbol.toStringTag, {
         value: 'Notification', configurable: true,

@@ -32,6 +32,7 @@ inline bool paintGeometryDiffers(const htmlayout::layout::LayoutBox& a,
         const auto p = drawn(a), q = drawn(b);
         if (p.dx != q.dx || p.dy != q.dy || p.hidden != q.hidden) return true;
     }
+    if (a.math != b.math) return true;
     if (a.textRuns.size() != b.textRuns.size()) return true;
     for (size_t i = 0; i < a.textRuns.size(); ++i) {
         const auto& p = a.textRuns[i];
@@ -41,6 +42,9 @@ inline bool paintGeometryDiffers(const htmlayout::layout::LayoutBox& a,
             p.part != q.part || p.fontSize != q.fontSize)
             return true;
     }
+    if (a.fragments.size() != b.fragments.size()) return true;
+    for (size_t i = 0; i < a.fragments.size(); ++i)
+        if (rectNe(a.fragments[i], b.fragments[i])) return true;
     if (a.partBoxes.size() != b.partBoxes.size()) return true;
     for (size_t i = 0; i < a.partBoxes.size(); ++i) {
         const auto& p = a.partBoxes[i];

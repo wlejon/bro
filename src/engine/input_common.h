@@ -36,6 +36,11 @@ inline bool keyTypesText(const dom::KeyboardEvent& evt) {
     return !named || key == "Dead" || key == "Process" || key == "Unidentified";
 }
 
+// Put on the clipboard what a dispatched copy or cut leaves there: the formats
+// its listener set, when it cancelled the event, else `selection`. False with
+// nothing to put there, or when the clipboard refused it.
+bool storeCopied(const dom::ClipboardEvent& evt, const std::string& selection);
+
 int platformToDomButton(int platformButton);
 
 int domButtonMask(int domButton);

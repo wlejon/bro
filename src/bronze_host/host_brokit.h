@@ -24,6 +24,7 @@ void dropBrokitPumpsForCompartment(uint64_t compartmentId);
 // Lazy installers invoked on first access by host_js_modules.cpp.
 void installBrokitIndexedDbJsApi();
 void installBrokitCompressionJsApi();
+void installBrokitZlibJsApi();
 void installBrokitSqliteJsApi();
 void installBrokitNetJsApi();
 void installBrokitCryptoJsApi();

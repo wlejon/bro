@@ -29,11 +29,15 @@ struct MediaCommand {
 
 /// Shows `now` in the desktop's media controls and takes the media keys, or
 /// with `active` false gives both up. Main thread. macOS: Control Center's Now
-/// Playing (MediaPlayer). Headless and elsewhere it is only recorded.
+/// Playing (MediaPlayer). Windows: the main window's SystemMediaTransportControls.
+/// Linux: an MPRIS player on the session bus. Headless it is only recorded.
 void setNowPlaying(const NowPlaying& now);
+/// Whose it is, for the desktops that do not know it from the window (Linux).
+/// Before the first setNowPlaying.
+void nameNowPlaying(const std::string& appId, const std::string& appName);
 /// What was last set.
 const NowPlaying& nowPlaying();
-/// Whether the desktop is told (macOS, with a window).
+/// Whether the desktop is told: not headless, nor on a Linux build without D-Bus.
 bool nowPlayingNative();
 
 /// A command from the desktop (any thread), and all that have come since the
@@ -41,8 +45,7 @@ bool nowPlayingNative();
 void queueMediaCommand(const MediaCommand& command);
 std::vector<MediaCommand> takeMediaCommands();
 
-#ifdef __APPLE__
-void showNowPlaying(const NowPlaying& now);  // desktop_now_playing_mac.mm
-#endif
+/// The platform's half: desktop_now_playing_mac.mm, _win.cpp, _linux.cpp.
+void showNowPlaying(const NowPlaying& now);
 
 }  // namespace bro::platform::desktop

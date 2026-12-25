@@ -1,105 +1,148 @@
-// The namespaced attribute methods (DOM §4.9): setAttributeNS,
-// getAttributeNS, hasAttributeNS, removeAttributeNS.
+// The namespaced attribute methods (DOM 4.9): setAttributeNS, getAttributeNS,
+// hasAttributeNS, removeAttributeNS, and what js/attr.js makes Attr nodes of.
 //
-// The element keeps its attributes by qualified name (`xlink:href`, as the
-// parser leaves an SVG one), so an attribute's namespace is its prefix's:
-// none for an unprefixed name, the XLink / XML / XMLNS namespaces for those
-// prefixes. Another prefix (`setAttributeNS('urn:x', 'x:a', v)`) stands for
-// whatever namespace a lookup names, so long as it names one: the element
-// does not record which. A lookup by (namespace, local name) matches the
-// attribute whose local part and namespace both match, whatever its prefix.
+// An attribute is one of Element::attributes() when it has no namespace or
+// its name says it (`xlink:href`), and one of namespacedAttributes()
+// otherwise (dom/namespaced_attributes.h). A lookup by (namespace, local
+// name) finds it in either, whatever its prefix.
 
+#include "bronze_host/bronze_host.h"
 #include "bronze_host/host_builder.h"
+#include "bronze_host/host_custom_elements.h"
 #include "bronze_host/host_element.h"
-#include "bronze_host/host_globals_internal.h"
+#include "bronze_host/host_element_video.h"
 #include "bronze_host/host_node.h"
+#include "bronze_host/host_qualified_name.h"
+#include "bronze_host/host_reflect.h"
+#include "bronze_host/host_trusted_types.h"
 #include "bronze_host/host_values.h"
 
 #include "dom/element.h"
+#include "dom/namespaced_attributes.h"
 
 #include <string>
+#include <vector>
 
 namespace bro::bronze_host {
 
 namespace {
 
-constexpr const char* kXlinkNs = "http://www.w3.org/1999/xlink";
-constexpr const char* kXmlNs = "http://www.w3.org/XML/1998/namespace";
-constexpr const char* kXmlnsNs = "http://www.w3.org/2000/xmlns/";
-
-// Whether the attribute named `qname` is in namespace `ns` ("" for none).
-bool attributeInNamespace(const std::string& qname, const std::string& ns) {
-    const size_t colon = qname.find(':');
-    if (colon == std::string::npos) return ns == (qname == "xmlns" ? kXmlnsNs : "");
-    const std::string prefix = qname.substr(0, colon);
-    if (prefix == "xlink") return ns == kXlinkNs;
-    if (prefix == "xml") return ns == kXmlNs;
-    if (prefix == "xmlns") return ns == kXmlnsNs;
-    return !ns.empty();
+dom::Element* receiver(Value self) {
+    HostNodeState* st = hostNodeStateOfValue(self);
+    if (!st) ev::throwTypeError("Illegal invocation");
+    return st->el;
 }
 
-std::string localPart(const std::string& qname) {
-    const size_t colon = qname.find(':');
-    return colon == std::string::npos ? qname : qname.substr(colon + 1);
-}
-
-// The qualified name of `el`'s attribute (ns, local), or "" for none.
-std::string findAttribute(const dom::Element* el, const std::string& ns, const std::string& local) {
+// The name in attributes() of (ns, local), or "" for none.
+std::string plainName(const dom::Element* el, const std::string& ns, const std::string& local) {
     for (const auto& [name, value] : el->attributes()) {
         (void)value;
-        if (localPart(name) == local && attributeInNamespace(name, ns)) return name;
+        if (name.size() >= local.size() && dom::impliedAttributeNamespace(name) == ns &&
+            dom::attributeLocalName(ns, name) == local)
+            return name;
     }
     if (ns.empty() && local == "style" && el->hasAttribute("style")) return "style";
     return {};
 }
 
+void writePlain(dom::Element* el, const std::string& name, const std::string& value) {
+    if (name != "src" || !setMediaSource(el, value)) writeReflected(el, name, value);
+}
+
+// Sets (ns, local name of `name`); one that is there keeps its prefix, unless
+// `rename`.
+void setEntry(dom::Element* el, const std::string& ns, const std::string& name, const std::string& value,
+              bool rename) {
+    const CustomAttributeNamespace custom(ns);
+    const std::string local = dom::attributeLocalName(ns, name);
+    const bool implied = dom::impliedAttributeNamespace(name) == ns;
+    if (std::string plain = plainName(el, ns, local); !plain.empty()) {
+        if (!rename || plain == name) return writePlain(el, plain, value);
+        removeReflected(el, plain);
+    } else if (dom::findNamespacedAttribute(el, ns, local)) {
+        if (!rename || !implied) {
+            dom::setNamespacedAttribute(el, ns, name, value, rename);
+            return runCustomElementReactions();
+        }
+        dom::removeNamespacedAttribute(el, ns, local);
+    }
+    if (implied || ns.empty()) return writePlain(el, name, value);
+    dom::setNamespacedAttribute(el, ns, name, value);
+    runCustomElementReactions();
+}
+
 std::string nsArg(std::span<const Value> a, size_t i) {
-    Value v = argAt(a, i);
-    return ev::isNull(v) || ev::isUndefined(v) ? std::string() : ev::toUtf8(v);
+    const Value v = argAt(a, i);
+    return ev::isNull(v) || ev::isUndefined(v) ? std::string() : hostDomString(v);
 }
 
 }  // namespace
 
 void decorateElementNamespacedAttributes(ObjectBuilder& b) {
-    b.def("setAttributeNS", 3, [](Value self_, std::span<const Value> a) -> Value {
-        HostNodeState* st = hostNodeStateOfValue(self_);
-        if (!st || !st->el) return ev::undefined();
+    b.def("setAttributeNS", 3, [](Value self, std::span<const Value> a) -> Value {
+        const ev::Persistent held(self);
+        dom::Element* el = receiver(self);
         const std::string ns = nsArg(a, 0);
-        const std::string qname = ev::toUtf8(argAt(a, 1));
-        const std::string value = hostDomString(argAt(a, 2));
-        const size_t colon = qname.find(':');
-        if (qname.empty() || (colon != std::string::npos && ns.empty())) {
-            return ev::throwValue(hostMakeDomError(
-                "NamespaceError", "setAttributeNS: '" + qname + "' has a prefix and no namespace"));
-        }
-        // The attribute (ns, local) is replaced whatever prefix it had.
-        const std::string existing = findAttribute(st->el, ns, localPart(qname));
-        const bool had = !existing.empty();
-        const std::string oldVal = had ? st->el->getAttribute(existing) : std::string();
-        if (had && existing != qname) st->el->removeAttribute(existing);
-        st->el->setAttribute(had ? existing : qname, value);
-        onCustomElementAttributeChanged(st->el, localPart(qname), had ? oldVal.c_str() : nullptr, value.c_str());
+        const std::string name = hostDomString(argAt(a, 1));
+        validateQualifiedName(ns, name, NameContext::Attribute);
+        const std::string value = trustedAttributeText(el, ns.empty() ? name : std::string(), argAt(a, 2));
+        // (The conversions may have run script.)
+        if ((el = receiver(held.get()))) setEntry(el, ns, name, value, false);
         return ev::undefined();
     });
-    b.def("getAttributeNS", 2, [](Value self_, std::span<const Value> a) -> Value {
-        HostNodeState* st = hostNodeStateOfValue(self_);
-        if (!st || !st->el) return ev::null();
-        const std::string name = findAttribute(st->el, nsArg(a, 0), ev::toUtf8(argAt(a, 1)));
-        return name.empty() ? ev::null() : ev::fromUtf8(st->el->getAttribute(name));
+    b.def("getAttributeNS", 2, [](Value self, std::span<const Value> a) -> Value {
+        const ev::Persistent held(self);
+        const std::string ns = nsArg(a, 0), local = hostDomString(argAt(a, 1));
+        const dom::Element* el = receiver(held.get());
+        if (!el) return ev::null();
+        if (const auto* own = dom::findNamespacedAttribute(el, ns, local)) return ev::fromUtf8(own->value);
+        const std::string name = plainName(el, ns, local);
+        return name.empty() ? ev::null() : ev::fromUtf8(el->getAttribute(name));
     });
-    b.def("hasAttributeNS", 2, [](Value self_, std::span<const Value> a) -> Value {
-        HostNodeState* st = hostNodeStateOfValue(self_);
-        if (!st || !st->el) return ev::fromBool(false);
-        return ev::fromBool(!findAttribute(st->el, nsArg(a, 0), ev::toUtf8(argAt(a, 1))).empty());
+    b.def("hasAttributeNS", 2, [](Value self, std::span<const Value> a) -> Value {
+        const ev::Persistent held(self);
+        const std::string ns = nsArg(a, 0), local = hostDomString(argAt(a, 1));
+        const dom::Element* el = receiver(held.get());
+        return ev::fromBool(el && (dom::findNamespacedAttribute(el, ns, local) || !plainName(el, ns, local).empty()));
     });
-    b.def("removeAttributeNS", 2, [](Value self_, std::span<const Value> a) -> Value {
-        HostNodeState* st = hostNodeStateOfValue(self_);
-        if (!st || !st->el) return ev::undefined();
-        const std::string name = findAttribute(st->el, nsArg(a, 0), ev::toUtf8(argAt(a, 1)));
-        if (name.empty()) return ev::undefined();
-        const std::string oldVal = st->el->getAttribute(name);
-        st->el->removeAttribute(name);
-        onCustomElementAttributeChanged(st->el, localPart(name), oldVal.c_str(), nullptr);
+    b.def("removeAttributeNS", 2, [](Value self, std::span<const Value> a) -> Value {
+        const ev::Persistent held(self);
+        const std::string ns = nsArg(a, 0), local = hostDomString(argAt(a, 1));
+        dom::Element* el = receiver(held.get());
+        if (!el) return ev::undefined();
+        const CustomAttributeNamespace custom(ns);
+        if (dom::removeNamespacedAttribute(el, ns, local)) runCustomElementReactions();
+        else if (const std::string name = plainName(el, ns, local); !name.empty()) removeReflected(el, name);
+        return ev::undefined();
+    });
+
+    // js/attr.js takes these three off the prototype as it loads.
+    //
+    // [namespace or null, name, namespace or null, name, ...], in order.
+    b.def("__attributeEntries", 0, [](Value self, std::span<const Value>) -> Value {
+        const dom::Element* el = receiver(self);
+        const std::vector<dom::AttributeEntry> all =
+            el ? dom::allAttributes(el) : std::vector<dom::AttributeEntry>();
+        return hostArrayOf(all.size() * 2, [&all](size_t i) {
+            const dom::AttributeEntry& e = all[i / 2];
+            if (i % 2) return ev::fromUtf8(e.name);
+            return e.ns.empty() ? ev::null() : ev::fromUtf8(e.ns);
+        });
+    });
+    // (namespace, name, value, whether an attribute there takes this prefix)
+    b.def("__setAttributeEntry", 4, [](Value self, std::span<const Value> a) -> Value {
+        const ev::Persistent held(self);
+        const std::string ns = nsArg(a, 0), name = hostDomString(argAt(a, 1)), value = hostDomString(argAt(a, 2));
+        const bool rename = boolAt(a, 3);
+        if (dom::Element* el = receiver(held.get())) setEntry(el, ns, name, value, rename);
+        return ev::undefined();
+    });
+    // createAttribute's check of (name), and createAttributeNS's of (name, ns).
+    b.def("__checkAttributeName", 2, [](Value, std::span<const Value> a) -> Value {
+        const std::string name = hostDomString(argAt(a, 0));
+        if (!ev::isUndefined(argAt(a, 1))) validateQualifiedName(nsArg(a, 1), name, NameContext::Attribute);
+        else if (!isValidAttributeLocalName(name))
+            ev::throwValue(hostMakeDomError("InvalidCharacterError", "'" + name + "' is not a valid attribute name."));
         return ev::undefined();
     });
 }

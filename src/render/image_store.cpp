@@ -83,12 +83,10 @@ bool decodeImageData(const uint8_t* bytes, size_t len, bool orient, DecodedImage
         return true;
     }
 
-    // An animated GIF / WebP an element shows: its frames, decoded through
-    // broimage (render/animated_image.h). Only those two can animate, and
-    // only they are copied to be kept.
-    const bool gif = len >= 6 && std::memcmp(bytes, "GIF8", 4) == 0;
-    const bool webp = len >= 12 && std::memcmp(bytes, "RIFF", 4) == 0 && std::memcmp(bytes + 8, "WEBP", 4) == 0;
-    if (animate && (gif || webp)) {
+    // An animation an element shows (GIF, WebP, JPEG XL): its frames,
+    // decoded through broimage (render/animated_image.h). Only a file that
+    // says it animates is copied to be kept.
+    if (animate && broimage::is_animated(bytes, len)) {
         auto dec = broimage::open_frames(std::make_shared<const std::vector<uint8_t>>(bytes, bytes + len));
         broimage::AnimationFrame first;
         if (dec && dec->frame_count() > 1 && dec->next(first)) {

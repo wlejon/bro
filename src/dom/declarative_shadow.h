@@ -20,6 +20,10 @@ class ShadowRoot;
 // one of the HTML elements the DOM standard lists.
 bool isValidShadowHost(const Element* el);
 
+// Asked of a valid host before its markup gives it a shadow root: false for a
+// custom element whose class has disabled them.
+void setShadowHostQuery(bool (*allowed)(Element* el));
+
 // Every declarative shadow root below `root`, in template contents and in the
 // new shadow roots too. A template that is a direct child of `root` stays: its
 // parent was the parser's context, not an element it made.

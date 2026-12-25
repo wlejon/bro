@@ -29,6 +29,8 @@ public:
     virtual bool feed(const uint8_t* data, size_t size, SegmentSink& sink) = 0;
     /// Forgets a segment that is half there. Its tracks stay.
     virtual void reset() = 0;
+    /// Whether the bytes so far end within a piece of sound or picture.
+    virtual bool midway() const { return false; }
     const std::string& error() const { return error_; }
 
 protected:
@@ -39,7 +41,9 @@ protected:
     std::string error_;
 };
 
-/// For "video/webm", "audio/mp4" and the like, whatever follows it; null for another container.
+/// For "video/webm", "audio/mp4", "audio/aac" (ADTS) and the like, whatever follows it; null for another container.
 std::unique_ptr<SegmentParser> makeSegmentParser(const std::string& type);
+/// Whether what is of that type says no times of its own: its frames go one after another.
+bool saysNoTimes(const std::string& type);
 
 } // namespace bro::video

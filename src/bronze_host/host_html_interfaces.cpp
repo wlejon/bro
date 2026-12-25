@@ -1,9 +1,11 @@
 #include "bronze_host/host_html_interfaces.h"
+#include "bronze_host/host_attr_elements.h"
 #include "bronze_host/host_context.h"
 #include "bronze_host/host_dom_lists.h"
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_canvas2d.h"
 #include "bronze_host/host_canvas_path2d.h"
+#include "bronze_host/host_custom_elements.h"
 #include "bronze_host/host_shadow_dom.h"
 #include "bronze_host/host_template.h"
 #include "bronze_host/host_iframe.h"
@@ -14,18 +16,26 @@
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_events.h"
 #include "bronze_host/host_globals_internal.h"
+#include "bronze_host/host_form_element.h"
+#include "bronze_host/host_form_objects.h"
+#include "bronze_host/host_html_globals.h"
 #include "bronze_host/host_node.h"
+#include "bronze_host/host_reflect.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_svg_interfaces.h"
+#include "bronze_host/host_trusted_types.h"
 #include "bronze_host/host_url_reflect.h"
+#include "bronze_host/host_validity_state.h"
 #include "bronze_host/host_values.h"
 #include "engine/engine.h"
+#include "dom/control_state.h"
 #include "dom/document.h"
 #include "dom/text_node.h"
 #include "util/remote_asset.h"
 
 #include <cctype>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include <unordered_map>
@@ -66,7 +76,9 @@ HostClass g_elementClass;
 HostClass g_htmlElementClass;
 HostClass g_characterDataClass;
 HostClass g_textClass;
+HostClass g_cdataSectionClass;
 HostClass g_commentClass;
+HostClass g_processingInstructionClass;
 HostClass g_documentFragmentClass;
 
 HostClass g_htmlCanvasElementClass;
@@ -98,116 +110,54 @@ HostClass g_htmlBodyElementClass;
 HostClass g_htmlMediaElementClass;
 HostClass g_htmlVideoElementClass;
 HostClass g_htmlAudioElementClass;
-HostClass g_audioClass;
 HostClass g_htmlDetailsElementClass;
 HostClass g_htmlTerminalElementClass;
 HostClass g_htmlRemoteViewElementClass;
 
 // `new Option(text, value, defaultSelected, selected)`, the legacy factory:
-// an <option> holding `text`, with `value` when one is given. Selectedness
-// is the `selected` attribute here, so either flag sets it.
-Value optionConstructor(Value, std::span<const Value> a) {
+// an <option> holding `text`, with `value` when one is given.
+Value optionConstructor(Value self, std::span<const Value> a) {
+    if (constructsCustomizedBuiltin(self)) return constructCustomizedBuiltin(self);
     // The calling compartment's document, never another's.
     dom::Document* doc = currentHostDocument();
     if (!doc) return ev::throwError("new Option(): the engine has no document");
     dom::Element* el = doc->createElement("option");
     if (!el) return ev::throwError("new Option(): the document refused an <option>");
     if (!a.empty() && !a[0].isUndefined()) {
-        std::string text = ev::toUtf8(a[0]);
+        std::string text = hostDomString(a[0]);
         if (!text.empty()) el->appendChild(doc->createTextNode(text));
     }
-    if (a.size() > 1 && !a[1].isUndefined()) el->setAttribute("value", ev::toUtf8(a[1]));
+    if (a.size() > 1 && !a[1].isUndefined()) el->setAttribute("value", hostDomString(a[1]));
     const bool defaultSelected = a.size() > 2 && ev::toBool(a[2]);
     const bool selected = a.size() > 3 && ev::toBool(a[3]);
-    if (defaultSelected || selected) el->setAttribute("selected", "");
+    if (defaultSelected) el->setAttribute("selected", "");
+    // Whether it is selected now, with `selected` still to follow the attribute.
+    if (selected != defaultSelected) el->ensureControlState().selected = selected ? 1 : 0;
     return hostElementValue(el);
 }
 
-// HTMLDetailsElement.open reflects the `open` attribute; the UA sheet shows
-// the details' content only while it is present.
-void decorateDetailsProto(ObjectBuilder& b) {
-    b.accessor(
-        "open",
-        [](Value self, std::span<const Value>) -> Value {
-            HostNodeState* st = hostNodeStateOfValue(self);
-            return ev::fromBool(st && st->el && st->el->hasAttribute("open"));
-        },
-        [](Value self, std::span<const Value> a) -> Value {
-            HostNodeState* st = hostNodeStateOfValue(self);
-            if (!st || !st->el) return ev::undefined();
-            if (ev::toBool(argAt(a, 0))) st->el->setAttribute("open", "");
-            else st->el->removeAttribute("open");
-            return ev::undefined();
-        });
+// HTMLScriptElement.supports(type): the kinds of script there are.
+Value scriptSupports(Value, std::span<const Value> a) {
+    const std::string type = hostDomString(argAt(a, 0));
+    return ev::fromBool(type == "classic" || type == "module" || type == "importmap");
 }
 
-// HTMLScriptElement.src: the src attribute as an absolute URL, resolved
-// against the document's base URL ("" without the attribute). Potree finds
-// its own folder from document.currentScript.src.
-void decorateScriptProto(ObjectBuilder& b) {
-    b.accessor(
-        "src",
-        [](Value self, std::span<const Value>) -> Value {
-            HostNodeState* st = hostNodeStateOfValue(self);
-            if (!st || !st->el || !st->el->hasAttribute("src")) return ev::fromUtf8("");
-            return ev::fromUtf8(util::resolveUrl(documentBaseUrl(st->el->document()), st->el->getAttribute("src")));
-        },
-        [](Value self, std::span<const Value> a) -> Value {
-            ev::Persistent receiver(self);
-            const std::string v = ev::toUtf8(argAt(a, 0));
-            HostNodeState* st = hostNodeStateOfValue(receiver.get());
-            if (st && st->el) st->el->setAttribute("src", v);
-            return ev::undefined();
-        });
-    // text: the script's child text (jQuery's globalEval sets it); type: the
-    // reflected attribute.
-    b.accessor(
-        "text",
-        [](Value self, std::span<const Value>) -> Value {
-            HostNodeState* st = hostNodeStateOfValue(self);
-            if (!st || !st->el) return ev::fromUtf8("");
-            std::string out;
-            for (dom::Node* n : st->el->childNodes())
-                if (n->nodeType() == dom::NodeType::Text) out += static_cast<dom::TextNode*>(n)->data();
-            return ev::fromUtf8(out);
-        },
-        [](Value self, std::span<const Value> a) -> Value {
-            ev::Persistent receiver(self);
-            const std::string v = hostNullableString(argAt(a, 0));
-            HostNodeState* st = hostNodeStateOfValue(receiver.get());
-            if (st && st->el) st->el->setTextContent(v);
-            return ev::undefined();
-        });
-    b.accessor(
-        "type",
-        [](Value self, std::span<const Value>) -> Value {
-            HostNodeState* st = hostNodeStateOfValue(self);
-            return ev::fromUtf8(st && st->el ? st->el->getAttribute("type") : std::string());
-        },
-        [](Value self, std::span<const Value> a) -> Value {
-            ev::Persistent receiver(self);
-            const std::string v = hostDomString(argAt(a, 0));
-            HostNodeState* st = hostNodeStateOfValue(receiver.get());
-            if (st && st->el) st->el->setAttribute("type", v);
-            return ev::undefined();
-        });
-}
-
-Value audioConstructor(Value, std::span<const Value> a) {
+Value audioConstructor(Value self, std::span<const Value> a) {
+    if (!ev::isObject(self)) return ev::throwTypeError("Audio is a constructor: call it with new");
+    if (constructsCustomizedBuiltin(self)) return constructCustomizedBuiltin(self);
     dom::Document* doc = currentHostDocument();
     if (!doc) return ev::throwError("new Audio(): the engine has no document");
     dom::Element* el = doc->createElement("audio");
     if (!el) return ev::throwError("new Audio(): the document refused an <audio>");
+    el->setAttribute("preload", "auto");
     if (!a.empty() && !a[0].isUndefined()) {
         setMediaSource(el, ev::toUtf8(a[0]));
     }
     return hostElementValue(el);
 }
 
-// The rest of the per-tag HTML*Element interfaces: undecorated brands one
-// level under HTMLElement, so `el instanceof HTMLLabelElement` and
-// `el.constructor.name` answer what a library sniffing the element kind
-// expects. Each names the tags it wraps, comma-separated.
+// The rest of the per-tag HTML*Element interfaces, one level under
+// HTMLElement. Each names the tags it wraps, comma-separated.
 struct ExtraTagDef {
     const char* name;
     const char* tags;
@@ -218,43 +168,58 @@ constexpr ExtraTagDef kExtraTags[] = {
     {"HTMLBaseElement", "base"},
     {"HTMLDListElement", "dl"},
     {"HTMLDataElement", "data"},
-    {"HTMLDataListElement", "datalist"},
-    {"HTMLEmbedElement", "embed"},
-    {"HTMLFieldSetElement", "fieldset"},
+    {"HTMLDataListElement", "datalist", decorateDataListProto},
+    {"HTMLDirectoryElement", "dir"},
+    {"HTMLEmbedElement", "embed", decorateEmbedProto},
+    {"HTMLFieldSetElement", "fieldset", decorateFieldsetProto},
+    {"HTMLFontElement", "font"},
+    {"HTMLFrameElement", "frame"},
+    {"HTMLFrameSetElement", "frameset", decorateWindowReflectingProto},
     {"HTMLHRElement", "hr"},
     {"HTMLHeadElement", "head"},
-    {"HTMLLabelElement", "label"},
-    {"HTMLLegendElement", "legend"},
-    {"HTMLLinkElement", "link", decorateRelList},
+    {"HTMLLabelElement", "label", decorateLabelProto},
+    {"HTMLLegendElement", "legend", decorateFormOwner},
+    {"HTMLLinkElement", "link"},
     {"HTMLMapElement", "map"},
+    {"HTMLMarqueeElement", "marquee"},
     {"HTMLMenuElement", "menu"},
     {"HTMLMetaElement", "meta"},
-    {"HTMLMeterElement", "meter"},
+    {"HTMLMeterElement", "meter", decorateMeterProto},
     {"HTMLModElement", "del,ins"},
     {"HTMLOListElement", "ol"},
-    {"HTMLObjectElement", "object"},
+    {"HTMLObjectElement", "object", decorateObjectProto},
     {"HTMLOptGroupElement", "optgroup"},
-    {"HTMLOutputElement", "output"},
+    {"HTMLOutputElement", "output", decorateOutputProto},
+    {"HTMLParamElement", "param"},
     {"HTMLPictureElement", "picture"},
-    {"HTMLPreElement", "pre"},
-    {"HTMLProgressElement", "progress"},
+    {"HTMLPreElement", "pre,listing,xmp"},
+    {"HTMLProgressElement", "progress", decorateProgressProto},
     {"HTMLQuoteElement", "blockquote,q"},
-    {"HTMLSlotElement", "slot"},
+    {"HTMLSelectedContentElement", "selectedcontent"},
+    {"HTMLSlotElement", "slot", decorateSlotProto},
     {"HTMLSourceElement", "source"},
     {"HTMLTableCaptionElement", "caption"},
     {"HTMLTableColElement", "col,colgroup"},
-    {"HTMLTableSectionElement", "thead,tbody,tfoot"},
+    {"HTMLTableSectionElement", "thead,tbody,tfoot", decorateTableSectionProto},
     {"HTMLTimeElement", "time"},
-    {"HTMLTitleElement", "title"},
+    {"HTMLTitleElement", "title", decorateTitleProto},
     {"HTMLTrackElement", "track"},
     {"HTMLUnknownElement", ""},
 };
+// HTML's elements with no interface of their own.
+constexpr const char* kPlainTags[] = {
+    "abbr", "acronym", "address", "article", "aside", "b", "basefont", "bdi", "bdo", "big", "center", "cite", "code",
+    "dd", "dfn", "dt", "em", "figcaption", "figure", "footer", "header", "hgroup", "i", "kbd", "main", "mark", "nav",
+    "nobr", "noembed", "noframes", "noscript", "plaintext", "rb", "rp", "rt", "rtc", "ruby", "s", "samp", "search",
+    "section", "small", "strike", "strong", "sub", "summary", "sup", "tt", "u", "var", "wbr"};
+const HostClass* g_unknownElementClass = nullptr;
 HostClass g_extraTagClasses[sizeof(kExtraTags) / sizeof(kExtraTags[0])];
 std::unordered_map<std::string, const HostClass*>* g_extraTagByName = nullptr;
 
 // MathML elements are Elements branded by their namespace; the SVG
 // interfaces are host_svg_interfaces.cpp.
 HostClass g_mathMLElementClass;
+HostClass g_mathMLAnchorElementClass;
 // Platform brands for objects the host builds as plain objects — the 2D
 // context, drag / clipboard dataTransfer, AudioDestinationNode — so
 // `ctx instanceof CanvasRenderingContext2D` holds and the names exist.
@@ -264,6 +229,10 @@ HostClass g_audioDestinationNodeClass;
 Value illegalConstructor(Value, std::span<const Value>) {
     return ev::throwTypeError("Illegal constructor");
 }
+
+// Of the interfaces under HTMLElement: only a customized built-in's super()
+// has an element to answer with.
+Value htmlConstructor(Value self, std::span<const Value>) { return constructCustomizedBuiltin(self); }
 
 struct ConstDef { const char* name; double val; };
 static const ConstDef kNodeConstants[] = {
@@ -279,12 +248,21 @@ static const ConstDef kNodeConstants[] = {
     {"DOCUMENT_TYPE_NODE", 10},
     {"DOCUMENT_FRAGMENT_NODE", 11},
     {"NOTATION_NODE", 12},
+    {"DOCUMENT_POSITION_DISCONNECTED", 1},
+    {"DOCUMENT_POSITION_PRECEDING", 2},
+    {"DOCUMENT_POSITION_FOLLOWING", 4},
+    {"DOCUMENT_POSITION_CONTAINS", 8},
+    {"DOCUMENT_POSITION_CONTAINED_BY", 16},
+    {"DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC", 32},
 };
 
 void decorateNodeProto(ObjectBuilder& b) {
     for (const auto& c : kNodeConstants) {
         b.set(c.name, ev::fromDouble(c.val));
     }
+    // The EventTarget methods of every node, over the engine's own dispatch:
+    // one function each, so two nodes' `addEventListener` are the same value.
+    installEventTarget(b, nullptr, "Node");
     installNodeTree(b);
 }
 
@@ -296,7 +274,9 @@ const HostClass& elementHostClass() { return g_elementClass; }
 const HostClass& htmlElementHostClass() { return g_htmlElementClass; }
 const HostClass& characterDataHostClass() { return g_characterDataClass; }
 const HostClass& textHostClass() { return g_textClass; }
+const HostClass& cdataSectionHostClass() { return g_cdataSectionClass; }
 const HostClass& commentHostClass() { return g_commentClass; }
+const HostClass& processingInstructionHostClass() { return g_processingInstructionClass; }
 const HostClass& documentFragmentHostClass() { return g_documentFragmentClass; }
 const HostClass& documentTypeHostClass() { return g_documentTypeClass; }
 const HostClass& domImplementationHostClass() { return g_domImplementationClass; }
@@ -349,22 +329,27 @@ void installHtmlInterfaces() {
     }
 
     // CharacterData
-    g_characterDataClass.install("CharacterData", 0, illegalConstructor, nullptr);
+    g_characterDataClass.install("CharacterData", 0, illegalConstructor, decorateCharacterDataProto);
     g_characterDataClass.inherit(g_nodeClass);
 
     // Text
-    g_textClass.install("Text", 1, [](Value, std::span<const Value> a) -> Value {
-        std::string data = a.empty() ? "" : ev::toUtf8(a[0]);
+    g_textClass.install("Text", 0, [](Value, std::span<const Value> a) -> Value {
+        std::string data = hasArg(a, 0) ? hostDomString(a[0]) : std::string();
         dom::Document* doc = currentHostDocument();
         if (!doc) return ev::throwTypeError("No active document");
         auto* t = doc->createTextNode(data);
         return hostNodeValue(t);
-    }, nullptr);
+    }, decorateTextProto);
     g_textClass.inherit(g_characterDataClass);
+    g_cdataSectionClass.install("CDATASection", 0, illegalConstructor, nullptr);
+    g_cdataSectionClass.inherit(g_textClass);
+    g_processingInstructionClass.install("ProcessingInstruction", 0, illegalConstructor,
+                                         decorateProcessingInstructionProto);
+    g_processingInstructionClass.inherit(g_characterDataClass);
 
     // Comment
-    g_commentClass.install("Comment", 1, [](Value, std::span<const Value> a) -> Value {
-        std::string data = a.empty() ? "" : ev::toUtf8(a[0]);
+    g_commentClass.install("Comment", 0, [](Value, std::span<const Value> a) -> Value {
+        std::string data = hasArg(a, 0) ? hostDomString(a[0]) : std::string();
         dom::Document* doc = currentHostDocument();
         if (!doc) return ev::throwTypeError("No active document");
         auto* c = doc->createComment(data);
@@ -378,7 +363,7 @@ void installHtmlInterfaces() {
         if (!doc) return ev::throwTypeError("No active document");
         auto* f = doc->createDocumentFragment();
         return hostNodeValue(f);
-    }, nullptr);
+    }, decorateFragmentProto);
     g_documentFragmentClass.inherit(g_nodeClass);
 
     // Document
@@ -396,16 +381,19 @@ void installHtmlInterfaces() {
     installShadowRootClass();
 
     // 2. Element
-    g_elementClass.install("Element", 0, [](Value self_, std::span<const Value>) -> Value {
-        return constructCustomElementBase(self_);
-    }, decorateElementProto);
+    g_elementClass.install("Element", 0, illegalConstructor, [](ObjectBuilder& b) {
+        decorateElementProto(b);
+        decorateAriaElements(b);
+    });
     g_elementClass.inherit(g_nodeClass);
+    installReflection("Element", g_elementClass.prototype());
 
     // 3. HTMLElement
     g_htmlElementClass.install("HTMLElement", 0, [](Value self_, std::span<const Value>) -> Value {
         return constructCustomElementBase(self_);
-    }, nullptr);
+    }, decorateHtmlElementProto);
     g_htmlElementClass.inherit(g_elementClass);
+    installReflection("HTMLElement", g_htmlElementClass.prototype());
 
     // 4. Per-tag interfaces extending HTMLElement
     struct TagClassInit {
@@ -416,45 +404,66 @@ void installHtmlInterfaces() {
     TagClassInit htmlTagClasses[] = {
         {g_htmlCanvasElementClass, "HTMLCanvasElement", decorateCanvasProto},
         {g_htmlDivElementClass, "HTMLDivElement"},
-        {g_htmlInputElementClass, "HTMLInputElement", decorateInputProto},
-        {g_htmlSelectElementClass, "HTMLSelectElement"},
-        {g_htmlTextAreaElementClass, "HTMLTextAreaElement"},
-        {g_htmlButtonElementClass, "HTMLButtonElement"},
+        {g_htmlInputElementClass, "HTMLInputElement", [](ObjectBuilder& b) {
+             decorateInputProto(b);
+             decorateListedProto(b);
+             decorateTextSelection(b);
+             decorateAttrElement(b, "popoverTargetElement", "popovertarget");
+         }},
+        {g_htmlSelectElementClass, "HTMLSelectElement", [](ObjectBuilder& b) {
+             decorateSelectProto(b);
+             decorateListedProto(b);
+         }},
+        {g_htmlTextAreaElementClass, "HTMLTextAreaElement", [](ObjectBuilder& b) {
+             decorateTextareaProto(b);
+             decorateListedProto(b);
+             decorateTextSelection(b);
+         }},
+        {g_htmlButtonElementClass, "HTMLButtonElement", decorateButtonProto},
         {g_htmlScriptElementClass, "HTMLScriptElement", decorateScriptProto},
         {g_htmlStyleElementClass, "HTMLStyleElement"},
-        {g_htmlAnchorElementClass, "HTMLAnchorElement", decorateHyperlinkProto},
+        {g_htmlAnchorElementClass, "HTMLAnchorElement", [](ObjectBuilder& b) {
+             decorateHyperlinkProto(b);
+             decorateAnchorText(b);
+         }},
         {g_htmlAreaElementClass, "HTMLAreaElement", decorateHyperlinkProto},
         {g_htmlSpanElementClass, "HTMLSpanElement"},
         {g_htmlParagraphElementClass, "HTMLParagraphElement"},
-        {g_htmlTableElementClass, "HTMLTableElement"},
-        {g_htmlTableRowElementClass, "HTMLTableRowElement"},
-        {g_htmlTableCellElementClass, "HTMLTableCellElement"},
+        {g_htmlTableElementClass, "HTMLTableElement", decorateTableProto},
+        {g_htmlTableRowElementClass, "HTMLTableRowElement", decorateTableRowProto},
+        {g_htmlTableCellElementClass, "HTMLTableCellElement", decorateTableCellProto},
         {g_htmlUListElementClass, "HTMLUListElement"},
         {g_htmlLIElementClass, "HTMLLIElement"},
-        {g_htmlFormElementClass, "HTMLFormElement"},
+        {g_htmlFormElementClass, "HTMLFormElement", decorateFormProto},
         {g_htmlIFrameElementClass, "HTMLIFrameElement", decorateIFrameProto},
         {g_htmlAppViewElementClass, "HTMLAppViewElement", decorateAppViewProto},
         {g_htmlHeadingElementClass, "HTMLHeadingElement"},
-        {g_htmlDetailsElementClass, "HTMLDetailsElement", decorateDetailsProto},
+        {g_htmlDetailsElementClass, "HTMLDetailsElement"},
         {g_htmlTemplateElementClass, "HTMLTemplateElement", decorateTemplateProto},
         {g_htmlDialogElementClass, "HTMLDialogElement", decorateDialogProto},
         {g_htmlTerminalElementClass, "HTMLTerminalElement", decorateTerminalProto},
         {g_htmlRemoteViewElementClass, "HTMLRemoteViewElement", applyRemoteViewDecorator},
         {g_htmlHtmlElementClass, "HTMLHtmlElement"},
-        {g_htmlBodyElementClass, "HTMLBodyElement"},
+        {g_htmlBodyElementClass, "HTMLBodyElement", decorateWindowReflectingProto},
     };
 
     for (auto& item : htmlTagClasses) {
-        item.cls.install(item.name, 0, illegalConstructor, item.decorator);
+        item.cls.install(item.name, 0, htmlConstructor, item.decorator);
         item.cls.inherit(g_htmlElementClass);
+        installReflection(item.name, item.cls.prototype());
     }
+    g_htmlScriptElementClass.setStatic("supports", ev::makeFunction(scriptSupports, 1, "supports"));
     // `Option` is HTMLOptionElement's legacy factory, the way `Image` is
     // HTMLImageElement's: one constructor under both names, so
     // `new Option() instanceof HTMLOptionElement` and `Option.prototype`
     // is the interface prototype.
-    g_htmlOptionElementClass.install("HTMLOptionElement", 0, optionConstructor, nullptr);
+    g_htmlOptionElementClass.install("HTMLOptionElement", 0, optionConstructor, [](ObjectBuilder& b) {
+        decorateOptionProto(b);
+        decorateFormOwner(b);
+    });
     g_htmlOptionElementClass.alias("Option");
     g_htmlOptionElementClass.inherit(g_htmlElementClass);
+    installReflection("HTMLOptionElement", g_htmlOptionElementClass.prototype());
 
     // 5. The media family is one level deeper: <video> and <audio> are
     // HTMLMediaElements, which is the interface a player library tests for
@@ -464,20 +473,24 @@ void installHtmlInterfaces() {
     // frameRate) sits on HTMLVideoElement.
     g_htmlMediaElementClass.install("HTMLMediaElement", 0, illegalConstructor, decorateMediaProto);
     g_htmlMediaElementClass.inherit(g_htmlElementClass);
-    g_htmlVideoElementClass.install("HTMLVideoElement", 0, illegalConstructor, decorateVideoProto);
+    installReflection("HTMLMediaElement", g_htmlMediaElementClass.prototype());
+    g_htmlVideoElementClass.install("HTMLVideoElement", 0, htmlConstructor, decorateVideoProto);
     g_htmlVideoElementClass.inherit(g_htmlMediaElementClass);
-    g_htmlAudioElementClass.install("HTMLAudioElement", 0, illegalConstructor, nullptr);
+    installReflection("HTMLVideoElement", g_htmlVideoElementClass.prototype());
+    // `Audio` is HTMLAudioElement's legacy factory, as `Option` above.
+    g_htmlAudioElementClass.install("HTMLAudioElement", 0, audioConstructor, nullptr);
+    g_htmlAudioElementClass.alias("Audio");
     g_htmlAudioElementClass.inherit(g_htmlMediaElementClass);
-    g_audioClass.install("Audio", 1, audioConstructor, nullptr);
-    g_audioClass.inherit(g_htmlAudioElementClass);
 
     // 6. The remaining per-tag brands, and the tag -> class map
     // elementInterfaceProto reads.
     g_extraTagByName = new std::unordered_map<std::string, const HostClass*>();
     for (size_t i = 0; i < sizeof(kExtraTags) / sizeof(kExtraTags[0]); ++i) {
         HostClass& cls = g_extraTagClasses[i];
-        cls.install(kExtraTags[i].name, 0, illegalConstructor, kExtraTags[i].decorator);
+        cls.install(kExtraTags[i].name, 0, htmlConstructor, kExtraTags[i].decorator);
         cls.inherit(g_htmlElementClass);
+        installReflection(kExtraTags[i].name, cls.prototype());
+        if (std::string_view(kExtraTags[i].name) == "HTMLUnknownElement") g_unknownElementClass = &cls;
         std::string tags = kExtraTags[i].tags;
         size_t start = 0;
         while (start < tags.size()) {
@@ -488,11 +501,16 @@ void installHtmlInterfaces() {
             start = comma + 1;
         }
     }
+    for (const char* tag : kPlainTags) (*g_extraTagByName)[tag] = &g_htmlElementClass;
 
     // 7. Non-HTML namespaces
     installSvgInterfaces();
     g_mathMLElementClass.install("MathMLElement", 0, illegalConstructor, nullptr);
     g_mathMLElementClass.inherit(g_elementClass);
+    installReflection("MathMLElement", g_mathMLElementClass.prototype());
+    g_mathMLAnchorElementClass.install("MathMLAnchorElement", 0, illegalConstructor, decorateHyperlinkProto);
+    g_mathMLAnchorElementClass.inherit(g_mathMLElementClass);
+    installReflection("MathMLAnchorElement", g_mathMLAnchorElementClass.prototype());
 
     // 8. Platform brands
     installCanvas2DContextClass();
@@ -502,6 +520,8 @@ void installHtmlInterfaces() {
 
     // 9. The list interfaces (NodeList, HTMLCollection and its HTML kinds).
     installDomListInterfaces();
+    installOptionsCollectionMembers();
+    installValidityStateClass();
 
     // 10. The form controls' own members, where a page looks for them. They
     // live on Element.prototype (a <div>'s `value` is an expando there), and
@@ -510,8 +530,8 @@ void installHtmlInterfaces() {
     // HTMLInputElement.prototype, 'value') to track an input's value and
     // calls its setter.
     const std::pair<const HostClass*, std::vector<const char*>> controls[] = {
-        {&g_htmlInputElementClass, {"value", "checked", "selectionStart", "selectionEnd"}},
-        {&g_htmlTextAreaElementClass, {"value", "selectionStart", "selectionEnd"}},
+        {&g_htmlInputElementClass, {"value", "checked"}},
+        {&g_htmlTextAreaElementClass, {"value"}},
         {&g_htmlSelectElementClass, {"value", "selectedIndex"}},
         {&g_htmlButtonElementClass, {"value"}},
         {&g_htmlOptionElementClass, {"value"}},
@@ -526,7 +546,8 @@ const HostClass& dataTransferHostClass() { return g_dataTransferClass; }
 const HostClass& elementInterfaceClass(const dom::Element* el) {
     switch (el->ns()) {
         case dom::Element::Namespace::SVG: return svgInterfaceClass(el->tagName());
-        case dom::Element::Namespace::MathML: return g_mathMLElementClass;
+        case dom::Element::Namespace::MathML:
+            return el->localName() == "a" ? g_mathMLAnchorElementClass : g_mathMLElementClass;
         case dom::Element::Namespace::HTML: break;
         default: return g_elementClass;
     }
@@ -570,13 +591,15 @@ const HostClass& elementInterfaceClass(const dom::Element* el) {
     if (tag == "html") return g_htmlHtmlElementClass;
     if (tag == "body") return g_htmlBodyElementClass;
     if (tag == "video") return g_htmlVideoElementClass;
-    if (tag == "audio") return g_audioClass;
+    if (tag == "audio") return g_htmlAudioElementClass;
     if (g_extraTagByName) {
         auto it = g_extraTagByName->find(tag);
         if (it != g_extraTagByName->end()) return *it->second;
     }
-
-    return g_htmlElementClass;
+    // A name with a hyphen may be a custom element's, now or later.
+    if (tag.find('-') != std::string::npos || tag.empty() || tag[0] == '#' || !g_unknownElementClass)
+        return g_htmlElementClass;
+    return *g_unknownElementClass;
 }
 
 Value elementInterfaceProto(const dom::Element* el) {

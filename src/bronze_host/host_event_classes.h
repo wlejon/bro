@@ -19,13 +19,17 @@ namespace bro::bronze_host {
 // Binds the classes js/events.js defined, in the current realm.
 void bindEventClasses();
 
-// An object of `e`'s class with nothing set on it yet (buildEventValue puts
-// the event's members on it).
+// An Event of `e`'s class, type and flags, without the members its class adds
+// (host_dom_events_object.cpp puts them on it).
 bronze::Value makeEventInstance(const dom::Event& e);
 
 // The mouse events that are PointerEvents: pointer*, gotpointercapture,
 // lostpointercapture, click, auxclick and contextmenu.
 bool isPointerEventType(const std::string& type);
+
+// Whether a script's event is a CommandEvent or a ToggleEvent, whose `source`
+// the dispatch retargets.
+bool hasEventSource(bronze::Value event);
 
 // `new <className>(type, init)` for an event the host makes itself. A realm
 // without the class (a worker has no ErrorEvent) gets `init`, or a new object,

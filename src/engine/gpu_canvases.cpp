@@ -77,7 +77,10 @@ webgl::WebGL2RenderingContext* GpuCanvases::createWebGL(dom::Element* canvas,
     auto ctx = std::make_unique<webgl::WebGL2RenderingContext>(cw, ch, *vk, attributes, webglThread_,
                                                                 version);
     auto* out = ctx.get();
-    if (canvas) canvas->setWebglContext(out);
+    if (canvas) {
+        canvas->setWebglContext(out);
+        canvas->markPaintDirty();  // it is a layer now, in a document that may be still
+    }
     webgl_.push_back({std::move(ctx), canvas, canvas ? canvas->document() : nullptr,
                       canvas ? canvas->nodeId() : 0u});
     return out;
@@ -96,6 +99,7 @@ render::KernelCanvas* GpuCanvases::createKernel(dom::Element* canvas) {
     auto display = std::make_unique<render::KernelCanvas>(*vk, std::move(blit));
     render::KernelCanvas* out = display.get();
     canvas->setKernelCanvas(out);
+    canvas->markPaintDirty();
     kernels_.push_back({std::move(display), canvas, canvas->document(), canvas->nodeId()});
     return out;
 }
@@ -112,6 +116,7 @@ std::shared_ptr<webgpu::GPUCanvasContext> GpuCanvases::createWebGPU(dom::Element
     };
     auto context = std::make_shared<webgpu::GPUCanvasContext>(*vk, size("width", 300), size("height", 150));
     canvas->setWebgpuContext(context.get());
+    canvas->markPaintDirty();
     webgpu_.push_back({context, canvas, canvas->document(), canvas->nodeId()});
     return context;
 }
@@ -208,8 +213,30 @@ void GpuCanvases::pumpContextEvents() {
     if (webgpuHooks_.turn) webgpuHooks_.turn();
 }
 
+void GpuCanvases::release(const dom::Document* doc) {
+    if (!doc) return;
+    for (WebGL& e : webgl_) {
+        if (e.document != doc || !e.context) continue;
+        if (dom::Element* el = liveElement(e.element, e.document, e.elementId)) el->setWebglContext(nullptr);
+        e.context->retire();
+        retired_.push_back(std::move(e.context));
+    }
+    std::erase_if(webgl_, [doc](const WebGL& e) { return e.document == doc; });
+    std::erase_if(kernels_, [doc](const Kernel& e) {
+        if (e.document != doc) return false;
+        if (dom::Element* el = liveElement(e.element, e.document, e.elementId)) el->setKernelCanvas(nullptr);
+        return true;
+    });
+    std::erase_if(webgpu_, [doc](const WebGPU& e) {
+        if (e.document != doc) return false;
+        if (dom::Element* el = liveElement(e.element, e.document, e.elementId)) el->setWebgpuContext(nullptr);
+        return true;
+    });
+}
+
 void GpuCanvases::clear() {
     webgl_.clear();
+    retired_.clear();
     kernels_.clear();
     // The canvases hold textures of the page's devices: they go first.
     webgpu_.clear();

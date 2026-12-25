@@ -11,9 +11,12 @@
 
 #include "engine/default_styles.h"
 #include "engine/app_loader.h"
+#include "engine/page_source.h"
 #include "engine/replaced_elements.h"
 #include "engine/settings.h"
 #include "util/log.h"
+#include "util/object_url.h"
+#include "util/string_utils.h"
 #include "util/remote_asset.h"
 #include "util/subresource_access.h"
 #include "layout/box.h"
@@ -28,7 +31,9 @@
 #include "dom/declarative_shadow.h"
 #include "dom/document.h"
 #include "dom/element.h"
+#include "dom/embedded_content.h"
 #include "dom/node.h"
+#include "dom/selected_content.h"
 #include "dom/element_geometry.h"
 #include "dom/event.h"
 #include "dom/event_dispatch.h"
@@ -37,6 +42,8 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
+#include <string_view>
 
 namespace fs = std::filesystem;
 
@@ -75,6 +82,45 @@ void Engine::forEachWebAnimationManager(const std::function<void(dom::WebAnimati
         if (s.animations) fn(s.animations->web);
 }
 
+void Engine::updateAnimations(bool cssOnly) {
+    const double now = impl_->clock_.now();
+    if (impl_->document_ && impl_->webAnimationManager_.hasRecords()) {
+        impl_->animationManager_.setKeyframes(&impl_->document_->cascade().keyframes());
+        impl_->transitionManager_.tick(now);
+        impl_->animationManager_.tick(now);
+        if (!cssOnly) impl_->webAnimationManager_.tick(now);
+    }
+    const auto update = [now, cssOnly](SubDocAnimations& a, dom::Document* doc) {
+        if (!doc || !a.web.hasRecords()) return;
+        if (!cssOnly) {
+            a.tick(doc, now);
+            return;
+        }
+        a.transitions.tick(now);
+        a.animations.tick(now);
+    };
+    for (auto& d : impl_->iframes_->docs())
+        if (d) update(d->animations, d->document.get());
+    for (auto& h : impl_->windowHosts_->all())
+        if (h) update(h->animations, h->document.get());
+    for (auto& s : impl_->systemPanels_->docs())
+        if (s.animations) update(*s.animations, s.document.get());
+}
+
+void Engine::takeCssEvents(const std::function<void(dom::PendingCSSEvent&& ev, bool ofTransition)>& fn) {
+    const auto take = [&fn](dom::TransitionManager& transitions, dom::AnimationManager& animations) {
+        for (dom::PendingCSSEvent& ev : transitions.takePendingEvents()) fn(std::move(ev), true);
+        for (dom::PendingCSSEvent& ev : animations.takePendingEvents()) fn(std::move(ev), false);
+    };
+    take(impl_->transitionManager_, impl_->animationManager_);
+    for (auto& d : impl_->iframes_->docs())
+        if (d) take(d->animations.transitions, d->animations.animations);
+    for (auto& h : impl_->windowHosts_->all())
+        if (h) take(h->animations.transitions, h->animations.animations);
+    for (auto& s : impl_->systemPanels_->docs())
+        if (s.animations) take(s.animations->transitions, s.animations->animations);
+}
+
 void SubDocAnimations::attach(dom::Document* doc, std::function<double()> clock) {
     if (!doc) return;
     doc->setTransitionManager(&transitions, clock ? clock() : 0.0);
@@ -97,25 +143,12 @@ bool SubDocAnimations::tick(dom::Document* doc, double nowMs) {
 void SubDocAnimations::markForNextPass() {
     for (dom::Element* e : web.activeThisTick()) e->markDirty();
     for (dom::Element* e : web.finishedThisTick()) e->markDirty();
+    web.markSvgAnimating();
 }
 
 void SubDocAnimations::deliverEvents() {
-    for (auto& ev : transitions.takePendingEvents()) {
-        dom::TransitionEvent tevt(ev.type, true, false);
-        tevt.setPropertyName(ev.name);
-        tevt.setElapsedTime(ev.elapsedTime);
-        tevt.setPseudoElement(dom::pseudoName(ev.pseudo));
-        tevt.setIsTrusted(true);
-        dom::dispatchDomEvent(ev.element, tevt);
-    }
-    for (auto& ev : animations.takePendingEvents()) {
-        dom::AnimationEvent aevt(ev.type, true, false);
-        aevt.setAnimationName(ev.name);
-        aevt.setElapsedTime(ev.elapsedTime);
-        aevt.setPseudoElement(dom::pseudoName(ev.pseudo));
-        aevt.setIsTrusted(true);
-        dom::dispatchDomEvent(ev.element, aevt);
-    }
+    dom::dispatchCssEvents(transitions, animations, &dom::dispatchDomEvent);
+    web.deliverSvgEvents();
 }
 
 void SubDocAnimations::clear() {
@@ -124,10 +157,150 @@ void SubDocAnimations::clear() {
     transitions.clearAll();
 }
 
+// By its name, or by how it begins.
+static bool isPdfFile(const std::string& path, std::string ext) {
+    for (char& c : ext) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
+    if (ext == ".pdf") return true;
+    char head[5] = {};
+    std::ifstream in(fs::path(path), std::ios::binary);
+    return in.read(head, 5) && std::string_view(head, 5) == "%PDF-";
+}
+
+// The page a PDF is shown in: bro.pdf.view over all of it (docs/pdf-read-api.js),
+// at the page that "#page=3" names.
+static void makePdfPage(SubDocSource& out) {
+    const bool blob = util::isObjectURL(out.resolvedSrc);
+    std::string path = "\"";
+    for (const char c : out.resolvedSrc) {
+        if (c == '"' || c == '\\') path += '\\';
+        if (static_cast<unsigned char>(c) >= 0x20) path += c;
+    }
+    path += '"';
+    int page = 1;
+    if (const size_t at = out.urlSuffix.find("page="); at != std::string::npos) {
+        int n = 0;
+        for (size_t i = at + 5; i < out.urlSuffix.size() && out.urlSuffix[i] >= '0' && out.urlSuffix[i] <= '9' && n < 1000000; ++i)
+            n = n * 10 + (out.urlSuffix[i] - '0');
+        page = std::max(1, n);
+    }
+    out.html = "<!DOCTYPE html><html><head><style>html, body { margin: 0; height: 100vh; overflow: hidden; }</style></head><body></body></html>";
+    if (!blob) {
+        out.manifest.htmlPath = out.resolvedSrc;
+        out.manifest.basePath = out.appDir;
+    }
+    const std::string options = ", { page: " + std::to_string(page) + " }); ";
+    const std::string failed = "document.body.textContent = String(e && e.message || e);";
+    ScriptEntry script;
+    script.code = blob ? "fetch(" + path + ").then(r => r.arrayBuffer()).then(b => { bro.pdf.view(document.body, b" + options +
+                             "}).catch(e => { " + failed + " });"
+                       : "try { bro.pdf.view(document.body, " + path + options + "} catch (e) { " + failed + " }";
+    out.manifest.scripts.push_back(std::move(script));
+    out.ok = true;
+}
+
+static std::string escapeMarkup(const std::string& text) {
+    std::string out;
+    out.reserve(text.size());
+    for (const char c : text) {
+        if (c == '&') out += "&amp;";
+        else if (c == '<') out += "&lt;";
+        else if (c == '"') out += "&quot;";
+        else out += c;
+    }
+    return out;
+}
+
+// The page a picture is shown in, at its own size.
+static void makeImagePage(SubDocSource& out, const std::string& url) {
+    out.html = "<!DOCTYPE html><html><head><style>body { margin: 0; }</style></head><body><img src=\"" +
+               escapeMarkup(url) + "\"></body></html>";
+    out.image = true;
+}
+
+static void loadAuthorStyles(SubDocSource& out) {
+    for (const std::string& cssPath : out.manifest.stylePaths)
+        out.sheets.push_back({AppLoader::loadFile(cssPath), {}, cssPath});
+}
+
+// The page behind a blob: URL, `out.resolvedSrc`, by its Blob's type (one with
+// no type is markup when it begins as markup does).
+static void makeBlobPage(SubDocSource& out, const util::ObjectURLData& data, const std::string& basePath,
+                         const util::AssetMounts* mounts, const char* what) {
+    std::string type = util::toLower(util::trim(data.type.substr(0, data.type.find(';'))));
+    const std::string text(data.bytes.begin(), data.bytes.end());
+    if (type.empty()) {
+        const size_t first = text.find_first_not_of(" \t\r\n\f");
+        type = first != std::string::npos && text[first] == '<' ? "text/html" : "text/plain";
+    }
+    out.manifest.basePath = basePath;
+    const bool xml = type == "text/xml" || type == "application/xml" ||
+                     (type.size() > 4 && type.compare(type.size() - 4, 4, "+xml") == 0);
+    if (type == "application/pdf") {
+        makePdfPage(out);
+        return;
+    }
+    if (xml || type == "text/html") {
+        out.html = text;
+        if (xml) out.xmlType = type;
+        out.manifest = AppLoader::pageManifest(out.html, basePath, xml, mounts);
+        loadAuthorStyles(out);
+    } else if (type.rfind("image/", 0) == 0) {
+        makeImagePage(out, out.resolvedSrc);
+    } else if (type.rfind("text/", 0) == 0 || type == "application/json" || type == "application/javascript") {
+        out.html = "<!DOCTYPE html><html><head></head><body><pre>\n" + escapeMarkup(text) + "</pre></body></html>";
+    } else {
+        LOG_WARN("%s: a Blob of type '%s' is not a page", what, type.c_str());
+        return;
+    }
+    out.ok = true;
+}
+
+SubDocSource srcdocSource(const std::string& basePath, const std::string& html, const util::AssetMounts* mounts) {
+    SubDocSource out;
+    out.resolvedSrc = "about:srcdoc";
+    out.html = html;
+    out.manifest = AppLoader::pageManifest(html, basePath, /*xml=*/false, mounts);
+    loadAuthorStyles(out);
+    out.ok = true;
+    return out;
+}
+
+SubDocSource blankSource(const std::string& basePath) {
+    SubDocSource out;
+    out.resolvedSrc = "about:blank";
+    out.html = "<html><head></head><body></body></html>";
+    out.manifest.basePath = basePath;
+    out.ok = true;
+    return out;
+}
+
 SubDocSource loadSubDocSource(const std::string& basePath, const std::string& srcAttr,
-                              const util::AssetMounts* mounts, const char* what) {
+                              const util::AssetMounts* mounts, const char* what,
+                              std::shared_ptr<const util::ObjectURLData> held) {
     SubDocSource out;
     if (srcAttr.empty()) return out;
+
+    if (util::isInlineURL(srcAttr)) {
+        const size_t cut = std::min(srcAttr.find('#'), srcAttr.size());
+        out.resolvedSrc = srcAttr.substr(0, cut);
+        out.urlSuffix = srcAttr.substr(cut);
+        if (srcAttr.compare(0, 11, "data:image/") == 0) {
+            out.resolvedSrc = srcAttr;
+            out.urlSuffix.clear();
+            out.manifest.basePath = basePath;
+            makeImagePage(out, srcAttr);
+            out.ok = true;
+            return out;
+        }
+        if (!util::isObjectURL(srcAttr)) {
+            LOG_WARN("%s: a data: URL is not loaded as a page", what);
+            return out;
+        }
+        if (!held) held = util::lookupObjectURL(srcAttr);
+        if (held) makeBlobPage(out, *held, basePath, mounts, what);
+        else LOG_WARN("%s: nothing behind '%s' (revoked?)", what, srcAttr.c_str());
+        return out;
+    }
 
     // A query or fragment is the page's URL, not part of its file's path.
     std::string srcPath = srcAttr;
@@ -156,9 +329,20 @@ SubDocSource loadSubDocSource(const std::string& basePath, const std::string& sr
         out.appDir = fs::path(out.resolvedSrc).parent_path().string();
     }
 
-    // A folder is its index.html; a page file (.html) is that page.
+    // A folder is its index.html; a page file (.html, .xhtml, .svg) is that page.
     const std::string ext = fs::path(out.resolvedSrc).extension().string();
-    const bool pageFile = out.appDir != out.resolvedSrc && (ext == ".html" || ext == ".htm");
+    const bool pageFile = out.appDir != out.resolvedSrc && isPageFile(out.resolvedSrc);
+    if (out.appDir != out.resolvedSrc && !pageFile && isPdfFile(out.resolvedSrc, ext)) {
+        makePdfPage(out);
+        return out;
+    }
+    if (out.appDir != out.resolvedSrc && dom::isImagePath(out.resolvedSrc)) {
+        out.manifest.htmlPath = out.resolvedSrc;
+        out.manifest.basePath = out.appDir;
+        makeImagePage(out, out.resolvedSrc);
+        out.ok = true;
+        return out;
+    }
     out.manifest = AppLoader::loadApp(pageFile ? out.resolvedSrc : out.appDir, mounts);
     out.html = AppLoader::loadFile(out.manifest.htmlPath);
     if (out.html.empty()) {
@@ -166,12 +350,8 @@ SubDocSource loadSubDocSource(const std::string& basePath, const std::string& sr
                  out.appDir.c_str(), srcAttr.c_str());
         return out;
     }
-    for (auto& cssPath : out.manifest.stylePaths) {
-        std::string css = AppLoader::loadFile(cssPath);
-        if (!css.empty()) {
-            out.authorStyles += css + "\n";
-        }
-    }
+    loadAuthorStyles(out);
+    out.xmlType = xmlPageType(out.manifest.htmlPath);
     out.ok = true;
     return out;
 }
@@ -187,8 +367,15 @@ void buildSubDocDocument(SubDocRef d, const SubDocSource& src, const std::string
     d.document->setViewerPrefs(viewer);
     d.document->setMediaResolution(resolution);
     d.document->setMediaViewport(static_cast<float>(d.boxW), static_cast<float>(d.boxH));
-    d.document->parse(src.html, src.authorStyles, kDefaultStyles);
+    if (!src.xmlType.empty()) {
+        d.document->setXml(true);
+        d.document->setContentType(src.xmlType);
+    }
+    if (util::isObjectURL(src.resolvedSrc) || src.resolvedSrc.rfind("about:", 0) == 0)
+        d.document->setUrl(src.resolvedSrc + src.urlSuffix);
+    d.document->parse(src.html, src.sheets, kDefaultStyles);
     dom::attachDeclarativeShadowRoots(d.document.get());
+    dom::fillSelectedContents(d.document.get());
     d.document->markDirty();  // so a script that reads layout as it loads has it laid out
     d.document->setReadyState("loading");  // until runSubDocScripts' run ends
 }
@@ -211,26 +398,6 @@ void finishSubDocLoad(SubDocRef d, const SubDocSource& src,
     d.document->setBasePath(src.manifest.basePath);
 }
 
-static void collectNestedIframes(dom::Element* el, std::vector<dom::Element*>& out) {
-    if (!el) return;
-    if (el->isFrameHost()) out.push_back(el);
-    for (auto* child : el->childNodes()) {
-        if (child->nodeType() == dom::NodeType::Element)
-            collectNestedIframes(static_cast<dom::Element*>(child), out);
-    }
-}
-
-void warnNestedIframes(SubDocRef d, const char* what) {
-    if (!d.document) return;
-    std::vector<dom::Element*> frames;
-    collectNestedIframes(d.document->documentElement(), frames);
-    for (auto* f : frames) {
-        std::string src = f->getAttribute("src");
-        LOG_WARN("%s: nested <%s src=\"%s\"> is not supported — "
-                 "the element renders as an empty box", what, f->tagName().c_str(), src.c_str());
-    }
-}
-
 bool tickSubDoc(SubDocRef d, double /*nowMs*/) {
     if (d.document) d.animations.web.updateTimelines();  // what scrolled since marks its elements
     if (d.document && d.document->documentElement() && d.document->isDirty()) {
@@ -246,61 +413,7 @@ bool tickSubDoc(SubDocRef d, double /*nowMs*/) {
     // Their events, queued by the last tick: here, at the start of the frame
     // and outside its record, where a listener may change anything.
     d.animations.deliverEvents();
-    if (d.cmdBuffer.commandCount() == 0) return true;
-    if (d.document && d.document->isDirty()) return true;
-    return false;
-}
-
-void recordSubDoc(SubDocRef d, render::RecordingRenderer* rec,
-                  layout::DrawTraversal* traversal, layout::ShapedTextMetrics& metrics) {
-    // Nothing in it changed since it was last recorded (its document is
-    // clean, no canvas in it drew, the same box and hover): the recording
-    // stands, and replaySubDoc keeps the frame it published. Every record
-    // block used to re-record and re-replay every sub-document whatever
-    // changed in it, and its document was never cleaned, so an idle iframe
-    // also kept the frame loop busy (tickSubDoc).
-    if (d.document && d.document->documentElement() && d.cmdBuffer.commandCount() > 0 &&
-        !d.document->isDirty() && d.recorded.boxW == d.boxW && d.recorded.boxH == d.boxH &&
-        d.recorded.hovered == d.hoveredElement.get() &&
-        std::none_of(d.canvasScenes.begin(), d.canvasScenes.end(),
-                     [](const auto& s) { return s && s->isDirty(); }))
-        return;
-    d.cmdBuffer.clear();
-    d.recorded.needsReplay = true;
-    if (!d.document || !d.document->documentElement()) return;
-    layout::ElementRefAdapter::setHoveredElement(d.hoveredElement.get());
-    d.document->resolveStyles();
-    // Its transitions and animations, after the resolve that starts them (as
-    // the app's layout pass ticks its own), at the time it resolved at.
-    d.animations.tick(d.document.get(), d.document->animationTime());
-    d.document->performLayout(static_cast<float>(d.boxW),
-                              static_cast<float>(d.boxH), metrics);
-    if (d.animations.web.hasTimelines())
-        dom::settleTimelines(*d.document, d.animations.web, static_cast<float>(d.boxW), static_cast<float>(d.boxH), metrics);
-    for (auto& scene : d.canvasScenes) {
-        if (scene) scene->stageCommandsForRaster();
-    }
-    rec->setBuffer(&d.cmdBuffer);
-    // A sub-document is one surface: its canvases draw inline. (WebGL, 3D
-    // scenes and nested iframes are not hosted in sub-documents.)
-    traversal->setLayerBreakCallback([rec](const layout::DrawTraversal::LayerBreak& lb) {
-        if (!std::holds_alternative<render::CanvasLayerSource>(lb.source)) return;
-        if (void* scene = lb.element->canvasScene())
-            rec->recordBlitCanvasInline(scene, lb.quad.x, lb.quad.y, lb.quad.w, lb.quad.h);
-    });
-    traversal->setBasePath(d.document->basePath());
-    traversal->draw(d.document->documentElement(), 0, 0,
-                    static_cast<float>(d.boxW), static_cast<float>(d.boxH),
-                    /*viewportTop=*/0);
-    traversal->setLayerBreakCallback(nullptr);
-    rec->setBuffer(nullptr);
-    d.document->clearDirty();
-    // What is animating records again next frame (its next value), and what
-    // just finished settles (tickSubDoc sees the document dirty).
-    d.animations.markForNextPass();
-    d.recorded.boxW = d.boxW;
-    d.recorded.boxH = d.boxH;
-    d.recorded.hovered = d.hoveredElement.get();
+    return !d.recorded.done || (d.document && d.document->isDirty());
 }
 
 void drawCanvasInline(render::SurfaceRenderer& renderer, canvas::CanvasScene& scene, float x, float y, float w, float h) {
@@ -326,7 +439,11 @@ static void replayBufferWithInlineCanvas(render::SurfaceRenderer* renderer,
 }
 
 void replaySubDoc(SubDocRef d, render::SurfaceRenderer* renderer) {
-    if (d.cmdBuffer.commandCount() == 0) { d.published.clear(); return; }
+    if (d.cmdBuffer.commandCount() == 0) {  // nothing to draw: a blank page
+        if (d.recorded.needsReplay) d.published.clear();
+        d.recorded.needsReplay = false;
+        return;
+    }
     // The surface is in device px at the renderer's current scale; the box
     // (and the compositor quad sampling it) stay in CSS px.
     DeviceScale ds;
@@ -356,7 +473,7 @@ std::vector<uint8_t> captureSubDoc(SubDocRef d, render::SurfaceRenderer* surface
                                    int& outW, int& outH) {
     outW = 0;
     outH = 0;
-    if (d.cmdBuffer.commandCount() == 0) return {};
+    if (!d.recorded.done) return {};
     int w = std::max(1, d.boxW), h = std::max(1, d.boxH);
 
     render::LayerSurface surf = surfaces->createLayerSurface(w, h);
@@ -366,7 +483,7 @@ std::vector<uint8_t> captureSubDoc(SubDocRef d, render::SurfaceRenderer* surface
     surfaces->setDeviceScale(1.0f);
     auto prev = surfaces->switchSurface(surf);
 
-    replayBufferWithInlineCanvas(surfaces, d.cmdBuffer);
+    replayBufferWithInlineCanvas(surfaces, d.recorded.paint ? *d.recorded.paint : d.cmdBuffer);
     // Switching away applies (on the GPU, also finishes) what was drawn.
     surfaces->switchSurface(prev);
     surfaces->setDeviceScale(prevScale);

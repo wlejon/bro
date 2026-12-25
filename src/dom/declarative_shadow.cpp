@@ -1,5 +1,6 @@
 #include "dom/declarative_shadow.h"
 
+#include "dom/custom_registry.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/shadow_root.h"
@@ -28,6 +29,8 @@ std::optional<ShadowRoot::Mode> declaredMode(const Element* el) {
     return std::nullopt;
 }
 
+bool (*g_hostAllowed)(Element*) = nullptr;
+
 void walk(Node* parent, Element* host);
 
 void convert(Element* host, Element* tmpl, ShadowRoot::Mode mode) {
@@ -37,12 +40,19 @@ void convert(Element* host, Element* tmpl, ShadowRoot::Mode mode) {
     o.delegatesFocus = tmpl->hasAttribute("shadowrootdelegatesfocus");
     o.clonable = tmpl->hasAttribute("shadowrootclonable");
     o.serializable = tmpl->hasAttribute("shadowrootserializable");
+    o.manualSlots = lowerAscii(tmpl->getAttribute("shadowrootslotassignment")) == "manual";
     o.declarative = true;
+    Document* doc = host->document();
+    // Its registry is its document's, or none for as long as script has not
+    // said which; what it holds was parsed as a template's and has its.
+    o.keepNullRegistry = tmpl->hasAttribute("shadowrootcustomelementregistry");
+    const RegistryId registry = o.keepNullRegistry ? kNullRegistry : documentRegistry(doc);
+    if (registry != kWindowRegistry) setRegistry(sr, registry);
     if (Element* content = tmpl->templateContent()) {
         const std::vector<Node*> kids = content->childNodes();
         for (Node* child : kids) sr->appendChild(child);
     }
-    Document* doc = host->document();
+    inheritRegistryWithin(sr);
     sr->registerStyleElements(doc);
     host->removeChild(tmpl);
     doc->freeNode(tmpl);
@@ -58,7 +68,7 @@ void walk(Node* parent, Element* host) {
         auto* el = static_cast<Element*>(child);
         const auto mode = declaredMode(el);
         // The first one wins; a second for the same host stays a template.
-        if (mode && host && !host->shadowRoot()) {
+        if (mode && host && !host->shadowRoot() && (!g_hostAllowed || g_hostAllowed(host))) {
             convert(host, el, *mode);
             continue;
         }
@@ -82,6 +92,8 @@ bool isValidShadowHost(const Element* el) {
     return !name.empty() && name[0] >= 'a' && name[0] <= 'z' && name.find('-') != std::string::npos &&
            std::find(std::begin(kReserved), std::end(kReserved), name) == std::end(kReserved);
 }
+
+void setShadowHostQuery(bool (*allowed)(Element* el)) { g_hostAllowed = allowed; }
 
 void attachDeclarativeShadowRoots(Node* root) {
     if (root) walk(root, nullptr);
@@ -124,6 +136,8 @@ void cloneShadowRootInto(const Element* src, Element* clone) {
     to->options() = from->options();
     to->options().declarative = false;
     Document* doc = clone->document();
+    if (to->options().registry != kWindowRegistry) setRegistry(to, to->options().registry);
+    const ImportRegistryPause ownRegistry;
     for (Node* child : from->childNodes())
         if (Node* copy = doc->cloneNode(child, true)) to->appendChild(copy);
     to->registerStyleElements(doc);

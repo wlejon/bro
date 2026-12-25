@@ -49,11 +49,15 @@ dom::Element* wheelScrollChain(dom::Element* target, bool horizontal, float delt
         if (!overflowScrollable(horizontal ? getOverflowX(style) : getOverflowY(style)))
             continue;
         const float max = horizontal ? dom::maxScrollLeftOf(el) : dom::maxScrollTopOf(el);
-        if (max <= 0.0f) continue;
         const float prev = horizontal ? el->scrollLeftValue() : el->scrollTopValue();
-        // Pinned at the edge the delta pushes toward: chain to the next one.
-        const bool canScroll = (delta < 0.0f) ? (prev > 0.5f) : (prev < max - 0.5f);
-        if (!canScroll) continue;
+        // Pinned at the edge the delta pushes toward: chain to the next one,
+        // unless overscroll-behavior keeps it here.
+        const bool canScroll = max > 0.0f && ((delta < 0.0f) ? (prev > 0.5f) : (prev < max - 0.5f));
+        if (!canScroll) {
+            const auto it = style.find(horizontal ? "overscroll-behavior-x" : "overscroll-behavior-y");
+            if (it != style.end() && (it->second == "contain" || it->second == "none")) return el;
+            continue;
+        }
         moved = setScrollOffsetClamped(el, horizontal, prev + delta);
         return el;
     }

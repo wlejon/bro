@@ -7,11 +7,20 @@
 
 #include "css/color.h"
 #include "css/properties.h"
+#include "css/math_functions.h"
+#include "css/ratio.h"
 #include "css/transform.h"
+#include "css/value_functions.h"
+#include "css/zoom.h"
+#include "css/cascade.h"
+#include "dom/document.h"
+#include "layout/computed_lengths.h"
+#include "layout/element_ref_adapter.h"
 #include "layout/formatting_context.h"
 #include "layout/shaped_text_metrics.h"
 #include "util/string_utils.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -56,21 +65,35 @@ std::string resolveColorToRgb(const std::string& value) {
 
 // Initial values of properties htmlayout has no entry for (it keeps a value
 // only once one is declared), as Chromium reports them.
+constexpr std::pair<const char*, const char*> kUntracked[] = {
+    {"background-attachment", "scroll"}, {"background-position", "0% 0%"},
+    {"background-position-x", "0%"}, {"background-position-y", "0%"},
+    {"background-repeat", "repeat"}, {"background-size", "auto"},
+    {"background-origin", "padding-box"}, {"background-clip", "border-box"},
+    {"list-style-image", "none"}, {"text-emphasis-style", "none"}, {"font-kerning", "auto"},
+    {"font-optical-sizing", "auto"}, {"font-size-adjust", "none"}, {"font-variant", "normal"},
+    {"font-variant-ligatures", "normal"}, {"font-variant-east-asian", "normal"},
+    {"font-variant-alternates", "normal"}, {"font-variant-position", "normal"},
+    {"column-width", "auto"}, {"column-count", "auto"}, {"outline-style", "none"},
+    {"outline-width", "medium"}, {"transition-property", "all"}, {"transition-duration", "0s"},
+    {"transition-timing-function", "ease"}, {"transition-delay", "0s"},
+};
+
+// What the rules give a pseudo-element of `el`, empty when none is about it.
+// ("view-transition-old(card)" is among the rules by its bare name.)
+htmlayout::css::ComputedStyle matchedPseudoStyle(dom::Element* el, const std::string& name) {
+    if (!el->document()) return {};
+    auto& cascade = el->document()->cascade();
+    if (!cascade.hasPseudoElementRules(name.substr(0, name.find('(')))) return {};
+    auto* adapter = ElementRefAdapter::getOrCreate(el);
+    if (!adapter) return {};
+    auto style = cascade.resolvePseudo(*adapter, name, el->computedStyle());
+    el->document()->resolveColorSchemeValues(style);
+    return style;
+}
+
 std::string untrackedInitial(const std::string& prop) {
-    static const std::pair<const char*, const char*> kInitial[] = {
-        {"background-attachment", "scroll"}, {"background-position", "0% 0%"},
-        {"background-position-x", "0%"}, {"background-position-y", "0%"},
-        {"background-repeat", "repeat"}, {"background-size", "auto"},
-        {"background-origin", "padding-box"}, {"background-clip", "border-box"},
-        {"list-style-image", "none"}, {"text-emphasis-style", "none"}, {"font-kerning", "auto"},
-        {"font-optical-sizing", "auto"}, {"font-size-adjust", "none"}, {"font-variant", "normal"},
-        {"font-variant-ligatures", "normal"}, {"font-variant-east-asian", "normal"},
-        {"font-variant-alternates", "normal"}, {"font-variant-position", "normal"},
-        {"column-width", "auto"}, {"column-count", "auto"}, {"outline-style", "none"},
-        {"outline-width", "medium"}, {"transition-property", "all"}, {"transition-duration", "0s"},
-        {"transition-timing-function", "ease"}, {"transition-delay", "0s"},
-    };
-    for (const auto& [name, v] : kInitial)
+    for (const auto& [name, v] : kUntracked)
         if (prop == name) return v;
     return {};
 }
@@ -138,40 +161,22 @@ std::string backgroundPosition(const std::string& prop, const std::string& value
     return out;
 }
 
-// The matrix is float: cos(90deg) comes out -4.37114e-08 where Chromium's
-// double gives 6.12323e-17. Both are rounding noise; it prints as 0.
-std::string matrixNumber(float v) {
-    if (std::fabs(v) < 1e-6f) v = 0.0f;  // and no "-0"
-    char buf[32];
-    std::snprintf(buf, sizeof buf, "%g", static_cast<double>(v));
-    return buf;
-}
-
-std::string resolvedTransform(const htmlayout::layout::LayoutBox& box, const std::string& value) {
-    const float w = box.contentRect.width + box.padding.left + box.padding.right + box.border.left + box.border.right;
-    const float h = box.contentRect.height + box.padding.top + box.padding.bottom + box.border.top + box.border.bottom;
-    const htmlayout::css::Matrix3D m = htmlayout::css::parseTransform3D(value, w, h);
-    const float* a = m.m;
-    const bool flat = a[2] == 0 && a[3] == 0 && a[6] == 0 && a[7] == 0 && a[8] == 0 && a[9] == 0 &&
-                      a[10] == 1 && a[11] == 0 && a[14] == 0 && a[15] == 1;
-    std::string out;
-    if (flat) {
-        const float six[6] = {a[0], a[1], a[4], a[5], a[12], a[13]};
-        out = "matrix(";
-        for (int i = 0; i < 6; ++i) out += (i ? ", " : "") + matrixNumber(six[i]);
-    } else {
-        out = "matrix3d(";
-        for (int i = 0; i < 16; ++i) out += (i ? ", " : "") + matrixNumber(a[i]);
-    }
-    return out + ")";
-}
+// A longhand as laid out, the element's zoom in its lengths.
+std::string longhandValue(dom::Element* el, const std::string& prop, ShapedTextMetrics* metrics, const char* pseudo,
+                          const htmlayout::css::ComputedStyle& style, const htmlayout::layout::LayoutBox& usedBox);
 
 }  // namespace
 
 std::string computedProperty(dom::Element* el, const std::string& prop,
                              ShapedTextMetrics* metrics, const char* pseudo) {
     if (!el) return "";
-    auto& style = pseudo ? el->pseudoStyle(pseudo) : el->computedStyle();
+    // A pseudo-element the document keeps no style for (one that generates no
+    // box, or is not a box) is resolved here.
+    const bool styleless = pseudo && !el->hasPseudo(pseudo);
+    std::optional<htmlayout::css::ComputedStyle> matched;
+    if (styleless) matched = matchedPseudoStyle(el, pseudo);
+    const htmlayout::css::ComputedStyle& style =
+        matched ? *matched : pseudo ? el->pseudoStyle(pseudo) : el->computedStyle();
     // ::first-letter and ::first-line have no box of their own but a place in
     // the element's.
     const int part = pseudo ? dom::Element::partOf(pseudo) : 0;
@@ -187,11 +192,23 @@ std::string computedProperty(dom::Element* el, const std::string& prop,
         }
     }
     const htmlayout::layout::LayoutBox& usedBox = part ? *partBox : pseudo ? el->pseudoBox(pseudo) : el->layoutBox();
-    if (pseudo && prop == "content" && !el->hasPseudo(pseudo)) return "none";
+    const std::string_view named = pseudo ? pseudo : "";
+    if (styleless && (named == "before" || named == "after")) {
+        const auto declared = style.find(prop);
+        const bool none = declared == style.end() || declared->second.empty();
+        if (prop == "content" && (none || declared->second == "normal")) return "none";
+        if (prop == "display" && (none || declared->second == "inline")) {
+            // An item of a flex or grid container would be a block.
+            const auto outer = el->computedStyle().find("display");
+            const std::string_view d = outer != el->computedStyle().end() ? std::string_view(outer->second) : "";
+            return d == "flex" || d == "inline-flex" || d == "grid" || d == "inline-grid" ? "block" : "inline";
+        }
+    }
     // A custom property an ancestor declared is not in this element's map; it
     // is in the set the element inherited by pointer (htmlayout ComputedStyle).
     if (htmlayout::css::ComputedStyle::isCustom(prop)) {
         const std::string* v = style.customProperty(prop);
+        if (!v && styleless) v = el->computedStyle().customProperty(prop);
         return v ? *v : std::string();
     }
     {
@@ -199,24 +216,93 @@ std::string computedProperty(dom::Element* el, const std::string& prop,
         if (computedShorthand(el, prop, metrics, sh, pseudo)) return sh;
     }
     if (const std::string_view now = htmlayout::css::aliasedProperty(prop); !now.empty()) return computedProperty(el, std::string(now), metrics, pseudo);
+    if (const std::string side = physicalLonghand(prop, style); !side.empty()) return computedProperty(el, side, metrics, pseudo);
+    if (styleless && style.find(prop) == style.end() && htmlayout::css::isInherited(prop))
+        return computedProperty(el, prop, metrics, nullptr);   // no rule styles it: the element's own text
+    std::string value = longhandValue(el, prop, metrics, pseudo, style, usedBox);
+    // Script reads lengths without the element's zoom (CSS Viewport 1).
+    if (const double zoom = htmlayout::css::totalZoom(&style); zoom != 1.0 && zoom > 0.0 && prop != "zoom")
+        return htmlayout::css::scaleLengths(value, 1.0 / zoom);
+    return value;
+}
+
+const std::vector<std::string>& computedLonghands() {
+    static const std::vector<std::string> names = [] {
+        std::vector<std::string> out;
+        const htmlayout::css::ComputedStyle none;
+        const auto add = [&](const std::string& name) {
+            if (name.starts_with("--") || !htmlayout::css::aliasedProperty(name).empty()) return;
+            // The flow-relative longhands are expanded, into their physical ones.
+            if (htmlayout::css::isShorthandProperty(name) && physicalLonghand(name, none).empty()) return;
+            if (name == "background-position" || name == "font-variant") return;
+            out.push_back(name);
+        };
+        for (const auto& def : htmlayout::css::knownProperties()) add(def.name);
+        for (const auto& [name, initial] : kUntracked) add(name);
+        // By name, the prefixed ones last.
+        std::sort(out.begin(), out.end(), [](const std::string& a, const std::string& b) {
+            const bool pa = a[0] == '-', pb = b[0] == '-';
+            return pa != pb ? pb : a < b;
+        });
+        out.erase(std::unique(out.begin(), out.end()), out.end());
+        return out;
+    }();
+    return names;
+}
+
+namespace {
+
+std::string longhandValue(dom::Element* el, const std::string& prop, ShapedTextMetrics* metrics, const char* pseudo,
+                          const htmlayout::css::ComputedStyle& style, const htmlayout::layout::LayoutBox& usedBox) {
     std::string value;
     auto it = style.find(prop);
     if (it != style.end()) {
         value = it->second;
-    } else if (part && !el->hasPseudo(pseudo) && htmlayout::css::isInherited(prop)) {
-        return computedProperty(el, prop, metrics, nullptr);   // no rule styles it: the element's own text
     } else {
         // Fall back to CSS initial value for known properties, then to the
         // initial values of the ones htmlayout keeps no default for.
         value = htmlayout::css::initialValue(prop);
         if (value.empty()) value = untrackedInitial(prop);
     }
-    // transform resolves to the matrix it amounts to (CSS Transforms:
-    // matrix() for a 2D one, matrix3d() otherwise), percentages against the
-    // border box, numbers as Chromium prints them.
-    if (prop == "transform" && !value.empty() && value != "none") return resolvedTransform(usedBox, value);
+    if (prop.starts_with("grid-")) {
+        const auto get = [&style](const char* p) {
+            auto i = style.find(p);
+            return i != style.end() ? i->second : std::string();
+        };
+        const std::string display = get("display");
+        const float fontSize = htmlayout::layout::resolveLength(get("font-size"), 16.0f, 16.0f);
+        // Only a grid container's box has used tracks to report.
+        static const htmlayout::layout::LayoutBox kNoBox{};
+        const bool container = display == "grid" || display == "inline-grid";
+        return computedGridValue(prop, value, fontSize > 0 ? fontSize : 16.0f, container ? usedBox : kNoBox);
+    }
+    if (std::string resolved; computedTransform(el, prop, value, style, usedBox, pseudo, resolved)) return resolved;
     if (prop == "font-stretch" && value == "normal") return "100%";
     if (prop == "word-spacing" && value == "normal") return "0px";
+    if (prop == "letter-spacing" && (value == "0" || value == "0px")) return "normal";
+    if (prop == "text-justify" && value == "distribute") return "inter-character";
+    if (prop == "letter-spacing" || prop == "word-spacing" || prop == "text-indent" || prop == "tab-size") {
+        // The length among the words in px; percentages and numbers stay.
+        std::string out;
+        for (const std::string_view word : htmlayout::css::topLevelParts(value, ' ')) {
+            if (word.empty()) continue;
+            if (!out.empty()) out += ' ';
+            const bool absolute = word.ends_with("px") && word.find('(') == std::string_view::npos;
+            const bool dimension = std::isalpha(static_cast<unsigned char>(word.back())) &&
+                                   word.find_first_of("0123456789") < 3;
+            const bool lengthCalc = word.ends_with(')') && word.find('%') == std::string_view::npos;
+            if (absolute || (!dimension && !lengthCalc)) {
+                out += word == "0" && prop != "tab-size" ? std::string_view("0px") : word;
+                continue;
+            }
+            const auto fsIt = style.find("font-size");
+            const float fontSize = htmlayout::layout::resolveLength(fsIt != style.end() ? fsIt->second : "16px", 16.0f, 16.0f);
+            char buf[32];
+            std::snprintf(buf, sizeof buf, "%.6gpx", htmlayout::layout::resolveLength(std::string(word), 0.0f, fontSize));
+            out += buf;
+        }
+        return out;
+    }
     if (prop == "outline-width") {
         if (value == "thin") return "1px";
         if (value == "medium") return "3px";
@@ -230,13 +316,28 @@ std::string computedProperty(dom::Element* el, const std::string& prop,
         }
         return backgroundPosition(prop, value);
     }
+    if (prop == "aspect-ratio") {
+        htmlayout::css::AspectRatioValue ratio;
+        return htmlayout::css::parseAspectRatioValue(value, ratio) ? htmlayout::css::aspectRatioText(ratio) : value;
+    }
     // A number is written with its zero: "0.5" for ".5".
     if (value.size() > 1 && value.find_first_not_of(".0123456789", value[0] == '-' ? 1 : 0) == std::string::npos) {
         if (value[0] == '.') return "0" + value;
         if (value[0] == '-' && value[1] == '.') return "-0" + value.substr(1);
     }
-    // A zero length computes to 0px.
-    if (value == "0" && isLengthProperty(prop)) return "0px";
+    if (prop == "width" || prop == "height" || isLengthProperty(prop)) {
+        // A zero length computes to 0px, and every other to px.
+        if (value == "0") value = "0px";
+        const auto fsIt = style.find("font-size");
+        float fontSize = htmlayout::layout::resolveLength(fsIt != style.end() ? fsIt->second : "16px", 16.0f, 16.0f);
+        if (fontSize <= 0) fontSize = 16.0f;
+        if (prop == "top" || prop == "right" || prop == "bottom" || prop == "left")
+            return computedInset(el, prop, value, style, usedBox, pseudo, fontSize);
+        if ((prop == "min-width" || prop == "min-height") && (value.empty() || value == "auto"))
+            return computedAutoMinimum(el, style, pseudo);
+        value = absoluteLengths(value, fontSize);
+        if (value == "0px" && prop != "width" && prop != "height") return value;
+    }
 
     // line-clamp is a shorthand (htmlayout expands it into max-lines,
     // block-ellipsis and continue, which are what layout reads), so the map
@@ -278,8 +379,8 @@ std::string computedProperty(dom::Element* el, const std::string& prop,
     //   - `box-sizing: border-box` reports the border-box dimension
     //     (Chrome behavior; CSSOM spec is content-box but Chrome diverges).
     //   - `auto` resolves to the used pixel size.
-    //   - non-replaced inline elements still report "auto" since they have no
-    //     CSS-meaningful width/height.
+    //   - non-replaced inline elements report the computed value, having no
+    //     used one.
     if (prop == "width" || prop == "height") {
         // SVG geometry presentation attributes: SVG2 makes width/height on
         // shapes (rect, image, use, foreignObject…) real CSS geometry
@@ -340,14 +441,12 @@ std::string computedProperty(dom::Element* el, const std::string& prop,
             tag == "embed" || tag == "EMBED" ||
             tag == "object" || tag == "OBJECT" ||
             tag == "svg" || tag == "SVG");
-        if (disp == "inline" && !isReplaced) {
-            return "auto";
-        }
-        // display:none / display:contents — no box is generated, so Chrome
-        // returns the specified value, not a laid-out (zero) used value.
+        // A non-replaced inline box has no width or height to use, and an
+        // element without a box (its own display or an ancestor's) none at
+        // all: the computed value, not a laid-out (zero) used one.
         // Same for <select> descendants (<option>/<optgroup>), which live in
         // the popup rather than generating a document layout box.
-        if (disp == "none" || disp == "contents") {
+        if ((disp == "inline" && !isReplaced) || !generatesBox(el, pseudo)) {
             return value.empty() ? std::string("auto") : value;
         }
         for (auto* p = el->parentElement(); p; p = p->parentElement()) {
@@ -392,7 +491,7 @@ std::string computedProperty(dom::Element* el, const std::string& prop,
         // calc() computes to a resolved px length too (Chromium reports
         // e.g. `margin-left: calc(10px - 30px)` as "-20px").
         bool isCalc = value.rfind("calc(", 0) == 0;
-        if (isPct || isAuto || isCalc) {
+        if ((isPct || isAuto || isCalc) && generatesBox(el, pseudo)) {
             const auto& box = usedBox;
             float v = 0;
             if (prop == "padding-top")    v = box.padding.top;
@@ -403,24 +502,6 @@ std::string computedProperty(dom::Element* el, const std::string& prop,
             else if (prop == "margin-right")   v = box.margin.right;
             else if (prop == "margin-bottom")  v = box.margin.bottom;
             else if (prop == "margin-left")    v = box.margin.left;
-            char buf[32];
-            snprintf(buf, sizeof(buf), "%.6gpx", v);
-            return buf;
-        }
-        // Absolutize font-relative and absolute-unit lengths (em, rem, pt…)
-        // to px: the computed value of a margin/padding <length> is always
-        // absolute (Chromium reports e.g. `margin: 1em` as "16px").
-        bool endsPx = value.size() > 2 &&
-            value.compare(value.size() - 2, 2, "px") == 0;
-        bool hasAlphaUnit = !value.empty() &&
-            std::isalpha(static_cast<unsigned char>(value.back()));
-        if (hasAlphaUnit && !endsPx) {
-            std::string fs;
-            auto fsIt = style.find("font-size");
-            if (fsIt != style.end()) fs = fsIt->second;
-            float fontSize = htmlayout::layout::resolveLength(fs, 16.0f, 16.0f);
-            if (fontSize <= 0) fontSize = 16.0f;
-            float v = htmlayout::layout::resolveLength(value, 0.0f, fontSize);
             char buf[32];
             snprintf(buf, sizeof(buf), "%.6gpx", v);
             return buf;
@@ -497,4 +578,6 @@ std::string computedProperty(dom::Element* el, const std::string& prop,
 
     return value;
 }
+
+}  // namespace
 }  // namespace bro::layout

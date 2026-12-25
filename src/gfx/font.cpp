@@ -1,6 +1,8 @@
 #include "gfx/font.h"
 
 #include "gfx/cpu.h"
+#include "gfx/woff.h"
+#include "util/log.h"
 
 #include <hb-ot.h>
 #include <hb.h>
@@ -38,6 +40,20 @@ hb_face_t* Face::harfbuzz() const {
 bool Face::colored() const {
     harfbuzz();
     return colored_;
+}
+
+FaceRef loadFontFile(std::shared_ptr<const void> keep, const void* data, size_t size) {
+    const std::span<const uint8_t> file(static_cast<const uint8_t*>(data), size);
+    if (!isWoff(file)) return loadFace(std::move(keep), data, size);
+    std::string error;
+    auto font = std::make_shared<std::vector<uint8_t>>(unpackWoff(file, error));
+    if (font->empty()) {
+        LOG_WARN("A web font is damaged: %s", error.c_str());
+        return nullptr;
+    }
+    const void* at = font->data();
+    const size_t length = font->size();
+    return loadFace(std::move(font), at, length);
 }
 
 // ---- Font ------------------------------------------------------------------------

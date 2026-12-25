@@ -12,9 +12,10 @@
 #include "render/renderer.h"
 #include "util/log.h"
 #include "util/load_timing.h"
+#include "util/object_url.h"
+#include "util/remote_asset.h"
 #include "util/resource_interceptor.h"
 #include "util/subresource_access.h"
-
 
 #include <algorithm>
 #include <cstring>
@@ -48,7 +49,12 @@ gfx::FaceRef faceOf(const uint8_t* data, size_t size) {
     if (!data || !size) return nullptr;
     auto owned = std::make_shared<std::vector<uint8_t>>(data, data + size);
     const void* at = owned->data();
-    return gfx::loadFace(std::move(owned), at, size);
+    return gfx::loadFontFile(std::move(owned), at, size);
+}
+
+// A source as a log line names it: a data: URL is its first characters.
+std::string named(const std::string& src) {
+    return src.size() > 200 ? src.substr(0, 60) + "..." : src;
 }
 
 } // namespace
@@ -75,6 +81,18 @@ void Engine::Impl::loadCustomFonts() {
         LoadedFont font;
         bool ok = false;
         for (const std::string& src : sourcesOf(ff)) {
+            if (src.starts_with("data:") || util::isObjectURL(src)) {
+                std::vector<uint8_t> bytes;
+                if (util::inlineURLBytes(src, bytes)) font.face = faceOf(bytes.data(), bytes.size());
+                if ((ok = font.face != nullptr)) {
+                    font.family = ff.family;
+                    font.weight = ff.weight;
+                    font.italic = ff.italic;
+                    break;
+                }
+                LOG_WARN("@font-face '%s': '%s' is not a font the renderer reads", ff.family.c_str(), named(src).c_str());
+                continue;
+            }
             const std::string path = AppLoader::resolvePath(ff.baseUrl.empty() ? basePath : ff.baseUrl, src, &assetMounts_);
             if ((ok = readFontFace(ff, path, font))) break;
         }
@@ -178,6 +196,12 @@ bool Engine::Impl::readFontFace(const htmlayout::css::FontFaceRule& ff, const st
         out.italic = ff.italic;
         return true;
     }
+    if (util::isHttpUrl(path)) {
+        auto owned = std::make_shared<std::string>(util::fetchRemoteCached(path));
+        data = owned->data();
+        size = owned->size();
+        keep = std::move(owned);
+    } else
 #ifdef _WIN32
     if (std::ifstream file(path, std::ios::binary | std::ios::ate); file.is_open()) {
         auto owned = std::make_shared<std::vector<char>>(static_cast<size_t>(file.tellg()));
@@ -207,7 +231,7 @@ bool Engine::Impl::readFontFace(const htmlayout::css::FontFaceRule& ff, const st
         return false;
     }
     timer.loaded(size);
-    out.face = gfx::loadFace(std::move(keep), data, size);
+    out.face = gfx::loadFontFile(std::move(keep), data, size);
     if (!out.face) {
         LOG_WARN("@font-face '%s': '%s' is not a font the renderer reads", ff.family.c_str(), path.c_str());
         return false;

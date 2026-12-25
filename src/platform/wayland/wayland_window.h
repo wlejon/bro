@@ -68,6 +68,7 @@ public:
     bool isAlwaysOnTop() const override { return alwaysOnTop_; }
     void setFullscreen(bool fullscreen) override;
     bool isFullscreen() const override;
+    bool setKeepAwake(bool on) override;
     void minimize() override;
     void maximize() override;
     void restore() override;
@@ -157,6 +158,7 @@ private:
     std::unique_ptr<WindowFrame> frame_;  // goes before the window
     bool framed_ = false;                  // had a frame: the window geometry is ours to keep
     std::unique_ptr<browl::IdleInhibitor> keepAwake_;  // while fullscreen
+    std::unique_ptr<browl::IdleInhibitor> askedAwake_;  // while setKeepAwake is on
     std::string title_;
     uint32_t width_ = 0, height_ = 0;  // last size set through this interface
     int logicalW_ = 0, logicalH_ = 0;  // what the compositor configured

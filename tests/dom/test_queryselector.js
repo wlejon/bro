@@ -69,7 +69,7 @@ function assertSyntaxError(fn, label) {
     assert(caught.name === 'SyntaxError', label + ' name === SyntaxError (got ' + caught.name + ')');
 }
 
-for (const bad of ['0.13-25', '', '   ', 'div >', '> div', '[unclosed', '.123', 'div, ']) {
+for (const bad of ['0.13-25', '', '   ', 'div >', '> div', '[=x]', '.123', 'div, ']) {
     assertSyntaxError(() => document.querySelector(bad), 'document.querySelector(' + JSON.stringify(bad) + ')');
     assertSyntaxError(() => document.querySelectorAll(bad), 'document.querySelectorAll(' + JSON.stringify(bad) + ')');
     assertSyntaxError(() => root.querySelector(bad), 'el.querySelector(' + JSON.stringify(bad) + ')');

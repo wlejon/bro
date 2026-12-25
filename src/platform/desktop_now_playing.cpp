@@ -5,6 +5,12 @@
 #include <mutex>
 #include <utility>
 
+#if defined(__linux__) && defined(BRO_HAVE_BRODBUS) && BRO_HAVE_BRODBUS
+#define BRO_NOW_PLAYING_MPRIS 1
+#else
+#define BRO_NOW_PLAYING_MPRIS 0
+#endif
+
 namespace bro::platform::desktop {
 
 namespace {
@@ -14,7 +20,7 @@ std::vector<MediaCommand> g_commands;
 }  // namespace
 
 bool nowPlayingNative() {
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32) || BRO_NOW_PLAYING_MPRIS
     return !isHeadless();
 #else
     return false;
@@ -23,10 +29,14 @@ bool nowPlayingNative() {
 
 void setNowPlaying(const NowPlaying& now) {
     g_now = now;
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32) || BRO_NOW_PLAYING_MPRIS
     if (nowPlayingNative()) showNowPlaying(now);
 #endif
 }
+
+#if !BRO_NOW_PLAYING_MPRIS
+void nameNowPlaying(const std::string&, const std::string&) {}
+#endif
 
 const NowPlaying& nowPlaying() { return g_now; }
 

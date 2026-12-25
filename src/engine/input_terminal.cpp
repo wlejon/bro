@@ -96,7 +96,7 @@ bool Engine::Impl::terminalKeyDown(int keycode, int scancode, int mod, bool repe
         copyEvt.setClipboardText(text);
         copyEvt.setIsTrusted(true);
         dispatchEvent(el, copyEvt);
-        if (!copyEvt.defaultPrevented() && !text.empty() && host.writeClipboard) host.writeClipboard(text, false);
+        storeCopied(copyEvt, text);
         return true;
     }
 

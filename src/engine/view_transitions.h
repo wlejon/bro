@@ -53,6 +53,9 @@ public:
         std::function<void(uint64_t id)> ready;
         std::function<void(uint64_t id, const char* error, const std::string& message)> skipped;
         std::function<void(uint64_t id)> finished;
+        // Queues finish(), for the tasks of the frame that ended the
+        // animations to see the transition still there.
+        std::function<void(uint64_t id)> callFinish;
     };
 
     explicit ViewTransitions(Engine& engine) : engine_(engine) {}
@@ -72,6 +75,10 @@ public:
     void skip(uint64_t id, const char* error, const std::string& message);
     void skipCurrent(const char* error, const std::string& message) { if (active()) skip(id_, error, message); }
     void setTypes(uint64_t id, std::vector<std::string> types);
+    // While held it stays after its animations are over (waitUntil).
+    void hold(uint64_t id, bool on) { if (active() && id == id_) holding_ = on; }
+    // Ends it, unless something of it has begun to move again or holds it.
+    void finish(uint64_t id);
 
     bool active() const { return phase_ != Phase::None; }
     // The page is drawn by record(), not by a plain walk.
@@ -87,6 +94,10 @@ public:
     // The computed style of a pseudo-element of the running transition; null
     // for one there is not.
     const htmlayout::css::ComputedStyle* styleOf(dom::PseudoId pseudo);
+
+    // What an element that is a layer of its own (a canvas, a video, a scene)
+    // shows now, as a picture; null when it shows nothing.
+    std::shared_ptr<const gfx::Image> stillOf(const layout::DrawTraversal::LayerBreak& lb);
 
     // The document is going away: everything of it is let go of, and nobody told.
     void drop();
@@ -141,9 +152,10 @@ private:
     Style resolve(const std::string& name, dom::PseudoId pseudo, const Style& parent, const Vars& vars,
                   const Placement* from = nullptr);
     void setGroupStart(dom::PseudoId group, const Placement& from);
-    std::shared_ptr<const gfx::Image> stillOf(const layout::DrawTraversal::LayerBreak& lb);
     std::shared_ptr<const gfx::Image> copyOf(const render::LayerSurface& surface);
     std::shared_ptr<const gfx::Image> copyOf(const render::LayerImage& image);
+    // An animation of a pseudo-element of it runs, or is paused.
+    bool moving() const;
     // Its pseudo-elements and pictures go, and the page is drawn as ever.
     void end();
 
@@ -160,6 +172,8 @@ private:
     std::shared_ptr<const render::CommandBuffer> held_;     // the page as it was, whole
     std::vector<Group> groups_;
     bool lost_ = false;                                     // a live element is rendered no more
+    bool holding_ = false;                                  // the page has asked for it to stay
+    bool finishing_ = false;                                // finish() is queued
 
     // The page now, less what its groups show (nothing when one is the root's).
     Picture page_;

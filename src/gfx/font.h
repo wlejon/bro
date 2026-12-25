@@ -91,6 +91,8 @@ FaceRef matchDefault(FontStyle style);
 FaceRef matchCharacter(const std::string& family, FontStyle style, char32_t c);
 /// A font file's bytes: TrueType, OpenType.
 FaceRef loadFace(std::shared_ptr<const void> keep, const void* data, size_t size);
+/// The same, or one packed as WOFF or WOFF2 (woff.h).
+FaceRef loadFontFile(std::shared_ptr<const void> keep, const void* data, size_t size);
 std::vector<std::string> fontFamilies();
 #ifdef __APPLE__
 /// Whether CoreGraphics draws glyphs smoothed, which is a setting of the user's.
@@ -149,6 +151,26 @@ private:
 /// Glyphs with their origins at `at` in the canvas's space.
 void drawGlyphs(Canvas& canvas, const Font& font, std::span<const uint16_t> glyphs, std::span<const Point> at,
                 const Paint& paint);
+
+/// What the layers of a glyph with colours of its own are drawn on. Every save,
+/// clip and group has its restore or endGroup.
+class GlyphLayers {
+public:
+    virtual ~GlyphLayers() = default;
+    virtual void save() = 0;
+    virtual void restore() = 0;
+    virtual void concat(const Matrix& m) = 0;
+    virtual void clipPath(const Path& p) = 0;
+    virtual void clipRect(const Rect& r) = 0;
+    /// All that the clip leaves.
+    virtual void fill(const Paint& p) = 0;
+    virtual void drawImage(const ImageRef& image, const Rect& dst) = 0;
+    virtual void beginGroup() = 0;
+    virtual void endGroup(Blend b) = 0;
+};
+/// The glyph's layers, its origin at (0, 0); `pixels` to an em picks among
+/// embedded pictures. False when it has none, or is the system's to draw.
+bool drawGlyphLayers(GlyphLayers& to, const Font& font, uint16_t glyph, const Color& text, float pixels);
 
 /// A glyph with colours of its own, its origin at (0, 0). False when it has none.
 bool drawColorGlyph(Canvas& canvas, const Font& font, uint16_t glyph, const Color& text);

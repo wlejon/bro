@@ -15,6 +15,10 @@ constexpr Capability kCatalogue[] = {
     {"spawn", K::Ask, "start programs and terminals, which run with all of your account's powers"},
     {"mic", K::Ask, "record from the microphone"},
     {"camera", K::Ask, "see through the camera"},
+    {"serial", K::Ask, "talk to serial ports you choose"},
+    {"hid", K::Ask, "talk to HID devices you choose"},
+    {"midi", K::Ask, "use your MIDI devices"},
+    {"bluetooth", K::Ask, "talk to Bluetooth devices you choose"},
     {"env", K::Ask, "read and change your environment variables, where tokens and passwords often live"},
     {"mpris", K::Ask, "see and control your media players, and publish one"},
     {"wl", K::Ask, "use Wayland desktop protocols (panels, window lists, screen capture)"},
@@ -64,9 +68,11 @@ std::string capabilityForNamespace(std::string_view ns) {
     // one of mic's surfaces, gated at the capture itself, and bro.camera is
     // gated where a camera is opened (one fed by the app needs nothing). screen is
     // bro.window.captureScreen's desktop capture and schedule
-    // bro.app.schedule, each gated in that call.
+    // bro.app.schedule, each gated in that call. serial, hid, midi and
+    // bluetooth are navigator's, gated where a device is chosen and opened.
     if (ns == "shell" || ns == "files" || ns == "net" || ns == "spawn" || ns == "mic" || ns == "camera" ||
-        ns == "env" || ns == "screen" || ns == "schedule")
+        ns == "env" || ns == "screen" || ns == "schedule" || ns == "serial" || ns == "hid" || ns == "midi" ||
+        ns == "bluetooth")
         return {};
     const Capability* c = findCapability(ns);
     return c ? std::string(c->name) : std::string();

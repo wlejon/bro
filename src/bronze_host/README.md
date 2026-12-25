@@ -196,7 +196,10 @@ What crosses threads is in `host_realm_link.h`: a `Mailbox` per JS thread, a
 `RealmLink` naming one realm, and `postToRealm`, which runs a closure there or
 drops it when the realm has gone. A `MessagePort` listed in a transfer list
 goes as a `PortEnd` (`host_message_ports.h`). `endRealmSharing` ends what a
-realm holds with others: ports, locks, shared workers, being a client.
+realm holds with others: ports, locks, shared workers, being a client, open
+`BroadcastChannel`s, wake locks, and what it listens to of the cookies
+(`host_cookies.h`, one jar an origin) and the grants
+(`host_permission_status.h`).
 
 Service workers are one broker (`host_service_worker_broker.h`) under a mutex:
 registrations and lifecycle in `host_service_worker_broker.cpp`, threads,
@@ -208,15 +211,11 @@ without a worker that listens for `fetch`, each load costs one atomic read.
 
 ## Differences from the web
 
-- Reassigning `el.on<type>` (`host_element.cpp`) removes and re-adds the
-  handler at the end of the listener order, while `window.on<type>` and
-  `document.on<type>` (`host_event_handlers.cpp`) update in place.
 - Mouse `offsetX` / `offsetY` are relative to the target's content box
   (`dom::absoluteContentOrigin`) rather than its padding box.
-- An event object is live only during the listener call; calling
-  `preventDefault()` etc. on a stored one throws.
-- The object passed to `dispatchEvent` is the event every listener receives,
-  `detail` untouched. An engine-raised `CustomEvent` carries a string `detail`,
+- `dispatchEvent` also takes a plain `{type, bubbles, cancelable, detail}`
+  descriptor. It is the event every listener receives, `detail` untouched, and
+  its `preventDefault()` etc. throw once the listener has returned. An engine-raised `CustomEvent` carries a string `detail`,
   parsed as JSON when it starts with `{` or `[`.
 - `MutationObserver` adds `unobserve(target)`; replace-all mutations
   (`innerHTML`, `textContent`, `replaceChildren`) batch `addedNodes` /

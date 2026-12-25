@@ -13,6 +13,7 @@
 #include "engine/mouse_dispatch_state.h"
 #include "engine/scroll_layers.h"
 #include "engine/ui_layer.h"
+#include "platform/pointer_sample.h"
 #include "render/command_buffer.h"
 #include "render/damage.h"
 
@@ -192,6 +193,10 @@ struct EngineInputState {
     float lockedMouseX = 0.0f;
     float lockedMouseY = 0.0f;
     std::unordered_map<int, dom::ElementHandle> pointerCaptures;
+    // The mouse or pen (EventLoop::onPointerSamples): what it last reported,
+    // and every report since its last event.
+    platform::PointerSample pointerNow;
+    std::vector<platform::PointerSample> pointerSamples;
     MouseDispatchState appMouseState;
     int pressedButtons = 0;
     int heldModifierMask = 0;

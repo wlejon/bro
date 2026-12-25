@@ -1,0 +1,126 @@
+#pragma once
+
+// A document laid out in one long column, cut into pages. The cuts fall where
+// CSS Fragmentation 3 lets them: between lines, never through one or through a
+// picture; where break-before, -after and -inside, orphans and widows say; and
+// a table's head is put again at the top of each page the table goes on to. A
+// footnote is at the foot of the page that calls it.
+
+#include "pdf/write/page_css.h"
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace bro::dom { class Element; }
+
+namespace bro::pdf::write {
+
+enum class Side : uint8_t { Any, Left, Right };
+
+/// What a laid out document has, by where it is down the column (document px).
+struct Flow {
+    struct Span {
+        float top = 0, bottom = 0;
+    };
+    struct Table {
+        float top = 0, bottom = 0;
+        Span head, foot;     // empty: none
+    };
+    struct Break {
+        float cut = 0;       // the page before ends here at the latest,
+        float start = 0;     // the one after begins here
+        Side side = Side::Any;
+    };
+    struct Set {             // what the margin boxes can say, from here on
+        enum class Kind : uint8_t { String, Counter, Element };
+        Kind kind = Kind::String;
+        float top = 0;
+        std::string name;
+        std::string text;                      // a string's (string-set)
+        int value = 0;                         // a counter's
+        const dom::Element* element = nullptr; // a running one
+    };
+    struct Note {            // a footnote, by where the text calls it
+        float top = 0, bottom = 0;
+        const dom::Element* element = nullptr;
+        float height = 0;    // with its margins
+    };
+    struct Name {            // from here on, pages of this name
+        float top = 0;
+        std::string name;
+    };
+
+    std::vector<Span> lines;      // of text, and pictures: not to be cut
+    std::vector<Span> pictures;   // of those, the ones that can be made smaller
+    std::vector<Span> kept;       // better not cut
+    std::vector<Span> boxes;      // that show without anything in them
+    std::vector<Table> tables;    // outermost first
+    std::vector<Break> breaks;
+    std::vector<Name> names;      // at least one, the first from the top
+    std::vector<Set> sets;        // in document order
+    std::vector<Note> notes;      // likewise
+    std::map<const dom::Element*, std::string> labels;   // what bookmark-label says, where it is set
+    float bottom = 0;             // where the last thing shown ends
+
+    /// Whether anything begins and ends in [from, to].
+    bool hasContent(float from, float to) const;
+};
+
+/// Of `root` and what is in it, whose parent's content box begins at `originY`.
+Flow flowOf(dom::Element* root, float originY = 0);
+
+/// A part of the column on a page: [from, to] of it, put at `at` below the top
+/// of the page's content box.
+struct Piece {
+    float from = 0, to = 0, at = 0;
+    float scale = 1;         // of a picture too tall for any page
+    bool repeated = false;   // a table's head or foot again, on a page the table goes on over
+};
+
+/// What a name stands for on a page: as the page begins, first and last set on it.
+template <typename T>
+struct Assigned {
+    T entry{}, first{}, last{};
+    bool set = false, atTop = false;   // set on it; and before anything else
+
+    /// By the second word of string() and element().
+    T as(std::string_view which) const {
+        if (!set) return entry;
+        if (which == "first-except") return T{};
+        if (which == "last") return last;
+        return which == "start" && !atTop ? entry : first;
+    }
+};
+
+struct Sheet {
+    int number = 1;          // of all sheets, from 1
+    int counter = 1;         // what counter(page) says
+    PageKind kind;
+    PageStyle style;
+    float scale = 1;         // from the column's px to the page's
+    std::vector<Piece> pieces;
+    float from = 0, to = -1e30f;   // of the column, but for repeated parts; none on a blank one
+
+    struct Note {
+        const dom::Element* element = nullptr;
+        float at = 0;        // as a piece's
+        float scale = 1;     // of notes too tall together
+    };
+    std::vector<Note> notes;
+    float notesAt = 0;       // where their area begins
+
+    std::map<std::string, Assigned<std::string>> strings;
+    std::map<std::string, Assigned<const dom::Element*>> running;
+    std::map<std::string, int, std::less<>> counters;
+};
+
+/// Cuts [from, to] of `flow`, laid out `width` wide, into pages called `name`,
+/// put after those in `sheets`.
+void paginate(const Flow& flow, float from, float to, float width, const std::string& name, Side side,
+              const std::function<PageStyle(const PageKind&)>& styleOf, std::vector<Sheet>& sheets);
+
+} // namespace bro::pdf::write

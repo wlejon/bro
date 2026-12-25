@@ -3,6 +3,7 @@
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/element_internals.h"
+#include "dom/math_text.h"
 #include "dom/text_node.h"
 
 #include <cctype>
@@ -42,6 +43,10 @@ void appendBounded(std::string& out, std::string_view chunk, size_t maxBytes) {
     out.append(chunk.substr(0, avail));
 }
 
+bool isMathRoot(const Element* el, const std::string& tag) {
+    return tag == "math" && el->ns() == Element::Namespace::MathML;
+}
+
 void appendRendered(const Node* n, std::string& out, size_t maxBytes) {
     if (out.size() >= maxBytes) return;
     if (n->nodeType() == NodeType::Text) {
@@ -67,6 +72,13 @@ void appendRendered(const Node* n, std::string& out, size_t maxBytes) {
     // A block's text is a word apart; an inline element's runs on.
     const auto d = style.find("display");
     const std::string display = d != style.end() ? d->second : std::string();
+    if (isMathRoot(el, tag)) {
+        const bool block = display == "block math" || display == "block";
+        if (block) appendBounded(out, " ", maxBytes);
+        appendBounded(out, mathText(el), maxBytes);
+        if (block) appendBounded(out, " ", maxBytes);
+        return;
+    }
     const bool inlineBox = display.empty() ? isInlineTag(tag) : display.rfind("inline", 0) == 0;
     if (!inlineBox) appendBounded(out, " ", maxBytes);
     if (el->hasShadow()) {
@@ -181,6 +193,7 @@ std::string accessibleRole(const Element* el) {
     if (tag == "ul" || tag == "ol" || tag == "menu") return "list";
     if (tag == "li") return "listitem";
     if (tag == "img") return el->hasAttribute("alt") && el->getAttribute("alt").empty() ? "" : "img";
+    if (isMathRoot(el, tag)) return "math";
     if (tag == "canvas") return "canvas";
     if (tag == "table") return "table";
     if (tag == "tr") return "row";
@@ -240,14 +253,15 @@ std::string accessibleName(const Element* el, Document* doc, const std::string& 
     if (control) {
         const std::string& type = el->getAttribute("type");
         if (tag == "input" && (type == "button" || type == "submit" || type == "reset")) {
-            std::string v = el->getAttribute("value");
+            std::string v = el->getAttribute("value");  // what its button shows
             if (v.empty()) v = type == "submit" ? "Submit" : type == "reset" ? "Reset" : "";
             if (!v.empty()) return collapseWhitespace(v);
         }
         std::string n = labelFor(el, doc);
         if (!n.empty()) return n;
     }
-    if (tag == "img" && el->hasAttribute("alt")) return collapseWhitespace(el->getAttribute("alt"));
+    if (isMathRoot(el, tag)) return mathText(el);
+    if ((tag == "img" || isImageButton(el)) && el->hasAttribute("alt")) return collapseWhitespace(el->getAttribute("alt"));
     if (roleNamedFromContent(role) && (!control || isFormAssociatedCustom(el))) {
         std::string n = renderedText(el);
         if (!n.empty()) return n;

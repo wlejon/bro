@@ -147,9 +147,15 @@ class Opus final : public OpusStream {
 public:
     ~Opus() override {
         if (enc_) opus_encoder_destroy(enc_);
+        if (joiner_) opus_repacketizer_destroy(joiner_);
     }
 
-    bool begin(int rate, int channels, int bitrate, std::string& error) {
+    bool begin(const OpusSettings& s, std::string& error) {
+        const int rate = s.rate, channels = s.channels, bitrate = s.bitrate;
+        if (s.packetUs < 2500 || s.packetUs > 120000 || s.packetUs % 2500) {
+            error = "Opus has no packets of " + std::to_string(s.packetUs) + " microseconds";
+            return false;
+        }
         if (channels < 1 || channels > 2 || rate < 1000 || rate > 384000) {
             error = "Opus is encoded from one or two channels here, not " + std::to_string(channels) + " at " +
                     std::to_string(rate) + " Hz";
@@ -160,17 +166,40 @@ public:
         rate_ = rate == 8000 || rate == 12000 || rate == 16000 || rate == 24000 ? rate : 48000;
         if (rate_ != rate) resampler_ = broaudio::StreamResampler::create(channels, rate, rate_);
         int e = 0;
-        enc_ = opus_encoder_create(rate_, channels, OPUS_APPLICATION_AUDIO, &e);
+        enc_ = opus_encoder_create(rate_, channels,
+                                   s.application == OpusSettings::For::Voip       ? OPUS_APPLICATION_VOIP
+                                   : s.application == OpusSettings::For::LowDelay ? OPUS_APPLICATION_RESTRICTED_LOWDELAY
+                                                                                  : OPUS_APPLICATION_AUDIO,
+                                   &e);
         if (!enc_ || e != OPUS_OK) {
             error = std::string("Opus: ") + opus_strerror(e);
             return false;
         }
         if (bitrate > 0) opus_encoder_ctl(enc_, OPUS_SET_BITRATE(std::clamp(bitrate, 6000, 510000)));
-        opus_encoder_ctl(enc_, OPUS_SET_VBR(1));
+        opus_encoder_ctl(enc_, OPUS_SET_VBR(s.constantRate ? 0 : 1));
+        if (s.complexity >= 0) opus_encoder_ctl(enc_, OPUS_SET_COMPLEXITY(std::min(s.complexity, 10)));
+        opus_encoder_ctl(enc_, OPUS_SET_PACKET_LOSS_PERC(std::clamp(s.lossPercent, 0, 100)));
+        opus_encoder_ctl(enc_, OPUS_SET_INBAND_FEC(s.repair ? 1 : 0));
+        opus_encoder_ctl(enc_, OPUS_SET_DTX(s.skipSilence ? 1 : 0));
+        if (s.signal != OpusSettings::Signal::Any)
+            opus_encoder_ctl(enc_, OPUS_SET_SIGNAL(s.signal == OpusSettings::Signal::Voice ? OPUS_SIGNAL_VOICE : OPUS_SIGNAL_MUSIC));
         opus_int32 lookahead = 0;
         opus_encoder_ctl(enc_, OPUS_GET_LOOKAHEAD(&lookahead));
         lookahead_ = lookahead;
-        packet_ = rate_ / 50;
+        packetUs_ = s.packetUs;
+        packet_ = part_ = static_cast<int>(static_cast<int64_t>(rate_) * packetUs_ / 1000000);
+        const bool one = packetUs_ == 2500 || packetUs_ == 5000 || packetUs_ == 10000 || packetUs_ % 20000 == 0;
+        if (!one) {
+            // Opus has no frames so long: several short ones in a packet, which
+            // have to be of one kind.
+            part_ = rate_ / (packetUs_ % 5000 ? 400 : 200);
+            joiner_ = opus_repacketizer_create();
+            opus_encoder_ctl(enc_, OPUS_SET_FORCE_CHANNELS(channels));
+            opus_encoder_ctl(enc_, OPUS_SET_BANDWIDTH(rate_ == 8000    ? OPUS_BANDWIDTH_NARROWBAND
+                                                      : rate_ <= 16000 ? OPUS_BANDWIDTH_WIDEBAND
+                                                      : rate_ == 24000 ? OPUS_BANDWIDTH_SUPERWIDEBAND
+                                                                       : OPUS_BANDWIDTH_FULLBAND));
+        }
         return true;
     }
 
@@ -241,16 +270,14 @@ private:
         size_t at = 0;
         for (; at + each <= held_.size(); at += each) {
             EncodedPacket e;
-            e.bytes.resize(4000);
-            const int n = opus_encode_float(enc_, held_.data() + at, packet_, e.bytes.data(),
-                                            static_cast<opus_int32>(e.bytes.size()));
+            const int n = encodeOne(held_.data() + at, e.bytes);
             if (n < 0) {
                 error = std::string("Opus: ") + opus_strerror(n);
                 return false;
             }
             e.bytes.resize(static_cast<size_t>(n));
             e.timestampUs = origin_ + given_ * 1000000LL / rate_;
-            e.durationUs = 20000;
+            e.durationUs = packetUs_;
             e.key = true;
             given_ += packet_;
             out.push_back(std::move(e));
@@ -259,10 +286,32 @@ private:
         return true;
     }
 
+    /// A packet's worth of samples; the bytes of it, or Opus' error.
+    int encodeOne(const float* samples, std::vector<uint8_t>& out) {
+        constexpr int kMost = 1500;   // a frame has no more than 1275
+        const int parts = packet_ / part_;
+        if (parts == 1) {
+            out.resize(6 * kMost);
+            return opus_encode_float(enc_, samples, packet_, out.data(), static_cast<opus_int32>(out.size()));
+        }
+        parts_.resize(static_cast<size_t>(parts) * kMost);
+        opus_repacketizer_init(joiner_);
+        for (int i = 0; i < parts; ++i) {
+            uint8_t* to = parts_.data() + static_cast<size_t>(i) * kMost;
+            const int n = opus_encode_float(enc_, samples + static_cast<size_t>(i) * part_ * channels_, part_, to, kMost);
+            if (n < 0) return n;
+            if (const int r = opus_repacketizer_cat(joiner_, to, n); r != OPUS_OK) return r;
+        }
+        out.resize(parts_.size() + 256);
+        return opus_repacketizer_out(joiner_, out.data(), static_cast<opus_int32>(out.size()));
+    }
+
     OpusEncoder* enc_ = nullptr;
+    OpusRepacketizer* joiner_ = nullptr;   // null where a packet is one frame
     std::unique_ptr<broaudio::StreamResampler> resampler_;   // null where Opus takes the rate as it is
     std::vector<float> held_;
-    int inRate_ = 0, rate_ = 0, channels_ = 0, packet_ = 0, lookahead_ = 0;
+    std::vector<uint8_t> parts_;
+    int inRate_ = 0, rate_ = 0, channels_ = 0, packet_ = 0, part_ = 0, packetUs_ = 0, lookahead_ = 0;
     bool begun_ = false;
     int64_t origin_ = 0;
     int64_t taken_ = 0, given_ = 0;   // frames at rate_, since it began
@@ -276,10 +325,18 @@ std::unique_ptr<VpxEncoder> VpxEncoder::create(const VpxSettings& settings, std:
     return e;
 }
 
-std::unique_ptr<OpusStream> OpusStream::create(int rate, int channels, int bitrate, std::string& error) {
+std::unique_ptr<OpusStream> OpusStream::create(const OpusSettings& settings, std::string& error) {
     auto e = std::make_unique<Opus>();
-    if (!e->begin(rate, channels, bitrate, error)) return nullptr;
+    if (!e->begin(settings, error)) return nullptr;
     return e;
+}
+
+std::unique_ptr<OpusStream> OpusStream::create(int rate, int channels, int bitrate, std::string& error) {
+    OpusSettings s;
+    s.rate = rate;
+    s.channels = channels;
+    s.bitrate = bitrate;
+    return create(s, error);
 }
 
 } // namespace bro::video

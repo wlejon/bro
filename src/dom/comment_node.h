@@ -24,6 +24,8 @@ public:
     void replaceData(size_t offset, size_t count, const std::string& data);
 
 private:
+    void edit(size_t offset, size_t count, const std::string& data);
+
     std::string data_;
 };
 

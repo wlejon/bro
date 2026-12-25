@@ -9,9 +9,12 @@
 
 #include "layout/computed_style.h"
 
+#include "css/text_values.h"
+
 #include <algorithm>
 #include <array>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace bro::layout {
@@ -60,6 +63,11 @@ bool computedShorthand(dom::Element* el, const std::string& prop, ShapedTextMetr
                                           get(pre + "bottom" + post), get(pre + "left" + post)};
     };
 
+    if (htmlayout::css::isTextShorthand(prop)) {
+        out = htmlayout::css::textShorthandValue(prop, [&](std::string_view longhand) { return get(std::string(longhand)); });
+        return true;
+    }
+    if (prop.starts_with("grid") &&computedGridShorthand(prop, get, out)) return true;
     if (prop == "margin" || prop == "padding" || prop == "scroll-margin" || prop == "scroll-padding") {
         out = box4(sides(prop + "-", ""));
         return true;

@@ -12,7 +12,7 @@ assert(img.width === 0, 'initial width = 0');
 assert(img.height === 0, 'initial height = 0');
 assert(img.naturalWidth === 0, 'initial naturalWidth = 0');
 assert(img.naturalHeight === 0, 'initial naturalHeight = 0');
-assert(img.complete === false, 'initial complete = false');
+assert(img.complete === true, 'complete without a source: there is nothing to wait for');
 assert(img.src === '', 'initial src empty');
 
 // A real PNG on disk to load — screenshot() gives us one without checking a

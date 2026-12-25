@@ -243,6 +243,7 @@ void ControlServer::pump() {
     }
     for (Posted& p : posted) dispatchWithFile(std::move(p.argv), p.outArg, std::move(p.sink), std::move(p.origin));
     inbox_->tick();
+    for (size_t i = 0; i < pumps_.size(); ++i) pumps_[i]();
     if (tickers_.empty()) return;
     // A ticker may add tickers (a command built from others): run the ones
     // present at the start, keep the unfinished and the new.

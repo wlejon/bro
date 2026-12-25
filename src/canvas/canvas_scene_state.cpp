@@ -202,11 +202,19 @@ void CanvasScene::refreshFont() {
     applyFont();
 }
 
+void CanvasScene::setTextRendering(const std::string& v) {
+    if (v != "auto" && v != "optimizeSpeed" && v != "optimizeLegibility" && v != "geometricPrecision") return;
+    state_.textRendering = v;
+    applyFont();
+}
+
 void CanvasScene::applyFont() {
     const std::string& fontStr = state_.fontStr;
+    const bool geometric = state_.textRendering == "geometricPrecision";
     auto it = fontCache_.find(fontStr);
     if (it != fontCache_.end()) {
         font_ = it->second.font;
+        if (geometric) font_.hint = gfx::Hint::None;
         fontFamily_ = it->second.family;
         fontStyle_ = it->second.style;
         return;
@@ -222,6 +230,7 @@ void CanvasScene::applyFont() {
     if (fontCache_.size() >= kMaxFontCache) fontCache_.clear();
     fontCache_[fontStr] = {font, pf.family, style};
     font_ = font;
+    if (geometric) font_.hint = gfx::Hint::None;
     fontFamily_ = pf.family;
     fontStyle_ = style;
 }
@@ -369,10 +378,7 @@ gfx::Paint CanvasScene::makeStrokePaint() const {
     float length = 0;
     for (float d : state_.lineDash) length += d;
     if (length > 0 && std::isfinite(length)) {
-        // HTML5 spec: odd-length segment arrays are doubled.
-        std::vector<float>& dash = p.stroke->dash;
-        dash = state_.lineDash;
-        if (dash.size() % 2 == 1) dash.insert(dash.end(), state_.lineDash.begin(), state_.lineDash.end());
+        p.stroke->dash = state_.lineDash;
         p.stroke->dashOffset = state_.lineDashOffset;
     }
     return p;
@@ -384,7 +390,9 @@ void CanvasScene::setLineDash(const std::vector<float>& segments) {
     for (float v : segments) {
         if (!(v >= 0) || !std::isfinite(v)) return;
     }
+    // A list of odd length is put twice, and reads back so.
     state_.lineDash = segments;
+    if (segments.size() % 2 == 1) state_.lineDash.insert(state_.lineDash.end(), segments.begin(), segments.end());
 }
 
 const std::vector<float>& CanvasScene::lineDash() const { return state_.lineDash; }

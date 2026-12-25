@@ -35,6 +35,15 @@ public:
         return hover ? hover : selected_.get();
     }
 
+    // An element a DevTools client asked to have outlined (src/cdp), with the
+    // panel open or not; null takes it off.
+    void setHighlight(dom::Element* el);
+    // What the page is drawn with an outline around now, if anything.
+    dom::Element* outlined() const {
+        dom::Element* asked = highlight_.get();
+        return asked ? asked : visible_ ? highlighted() : nullptr;
+    }
+
     // Open or close it (View > Inspector); the app's content area resizes.
     void toggle();
     void setDock(InspectorDock dock);
@@ -64,6 +73,7 @@ private:
     bool pickerMode_ = false;
     dom::ElementHandle selected_;
     dom::ElementHandle pickerHover_;
+    dom::ElementHandle highlight_;
     std::unordered_map<int, dom::ElementHandle> nodes_;
     int nextId_ = 0;
 };

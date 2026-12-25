@@ -31,10 +31,13 @@
 #include "bronze_host/host_events.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_document.h"
+#include "bronze_host/host_list_iteration.h"
+#include "embed/embed_events.h"
 #include "engine/engine.h"
 #include "util/log.h"
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace bro::bronze_host {
@@ -56,6 +59,10 @@ std::string originOf(const std::string& url) {
     size_t hostEnd = url.find_first_of("/?#", hostStart);
     if (hostEnd == std::string::npos) hostEnd = url.size();
     if (hostEnd == hostStart) return {};
+    for (size_t i = hostStart; i < hostEnd; ++i) {
+        const auto c = static_cast<unsigned char>(url[i]);
+        if (c <= ' ' || c == 0x7f || std::string_view("<>\\^`{|}\"").find(url[i]) != std::string_view::npos) return {};
+    }
     std::string origin = url.substr(0, hostEnd);
     for (size_t i = 0; i < sep; ++i) {
         if (origin[i] >= 'A' && origin[i] <= 'Z') origin[i] = static_cast<char>(origin[i] - 'A' + 'a');
@@ -66,6 +73,26 @@ std::string originOf(const std::string& url) {
 bool isArrayLike(Value v) {
     if (!ev::isObject(v) || ev::isFunction(v)) return false;
     return ev::isNumber(ev::getProperty(v, "length"));
+}
+
+// Array[name](v) or Object[name](v); what it throws propagates.
+Value callStatic(const char* object, const char* name, Value v) {
+    const ev::Persistent arg(v);
+    const ev::Persistent fn(ev::getProperty(ev::globalValue(object).value, name));
+    const Value given = arg.get();
+    const ev::CallResult r = ev::call(fn.get(), ev::undefined(), std::span<const Value>(&given, 1));
+    return r.thrown ? ev::throwValue(r.value) : r.value;
+}
+
+// A `transfer` argument as an array: WebIDL's sequence<object>, so anything
+// but undefined has to be iterable.
+Value transferSequence(Value given, const char* what) {
+    if (ev::isUndefined(given) || ev::isArray(given)) return given;
+    const ev::Persistent list(given);
+    if (!ev::isObject(list.get()) || !ev::isFunction(getSymbolKeyed(list.get(), symbolIterator()))) {
+        return ev::throwTypeError(std::string(what) + ": the transfer list is not iterable");
+    }
+    return callStatic("Array", "from", list.get());
 }
 
 // The document a delivery recorded at the post is still live: the app's
@@ -92,6 +119,7 @@ void dispatchMessageEvent(dom::Document* target, const ev::Persistent& data, con
     ev::Persistent originV(ev::fromUtf8(origin));
     ev::Persistent portsV(ports.get());
     if (!ev::isObject(portsV.get())) portsV.set(hostArrayOf(0, [](size_t) { return ev::undefined(); }));
+    portsV.set(callStatic("Object", "freeze", portsV.get()));
     init.set(ev::setProperty(init.get(), "data", data.get()));
     init.set(ev::setProperty(init.get(), "origin", originV.get()));
     init.set(ev::setProperty(init.get(), "source", source.get()));
@@ -105,10 +133,16 @@ void dispatchMessageEvent(dom::Document* target, const ev::Persistent& data, con
         return;
     }
     ev::Persistent evtP(made.value);
+    // (The constructor reads a missing `data` as null.)
+    if (ev::isUndefined(data.get())) evtP.set(ev::setProperty(evtP.get(), "data", ev::undefined()));
 
     Value onmessage = ev::getProperty(winP.get(), "onmessage");
     if (ev::isFunction(onmessage)) {
         ev::Persistent handler(onmessage);
+        if (ev::isEvent(evtP.get())) {
+            ev::setEventFlags(evtP.get(), ev::EventFlag::Trusted, true);
+            ev::setEventStep(evtP.get(), winP.get(), winP.get(), 2);
+        }
         Value arg = evtP.get();
         ev::CallResult r = ev::call(handler.get(), winP.get(), std::span<const Value>(&arg, 1));
         if (r.thrown) reportBronzeError("window onmessage", r.value);
@@ -159,15 +193,15 @@ void parsePostMessageArgs(std::span<const Value> a, const char* what, bool legac
     // transfer}) and, for a bro.window handle, (message, transfer) — the
     // Worker-style form its first callers were written against.
     if (a.size() > 1 && legacyTransferArray && isArrayLike(a[1])) {
-        out.transfer.set(a[1]);
+        out.transfer.set(transferSequence(a[1], what));
     } else if (a.size() > 1 && ev::isObject(a[1]) && !ev::isFunction(a[1])) {
         ev::Persistent opts(a[1]);
         Value to = ev::getProperty(opts.get(), "targetOrigin");
         if (!ev::isUndefined(to)) out.targetOrigin = ev::toUtf8(to);
-        out.transfer.set(ev::getProperty(opts.get(), "transfer"));
-    } else if (a.size() > 1 && !ev::isUndefined(a[1])) {
-        out.targetOrigin = ev::toUtf8(a[1]);
-        if (a.size() > 2) out.transfer.set(a[2]);
+        out.transfer.set(transferSequence(ev::getProperty(opts.get(), "transfer"), what));
+    } else if (a.size() > 2 || (a.size() > 1 && !ev::isNull(a[1]))) {
+        if (!ev::isUndefined(a[1])) out.targetOrigin = ev::toUtf8(a[1]);
+        if (a.size() > 2) out.transfer.set(transferSequence(a[2], what));
     }
 
     if (out.targetOrigin != "*" && out.targetOrigin != "/") {

@@ -11,8 +11,10 @@
  * WHERE IT SHOWS
  *   - macOS: Now Playing in Control Center and on the lock screen, the media
  *     keys, and the buttons of headphones.
- *   - Windows and Linux: the API is there and nothing is shown; no media key
- *     arrives.
+ *   - Windows: the media controls beside the volume and on the lock screen,
+ *     and the media keys.
+ *   - Linux: the desktop's media controls and keys, and playerctl, as an MPRIS
+ *     player named after the app.
  *   - Headless: nowPlaying() and mediaCommand() (docs/headless.md).
  *
  * WHICH ELEMENT: the one that plays, unless it is muted or shorter than five

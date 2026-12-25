@@ -40,7 +40,8 @@ struct ServerUrl {
     std::string host;
     uint16_t port = 3478;
     bool turn = false;
-    bool usable = true;  // false for TCP and TLS, which are not spoken here
+    ServerWay way = ServerWay::Udp;
+    bool usable = true;  // false for STUN over TLS and TURN over DTLS, which are not spoken here
     std::string user, password;
     static std::optional<ServerUrl> parse(std::string_view url);
 };
@@ -52,11 +53,13 @@ struct LinkRef {
 };
 
 /// Where the encoder of one transceiver puts its frames. For any thread.
-class MediaSender {
+class MediaSender : public std::enable_shared_from_this<MediaSender> {
 public:
     explicit MediaSender(uint32_t transceiver) : transceiver_(transceiver) {}
     const std::shared_ptr<SendAdvice> advice = std::make_shared<SendAdvice>();
     void send(EncodedFrame frame);
+    /// From now on the frames go through `tap`, or null. For the page's thread.
+    void setTap(std::shared_ptr<FrameTap> tap, bool video);
 
 private:
     friend class Connection;
@@ -109,7 +112,12 @@ public:
     void closeChannel(uint32_t channel);
 
     std::shared_ptr<MediaSender> sender(uint32_t transceiver);
+    /// `key` is ToneSender's.
+    void playTone(uint32_t transceiver, uint8_t key, Micros lasts);
     void setSink(uint32_t transceiver, std::shared_ptr<MediaSink> sink);
+    /// Has the network's thread look at the sinks at once. For any thread, and
+    /// also after the connection is gone.
+    std::function<void()> networkWake() const;
     /// The transceiver's part in what was agreed last, or null.
     const MediaPlan* plan(uint32_t transceiver) const;
 
@@ -121,8 +129,26 @@ public:
         const char* connection;  // RTCPeerConnectionState
     };
     States states() const;
+    /// The transport `mid` runs over, 0 for none, and the first section of one, "" once it is gone.
+    uint32_t transportId(std::string_view mid) const;
+    std::string transportMid(uint32_t id) const;
     /// The state of the transport `mid` runs over, "" when there is none.
     const char* transportState(std::string_view mid) const;
+    /// What RTCIceTransport tells of the transport `mid` runs over.
+    struct IceView {
+        const char* role;       // RTCIceRole
+        const char* state;      // RTCIceTransportState
+        const char* gathering;  // RTCIceGathererState
+        std::string mid;        // the section its candidates are of, and its index
+        int section = -1;
+        IceParameters local, remote;
+        bool hasRemote = false;
+        std::vector<IceCandidate> localCandidates, remoteCandidates;
+        std::optional<std::pair<IceCandidate, IceCandidate>> selected;  // local, remote
+    };
+    std::optional<IceView> iceView(std::string_view mid) const;
+    /// The other end's certificate as DER; empty before DTLS is done.
+    Buffer remoteCertificate(std::string_view mid) const;
 
     /// Comes back as a Stats event with `id`.
     void requestStats(uint32_t id);
@@ -134,14 +160,20 @@ private:
         std::vector<std::string> mids;
         IceParameters local, remote;
         bool controlling = false;
-        bool secured = false;    // DTLS has been told of the other end
+        bool secured = false;    // DTLS has been told of the other end, with these
+        std::vector<Fingerprint> prints;
         bool hadMedia = false;
         bool ended = false;      // no more candidates of the other end
         std::set<std::string> told;
         IceGathering gathering = IceGathering::New;
         IceState ice = IceState::New;
         TransportState state = TransportState::New;
+        std::vector<IceCandidate> found, theirs;  // of the generation in use
+        std::optional<IceRoute> route;
+        std::optional<bool> leads;  // the controlling end, as the two of them settled it
+        Buffer certificate;  // of the other end
     };
+    const Transport* transportFor(std::string_view mid) const;
 
     void resolveServers();
     void sync(bool media);

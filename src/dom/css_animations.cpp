@@ -5,15 +5,21 @@
 
 #include "dom/css_transitions.h"
 #include "dom/css_interpolation.h"
+#include "dom/control_state.h"
+#include "dom/value_composition.h"
 #include "dom/view_transition.h"
 #include "dom/web_animations.h"
 #include "dom/element.h"
 #include "dom/document.h"
 
+#include <css/check.h>
+#include <css/value_functions.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <functional>
+#include <iterator>
 #include <string_view>
 
 namespace bro::dom {
@@ -49,10 +55,17 @@ constexpr const char* kLonghands[] = {
     "animation-name",           "animation-duration",  "animation-timing-function",
     "animation-delay",          "animation-iteration-count", "animation-direction",
     "animation-fill-mode",      "animation-play-state",      "animation-timeline",
-    "animation-range-start",    "animation-range-end",
+    "animation-range-start",    "animation-range-end",       "animation-composition",
 };
 
 constexpr const char* kTimingProp = "animation-timing-function";
+constexpr const char* kCompositionProp = "animation-composition";
+
+WebAnimComposite compositionOf(const std::string& v) {
+    if (v == "add") return WebAnimComposite::Add;
+    if (v == "accumulate") return WebAnimComposite::Accumulate;
+    return WebAnimComposite::Replace;
+}
 
 size_t hashCombine(size_t h, size_t v) {
     return h ^ (v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2));
@@ -77,13 +90,17 @@ size_t hashBlock(const htmlayout::css::KeyframeBlock& kb) {
 // interval's easing: its own animation-timing-function when it names one,
 // else the layer's — a CSS animation eases each keyframe interval, never the
 // whole iteration (the effect easing stays linear).
+// Those of one place, easing and composite are one keyframe, and of two that
+// set a property at one place the later has it.
 std::vector<WebAnimKeyframe> buildKeyframes(const htmlayout::css::KeyframeBlock& kb,
                                             const TimingFunction& timing) {
     std::vector<WebAnimKeyframe> out;
     out.reserve(kb.stops.size());
+    bool any = false;
     for (const auto& stop : kb.stops) {
         WebAnimKeyframe kf;
-        kf.offset = stop.offset;
+        // (The rule holds a float: 10% is 0.1 to script, not 0.10000000149.)
+        kf.offset = std::round(static_cast<double>(stop.offset) * 1e6) / 1e6;
         if (!stop.range.empty()) {
             // Placed once its timeline is sampled (updateTimelines).
             kf.rangeName = stop.range;
@@ -92,12 +109,40 @@ std::vector<WebAnimKeyframe> buildKeyframes(const htmlayout::css::KeyframeBlock&
         }
         kf.easing = timing;
         kf.hasEasing = true;
+        Declarations given;
         for (const auto& d : stop.declarations) {
-            if (d.property == kTimingProp) kf.easing = parseTimingFunction(d.value);
-            else kf.props.emplace_back(d.property, d.value);
+            if (d.important || d.problem == htmlayout::css::DeclarationProblem::BadValue) continue;
+            if (d.property == kTimingProp) {
+                // (var() has no element to be looked up on: the layer's stays.)
+                if (!htmlayout::css::hasValueFunctions(d.value)) kf.easing = parseTimingFunction(d.value);
+            } else if (d.property == kCompositionProp) {
+                kf.composite = compositionOf(d.value);
+            } else if (!d.property.starts_with("animation") && !d.property.starts_with("transition")) {
+                given.emplace_back(d.property, d.value);
+            }
         }
-        out.push_back(std::move(kf));
+        setKeyframeDeclarations(kf, given, /*ruleOrder=*/true);
+        any = any || !kf.props.empty();
+        const auto samePlace = [&](const WebAnimKeyframe& o) {
+            return o.rangeName == kf.rangeName && (kf.rangeName.empty() ? o.offset == kf.offset : o.rangeOffset == kf.rangeOffset);
+        };
+        WebAnimKeyframe* same = nullptr;
+        for (WebAnimKeyframe& o : out) {
+            if (!samePlace(o)) continue;
+            std::erase_if(o.props, [&](const auto& had) {
+                return std::any_of(kf.props.begin(), kf.props.end(), [&](const auto& p) { return p.first == had.first; });
+            });
+            if (o.easing == kf.easing && o.composite == kf.composite) same = &o;
+        }
+        if (same) {
+            same->props.insert(same->props.end(), std::make_move_iterator(kf.props.begin()),
+                               std::make_move_iterator(kf.props.end()));
+            same->bound = same->bound || kf.bound;
+        } else {
+            out.push_back(std::move(kf));
+        }
     }
+    if (!any) out.clear();
     std::stable_sort(out.begin(), out.end(),
                      [](const WebAnimKeyframe& a, const WebAnimKeyframe& b) { return a.offset < b.offset; });
     return out;
@@ -113,6 +158,7 @@ struct LayerSpec {
     WebAnimFill fill = WebAnimFill::None;
     bool paused = false;
     std::string timeline, rangeStart, rangeEnd;
+    WebAnimComposite composite = WebAnimComposite::Replace;
 };
 
 const std::string& pick(const std::vector<std::string>& list, size_t i) {
@@ -146,6 +192,7 @@ LayerSpec layerSpec(const std::vector<std::vector<std::string>>& lists, size_t i
     s.timeline = pick(lists[8], i);
     s.rangeStart = pick(lists[9], i);
     s.rangeEnd = pick(lists[10], i);
+    s.composite = compositionOf(pick(lists[11], i));
     return s;
 }
 
@@ -181,6 +228,7 @@ bool applyTiming(WebAnimation& rec, const LayerSpec& s) {
     set(kTimingIterations, rec.iterations, s.iterations);
     set(kTimingDirection, rec.direction, s.direction);
     set(kTimingFill, rec.fill, s.fill);
+    set(kTimingComposite, rec.composite, s.composite);
     return changed;
 }
 
@@ -223,7 +271,8 @@ void AnimationManager::dropLayer(const AnimTarget& target, CssAnimationLayer& la
             WebAnimPhase ph = rec->phaseAt(now, iteration, local);
             if (ph == WebAnimPhase::Before || ph == WebAnimPhase::Active) {
                 pendingEvents_.push_back({target.elem, "animationcancel", layer.name,
-                                          eventSeconds(*rec, activeElapsed(*rec, local)), target.pseudo});
+                                          eventSeconds(*rec, activeElapsed(*rec, local)), target.pseudo, now,
+                                          static_cast<uint64_t>(rec->cssLayer)});
             }
         }
         web_->cancelFromMarkup(layer.id);
@@ -318,6 +367,7 @@ void AnimationManager::onStyleChange(dom::Element* elem,
             created.cssName = layer.name;
             created.cssLayer = static_cast<int>(i);
             applyTiming(created, spec);
+            created.fillAuto = created.durationAuto = false;
             created.implicitKeyframeEasing = spec.timing;
             created.keyframes = buildKeyframes(*kb, spec.timing);
             layer.id = created.id;
@@ -340,8 +390,10 @@ void AnimationManager::onStyleChange(dom::Element* elem,
         // own, whole-iteration easing), so it always follows the markup.
         if (layer.timing != spec.timing) {
             layer.timing = spec.timing;
-            rec->implicitKeyframeEasing = spec.timing;
-            if (layer.block) rec->keyframes = buildKeyframes(*layer.block, spec.timing);
+            if (!(rec->cssTimingOverride & kTimingKeyframes)) {
+                rec->implicitKeyframeEasing = spec.timing;
+                if (layer.block) rec->keyframes = buildKeyframes(*layer.block, spec.timing);
+            }
         }
         applyTimeline(*web_, *rec, layer, spec, currentTime);
         if (rec->timeline) web_->setRange(*rec, rec->rangeStart, rec->rangeEnd);  // its new times and keyframes
@@ -378,8 +430,9 @@ bool AnimationManager::tick(double currentTime) {
         const PseudoId pseudo = target.pseudo;
         // display:none on an ancestor takes the element out of the rendering
         // without re-resolving it: cancel its animations here. Shown again,
-        // it re-resolves and they start from the beginning.
-        const bool hiddenNow = inDisplayNoneSubtree(elem);
+        // it re-resolves and they start from the beginning. The same for one
+        // taken out of the document, and put back.
+        const bool hiddenNow = !isConnected(elem) || inDisplayNoneSubtree(elem);
         if (ea.hidden) {
             if (!hiddenNow) {
                 ea.hidden = false;
@@ -417,9 +470,11 @@ bool AnimationManager::tick(double currentTime) {
                 if (kb != layer.block || h != layer.blockHash) {
                     layer.block = kb;
                     layer.blockHash = h;
-                    rec->keyframes = buildKeyframes(*kb, layer.timing);
-                    if (rec->timeline) web_->setRange(*rec, rec->rangeStart, rec->rangeEnd);
-                    elem->markDirty();
+                    if (!(rec->cssTimingOverride & kTimingKeyframes)) {
+                        rec->keyframes = buildKeyframes(*kb, layer.timing);
+                        if (rec->timeline) web_->setRange(*rec, rec->rangeStart, rec->rangeEnd);
+                        elem->markDirty();
+                    }
                 }
             }
 
@@ -434,8 +489,12 @@ bool AnimationManager::tick(double currentTime) {
                 eventSeconds(*rec, std::max(std::min(-times.delay, active), 0.0));
             const double intervalEnd =
                 eventSeconds(*rec, std::max(std::min(rec->endTimeMs() - times.delay, active), 0.0));
+            auto queueAt = [&](const char* type, double elapsed, double when) {
+                pendingEvents_.push_back({elem, type, layer.name, elapsed, pseudo, when,
+                                          static_cast<uint64_t>(rec->cssLayer)});
+            };
             auto queue = [&](const char* type, double elapsed) {
-                pendingEvents_.push_back({elem, type, layer.name, elapsed, pseudo});
+                queueAt(type, elapsed, rec->scheduledAt(rec->delay + elapsed * 1000.0));
             };
             const bool wasBeforeOrIdle = prev == WebAnimPhase::Idle || prev == WebAnimPhase::Before;
             switch (ph) {
@@ -465,7 +524,7 @@ bool AnimationManager::tick(double currentTime) {
                     // Cancelled from script (cancel()): the time it had run
                     // when last seen.
                     if (prev == WebAnimPhase::Before || prev == WebAnimPhase::Active)
-                        queue("animationcancel", layer.lastElapsed);
+                        queueAt("animationcancel", layer.lastElapsed, currentTime);
                     break;
             }
             layer.lastPhase = static_cast<int>(ph);

@@ -138,7 +138,6 @@ ChannelHandle DataTransport::create(const ChannelInit& init, double now, CreateE
     channel.init = init;
     channel.ours = !init.negotiated;
     channel.heard = init.negotiated;
-    if (!init.negotiated) channel.init.id.reset();
     if (channel.init.id) {
         const uint16_t id = *channel.init.id;
         if (id == 65535 || (connected_ && id >= association_.outgoingStreams())) return no(CreateError::BadId);

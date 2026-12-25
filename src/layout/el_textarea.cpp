@@ -3,6 +3,7 @@
 #include "layout/control_text.h"
 #include "layout/draw_traversal.h"
 #include "layout/pseudo_style.h"
+#include "dom/control_state.h"
 #include "dom/element.h"
 #include "dom/element_geometry.h"
 #include "render/renderer.h"
@@ -13,6 +14,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 namespace bro::layout {
 
@@ -25,16 +27,8 @@ std::string ElTextarea::getAttr(const std::string& name) const {
     return elem_ ? elem_->getAttribute(name) : "";
 }
 
-// Textarea text storage: typed/edited text lives in the "value" attribute
-// once any edit has occurred; before that, the initial content from HTML
-// (e.g. `<textarea>foo</textarea>`) lives in textContent. Readers must check
-// the attribute first, then fall back to textContent.
 namespace detail {
-std::string readTextareaValue(dom::Element* el) {
-    if (!el) return "";
-    if (el->hasAttribute("value")) return el->getAttribute("value");
-    return el->textContent();
-}
+std::string readTextareaValue(dom::Element* el) { return dom::editText(el); }
 } // namespace detail
 static inline std::string readCurrentValue(dom::Element* el) {
     return detail::readTextareaValue(el);
@@ -50,7 +44,7 @@ void ElTextarea::spliceValue(dom::Element* el, const std::string& value,
     const std::string before = readCurrentValue(el);
     const TextUndoStack::Sel selBefore{sel_.anchor, sel_.caret};
     comp_ = {};   // the script owns the value now
-    el->setAttribute("value", value);
+    dom::setLiveValue(el, value);
     setSelectionRange(selStart, selEnd);
     undo_.record(before, selBefore, value, {sel_.anchor, sel_.caret},
                  TextUndoStack::Kind::Discrete, util::currentTimeMs());
@@ -275,7 +269,7 @@ KeyHandleResult ElTextarea::handleKeyDown(dom::Element* el, int keycode, int mod
         std::string v = val;
         TextUndoStack::Sel s{sel_.anchor, sel_.caret};
         if (isRedo ? undo_.redo(v, s) : undo_.undo(v, s)) {
-            el->setAttribute("value", v);
+            dom::setEditText(el, v);
             sel_.set(s.anchor, s.caret);
             sel_.clampTo(static_cast<int>(v.size()));
             ensureCaretVisible();
@@ -296,7 +290,7 @@ KeyHandleResult ElTextarea::handleKeyDown(dom::Element* el, int keycode, int mod
     if (keycode == platform::kc::Backspace) {
         if (readOnly) { r.handled = true; return r; }
         if (deleteSelection_(val, r.inputData)) {
-            el->setAttribute("value", val);
+            dom::setEditText(el, val);
             r.dispatchInput = true;
             r.inputType = "deleteContentBackward";
         } else if (pos > 0) {
@@ -304,7 +298,7 @@ KeyHandleResult ElTextarea::handleKeyDown(dom::Element* el, int keycode, int mod
             r.inputData = val.substr(prev, pos - prev);
             val.erase(prev, pos - prev);
             setCursorPos(prev);
-            el->setAttribute("value", val);
+            dom::setEditText(el, val);
             r.dispatchInput = true;
             r.inputType = "deleteContentBackward";
             kind = TextUndoStack::Kind::Backspace;
@@ -313,14 +307,14 @@ KeyHandleResult ElTextarea::handleKeyDown(dom::Element* el, int keycode, int mod
     } else if (keycode == platform::kc::Delete) {
         if (readOnly) { r.handled = true; return r; }
         if (deleteSelection_(val, r.inputData)) {
-            el->setAttribute("value", val);
+            dom::setEditText(el, val);
             r.dispatchInput = true;
             r.inputType = "deleteContentForward";
         } else if (pos < len) {
             int next = utf8Next(val, pos);
             r.inputData = val.substr(pos, next - pos);
             val.erase(pos, next - pos);
-            el->setAttribute("value", val);
+            dom::setEditText(el, val);
             r.dispatchInput = true;
             r.inputType = "deleteContentForward";
             kind = TextUndoStack::Kind::DeleteForward;
@@ -333,7 +327,7 @@ KeyHandleResult ElTextarea::handleKeyDown(dom::Element* el, int keycode, int mod
         int at = sel_.caret;
         val.insert(at, 1, '\n');
         setCursorPos(at + 1);
-        el->setAttribute("value", val);
+        dom::setEditText(el, val);
         r.handled = true;
         r.dispatchInput = true;
         r.inputData = "\n";
@@ -456,7 +450,7 @@ KeyHandleResult ElTextarea::insertText_(dom::Element* el, const std::string& tex
     int pos = sel_.caret;
     val.insert(pos, text);
     setCursorPos(pos + static_cast<int>(text.size()));
-    el->setAttribute("value", val);
+    dom::setEditText(el, val);
     ensureCaretVisible();
 
     // A plain character insertion coalesces with the run before it; a paste
@@ -508,7 +502,7 @@ KeyHandleResult ElTextarea::compositionUpdate(dom::Element* el,
     comp_.length = static_cast<int>(text.size());
     comp_.preedit = text;
     sel_.collapseTo(comp_.start + utf8ByteForCodepoint(text, cursorCp));
-    el->setAttribute("value", val);
+    dom::setEditText(el, val);
     ensureCaretVisible();
 
     r.handled = true;
@@ -532,7 +526,7 @@ KeyHandleResult ElTextarea::compositionCommit(dom::Element* el,
               static_cast<size_t>(comp_.length));
     val.insert(static_cast<size_t>(comp_.start), text);
     sel_.collapseTo(comp_.start + static_cast<int>(text.size()));
-    el->setAttribute("value", val);
+    dom::setEditText(el, val);
     ensureCaretVisible();
 
     undo_.record(comp_.beforeVal, comp_.selBefore, val,
@@ -551,7 +545,7 @@ KeyHandleResult ElTextarea::compositionCancel(dom::Element* el) {
     KeyHandleResult r;
     if (!comp_.active || !el) return r;
 
-    el->setAttribute("value", comp_.beforeVal);
+    dom::setEditText(el, comp_.beforeVal);
     sel_.set(comp_.selBefore.anchor, comp_.selBefore.caret);
     sel_.clampTo(static_cast<int>(comp_.beforeVal.size()));
     comp_ = {};
@@ -610,6 +604,30 @@ void ElTextarea::getContentSize(float& w, float& h) {
     float lineH = lineStep_(fr, std::round(lm.ascent) + std::round(lm.descent) + std::round(lm.leading));
     w = cols() * colW + 16.0f;
     h = rows() * lineH;
+}
+
+void ElTextarea::fitContent(float& w, float& h, float maxWidth) {
+    if (!renderer_ || !elem_ || !fitsContent(elem_)) return;
+    const render::FontRef fr = getFontRef();
+    std::string text = readCurrentValue(elem_);
+    if (text.empty()) text = getAttr("placeholder");
+    float room = maxWidth;
+    const auto& style = elem_->computedStyle();
+    if (const auto it = style.find("width"); it != style.end() && it->second.ends_with("px") && it->second.find('(') == std::string::npos) {
+        room = std::strtof(it->second.c_str(), nullptr);
+        const auto& box = elem_->layoutBox();
+        if (const auto sizing = style.find("box-sizing"); sizing != style.end() && sizing->second == "border-box")
+            room -= box.padding.left + box.padding.right + box.border.left + box.border.right;
+    }
+    const auto lines = buildVisualLines(text, shouldSoftWrap(elem_) ? std::max(room, 0.0f) : 0.0f, fr, renderer_);
+    float widest = 0.0f;
+    for (const auto& line : lines)
+        widest = std::max(widest, renderer_->measureText(std::string_view(text).substr(line.start, line.end - line.start), fr).width);
+    const auto lm = render::LineMetrics::from(renderer_->measureText("M", fr));
+    w = std::ceil(widest) + 1.0f;   // and the caret
+    if (room > 0.0f) w = std::min(w, room);
+    h = static_cast<float>(std::max<size_t>(1, lines.size())) *
+        lineStep_(fr, std::round(lm.ascent) + std::round(lm.descent) + std::round(lm.leading));
 }
 
 float ElTextarea::lineStep_(const render::FontRef& fr, float fontLineH) const {
@@ -786,16 +804,17 @@ void ElTextarea::ensureCaretVisible() {
     elem_->setScrollTopValue(scrollY_);
 }
 
-void ElTextarea::setSelectionRange(int start, int end) {
+void ElTextarea::setSelectionRange(int start, int end, bool backward) {
     undo_.breakCoalescing();   // programmatic selection change ends the run
     const std::string val = readCurrentValue(elem_);
     const int len = static_cast<int>(val.size());
     start = std::clamp(start, 0, len);
     end = std::clamp(end, 0, len);
     if (end <= start) {
-        sel_.collapseTo(utf8SnapBack(val, start));
+        sel_.collapseTo(utf8SnapBack(val, end));
     } else {
         sel_.set(utf8SnapBack(val, start), utf8SnapFwd(val, end));
+        if (backward) std::swap(sel_.anchor, sel_.caret);
     }
     ensureCaretVisible();
 }
@@ -822,7 +841,7 @@ bool ElTextarea::cutSelection(dom::Element* el) {
     const TextUndoStack::Sel selBefore{sel_.anchor, sel_.caret};
     std::string removed;
     if (!deleteSelection_(val, removed)) return false;
-    el->setAttribute("value", val);
+    dom::setEditText(el, val);
     ensureCaretVisible();
     // Cut is always its own history entry; undo restores the cut text AND
     // the selection that covered it.

@@ -103,8 +103,8 @@ struct Compartment {
     // compartment's own natives created and must release (step 5's ledger
     // extends this).
     std::vector<std::function<void()>> teardownHooks;
-    // An appview's fiber: its entries run there in time slices (runEntry).
-    // Null runs them on the caller's stack.
+    // An appview's fiber, or that of a frame in one: its entries run there in
+    // time slices (runEntry). Null runs them on the caller's stack.
     ev::Compartment* fiber = nullptr;
     // Entries of its running on the fiber now (a nested one too): its realm
     // is not destroyed while one is.
@@ -128,6 +128,12 @@ Compartment& appCompartment();
 /// null; the app's when the realm is no compartment's (a Worker's thread).
 Compartment* currentCompartment();
 bool inChildCompartment();
+/// Whether the running code's canvases may be drawn by the GPU
+/// (getContext('webgl' / 'webgpu' / 'scene' / 'kernel'), navigator.gpu): the
+/// app's own page, its frames and its windows. Not a system panel's, and not
+/// an appview's: what those call back runs on the page's stack, outside the
+/// appview's time slices.
+bool mayDrawWithGpu();
 /// What host tables keyed per compartment (window names, custom-element
 /// registries, DOMParser documents) use: 0 for the app.
 uint64_t currentCompartmentId();

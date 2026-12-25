@@ -47,15 +47,14 @@ assert(email.minLength === 3, 'minLength reflects minlength: ' + email.minLength
 assert(email.size === 30, 'size reflects size: ' + email.size);
 assert(email.pattern === '[^@]+@example\\.com', 'pattern reflects pattern');
 assert(age.maxLength === -1, 'maxLength with no attribute is -1: ' + age.maxLength);
-assert(age.size === 0, 'size with no attribute is 0: ' + age.size);
+assert(age.size === 20, 'size with no attribute is 20: ' + age.size);
 email.maxLength = 12;
 assert(email.getAttribute('maxlength') === '12', 'maxLength writes the attribute');
 email.maxLength = 40;
 
 // --- validity -------------------------------------------------------------
 assert(email.willValidate === true, 'a text input will validate');
-assert(document.getElementById('f').elements.go.willValidate === false,
-       'a submit button does not validate');
+assert(form.elements.go.willValidate === true, 'so will a submit button, which may have a custom error');
 
 assert(email.validity.valueMissing === true, 'an empty required field is missing');
 assert(email.validity.valid === false, 'and therefore invalid');
@@ -74,9 +73,13 @@ assert(email.validity.patternMismatch === false, 'the right domain passes the pa
 assert(email.validity.valid === true, 'and the control is now valid');
 assert(email.validationMessage === '', 'a valid control has no message');
 
+// The lengths count against what the user typed, not what a script set.
+const typeInto = (el, text) => { el.value = ''; el.focus(); textInput(text); flush(); };
 email.value = 'a@example.com';
 email.minLength = 20;
-assert(email.validity.tooShort === true, 'minlength is enforced');
+assert(email.validity.tooShort === false, 'a script may set a short one');
+typeInto(email, 'a@example.com');
+assert(email.validity.tooShort === true, 'minlength is enforced: ' + email.value);
 email.minLength = 3;
 email.maxLength = 5;
 assert(email.validity.tooLong === true, 'maxlength is enforced');
@@ -87,11 +90,12 @@ assert(email.validity.valid === true, 'back to valid');
 const u = document.createElement('input');
 u.setAttribute('minlength', '4');
 form.appendChild(u);
-u.value = 'unicode';
+flush();
+typeInto(u, 'unicode');
 assert(u.validity.tooShort === false, 'a long enough value is not too short');
-u.value = 'ün';
+typeInto(u, 'ün');
 assert(u.validity.tooShort === true, 'two characters is under a minlength of 4');
-u.value = 'ünïcø';
+typeInto(u, 'ünïcø');
 assert(u.validity.tooShort === false,
        'minlength counts characters, not UTF-8 bytes');
 form.removeChild(u);
@@ -106,7 +110,7 @@ assert(age.validity.stepMismatch === true, 'off-step is a step mismatch');
 age.value = '15';
 assert(age.validity.valid === true, 'on-step inside the range is valid');
 age.value = 'abc';
-assert(age.validity.badInput === true, 'unparseable text in a number is bad input');
+assert(age.value === '' && age.validity.valid, 'what is no number is not taken: ' + age.value);
 age.value = '15';
 
 // setCustomValidity
@@ -165,7 +169,9 @@ form.requestSubmit();
 assert(submits === 2, 'requestSubmit on an invalid form does not fire submit');
 bio.removeAttribute('required');
 
-// submit() skips both validation and the event, per spec.
+// submit() skips both validation and the event, per spec. (method=dialog in no
+// dialog: it goes nowhere, where another would load its action.)
+form.method = 'dialog';
 form.submit();
 assert(submits === 2, 'submit() fires no submit event');
 

@@ -13,12 +13,13 @@
 
 namespace bro::dom { class Element; }
 namespace bro::video { class VideoPipeline; class MediaSource; class AudioReader; class PageStream; struct MediaBackend; struct Picture; }
-namespace broaudio { class Engine; struct MediaElementOutput; }
+namespace broaudio { class BusOutput; class Engine; struct MediaElementOutput; }
 namespace bro::util { struct MediaFile; }
 
 namespace bro::layout {
 
 class LiveSound;
+class CueOverlay;
 
 // Replaced-element controller for <video>. Owns a VideoPipeline and
 // renders its current decoded frame into the element's content box on
@@ -75,8 +76,19 @@ public:
     /// taken out of it stops (Engine::pumpVideoEvents), one never in it plays.
     bool inDocument = false;
 
+    /// The subtitles shown over the picture (cue_paint.h), or null: the
+    /// script side makes them (js/cue_display.js), DrawTraversal draws them.
+    std::shared_ptr<CueOverlay> cues;
+    /// A text track that is wanted is still loading: `canplaythrough`, and
+    /// the start of an element with `autoplay`, wait for it.
+    bool tracksLoading = false;
+
     /// What a Web Audio graph makes of the sound (createMediaElementSource).
     const std::shared_ptr<broaudio::MediaElementOutput>& graphOutput();
+
+    /// An output of the element's own (setSinkId), or null for the page's. In
+    /// a Web Audio graph it is heard where the graph is.
+    void setOutput(std::shared_ptr<broaudio::BusOutput> output);
 
     // The reset half of load(): back to HAVE_NOTHING / NETWORK_EMPTY with no
     // resource, no error, the 300x150 fallback size. Queues `emptied` if
@@ -289,6 +301,7 @@ private:
     std::shared_ptr<broaudio::MediaElementOutput> graph_;
     float graphGain_ = 1.0f, graphPan_ = 0.0f;   // as last applied
     int graphBus_ = 0;
+    std::shared_ptr<broaudio::BusOutput> output_;
     bool pendingCanPlayThrough_ = false;
     bool pendingEmptied_ = false;
     bool pendingError_ = false;

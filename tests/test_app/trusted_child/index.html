@@ -1,0 +1,20 @@
+<!doctype html>
+<html>
+<head><meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'; trusted-types ok default"></head>
+<body>
+<script>
+const threw = (f) => { try { f(); return ''; } catch (e) { return e.name; } };
+window.__refused = [];
+document.addEventListener('securitypolicyviolation', (e) => window.__refused.push(e.violatedDirective + ' ' + e.sample));
+const out = [], d = document.createElement('div'), s = document.createElement('script');
+out.push(threw(() => { d.innerHTML = '<b>x</b>'; }), threw(() => d.setAttribute('onclick', '1')), threw(() => { s.src = 'a.js'; }), threw(() => { s.text = '1'; }));
+out.push(threw(() => d.insertAdjacentHTML('beforeend', 'x')), threw(() => trustedTypes.createPolicy('other', {})));
+const ok = trustedTypes.createPolicy('ok', { createHTML: (t) => t });
+d.innerHTML = ok.createHTML('<b>y</b>'); out.push(d.textContent);
+out.push(threw(() => trustedTypes.createPolicy('ok', {})), threw(() => d.setAttribute('title', 'fine')));
+trustedTypes.createPolicy('default', { createHTML: (t, type, sink) => type + ' ' + sink });
+d.innerHTML = 'z'; out.push(d.textContent);
+window.__out = out.join();
+</script>
+</body>
+</html>

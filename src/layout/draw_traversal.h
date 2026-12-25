@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dom/pseudo_id.h"
+#include "layout/child_index.h"
 #include "layout/paint_cache.h"
 #include "layout/scroll_layer.h"
 #include "render/layer_source.h"
@@ -10,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -19,7 +21,7 @@ namespace bro::canvas { class CanvasScene; }
 namespace bro::render { class CommandBuffer; struct DecodedImage; class ImageRequest; class RecordingRenderer; }
 namespace bro::dom { class Element; class Node; }
 namespace htmlayout::css { class ComputedStyle; }
-namespace htmlayout::layout { struct LayoutBox; struct PlacedTextRun; }
+namespace htmlayout::layout { struct LayoutBox; struct PlacedTextRun; struct Rect; }
 
 namespace bro::layout {
 
@@ -184,6 +186,17 @@ public:
     };
     using LayerBreakCallback = std::function<void(const LayerBreak&)>;
     void setLayerBreakCallback(LayerBreakCallback cb) { layerBreakCb_ = std::move(cb); }
+    // Told what is painted next, for a drawing that says so (a PDF's tags): a
+    // text node, an element that is a picture of its own (an image, a control,
+    // a drawing), or what one has made for it (`part`: "before", "after",
+    // "footnote-call", "marker"); null once that is done. The outermost only.
+    using SubjectCallback = std::function<void(const dom::Node* subject, std::string_view part)>;
+    void setSubjectCallback(SubjectCallback cb) { subjectCb_ = std::move(cb); }
+    // Asked for each input, textarea and select whether what is in its box is
+    // drawn by someone else (a PDF's form field); its box is drawn either way.
+    // Its layout box is drawn moved by the offsets.
+    using ControlCallback = std::function<bool(dom::Element*, float offsetX, float offsetY)>;
+    void setControlCallback(ControlCallback cb) { controlCb_ = std::move(cb); }
     // Element scrollbars, painted where the stacking walk puts each one: after
     // its scroller's content and the positioned boxes inside it, before the
     // next box of its stacking context that is not inside it and before that
@@ -299,6 +312,27 @@ private:
     };
     static PaintBox paintBoxOf(dom::Element* elem);
 
+    ControlCallback controlCb_;
+    SubjectCallback subjectCb_;
+    bool inSubject_ = false;
+    struct SubjectScope {
+        DrawTraversal& t;
+        bool on;
+        SubjectScope(DrawTraversal& traversal, const dom::Node* subject, std::string_view part = {})
+            : t(traversal), on(subject && traversal.subjectCb_ && !traversal.inSubject_) {
+            if (!on) return;
+            t.inSubject_ = true;
+            t.subjectCb_(subject, part);
+        }
+        ~SubjectScope() {
+            if (!on) return;
+            t.subjectCb_(nullptr, {});
+            t.inSubject_ = false;
+        }
+        SubjectScope(const SubjectScope&) = delete;
+        SubjectScope& operator=(const SubjectScope&) = delete;
+    };
+
     void drawNode(dom::Node* node, float offsetX, float offsetY);
     // Through the span cache when it is on for this pass, else paintElement.
     void drawElementContent(dom::Element* elem, float offsetX, float offsetY);
@@ -308,6 +342,11 @@ private:
     void paintContent(dom::Element* elem, const htmlayout::css::ComputedStyle& style,
                       const htmlayout::layout::LayoutBox& box, bool visible, float childOffsetX,
                       float childOffsetY);
+    // Where a long list's children are, brought up to date; null for a list
+    // that is short or cannot be indexed. Those of lists no longer drawn go.
+    ChildIndex* childIndexOf(const dom::Element* elem);
+    std::unordered_map<const dom::Element*, std::unique_ptr<ChildIndex>> childIndexes_;
+    uint64_t drawCount_ = 0;
     void paintReplacedContent(dom::Element* elem, const htmlayout::css::ComputedStyle& style,
                               const htmlayout::layout::LayoutBox& box, float offsetX, float offsetY);
 
@@ -415,18 +454,24 @@ private:
     // borders and outline of the border box (bx, by, bw, bh), in CSS paint
     // order. One painter for elements and pseudo-elements alike.
     void paintBoxDecorations(const PaintBox& pb, float bx, float by, float bw, float bh);
+    // The same for a box in pieces (draw_traversal_fragments.cpp), one per line
+    // or per column, by its box-decoration-break.
+    void paintFragmentedDecorations(const PaintBox& pb, const std::vector<htmlayout::layout::Rect>& pieces,
+                                    bool acrossLines);
     void drawBackground(const PaintBox& pb, float x, float y, float w, float h);
     // Closes a mask-image group (opened as an alpha layer around what it
-    // masks): its image, laid over the border box (x, y, w, h) as a
-    // background, is the coverage of what was painted in it.
-    void paintMaskImage(const htmlayout::css::ComputedStyle& style, float x, float y, float w, float h);
+    // masks): its layers, laid over the border box (x, y, w, h) as a
+    // background's, and its mask-border, are the coverage of what was painted
+    // in it.
+    void paintMaskImage(const htmlayout::css::ComputedStyle& style, const htmlayout::layout::LayoutBox& box, float x, float y,
+                        float w, float h);
     void drawBorders(const PaintBox& pb, float x, float y, float w, float h);
     void drawCollapsedTableBorders(dom::Element* table, float tableContentX, float tableContentY);
     // CSS border-image (Backgrounds-3 §6): draws the nine-slice over the
-    // border area when border-image-source names a loaded raster image.
+    // border area when border-image-source names a loaded image or a gradient.
     // Returns true when border-image took over painting (normal border
     // painting must then be skipped); false → fall back to normal borders
-    // (source absent, `none`, failed to load, SVG, or gradient).
+    // (source absent, `none`, or failed to load).
     bool drawBorderImage(const PaintBox& pb, float x, float y, float w, float h);
     // <fieldset> paints its block-start border and background from the
     // vertical center of its <legend>, which straddles the border (HTML
@@ -547,8 +592,10 @@ public:
     // controls draw their own text and have to apply it themselves — a
     // `<select>` under `text-transform: uppercase` has to render its label
     // uppercase like every other run of text on the page does.
+    // Letters change case as the language of `in` has it.
     static std::string applyTextTransform(const std::string& text,
-                                          const std::string& transform);
+                                          const std::string& transform,
+                                          const dom::Element* in);
 
 private:
 

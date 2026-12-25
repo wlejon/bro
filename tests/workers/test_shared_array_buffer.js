@@ -20,14 +20,14 @@ const idReply = replies.find((r) => r.cmd === 'identity-reply');
 assert(idReply && idReply.ok === true, 'worker preserved SharedArrayBuffer identity and initial write');
 assert(Atomics.load(view, 1) === 99, 'main observed worker store via SharedArrayBuffer');
 
-// 2. Reject transferring a SharedArrayBuffer (must throw TypeError).
+// 2. Reject transferring a SharedArrayBuffer (must throw DataCloneError).
 let transferThrew = false;
 try {
     w.postMessage({ sab: sab }, [sab]);
 } catch (e) {
-    transferThrew = e instanceof TypeError;
+    transferThrew = e.name === 'DataCloneError';
 }
-assert(transferThrew, 'transferring SharedArrayBuffer throws TypeError');
+assert(transferThrew, 'transferring SharedArrayBuffer throws DataCloneError');
 assert(sab.byteLength === 64, 'SharedArrayBuffer remains intact after rejected transfer');
 
 // 3. Cross-thread Atomics.wait in worker woken by main Atomics.notify.

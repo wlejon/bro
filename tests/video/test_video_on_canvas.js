@@ -46,6 +46,14 @@ for (const [turn, top] of [[90, red], [270, green]]) {
     assert(top(at(16, 10)) && !top(at(16, 54)) && at(40, 10)[3] === 0 && at(16, 70)[3] === 0, `${turn}: ${at(16, 10)} above ${at(16, 54)}`);
     g.clearRect(0, 0, 128, 128); g.drawImage(r, 0, 32, 32, 32, 20, 40, 60, 60);
     assert(!top(at(50, 45)) && at(50, 45)[3] === 255 && at(50, 95)[3] === 255 && at(15, 45)[3] === 0 && at(85, 45)[3] === 0, `${turn}, its lower half: ${at(50, 45)}`);
+    const still = await createImageBitmap(r); assert(still.width === H && still.height === W, `a bitmap stands too: ${still.width}x${still.height}`);
+    g.clearRect(0, 0, 128, 128); g.drawImage(still, 0, 0); assert(top(at(16, 10)) && !top(at(16, 54)), `${turn}, as a bitmap: ${at(16, 10)} above ${at(16, 54)}`);
 }
+
+// Two callbacks of one picture are told of the same one; another video counts its own.
+const w = open(encode(0)), pair = [];
+w.requestVideoFrameCallback((now, m) => pair.push(m.presentedFrames)); w.requestVideoFrameCallback((now, m) => pair.push(m.presentedFrames));
+w.currentTime = 0.5; assert(waitUntil(() => { runFrames(1, { refreshHz: 0 }); return pair.length === 2; }), 'both come');
+assert(pair.join() === '1,1', 'the first picture of this video: ' + pair);
 assert(waitUntil(() => g.createPattern(v, 'repeat') instanceof CanvasPattern), 'a pattern of it');
 for (const p of made) try { fs.unlinkSync(p); } catch (e) { /* Windows keeps a file that is open */ }

@@ -3,8 +3,9 @@
 // The WebGPU binding's own types. A JS object is a cell with the core's
 // shared_ptr in it (src/webgpu/gpu/device.h); GPU, GPUAdapter, GPUDevice, the
 // errors and the other cold classes are js/webgpu.js, over the hook object
-// installWebGPUGlobals makes. Everything is on the engine's frame thread, in
-// the app's own realm.
+// installWebGPUGlobals makes. Everything is on the engine's frame thread. Each
+// page of the app (its own, a frame's, a window's) has its devices to itself
+// (webgpu_device.cpp), which go with it.
 
 #include "bronze_host/webgpu_convert.h"
 
@@ -335,9 +336,10 @@ std::span<const std::string_view> gpuLanguageFeatures();
 
 /// importExternalTexture (webgpu_external.cpp).
 Value gpuImportExternalTexture(const std::shared_ptr<webgpu::GPUDevice>& device, Value descriptor);
-/// Expire the external textures whose video or VideoFrame has moved on.
+/// Expire the running page's external textures whose video or VideoFrame has moved on.
 void gpuExpireExternalTextures();
-void gpuForgetExternalTextures();
+/// Let go of those of the page of a compartment.
+void gpuForgetExternalTextures(uint64_t compartment);
 
 void gpuInstallQueue();
 void gpuInstallResources();

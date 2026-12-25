@@ -28,7 +28,7 @@ ElementInternalsData& Element::ensureInternals() {
 
 bool isFormAssociatedCustom(const Element* el) {
     const ElementInternalsData* d = el ? el->internals() : nullptr;
-    return d && d->formAssociated;
+    return d && d->formAssociated && el->customDefined();
 }
 
 bool isDisabledControl(const Element* el) {
@@ -59,7 +59,10 @@ void setCustomState(Element* el, const std::string& name, bool on) {
     Document* doc = el->document();
     if (doc) doc->invalidateHasAround(el, /*includeSelf=*/false);
     el->markPaintDirty();
-    if (doc && doc->siblingQualifiers()) el->markLaterSiblingsDirty();
+    // Those before it too: `:nth-last-child(2 of :state(on))`.
+    if (doc && doc->siblingQualifiers() && el->parentNode())
+        for (Node* n : el->parentNode()->childNodes())
+            if (n != el && n->nodeType() == NodeType::Element) static_cast<Element*>(n)->markPaintDirty();
 }
 
 bool hasCustomState(const Element* el, std::string_view name) {

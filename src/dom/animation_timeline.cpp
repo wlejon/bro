@@ -6,6 +6,7 @@
 #include "dom/element.h"
 #include "dom/element_scroll.h"
 #include "dom/motion_path.h"
+#include "dom/timeline_geometry.h"
 #include "layout/box.h"
 #include "layout/formatting_context.h"
 
@@ -39,38 +40,6 @@ bool isLengthPercentage(const std::string& w) {
            w.rfind("min(", 0) == 0 || w.rfind("max(", 0) == 0 || w.rfind("clamp(", 0) == 0;
 }
 
-bool isScrollContainer(const Element* el) {
-    for (bool horizontal : {false, true}) {
-        const std::string ov = usedOverflow(el->computedStyle(), horizontal);
-        if (ov != "visible" && ov != "clip" && ov != "initial") return true;
-    }
-    return false;
-}
-
-// `overflow` on the root, and on a body that does not itself scroll, is the
-// viewport's.
-bool scrollsViewport(const Element* el) {
-    const Document* doc = el->document();
-    if (!doc || el == doc->documentElement()) return true;
-    return el->parentElement() == doc->documentElement() && el->tagName() == "BODY" && maxScrollTopOf(el) <= 0.0f &&
-           maxScrollLeftOf(el) <= 0.0f;
-}
-
-// The nearest scroll container above `el`; null for the viewport.
-Element* nearestScroller(const Element* el) {
-    for (Element* p = el->layoutParent(); p; p = p->layoutParent())
-        if (isScrollContainer(p)) return scrollsViewport(p) ? nullptr : p;
-    return nullptr;
-}
-
-bool isVertical(TimelineAxis axis, const Element* scroller, const Document* doc) {
-    if (axis == TimelineAxis::Y) return true;
-    if (axis == TimelineAxis::X) return false;
-    const Element* e = scroller ? scroller : doc->documentElement();
-    const bool sideways = e && styleValue(e, "writing-mode").find("vertical") == 0;
-    return (axis == TimelineAxis::Block) != sideways;
-}
-
 // The entry of a comma list for item `i`: a shorter list repeats.
 std::string listItem(const std::string& list, size_t i) {
     const std::vector<std::string> items = splitCSS(list);
@@ -91,33 +60,37 @@ bool declares(const Element* el, const std::string& name) {
     return nameIndex(el, "scroll-timeline-name", name) >= 0 || nameIndex(el, "view-timeline-name", name) >= 0;
 }
 
-// The elements below `el` that declare the timeline `name`, up to two.
-void collectDeclarers(Element* el, const std::string& name, std::vector<Element*>& out) {
-    for (Node* child : el->childNodes()) {
-        if (out.size() > 1) return;
-        if (child->nodeType() != NodeType::Element) continue;
-        Element* e = static_cast<Element*>(child);
-        if (declares(e, name)) out.push_back(e);
-        collectDeclarers(e, name, out);
+// Whether the element's timeline-scope keeps `name` to itself and what is in it.
+bool scopes(const Element* el, const std::string& name) {
+    const std::string& scope = styleValue(el, "timeline-scope");
+    if (scope.empty() || scope == "none") return false;
+    if (scope == "all") return true;
+    const std::vector<std::string> items = splitCSS(scope);
+    return std::find(items.begin(), items.end(), name) != items.end();
+}
+
+// The last element, in tree order, of `nodes` and what is in them that declares
+// the timeline `name`, but for what a scope of that name keeps in.
+Element* lastDeclarer(const std::vector<Node*>& nodes, const std::string& name) {
+    for (auto it = nodes.rbegin(); it != nodes.rend(); ++it) {
+        if ((*it)->nodeType() != NodeType::Element) continue;
+        Element* e = static_cast<Element*>(*it);
+        if (scopes(e, name)) continue;
+        if (Element* inside = lastDeclarer(e->childNodes(), name)) return inside;
+        if (declares(e, name)) return e;
     }
+    return nullptr;
 }
 
 // The element whose timeline `name` is, seen from `from`: itself or an
-// ancestor that declares it, or the one element that does under an ancestor
-// whose timeline-scope has the name.
+// ancestor that declares it, else the last that does in the nearest ancestor
+// whose timeline-scope has the name, or in the document.
 Element* findDeclarer(Element* from, const std::string& name) {
     for (Element* e = from; e; e = e->layoutParent()) {
         if (declares(e, name)) return e;
-        const std::string& scope = styleValue(e, "timeline-scope");
-        if (scope.empty() || scope == "none") continue;
-        bool scoped = scope == "all";
-        for (const std::string& item : splitCSS(scope)) scoped = scoped || item == name;
-        if (!scoped) continue;
-        std::vector<Element*> found;
-        collectDeclarers(e, name, found);
-        return found.size() == 1 ? found[0] : nullptr;
+        if (scopes(e, name)) return lastDeclarer(e->childNodes(), name);
     }
-    return nullptr;
+    return lastDeclarer(from->document()->topLevelNodes(), name);
 }
 
 float fontSizeOf(const Element* el) {
@@ -184,10 +157,8 @@ ProgressTimeline::Found ProgressTimeline::find() const {
     if (kind == Kind::Scroll) {
         if (scroller != Scroller::Root) {
             if (!at) return f;
-            if (scroller == Scroller::Nearest) f.scroller = nearestScroller(at);
-            else if (scrollsViewport(at)) f.scroller = nullptr;
-            else if (isScrollContainer(at)) f.scroller = at;
-            else return f;
+            if (scroller == Scroller::Nearest) f.scroller = nearestScrollerOf(at, axis);
+            else if (!scrollsViewport(at)) f.scroller = at;
         }
         f.kind = Kind::Scroll;
         return f;
@@ -201,10 +172,7 @@ ProgressTimeline::Found ProgressTimeline::find() const {
         if (const int i = nameIndex(by, "scroll-timeline-name", name); i >= 0) {
             f.axis = TimelineAxis::Block;
             parseAxis(listItem(styleValue(by, "scroll-timeline-axis"), static_cast<size_t>(i)), f.axis);
-            if (!scrollsViewport(by)) {
-                if (!isScrollContainer(by)) return f;
-                f.scroller = by;
-            }
+            if (!scrollsViewport(by)) f.scroller = by;
             f.kind = Kind::Scroll;
             return f;
         }
@@ -214,7 +182,9 @@ ProgressTimeline::Found ProgressTimeline::find() const {
         f.inset = listItem(styleValue(by, "view-timeline-inset"), i);
         f.subject = by;
     }
-    f.scroller = nearestScroller(f.subject);
+    // A subject with no box is in nothing that scrolls.
+    if (inDisplayNoneSubtree(f.subject)) return f;
+    f.scroller = nearestScrollerOf(f.subject, f.axis);
     f.kind = Kind::View;
     return f;
 }
@@ -223,10 +193,12 @@ const ProgressTimeline::Sample& ProgressTimeline::sample() {
     last_ = {};
     const Found f = find();
     if (f.kind == Kind::None || !f.doc->documentElement()) return last_;
-    const bool vertical = isVertical(f.axis, f.scroller, f.doc);
+    const bool vertical = isVerticalAxis(f.axis, f.scroller, f.doc);
 
     Sample s;
     if (f.scroller) {
+        // One named by script or by CSS may not scroll, or have no box.
+        if (!scrollsOnAxis(f.scroller, vertical) || inDisplayNoneSubtree(f.scroller)) return last_;
         const htmlayout::layout::LayoutBox& b = f.scroller->layoutBox();
         s.scroll = vertical ? clampedScrollTopOf(f.scroller) : clampedScrollLeftOf(f.scroller);
         s.max = vertical ? maxScrollTopOf(f.scroller) : maxScrollLeftOf(f.scroller);
@@ -250,15 +222,6 @@ const ProgressTimeline::Sample& ProgressTimeline::sample() {
     s.fontSize = fontSizeOf(f.subject ? f.subject : f.scroller ? f.scroller : f.doc->documentElement());
 
     if (f.kind == Kind::View) {
-        if (inDisplayNoneSubtree(f.subject)) return last_;
-        const htmlayout::layout::LayoutBox& b = f.subject->layoutBox();
-        s.view = true;
-        s.size = vertical ? b.fullHeight() : b.fullWidth();
-        s.subject = vertical ? b.contentRect.y - b.padding.top - b.border.top : b.contentRect.x - b.padding.left - b.border.left;
-        for (const Element* p = f.subject->layoutParent(); p && p != f.scroller; p = p->layoutParent())
-            s.subject += vertical ? p->layoutBox().contentRect.y : p->layoutBox().contentRect.x;
-        if (f.scroller) s.subject += vertical ? f.scroller->layoutBox().padding.top : f.scroller->layoutBox().padding.left;
-
         // `auto` insets are the scroller's scroll-padding.
         const std::vector<std::string> insets = splitValueWords(f.inset);
         const Element* padded = f.scroller ? f.scroller : f.doc->documentElement();
@@ -267,10 +230,18 @@ const ProgressTimeline::Sample& ProgressTimeline::sample() {
             if (v == "auto") v = styleValue(padded, padding);
             return v.empty() || v == "auto" ? 0.0f : htmlayout::layout::resolveLength(v, s.port, s.fontSize);
         };
-        s.viewStart = insetOf(0, vertical ? "scroll-padding-top" : "scroll-padding-left");
-        s.viewEnd = insetOf(1, vertical ? "scroll-padding-bottom" : "scroll-padding-right");
-        s.start = s.subject - (s.port - s.viewEnd);
-        s.end = s.subject + s.size - s.viewStart;
+        const double nearEdge = insetOf(0, vertical ? "scroll-padding-top" : "scroll-padding-left");
+        const double farEdge = s.port - insetOf(1, vertical ? "scroll-padding-bottom" : "scroll-padding-right");
+
+        const SubjectTrack track(f.subject, f.scroller, vertical);
+        const SubjectTrack::Meeting inEnd = track.meets(track.size(), farEdge), outStart = track.meets(0, nearEdge);
+        s.view = true;
+        s.start = static_cast<float>(track.meets(0, farEdge).latest);
+        s.end = static_cast<float>(track.meets(track.size(), nearEdge).earliest);
+        s.inEndFirst = inEnd.earliest;
+        s.inEndLast = inEnd.latest;
+        s.outStartFirst = outStart.earliest;
+        s.outStartLast = outStart.latest;
         if (s.end - s.start < 1e-3f) return last_;
     }
     s.active = true;
@@ -296,20 +267,22 @@ void ProgressTimeline::rangeOffsets(const std::string& range, double& from, doub
         return;
     }
     if (!s.view || range.empty() || range == "cover") return;
-    const double farEdge = s.port - s.viewEnd, nearEdge = s.viewStart;
-    // The subject's end at the view's end, and its start at the view's start.
-    const double inEnd = s.subject + s.size - farEdge, outStart = s.subject - nearEdge;
+    // All of it in view: from when the first of the two edges is reached (which
+    // of them it is depends on the larger of subject and scrollport) to when
+    // the second is left.
+    const double containStart = std::min(s.inEndFirst, s.outStartFirst);
+    const double containEnd = std::max(s.inEndLast, s.outStartLast);
     if (range == "contain") {
-        from = std::min(inEnd, outStart);
-        to = std::max(inEnd, outStart);
+        from = containStart;
+        to = containEnd;
     } else if (range == "entry") {
-        to = std::min(inEnd, outStart);
+        to = containStart;
     } else if (range == "exit") {
-        from = std::max(inEnd, outStart);
+        from = containEnd;
     } else if (range == "entry-crossing") {
-        to = inEnd;
+        to = s.inEndFirst;
     } else if (range == "exit-crossing") {
-        from = outStart;
+        from = s.outStartLast;
     }
 }
 
@@ -326,6 +299,15 @@ double ProgressTimeline::rangePercent(const std::string& range, double fraction)
     double from = 0, to = 0;
     rangeOffsets(range, from, to);
     return percentOfOffset(from + (to - from) * fraction);
+}
+
+bool ProgressTimeline::percentWithin(const std::string& range, double& out) const {
+    if (!isRangeName(range) || (!last_.view && range != "scroll")) return false;
+    double from = 0, to = 0;
+    rangeOffsets(range, from, to);
+    if (!(to > from)) return false;
+    out = (last_.scroll - from) / (to - from) * 100.0;
+    return true;
 }
 
 Element* ProgressTimeline::sourceElement() const {

@@ -27,4 +27,20 @@ private:
     std::string systemId_;
 };
 
+// The document as a node (Document::documentNode). Its children are the
+// document's, whose parentNode() stays null, so no walk up the tree the
+// engine makes ends here.
+class DocumentNode : public Node {
+public:
+    explicit DocumentNode(Document* doc) { document_ = doc; }
+
+    NodeType nodeType() const override { return NodeType::Document; }
+    std::string nodeName() const override { return "#document"; }
+
+    std::vector<Node*>& editChildren() { return children_.edit(); }
+};
+
+// parentNode(), and above a document's own child the document's node.
+Node* treeParent(const Node* n);
+
 } // namespace bro::dom

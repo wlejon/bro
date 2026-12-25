@@ -86,6 +86,7 @@ struct WebmTrack {
     TrackInfo info;
     TimeNs frameDuration = 0;        // 0: not said
     TimeNs preRoll = 0;              // sound to be decoded before a seek's target
+    TimeNs delay = 0;   // what the codec puts before the sound: taken off every block's time
     std::vector<uint8_t> stripped;   // the start of every frame, left out of it
 };
 

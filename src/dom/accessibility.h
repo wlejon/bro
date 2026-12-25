@@ -9,7 +9,8 @@
 // with none (a generic wrapper). Names follow the accessible-name order a
 // browser uses, simplified: aria-labelledby, aria-label, a <label> (for= or
 // wrapping) for form controls, alt / title / placeholder, then the text
-// content for roles named from their content.
+// content for roles named from their content. A <math> is named by its formula
+// as a line of text (dom/math_text.h), and reads so within any other name.
 
 #include <string>
 

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <unordered_map>
 
 namespace bro::dom {
 
@@ -57,6 +58,31 @@ NativeListenerList::snapshot(const std::string& type) const {
     for (const auto& e : entries_)
         if (e->type == type) out.push_back(e);
     return out;
+}
+
+namespace {
+std::unordered_map<const Node*, std::unique_ptr<NativeListenerList>>& nodeLists() {
+    static auto* lists = new std::unordered_map<const Node*, std::unique_ptr<NativeListenerList>>();
+    return *lists;
+}
+}  // namespace
+
+NativeListenerList* nodeListeners(const Node* node) {
+    auto& lists = nodeLists();
+    if (lists.empty()) return nullptr;
+    auto it = lists.find(node);
+    return it == lists.end() ? nullptr : it->second.get();
+}
+
+NativeListenerList& ensureNodeListeners(const Node* node) {
+    auto& slot = nodeLists()[node];
+    if (!slot) slot = std::make_unique<NativeListenerList>();
+    return *slot;
+}
+
+void dropNodeListeners(const Node* node) {
+    auto& lists = nodeLists();
+    if (!lists.empty()) lists.erase(node);
 }
 
 } // namespace bro::dom

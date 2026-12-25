@@ -30,6 +30,20 @@ RtpCodec retransmission(uint8_t payloadType, uint32_t clockRate, uint8_t of) {
     return c;
 }
 
+/// RED names the payload type of what it carries, which may not be the one the
+/// configuration has.
+void renumberRed(std::vector<RtpCodec>& codecs) {
+    for (RtpCodec& red : codecs) {
+        if (!red.isNamed("red")) continue;
+        const auto of = std::find_if(codecs.begin(), codecs.end(), [&](const RtpCodec& c) {
+            return !isHelper(c) && c.clockRate == red.clockRate;
+        });
+        if (of == codecs.end()) continue;
+        const std::string type = std::to_string(of->payloadType);
+        red.fmtp = type + "/" + type;
+    }
+}
+
 MediaSection refused(const MediaSection& of) {
     MediaSection s;
     s.kind = of.kind;
@@ -184,6 +198,7 @@ std::vector<RtpCodec> JsepSession::commonCodecs(const Transceiver& t, const std:
             break;
         }
     }
+    renumberRed(out);
     const bool any = std::any_of(out.begin(), out.end(), [](const RtpCodec& c) { return !isHelper(c); });
     return any ? out : std::vector<RtpCodec>{};
 }
@@ -205,6 +220,10 @@ void JsepSession::addSender(const Transceiver& t, const std::vector<std::string>
     if (std::any_of(s.codecs.begin(), s.codecs.end(), [](const RtpCodec& c) { return c.isNamed("rtx"); })) {
         s.ssrcs.push_back({t.rtxSsrc, cname_});
         s.ssrcGroups.push_back({"FID", {t.ssrc, t.rtxSsrc}});
+    }
+    if (std::any_of(s.codecs.begin(), s.codecs.end(), [](const RtpCodec& c) { return c.isNamed("flexfec-03"); })) {
+        s.ssrcs.push_back({t.fecSsrc, cname_});
+        s.ssrcGroups.push_back({"FEC-FR", {t.ssrc, t.fecSsrc}});
     }
 }
 
@@ -233,8 +252,10 @@ MediaSection JsepSession::offerMedia(const Transceiver& t, const std::string& mi
             break;
         }
     }
-    for (const HeaderExtension& e : t.kind == MediaKind::Audio ? config_.audioExtensions : config_.videoExtensions) {
-        if (const std::optional<uint16_t> id = numbers.extension(e.uri)) s.extensions.push_back({*id, e.uri, e.direction});
+    renumberRed(s.codecs);
+    for (const ExtensionUse& e : t.extensions) {
+        if (!e.direction) continue;
+        if (const std::optional<uint16_t> id = numbers.extension(e.uri)) s.extensions.push_back({*id, e.uri, *e.direction});
     }
     addSender(t, t.sendRids, s);
     return s;
@@ -255,13 +276,12 @@ void JsepSession::answerMedia(const Transceiver& t, const MediaSection& theirs, 
     s.rtcpMux = true;
     s.rtcpReducedSize = theirs.rtcpReducedSize;
     s.codecs = commonCodecs(t, theirs.codecs);
-    const auto& extensions = t.kind == MediaKind::Audio ? config_.audioExtensions : config_.videoExtensions;
     std::set<uint16_t> used;
     for (const HeaderExtension& e : theirs.extensions) {
-        const auto ours = std::find_if(extensions.begin(), extensions.end(),
-                                       [&](const HeaderExtension& o) { return o.uri == e.uri; });
-        if (ours == extensions.end() || !used.insert(e.id).second) continue;
-        s.extensions.push_back({e.id, e.uri, intersect(ours->direction, reversed(e.direction))});
+        const auto ours = std::find_if(t.extensions.begin(), t.extensions.end(),
+                                       [&](const ExtensionUse& o) { return o.uri == e.uri && o.direction; });
+        if (ours == t.extensions.end() || !used.insert(e.id).second) continue;
+        s.extensions.push_back({e.id, e.uri, intersect(*ours->direction, reversed(e.direction))});
     }
     std::vector<std::string> rids;
     for (const std::vector<std::string>& choices : theirs.simulcastReceive) {

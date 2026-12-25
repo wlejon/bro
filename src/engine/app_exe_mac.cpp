@@ -187,6 +187,7 @@ bool writeMacAppBundle(const std::string& appDir, const AppDescriptor& manifest,
           // macOS ends an app that asks for these without saying why.
           << "  <key>NSMicrophoneUsageDescription</key><string>" << xmlEscape(displayName) << " listens to the microphone.</string>\n"
           << "  <key>NSCameraUsageDescription</key><string>" << xmlEscape(displayName) << " sees through the camera.</string>\n"
+          << "  <key>NSBluetoothAlwaysUsageDescription</key><string>" << xmlEscape(displayName) << " talks to Bluetooth devices.</string>\n"
           << "  <key>NSAudioCaptureUsageDescription</key><string>" << xmlEscape(displayName) << " listens to what this Mac plays.</string>\n"
           << "  <key>NSHighResolutionCapable</key><true/>\n";
     if (hasIcon) {

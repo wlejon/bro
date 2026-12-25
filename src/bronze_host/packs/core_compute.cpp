@@ -14,11 +14,41 @@
 #include "engine/engine.h"
 
 #include "api/api.h"  // brokit::api::resolveAssetPath
+#include "compress/stream.h"
 #include <brokernel/api.h>
 #include <brotable/api.h>
+#include <brotable/table_codec.h>
 #include <brotensor/api.h>
 
 namespace bro::bronze_host {
+
+namespace {
+
+brokit::compress::Format formatOf(brotable::HostCodec codec) {
+    switch (codec) {
+        case brotable::HostCodec::Zstd: return brokit::compress::Format::Zstd;
+        case brotable::HostCodec::Brotli: return brokit::compress::Format::Brotli;
+        case brotable::HostCodec::Lz4Frame: return brokit::compress::Format::Lz4;
+        case brotable::HostCodec::Gzip: break;
+    }
+    return brokit::compress::Format::Gzip;
+}
+
+// What Parquet and Arrow files are packed with, by brokit's codecs.
+void giveTableCodecs() {
+    brotable::setHostCodecs(
+        [](brotable::HostCodec codec, const uint8_t* src, size_t srcLen, size_t limit, std::vector<uint8_t>& out,
+           std::string* err) {
+            out.clear();
+            return brokit::compress::decompress(formatOf(codec), {src, srcLen}, out, limit, {}, err);
+        },
+        [](brotable::HostCodec codec, const uint8_t* src, size_t srcLen, std::vector<uint8_t>& out, std::string* err) {
+            out.clear();
+            return brokit::compress::compress(formatOf(codec), {src, srcLen}, out, {}, err);
+        });
+}
+
+} // namespace
 
 void installTensorJsApi() {
     brotensor::api::installTensor();
@@ -37,6 +67,7 @@ void installCoreComputeApis(engine::Engine& engine, bool /*installHooks*/) {
     installVoxelDag(engine);
     setPathResolverOnce<&brotable::api::setPathResolver, &brokit::api::resolveAssetPath>();
     addTableTensorExtension();
+    giveTableCodecs();
     brotable::api::installTable();
 }
 
@@ -49,6 +80,7 @@ void installWorkerCoreComputeApis() {
     installKernelTensorInterop();
     setPathResolverOnce<&brotable::api::setPathResolver, &brokit::api::resolveAssetPath>();
     addTableTensorExtension();
+    giveTableCodecs();
     brotable::api::installTable();
 }
 

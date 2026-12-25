@@ -3,6 +3,7 @@
 
 #include "engine/replaced_elements.h"
 
+#include "dom/control_state.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/element_geometry.h"
@@ -12,6 +13,8 @@
 #include "engine/color_picker_overlay.h"
 #include "engine/dropdown_overlay.h"
 #include "engine/overlay.h"
+#include "dom/element_internals.h"
+#include "layout/date_value.h"
 #include "layout/draw_traversal.h"
 #include "layout/el_select.h"
 #include "layout/el_input.h"
@@ -302,24 +305,23 @@ void focusNewControl(
             }
             char buf[64];
             snprintf(buf, sizeof(buf), "%g", static_cast<double>(val));
-            target->setAttribute("value", buf);
+            dom::setEditText(target, buf);
             newInput->setDragging(true);
             dispatchInputEvent(ctx, target);
             *ctx.dirtyFlag = true;
         } else if (itype == layout::ElInput::InputType::Color) {
             // Open the engine color picker overlay anchored to this swatch.
-            // Supports alpha when the element has a `data-alpha` attribute.
+            // It offers opacity when the element has the `alpha` attribute.
             if (ctx.overlays) {
                 auto dp = newInput->lastDrawPos();
-                std::string current = target->getAttribute("value");
-                if (current.empty()) current = "#000000";
-                bool withAlpha = target->hasAttribute("data-alpha");
+                std::string current = dom::liveValue(target);
+                bool withAlpha = target->hasAttribute("alpha");
 
                 bool* dirtyFlag = ctx.dirtyFlag;
                 dom::Element* elem = target;
 
                 auto onInput = [dirtyFlag, elem](const std::string& hex) {
-                    elem->setAttribute("value", hex);
+                    dom::setEditText(elem, hex);
                     dom::InputEvent evt("input");
                     evt.setData(hex);
                     evt.setIsTrusted(true);
@@ -327,7 +329,7 @@ void focusNewControl(
                     if (dirtyFlag) *dirtyFlag = true;
                 };
                 auto onCommit = [dirtyFlag, elem](const std::string& hex) {
-                    elem->setAttribute("value", hex);
+                    dom::setEditText(elem, hex);
                     dom::Event evt("change");
                     evt.setIsTrusted(true);
                     dom::dispatchDomEvent(elem, evt);
@@ -355,7 +357,7 @@ void focusNewControl(
                 float bx = dp.x + dp.w - layout::ElInput::kSpinButtonWidth;
                 if (x >= bx && x <= dp.x + dp.w) {
                     onSpinButton = true;
-                    std::string val = target->getAttribute("value");
+                    std::string val = dom::liveValue(target);
                     float v = val.empty() ? 0 : static_cast<float>(atof(val.c_str()));
                     float step = newInput->rangeStep();
                     float midY = dp.y + dp.h / 2;
@@ -366,14 +368,20 @@ void focusNewControl(
                     if (!maxAttr.empty()) v = std::min(v, newInput->rangeMax());
                     char buf[64];
                     snprintf(buf, sizeof(buf), "%g", static_cast<double>(v));
-                    target->setAttribute("value", buf);
+                    dom::setEditText(target, buf);
                     newInput->setCursorPos(static_cast<int>(strlen(buf)));
                     dispatchInputEvent(ctx, target);
                 }
             }
+            if (layout::isDateKind(layout::valueKindOf(target))) {
+                const auto dp = newInput->lastDrawPos();
+                if (x >= dp.x + dp.w - layout::ElInput::kPickerButtonWidth && x <= dp.x + dp.w)
+                    onSpinButton = openDatePicker(ctx, target);
+            }
             // Seed the selection from the click. A press on the spin buttons
             // isn't a caret press — it just steps the value, and the caret
-            // stays at the end of the number it wrote.
+            // stays at the end of the number it wrote. Nor is one on a date's
+            // glyph.
             if (!onSpinButton) {
                 if (intent.ordinal >= 3)      newInput->selectAll();
                 else if (intent.ordinal == 2) newInput->selectWordAtPoint(x, y);
@@ -435,8 +443,9 @@ void focusNewControl(
             auto onSelect = [dirtyFlag, elem, optsCopy, sel](int index) {
                 if (index < 0 || index >= static_cast<int>(optsCopy.size())) return;
                 if (index == sel->selectedIndex()) return;
+                const std::vector<dom::Element*> options = dom::optionsOf(elem);
+                if (index < static_cast<int>(options.size()) && dom::isOptionDisabled(options[index])) return;
                 sel->setSelectedIndex(index);
-                elem->setAttribute("value", optsCopy[index].value);
                 dom::InputEvent inputEvt("input");
                 inputEvt.setIsTrusted(true);
                 dom::dispatchDomEvent(elem, inputEvt);
@@ -646,6 +655,7 @@ static bool isInDisabledControl(dom::Element* el) {
             tag == "TEXTAREA" || tag == "textarea" ||
             tag == "FIELDSET" || tag == "fieldset";
         if (formControl && e->hasAttribute("disabled")) return true;
+        if (dom::isFormAssociatedCustom(e) && dom::isDisabledControl(e)) return true;
     }
     return false;
 }

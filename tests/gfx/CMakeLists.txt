@@ -6,3 +6,9 @@ target_link_libraries(bro_gfx_test PRIVATE bro_gfx_gpu bro_gfx broimage::broimag
 # What a shape covers of each pixel beside its area measured.
 add_executable(bro_coverage_test exact_area.cpp)
 target_link_libraries(bro_coverage_test PRIVATE bro_gfx)
+
+# bro_woff_test [font.ttf]...: fonts packed as WOFF2 and unpacked again.
+add_executable(bro_woff_test woff.cpp)
+target_link_libraries(bro_woff_test PRIVATE bro_gfx brokit_compress)
+target_compile_definitions(bro_woff_test PRIVATE
+    BRO_WOFF_TEST_FONT="${bro_SOURCE_DIR}/tests/style/font_face_app/ui/fonts/Inter-Regular.ttf")

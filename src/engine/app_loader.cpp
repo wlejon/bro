@@ -3,6 +3,7 @@
 #include "util/asset_mounts.h"
 #include "util/json_in.h"
 #include "util/log.h"
+#include "util/object_url.h"
 #include "util/remote_asset.h"
 #include "util/load_timing.h"
 #include "util/resource_interceptor.h"
@@ -114,6 +115,15 @@ std::string AppLoader::loadFile(const std::string& path) {
 static std::optional<std::string> readTextFile(const std::string& path);
 
 std::optional<std::string> AppLoader::readFile(const std::string& path) {
+    // Bytes the page holds already: no file, no connection, nothing to gate.
+    if (util::isInlineURL(path)) {
+        std::vector<uint8_t> bytes;
+        if (!util::inlineURLBytes(path, bytes)) {
+            LOG_ERROR("AppLoader::loadFile: nothing behind '%s' (revoked?)", path.substr(0, 80).c_str());
+            return std::nullopt;
+        }
+        return std::string(bytes.begin(), bytes.end());
+    }
     util::LoadTimer timer(path, util::textResourceKind(path));
     auto text = readTextFile(path);
     if (text) timer.loaded(text->size());
@@ -168,7 +178,7 @@ std::string AppLoader::resolvePath(const std::string& base,
     // normalization below, which would collapse the "//" after the scheme and
     // turn separators around on Windows — leaving a string that is neither a
     // URL nor a path.
-    if (util::hasUrlScheme(path)) return path;
+    if (util::hasUrlScheme(path) || util::isInlineURL(path)) return path;
 
     std::string result;
     bool driveAbsolute = path.size() >= 2 && path[1] == ':';
@@ -204,11 +214,73 @@ std::string AppLoader::resolvePath(const std::string& base,
     return result;
 }
 
+std::string AppLoader::folderOf(const std::string& path) {
+    return util::isInlineURL(path) ? std::string() : std::filesystem::path(path).parent_path().string();
+}
+
+// A page's stylesheets, scripts and import map into `manifest`, in document
+// order, their URLs resolved against `baseDir`.
+//
+// A <script>'s `type` decides whether it is code at all. Only a JavaScript
+// MIME type (or none) is executable; `module` is executable as an ES
+// module; `importmap` is *data* that steers module resolution; and
+// everything else — `application/json`, `text/x-template`,
+// `speculationrules` — is a data block the HTML spec says a browser must
+// not run. Running one is not a harmless no-op: an import map is JSON, and
+// JSON evaluated as JavaScript is a SyntaxError on the first `:`, which is
+// exactly what the page's real content looks like when it fails.
+static void addPageItems(AppManifest& manifest, PageSource& page, const std::string& baseDir,
+                         const util::AssetMounts* mounts) {
+    for (PageItem& item : page.items) {
+        if (item.kind == PageItem::Kind::StyleLink) {
+            // One for each link, the same file twice too: a sheet is its
+            // link's (Document::parse).
+            manifest.stylePaths.push_back(AppLoader::resolvePath(baseDir, item.url, mounts));
+            continue;
+        }
+        if (item.kind != PageItem::Kind::Script) continue;
+        if (item.type == "importmap") {
+            readImportMap(item.text, baseDir, mounts, manifest.importMap);
+            continue;
+        }
+        const bool isModule = item.type == "module";
+        if (!isModule && !isExecutableScriptType(item.type)) {
+            // A data block. Skipped deliberately, and said out loud, so a
+            // page whose <script type="text/x-template"> never ran does not
+            // have to be discovered by its absence.
+            LOG_INFO("AppLoader: skipping <script type=\"%s\"> (not executable)", item.type.c_str());
+            continue;
+        }
+        if (util::isInlineURL(item.url)) {
+            // Read now, as text of the page: it has no file to be known by.
+            // One that cannot be read stays, empty, for the page's classic
+            // scripts are counted (document.currentScript).
+            manifest.scripts.push_back({{}, AppLoader::loadFile(item.url), isModule});
+        } else if (!item.url.empty()) {
+            manifest.scripts.push_back({AppLoader::resolvePath(baseDir, item.url, mounts), {}, isModule});
+        } else {
+            manifest.scripts.push_back({{}, std::move(item.text), isModule, item.line});
+        }
+    }
+}
+
+AppManifest AppLoader::pageManifest(const std::string& html, const std::string& basePath, bool xml,
+                                    const util::AssetMounts* mounts) {
+    AppManifest manifest;
+    manifest.basePath = basePath;
+    PageSource page = xml ? readXmlPageSource(html) : readPageSource(html);
+    if (std::string base = baseFolderOf(page.base, basePath, mounts); !base.empty()) manifest.basePath = base;
+    const std::string baseDir = manifest.basePath;
+    addPageItems(manifest, page, baseDir, mounts);
+    return manifest;
+}
+
 AppManifest AppLoader::loadApp(const std::string& appDir, const util::AssetMounts* mounts) {
     AppManifest manifest;
     std::error_code ec;
     const std::string ext = std::filesystem::path(appDir).extension().string();
-    if ((ext == ".js" || ext == ".mjs" || ext == ".cjs" || ext == ".ts" || ext == ".mts") &&
+    if ((ext == ".js" || ext == ".mjs" || ext == ".cjs" || ext == ".ts" || ext == ".mts" || ext == ".cts" ||
+         ext == ".jsx" || ext == ".tsx") &&
         std::filesystem::is_regular_file(appDir, ec)) {
         std::filesystem::path p(appDir);
         manifest.basePath = p.has_parent_path() ? p.parent_path().string() : std::string(".");
@@ -221,7 +293,7 @@ AppManifest AppLoader::loadApp(const std::string& appDir, const util::AssetMount
 
     // A page file (a navigation's target, an <iframe src="page.html">) is
     // that page, based at its folder; a folder is its index.html.
-    if ((ext == ".html" || ext == ".htm") && std::filesystem::is_regular_file(appDir, ec)) {
+    if (isPageFile(appDir) && std::filesystem::is_regular_file(appDir, ec)) {
         std::filesystem::path p(appDir);
         manifest.basePath = p.has_parent_path() ? p.parent_path().string() : std::string(".");
         manifest.htmlPath = appDir;
@@ -235,7 +307,7 @@ AppManifest AppLoader::loadApp(const std::string& appDir, const util::AssetMount
     PageSource page;
     if (std::filesystem::exists(manifest.htmlPath, ec)) {
         html = loadFile(manifest.htmlPath);
-        page = readPageSource(html);
+        page = xmlPageType(manifest.htmlPath).empty() ? readPageSource(html) : readXmlPageSource(html);
         // <base href>: every relative URL of the page resolves against it.
         if (std::string base = baseFolderOf(page.base, manifest.basePath, mounts); !base.empty()) manifest.basePath = base;
     }
@@ -259,39 +331,7 @@ AppManifest AppLoader::loadApp(const std::string& appDir, const util::AssetMount
         return manifest;
     }
 
-    // Stylesheets and scripts in document order.
-    //
-    // A <script>'s `type` decides whether it is code at all. Only a JavaScript
-    // MIME type (or none) is executable; `module` is executable as an ES
-    // module; `importmap` is *data* that steers module resolution; and
-    // everything else — `application/json`, `text/x-template`,
-    // `speculationrules` — is a data block the HTML spec says a browser must
-    // not run. Running one is not a harmless no-op: an import map is JSON, and
-    // JSON evaluated as JavaScript is a SyntaxError on the first `:`, which is
-    // exactly what the page's real content looks like when it fails.
-    for (PageItem& item : page.items) {
-        if (item.kind == PageItem::Kind::StyleLink) {
-            std::string path = resolvePath(baseDir, item.url, mounts);
-            if (std::find(manifest.stylePaths.begin(), manifest.stylePaths.end(), path) == manifest.stylePaths.end())
-                manifest.stylePaths.push_back(std::move(path));
-            continue;
-        }
-        if (item.kind != PageItem::Kind::Script) continue;
-        if (item.type == "importmap") {
-            readImportMap(item.text, baseDir, mounts, manifest.importMap);
-            continue;
-        }
-        const bool isModule = item.type == "module";
-        if (!isModule && !isExecutableScriptType(item.type)) {
-            // A data block. Skipped deliberately, and said out loud, so a
-            // page whose <script type="text/x-template"> never ran does not
-            // have to be discovered by its absence.
-            LOG_INFO("AppLoader: skipping <script type=\"%s\"> (not executable)", item.type.c_str());
-            continue;
-        }
-        if (!item.url.empty()) manifest.scripts.push_back({resolvePath(baseDir, item.url, mounts), {}, isModule});
-        else manifest.scripts.push_back({{}, std::move(item.text), isModule, item.line});
-    }
+    addPageItems(manifest, page, baseDir, mounts);
 
     LOG_INFO("AppLoader: loaded manifest from '%s' (%zu styles, %zu scripts)",
              appDir.c_str(), manifest.stylePaths.size(), manifest.scripts.size());

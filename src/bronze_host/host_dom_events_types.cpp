@@ -1,9 +1,14 @@
 #include "bronze_host/host_dom_events_types.h"
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_event_classes.h"
+#include "bronze_host/host_events.h"
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_html_interfaces.h"
+#include "bronze_host/host_node.h"
 #include "bronze_host/host_runtime.h"
+#include "bronze_host/host_values.h"
+#include "dom/event.h"
+#include "embed/embed_events.h"
 #include "util/log.h"
 
 #include <algorithm>
@@ -45,6 +50,71 @@ Value makeClipboardFile(const dom::ClipboardItem& it) {
     return r.value;
 }
 
+// The PointerEvent of one report behind the move `m`.
+Value makeCoalescedEvent(const dom::MouseEvent& m, const dom::PointerPoint& p) {
+    const double dx = p.clientX - m.clientX(), dy = p.clientY - m.clientY();
+    const double pressure = p.pressure >= 0.0 ? p.pressure : m.buttons() != 0 ? 0.5 : 0.0;
+    ObjectBuilder init;
+    init.set("bubbles", ev::fromBool(true));
+    init.set("cancelable", ev::fromBool(false));
+    init.set("composed", ev::fromBool(true));
+    init.set("clientX", ev::fromDouble(p.clientX));
+    init.set("clientY", ev::fromDouble(p.clientY));
+    init.set("pageX", ev::fromDouble(m.pageX() + dx));
+    init.set("pageY", ev::fromDouble(m.pageY() + dy));
+    init.set("screenX", ev::fromDouble(m.screenX() + dx));
+    init.set("screenY", ev::fromDouble(m.screenY() + dy));
+    init.set("offsetX", ev::fromDouble(m.offsetX() + dx));
+    init.set("offsetY", ev::fromDouble(m.offsetY() + dy));
+    init.set("button", ev::fromDouble(m.button()));
+    init.set("buttons", ev::fromDouble(m.buttons()));
+    init.set("ctrlKey", ev::fromBool(m.ctrlKey()));
+    init.set("shiftKey", ev::fromBool(m.shiftKey()));
+    init.set("altKey", ev::fromBool(m.altKey()));
+    init.set("metaKey", ev::fromBool(m.metaKey()));
+    init.set("pointerId", ev::fromDouble(m.pointerId()));
+    init.set("isPrimary", ev::fromBool(m.isPrimaryPointer()));
+    init.set("pressure", ev::fromDouble(pressure));
+    init.set("tangentialPressure", ev::fromDouble(p.tangentialPressure));
+    init.set("tiltX", ev::fromDouble(p.tiltX));
+    init.set("tiltY", ev::fromDouble(p.tiltY));
+    init.set("twist", ev::fromDouble(p.twist));
+    const Value pointerType = ev::fromUtf8(m.pointerType());
+    init.set("pointerType", pointerType);
+    const Value made = hostMakeEvent("PointerEvent", m.type().c_str(), init.get());
+    if (ev::isObject(made)) ev::setEventFlags(made, ev::EventFlag::Trusted, true);
+    return made;
+}
+
+// getCoalescedEvents() of a move that stands for several reports; the class's
+// own answers the event alone.
+void installCoalesced(ObjectBuilder& b, const dom::MouseEvent& m) {
+    auto copy = std::make_shared<dom::MouseEvent>(m.type());
+    copy->setClientX(m.clientX()); copy->setClientY(m.clientY());
+    copy->setPageX(m.pageX());     copy->setPageY(m.pageY());
+    copy->setScreenX(m.screenX()); copy->setScreenY(m.screenY());
+    copy->setOffsetX(m.offsetX()); copy->setOffsetY(m.offsetY());
+    copy->setButton(m.button());   copy->setButtons(m.buttons());
+    copy->setCtrlKey(m.ctrlKey()); copy->setShiftKey(m.shiftKey());
+    copy->setAltKey(m.altKey());   copy->setMetaKey(m.metaKey());
+    copy->setPointerId(m.pointerId());
+    copy->setPointerType(m.pointerType());
+    copy->setIsPrimaryPointer(m.isPrimaryPointer());
+    copy->setCoalescedPoints(m.coalescedPoints());
+    b.def("getCoalescedEvents", 0, [copy](Value, std::span<const Value>) -> Value {
+        const std::vector<dom::PointerPoint>& points = copy->coalescedPoints();
+        return hostArrayOf(points.size(), [&](size_t i) { return makeCoalescedEvent(*copy, points[i]); });
+    });
+}
+
+// The MIME type a DataTransfer format names: in lower case, with the legacy
+// "text" and "url" spelled out.
+std::string clipboardFormat(Value v) {
+    std::string format = hostDomString(v);
+    for (char& c : format) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return format == "text" ? "text/plain" : format == "url" ? "text/uri-list" : format;
+}
+
 }  // namespace
 
 const HostClass& mouseEventHostClass() { return g_mouseEventClass; }
@@ -62,6 +132,7 @@ void installDomEventTypes() {
     // bronze's builtin CustomEvent, always installed.
     g_customEventClass.bind("CustomEvent");
     bindEventClasses();
+    installEventHooks();
 }
 
 int legacyKeyCodeFor(const std::string& code, const std::string& key) {
@@ -127,6 +198,8 @@ void populateMouseEvent(ObjectBuilder& b, dom::Event& e) {
     if (auto* m = dynamic_cast<dom::MouseEvent*>(&e)) {
         b.set("clientX", ev::fromDouble(m->clientX()));
         b.set("clientY", ev::fromDouble(m->clientY()));
+        b.set("x", ev::fromDouble(m->clientX()));
+        b.set("y", ev::fromDouble(m->clientY()));
         b.set("pageX", ev::fromDouble(m->pageX()));
         b.set("pageY", ev::fromDouble(m->pageY()));
         b.set("screenX", ev::fromDouble(m->screenX()));
@@ -155,10 +228,11 @@ void populateMouseEvent(ObjectBuilder& b, dom::Event& e) {
             double pressure = m->pressure();
             if (pressure < 0.0) pressure = m->buttons() != 0 ? 0.5 : 0.0;
             b.set("pressure", ev::fromDouble(pressure));
-            b.set("tangentialPressure", ev::fromDouble(0.0));
-            b.set("tiltX", ev::fromDouble(0.0));
-            b.set("tiltY", ev::fromDouble(0.0));
-            b.set("twist", ev::fromDouble(0.0));
+            b.set("tangentialPressure", ev::fromDouble(m->tangentialPressure()));
+            b.set("tiltX", ev::fromDouble(m->tiltX()));
+            b.set("tiltY", ev::fromDouble(m->tiltY()));
+            b.set("twist", ev::fromDouble(m->twist()));
+            if (!m->coalescedPoints().empty()) installCoalesced(b, *m);
         }
         if (auto* w = dynamic_cast<dom::WheelEvent*>(&e)) {
             b.set("deltaX", ev::fromDouble(w->deltaX()));
@@ -174,6 +248,7 @@ void populateKeyboardEvent(ObjectBuilder& b, dom::Event& e) {
         b.set("key", ev::fromUtf8(k->key()));
         b.set("code", ev::fromUtf8(k->code()));
         b.set("repeat", ev::fromBool(k->repeat()));
+        b.set("isComposing", ev::fromBool(k->isComposing()));
         b.set("location", ev::fromDouble(k->location()));
         b.set("ctrlKey", ev::fromBool(k->ctrlKey()));
         b.set("shiftKey", ev::fromBool(k->shiftKey()));
@@ -211,11 +286,19 @@ void populateInputAndFormEvents(ObjectBuilder& b, dom::Event& e) {
     if (auto* tog = dynamic_cast<dom::ToggleEvent*>(&e)) {
         b.set("oldState", ev::fromUtf8(tog->oldState()));
         b.set("newState", ev::fromUtf8(tog->newState()));
+        Value from = tog->relatedNode() ? hostNodeValue(tog->relatedNode()) : ev::null();
+        b.set("source", from);
     }
     if (auto* cmd = dynamic_cast<dom::CommandEvent*>(&e)) {
         b.set("command", ev::fromUtf8(cmd->command()));
-        Value from = cmd->source() ? hostElementValue(cmd->source()) : ev::null();
+        Value from = cmd->relatedNode() ? hostNodeValue(cmd->relatedNode()) : ev::null();
         b.set("source", from);
+    }
+    if (auto* snap = dynamic_cast<dom::SnapEvent*>(&e)) {
+        Value block = snap->snapTargetBlock() ? hostElementValue(snap->snapTargetBlock()) : ev::null();
+        b.set("snapTargetBlock", block);
+        Value across = snap->snapTargetInline() ? hostElementValue(snap->snapTargetInline()) : ev::null();
+        b.set("snapTargetInline", across);
     }
 
     // CSS animation / transition events — what the event is about. The
@@ -234,32 +317,35 @@ void populateInputAndFormEvents(ObjectBuilder& b, dom::Event& e) {
 
 void populateClipboardEvent(ObjectBuilder& b, dom::Event& e) {
     if (auto* clip = dynamic_cast<dom::ClipboardEvent*>(&e)) {
-        auto textHolder = std::make_shared<std::string>(clip->clipboardText());
+        // Shared with the event: what a copy or cut listener sets here goes
+        // to the clipboard, in place of the selection, when it cancels the
+        // event. A paste's data is read only.
+        const std::shared_ptr<dom::ClipboardFormats> formats = clip->formats();
+        const bool writable = e.type() != "paste";
         ObjectBuilder dt;
-        dt.def("getData", 1, [textHolder](Value, std::span<const Value> a) {
-            Value fV = argAt(a, 0);
-            if (ev::isObject(fV) || ev::isUndefined(fV)) return ev::fromUtf8("");
-            std::string fmt = ev::toUtf8(fV);
-            for (char& c : fmt) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            if (fmt == "text" || fmt == "text/plain") return ev::fromUtf8(*textHolder);
-            return ev::fromUtf8("");
+        dt.def("getData", 1, [formats](Value, std::span<const Value> a) {
+            return ev::fromUtf8(formats->get(clipboardFormat(argAt(a, 0))));
         });
-        dt.def("setData", 2, [textHolder](Value, std::span<const Value> a) {
-            if (a.size() >= 2) {
-                Value fV = argAt(a, 0);
-                std::string fmt = (!ev::isObject(fV) && !ev::isUndefined(fV)) ? ev::toUtf8(fV) : "";
-                for (char& c : fmt) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                if (fmt == "text" || fmt == "text/plain") {
-                    Value dataV = argAt(a, 1);
-                    *textHolder = (!ev::isObject(dataV) && !ev::isUndefined(dataV)) ? ev::toUtf8(dataV) : "";
-                }
-            }
+        dt.def("setData", 2, [formats, writable](Value, std::span<const Value> a) {
+            if (a.size() < 2) return ev::throwTypeError("DataTransfer.setData: 2 arguments required");
+            const ev::Persistent text(a[1]);
+            const std::string format = clipboardFormat(a[0]);
+            const std::string data = hostDomString(text.get());
+            if (!writable) return ev::undefined();
+            // The first one replaces the selection's text.
+            if (!formats->written) formats->byType.clear();
+            formats->written = true;
+            formats->set(format, data);
             return ev::undefined();
         });
-        dt.def("clearData", 1, [textHolder](Value, std::span<const Value>) {
-            textHolder->clear();
+        dt.def("clearData", 1, [formats, writable](Value, std::span<const Value> a) {
+            const std::string format = ev::isUndefined(argAt(a, 0)) ? std::string() : clipboardFormat(a[0]);
+            if (!writable) return ev::undefined();
+            formats->written = true;
+            formats->clear(format);
             return ev::undefined();
         });
+        const auto textHolder = std::make_shared<std::string>(clip->clipboardText());
         // A pasted image is a file on the web: `files` holds an
         // "image.png" File, `items` a {kind: 'file'} entry whose getAsFile
         // gives it, and `types` says "Files" — what a paste handler written

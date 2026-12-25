@@ -75,8 +75,13 @@ private:
     Point start_;
 };
 
-/// SVG path data, or nothing where it is not well formed.
+/// SVG path data as it is drawn: up to its first error, or nothing where that
+/// is at the start.
 std::optional<Path> parseSvgPath(std::string_view d);
+/// The same, but nothing where there is an error anywhere: a CSS path().
+std::optional<Path> wholeSvgPath(std::string_view d);
+/// Adds the path to `out` up to the first error; false if there is one.
+bool readSvgPath(std::string_view d, Path& out);
 std::string toSvgPath(const Path& p);
 
 /// `p` with every place it covers wound once, whatever its fill rule: what a

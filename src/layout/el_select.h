@@ -26,10 +26,8 @@ public:
         std::string text;
     };
 
-    // Collect options from DOM <option> children
+    // Its options' values and labels, in list order.
     std::vector<Option> getOptions() const;
-
-    void initSelectedIndex();
 
     // docOffsetX/Y: the draw pass's document→surface translation (see
     // DrawTraversal::rootOffsetX_) — applied to the absoluteBorderBox()
@@ -43,8 +41,9 @@ public:
               float offsetX, float offsetY,
               float docOffsetX = 0, float docOffsetY = 0);
 
-    int selectedIndex() const { return selectedIndex_; }
-    void setSelectedIndex(int idx) { selectedIndex_ = idx; }
+    // The options' selectedness is on them (dom/control_state.h).
+    int selectedIndex() const;
+    void setSelectedIndex(int idx);
 
     void setElement(dom::Element* el) { elem_ = el; }
     dom::Element* element() const { return elem_; }
@@ -65,7 +64,6 @@ private:
 
     render::Renderer* renderer_;
     dom::Element* elem_ = nullptr;
-    int selectedIndex_ = 0;
     mutable DrawPos lastDrawPos_ = {0, 0, 0, 0};
     // The draw pass's document→surface translation, captured in draw(). Zero
     // before the first frame, which is also the correct answer then (nothing

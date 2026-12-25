@@ -21,6 +21,7 @@
 #include "bronze_host/host_media.h"
 #include "bronze_host/native_creature.h"
 #include "bronze_host/native_locale.h"
+#include "bronze_host/native_office.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_natives.h"
 #include "bronze_host/host_permissions.h"
@@ -211,6 +212,10 @@ void installBroRoots(engine::Engine& engine) {
     installProfilerApi(bro->get());
     installModelsApi(bro->get());
     installCasApi(bro->get());
+    installZipApi(bro->get());
+    installPdfReadApi(bro->get());
+    installPdfPrintApi(bro->get());
+    installPdfCheckApi(bro->get());
     installCameraApi(bro->get());
     installBroadcastApi(bro->get());
     installSettingsObserver(engine);
@@ -315,6 +320,9 @@ void installWorkerBroRoot() {
     };
     installServerApi(bro->get());
     installCasApi(bro->get());
+    installZipApi(bro->get());
+    installPdfReadApi(bro->get());
+    installPdfCheckApi(bro->get());
     installDynamicsApi(bro->get());
     installCreatureFlesh(bro->get());
     setUnavailable("verify", "requires main-realm DOM and Engine access");

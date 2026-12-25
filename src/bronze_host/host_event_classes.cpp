@@ -6,6 +6,7 @@
 #include "bronze_host/host_web_globals.h"
 
 #include "dom/event.h"
+#include "embed/embed_events.h"
 
 #include <span>
 
@@ -24,6 +25,7 @@ HostClass g_clipboardEventClass;
 HostClass g_submitEventClass;
 HostClass g_toggleEventClass;
 HostClass g_commandEventClass;
+HostClass g_snapEventClass;
 
 template <typename T>
 bool is(const dom::Event& e) {
@@ -49,6 +51,7 @@ const HostClass& classOf(const dom::Event& e) {
     if (is<dom::SubmitEvent>(e)) return g_submitEventClass;
     if (is<dom::ToggleEvent>(e)) return g_toggleEventClass;
     if (is<dom::CommandEvent>(e)) return g_commandEventClass;
+    if (is<dom::SnapEvent>(e)) return g_snapEventClass;
     if (is<dom::CustomEvent>(e)) return customEventHostClass();
     return g_eventClass;
 }
@@ -67,10 +70,22 @@ void bindEventClasses() {
     g_submitEventClass.bind("SubmitEvent");
     g_toggleEventClass.bind("ToggleEvent");
     g_commandEventClass.bind("CommandEvent");
+    g_snapEventClass.bind("SnapEvent");
 }
 
 Value makeEventInstance(const dom::Event& e) {
-    return classOf(e).make(nullptr, [](void*) {});
+    using namespace ev::EventFlag;
+    const uint32_t flags = (e.bubbles() ? Bubbles : 0u) | (e.cancelable() ? Cancelable : 0u) |
+                           (e.composed() ? Composed : 0u) | (e.isTrusted() ? Trusted : 0u);
+    return ev::makeEvent(classOf(e).prototype(), e.type(), flags);
+}
+
+bool hasEventSource(Value event) {
+    const uint64_t command = ev::toBits(g_commandEventClass.prototype());
+    const uint64_t toggle = ev::toBits(g_toggleEventClass.prototype());
+    for (Value p = ev::getPrototype(event); ev::isObject(p); p = ev::getPrototype(p))
+        if (ev::toBits(p) == command || ev::toBits(p) == toggle) return true;
+    return false;
 }
 
 bool isPointerEventType(const std::string& type) {

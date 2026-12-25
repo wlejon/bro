@@ -18,8 +18,11 @@ namespace bro::layout {
 // Paint a decoded SVG image (its `svgMarkup`) into (x, y, w, h). The parsed
 // document is kept per image (by its pixels id), so repaints do not reparse;
 // into a RecordingRenderer, so are the commands painted at a size, replayed
-// as a span (Cmd_ReplaySpan) where the image is drawn again.
-void paintSvgImage(render::Renderer* r, const render::DecodedImage& img,
+// as a span (Cmd_ReplaySpan) where the image is drawn again. True when the
+// image has SVG animations: it is shown at the animated images' clock, asks for
+// its own next frame (render::scheduleImageRepaint), and what drew it must be
+// recorded again then.
+bool paintSvgImage(render::Renderer* r, const render::DecodedImage& img,
                    float x, float y, float w, float h);
 
 // Install the painter render's SVG rasterizer calls (render::setSvgPainter).

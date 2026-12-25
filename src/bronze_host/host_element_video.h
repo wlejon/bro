@@ -20,6 +20,8 @@ void decorateVideoProto(ObjectBuilder& b);
 /// algorithm. False, with nothing done, for another element.
 bool setMediaSource(dom::Element* el, const std::string& src);
 
+/// The page's TimeRanges.
+void installTimeRangesClass();
 /// A TimeRanges of these, in seconds.
 Value makeTimeRanges(std::vector<std::pair<double, double>> ranges);
 /// Setting an element's currentTime: the seek and its events.

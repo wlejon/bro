@@ -68,6 +68,7 @@ public:
     bool isAlwaysOnTop() const override { return m_alwaysOnTop; }
     void setFullscreen(bool fullscreen) override;
     bool isFullscreen() const override { return m_fullscreen; }
+    bool setKeepAwake(bool on) override;
     void minimize() override;
     void maximize() override;
     void restore() override;
@@ -102,6 +103,7 @@ public:
 
     void mouseMoved(NSEvent* event);
     void mouseButton(int button, bool down, NSEvent* event);
+    void penReport(NSEvent* event, NSPoint at);
     void mouseEntered();
     void mouseExited();
     void wheel(NSEvent* event);
@@ -167,14 +169,15 @@ private:
     // asked for, whether it is under way, and what the window is now.
     bool m_fullscreen = false, m_inTransition = false, m_inFullscreen = false;
     NSSize m_sizeAfterFullscreen{};  // set while fullscreen; zero: as before it
-    id<NSObject> m_awake = nil;
+    id<NSObject> m_awake = nil, m_askedAwake = nil;  // fullscreen's own, and setKeepAwake's
 
     // Pointer
     bool m_pointerIn = false, m_relative = false, m_relativeApplied = false;
     bool m_controlClick = false;  // the left button is down as the right one
     unsigned m_buttons = 0;       // bit n: button n is down
     NSPoint m_pointer{-1, -1};
-    bool m_warped = false;        // the next relative motion has our own warp in it
+    bool m_pen = false;           // the engine was last told of a pen
+    bool m_warped = false;       // the next relative motion has our own warp in it
     CursorShape m_cursorShape = CursorShape::Default;
 
     // Text

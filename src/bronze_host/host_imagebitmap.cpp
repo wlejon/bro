@@ -1,6 +1,8 @@
 #include "bronze_host/host_globals_internal.h"
 #include "gfx/gpu.h"
+#include "bronze_host/bitmap_shape.h"
 #include "bronze_host/host_builder.h"
+#include "bronze_host/host_canvas_source.h"
 #include "bronze_host/host_class.h"
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_image.h"
@@ -11,7 +13,9 @@
 #include "canvas/canvas_scene.h"
 #include "dom/element.h"
 #include "engine/engine.h"
+#include "layout/el_video.h"
 #include "render/image_store.h"
+#include "video/picture_shape.h"
 #include "webgl/webgl2_context.h"
 #include "broimage/decode.h"
 #include <api/api.h>
@@ -46,51 +50,6 @@ static void hostImageBitmapDtor(void* p) {
 
 static Value makeBitmapValue(std::shared_ptr<const render::DecodedImage> px,
                              gfx::PreloadRef upload = nullptr);
-
-// The bitmap's pixels as a crop of `rgba` (srcW x srcH), copied: the source
-// is mutable (an ImageData, a canvas) or is about to go (a decode buffer).
-// When `shared` holds `rgba` already (another bitmap, a decoded <img>) and the
-// crop is the whole of it, the bitmap shares those pixels instead: they are as
-// immutable as the bitmap.
-static std::shared_ptr<const render::DecodedImage> buildBitmap(
-        const uint8_t* rgba, int srcW, int srcH,
-        bool crop, int sx, int sy, int sw, int sh, std::string& err,
-        const std::shared_ptr<const render::DecodedImage>& shared = nullptr) {
-    if (!rgba || srcW <= 0 || srcH <= 0) { err = "empty source"; return nullptr; }
-    if (!crop) { sx = 0; sy = 0; sw = srcW; sh = srcH; }
-    // The crop rectangle is a script's four numbers: clipped in 64 bits so an
-    // edge near INT_MAX cannot overflow before it lands inside the source.
-    int64_t cx = sx, cy = sy, cw = sw, ch = sh;
-    if (cx < 0) { cw += cx; cx = 0; }
-    if (cy < 0) { ch += cy; cy = 0; }
-    if (cx >= srcW || cy >= srcH || cw <= 0 || ch <= 0) {
-        err = "crop rect outside source"; return nullptr;
-    }
-    if (cx + cw > srcW) cw = srcW - cx;
-    if (cy + ch > srcH) ch = srcH - cy;
-    sx = static_cast<int>(cx); sy = static_cast<int>(cy);
-    sw = static_cast<int>(cw); sh = static_cast<int>(ch);
-
-    const bool whole = sx == 0 && sy == 0 && sw == srcW && sh == srcH;
-    if (whole && shared && shared->rgba.data() == rgba && shared->width == srcW && shared->height == srcH)
-        return shared;
-
-    auto out = std::make_shared<render::DecodedImage>();
-    out->id = gfx::Image::newId();
-    out->width = sw;
-    out->height = sh;
-    out->rgba.resize(static_cast<size_t>(sw) * sh * 4);
-    if (whole) {
-        std::memcpy(out->rgba.data(), rgba, out->rgba.size());
-    } else {
-        for (int row = 0; row < sh; ++row) {
-            std::memcpy(out->rgba.data() + static_cast<size_t>(row) * sw * 4,
-                        rgba + (static_cast<size_t>(sy + row) * srcW + sx) * 4,
-                        static_cast<size_t>(sw) * 4);
-        }
-    }
-    return out;
-}
 
 // The one place a bitmap is made. In the page realm a big bitmap starts its texture upload now —
 // staging written and copy submitted on the uploader thread — so the frame
@@ -159,7 +118,7 @@ HostImageBitmap* hostImageBitmapOfMut(Value v) {
 Value wrapHostImageBitmap(const uint8_t* rgba, int w, int h) {
     if (!rgba || w <= 0 || h <= 0) return makeBitmapValue(nullptr);
     std::string err;
-    return makeBitmapValue(buildBitmap(rgba, w, h, false, 0, 0, 0, 0, err));
+    return makeBitmapValue(shapeBitmap(rgba, w, h, {}, err));
 }
 
 Value wrapHostImageBitmap(std::shared_ptr<const render::DecodedImage> pixels,
@@ -173,13 +132,14 @@ gfx::PreloadRef startTransferUpload(const HostImageBitmap& bmp) {
     return gfx::Gpu::preload(render::pictureOf(bmp.pixels));
 }
 
-Value makeImageDataValue(int width, int height, Value dataArr) {
+Value makeImageDataValue(int width, int height, Value dataArr, CanvasColorSpace space) {
     // `dataArr` is current only at entry, and building the object allocates.
     ev::Persistent data(dataArr);
     ObjectBuilder b;
     b.set("width", ev::fromDouble(width));
     b.set("height", ev::fromDouble(height));
     b.set("data", data.get());
+    b.set("colorSpace", ev::fromUtf8(colorSpaceName(space)));
     ev::Persistent proto(g_imageDataClass.prototype());
     if (!ev::isUndefined(proto.get())) {
         ev::GlobalValue objCtor = ev::globalValue("Object");
@@ -194,7 +154,7 @@ Value makeImageDataValue(int width, int height, Value dataArr) {
     return b.get();
 }
 
-Value makeImageDataValue(int width, int height, const uint8_t* pixels) {
+Value makeImageDataValue(int width, int height, const uint8_t* pixels, CanvasColorSpace space) {
     // Every caller has bounded width*height*4 to one buffer (rgbaBufferFits);
     // an engine-sized source (a frame capture) stays far below it.
     size_t sz = static_cast<size_t>(width) * height * 4;
@@ -202,7 +162,7 @@ Value makeImageDataValue(int width, int height, const uint8_t* pixels) {
     if (pixels && sz > 0) {
         ev::fillTypedArray(dataArr, std::span<const uint8_t>(pixels, sz));
     }
-    return makeImageDataValue(width, height, dataArr);
+    return makeImageDataValue(width, height, dataArr, space);
 }
 
 static Value js_imageData_ctor(Value, std::span<const Value> a) {
@@ -211,6 +171,12 @@ static Value js_imageData_ctor(Value, std::span<const Value> a) {
     auto info0 = ev::typedArrayInfo(a[0]);
     bool dataFirst = info0.data != nullptr;
     int width = 0, height = 0;
+    // The settings come last. (Read before an array is made: a getter of
+    // theirs may collect.)
+    const size_t settingsAt = dataFirst ? 3 : 2;
+    const CanvasColorSpace space =
+        a.size() > settingsAt ? readColorSpace(a[settingsAt], CanvasColorSpace::Srgb) : CanvasColorSpace::Srgb;
+    if (dataFirst) info0 = ev::typedArrayInfo(a[0]);
     Value dataArr = ev::undefined();
 
     if (dataFirst) {
@@ -222,7 +188,7 @@ static Value js_imageData_ctor(Value, std::span<const Value> a) {
         if (pixelCount % static_cast<size_t>(w) != 0)
             return ev::throwRangeError("ImageData data length is not a multiple of 4*width");
         int h = static_cast<int>(pixelCount / static_cast<size_t>(w));
-        if (a.size() >= 3) {
+        if (a.size() >= 3 && !ev::isUndefined(a[2]) && !ev::isObject(a[2])) {
             int32_t hh = satCast<int32_t>(ev::toDouble(a[2]));
             if (hh > 0) {
                 if (static_cast<size_t>(w) * hh * 4 != info0.byteLength)
@@ -248,7 +214,7 @@ static Value js_imageData_ctor(Value, std::span<const Value> a) {
         dataArr = ev::createTypedArray(bronze::embed::elements::Uint8Clamped, static_cast<uint32_t>(sz));
     }
 
-    return makeImageDataValue(width, height, dataArr);
+    return makeImageDataValue(width, height, dataArr, space);
 }
 
 // createImageBitmap(<canvas>): a copy of the canvas's bitmap as displayed now,
@@ -258,15 +224,18 @@ static Value js_imageData_ctor(Value, std::span<const Value> a) {
 // canvas reads back its drawing buffer; a canvas with no context yet has a
 // transparent-black bitmap of its attribute size (300x150 by default), and
 // asking for it must not create a context.
-static bool canvasBitmapPixels(dom::Element* el, std::vector<uint8_t>& out, int& w, int& h,
-                               bool& invalidState, std::string& err) {
-    // A zero-sized bitmap is the spec's InvalidStateError.
+static bool canvasBitmapPixels(dom::Element* el, std::vector<uint8_t>& out, int& w, int& h, std::string& err) {
     auto empty = [&]() {
-        invalidState = true;
         err = "createImageBitmap: the canvas has a zero width or height";
         return false;
     };
-    if (auto* scene = static_cast<canvas::CanvasScene*>(el->canvasScene())) {
+    if (el->sceneGraph()) {
+        if (readSceneCanvas(el, out, w, h)) return true;
+        err = "createImageBitmap: the scene has no picture";
+        return false;
+    }
+    // (A WebGL or WebGPU canvas may have a 2D scene over it.)
+    if (auto* scene = isGpuCanvas(el) ? nullptr : static_cast<canvas::CanvasScene*>(el->canvasScene())) {
         w = scene->width();
         h = scene->height();
         if (w <= 0 || h <= 0) return empty();
@@ -286,7 +255,6 @@ static bool canvasBitmapPixels(dom::Element* el, std::vector<uint8_t>& out, int&
         return true;
     }
     if (el->webgpuContext()) return readWebGPUCanvas(el, out, w, h) || empty();
-    if (el->sceneGraph()) { err = "createImageBitmap does not read a scene canvas"; return false; }
     auto attr = [el](const char* name, int fallback) {
         const std::string& v = el->getAttribute(name);
         return v.empty() ? fallback : std::atoi(v.c_str());
@@ -294,6 +262,10 @@ static bool canvasBitmapPixels(dom::Element* el, std::vector<uint8_t>& out, int&
     w = attr("width", 300);
     h = attr("height", 150);
     if (w <= 0 || h <= 0) return empty();
+    if (!rgbaBufferFits(w, h)) {
+        err = "createImageBitmap: the canvas is too large";
+        return false;
+    }
     out.assign(static_cast<size_t>(w) * h * 4, 0);
     return true;
 }
@@ -303,75 +275,97 @@ static Value js_createImageBitmap(Value, std::span<const Value> a) {
     // allocates, the error objects included. The source is read through a[0],
     // a rooted argument slot, never through a copy.
     ev::Persistent promise(ev::createPromise());
+    // A source of the wrong kind is a TypeError, one that has nothing to give
+    // an InvalidStateError.
     auto reject = [&promise](const std::string& msg) {
         ev::Persistent err(makeTypeError(msg));
+        ev::rejectPromise(promise.get(), err.get());
+        return promise.get();
+    };
+    auto unusable = [&promise](const std::string& msg) {
+        ev::Persistent err(hostMakeDomError("InvalidStateError", msg));
         ev::rejectPromise(promise.get(), err.get());
         return promise.get();
     };
     if (a.empty() || ev::isNull(a[0]) || ev::isUndefined(a[0])) {
         return reject("createImageBitmap requires a source");
     }
-
-    bool crop = false;
-    int sx = 0, sy = 0, sw = 0, sh = 0;
-    if (a.size() >= 5) {
-        crop = true;
-        sx = satCast<int>(ev::toDouble(a[1]));
-        sy = satCast<int>(ev::toDouble(a[2]));
-        sw = satCast<int>(ev::toDouble(a[3]));
-        sh = satCast<int>(ev::toDouble(a[4]));
+    BitmapShape shape;
+    const ev::CallResult read = ev::catchThrow([&]() -> Value {
+        shape = readBitmapShape(a);
+        return ev::undefined();
+    });
+    if (read.thrown) {
+        ev::rejectPromise(promise.get(), read.value);
+        return promise.get();
     }
 
     std::string err;
     std::shared_ptr<const render::DecodedImage> result;
 
     if (auto* bmp = hostImageBitmapOfMut(a[0])) {
-        if (bmp->closed || !bmp->rgba()) return reject("ImageBitmap is closed");
-        // Uncropped, the new bitmap shares the source's pixels.
-        result = buildBitmap(bmp->rgba(), bmp->width, bmp->height,
-                             crop, sx, sy, sw, sh, err, bmp->pixels);
+        if (bmp->closed || !bmp->rgba()) return unusable("createImageBitmap: the ImageBitmap is closed");
+        // As it is, the new bitmap shares the source's pixels.
+        result = shapeBitmap(bmp->rgba(), bmp->width, bmp->height, shape, err, bmp->pixels);
     } else if (const HostVideoFrame* frame = hostVideoFrameOf(a[0])) {
         const gfx::ImageRef& shown = frame->image();
-        if (!shown) return reject("VideoFrame is closed");
-        result = buildBitmap(shown->pixels(), shown->width(), shown->height(), crop, sx, sy, sw, sh, err);
+        if (!shown) return unusable("createImageBitmap: the VideoFrame is closed");
+        // The four numbers are of the size it says it has.
+        BitmapShape said;
+        said.width = frame->displayWidth;
+        said.height = frame->displayHeight;
+        if ((said.width > 0 && said.width != shown->width()) || (said.height > 0 && said.height != shown->height())) {
+            const auto scaled = shapeBitmap(shown->pixels(), shown->width(), shown->height(), said, err);
+            if (scaled) result = shapeBitmap(scaled->rgba.data(), scaled->width, scaled->height, shape, err, scaled);
+        } else {
+            result = shapeBitmap(shown->pixels(), shown->width(), shown->height(), shape, err);
+        }
     } else if (const HostImage* img = hostImageOf(a[0])) {
-        if (!img->complete || !img->ok || !img->rgba()) return reject("Image has no valid pixels");
-        result = buildBitmap(img->rgba(), img->width, img->height,
-                             crop, sx, sy, sw, sh, err, img->pixels);
-    } else if (canvas::CanvasScene* off = offscreenSceneOf(a[0])) {
-        const int w = offscreenCanvasOf(a[0])->width, h = offscreenCanvasOf(a[0])->height;
-        result = buildBitmap(off->snapshotPixels(w, h), w, h, crop, sx, sy, sw, sh, err);
+        if (!img->complete || !img->ok || !img->rgba()) return unusable("createImageBitmap: the image has no pixels");
+        if (const auto stored = shape.upright ? nullptr : asStored(img->pixels))
+            result = shapeBitmap(stored->rgba.data(), stored->width, stored->height, shape, err, stored);
+        else
+            result = shapeBitmap(img->rgba(), img->width, img->height, shape, err, img->pixels);
+    } else if (const HostOffscreenCanvas* oc = offscreenCanvasOf(a[0])) {
+        const int w = oc->width, h = oc->height;
+        if (oc->detached || !rgbaBufferFits(w, h)) return unusable("createImageBitmap: the OffscreenCanvas has no bitmap");
+        canvas::CanvasScene* off = offscreenSceneOf(a[0]);
+        result = shapeBitmap(off ? off->snapshotPixels(w, h) : nullptr, w, h, shape, err);
     } else if (dom::Element* el = hostElementOf(a[0])) {
         if (el->tagName() == "canvas" || el->tagName() == "CANVAS") {
             std::vector<uint8_t> px;
             int w = 0, h = 0;
-            bool invalidState = false;
-            if (canvasBitmapPixels(el, px, w, h, invalidState, err)) {
-                result = buildBitmap(px.data(), w, h, crop, sx, sy, sw, sh, err);
-            } else if (invalidState) {
-                ev::Persistent domErr(hostMakeDomError("InvalidStateError", err));
-                ev::rejectPromise(promise.get(), domErr.get());
-                return promise.get();
+            if (canvasBitmapPixels(el, px, w, h, err)) result = shapeBitmap(px.data(), w, h, shape, err);
+        } else if (el->tagName() == "video" || el->tagName() == "VIDEO") {
+            auto* video = el->videoControl();
+            int w = 0, h = 0;
+            const uint8_t* px = video ? video->currentFrameRgba(&w, &h) : nullptr;
+            if (!px || w <= 0 || h <= 0) return unusable("createImageBitmap: the video has no picture yet");
+            const int turned = video->live() ? 0 : video->videoRotation();
+            if (turned) {
+                const std::vector<uint8_t> upright =
+                    video::turnedRgba({px, px + static_cast<size_t>(w) * h * 4}, w, h, turned, false);
+                if (turned % 180) std::swap(w, h);
+                result = shapeBitmap(upright.data(), w, h, shape, err);
+            } else {
+                result = shapeBitmap(px, w, h, shape, err);
             }
+        } else if (const auto& req = el->imageRequest(); req && el->tagName() == "image") {   // SVG's
+            const auto picture = req->ready() ? req->image() : nullptr;
+            if (!picture) return unusable("createImageBitmap: the image has no pixels");
+            result = shapeBitmap(picture->rgba.data(), picture->width, picture->height, shape, err, picture);
         } else {
-            err = "Element is not a canvas";
+            return reject("createImageBitmap: the element has no picture");
         }
     } else {
         const uint8_t* bytes = nullptr;
         size_t len = 0;
-        if (brokit::api::blobBytes(a[0], &bytes, &len) && bytes && len > 0) {
+        if (brokit::api::blobBytes(a[0], &bytes, &len)) {
+            if (!bytes || len == 0) return unusable("createImageBitmap: the Blob is empty");
             // The same ladder an <img> src goes through (render/image_store):
             // bitmap codecs, WebP, then SVG — a fetched .webp or .svg blob
             // is as much an image here as a PNG one. EXIF orientation applies
             // unless the options say imageOrientation: 'none'.
-            bool orient = true;
-            {
-                const size_t optAt = crop ? 5 : 1;
-                if (a.size() > optAt && ev::isObject(a[optAt])) {
-                    Value io = ev::getProperty(a[optAt], "imageOrientation");
-                    if (ev::isString(io) && ev::toUtf8(io) == "none") orient = false;
-                }
-            }
             // The decode and the crop run on a decoder thread; the page thread
             // only copies the bytes (the Blob may be collected before the
             // decode runs) and settles the promise. Uncropped, the decoded
@@ -381,11 +375,10 @@ static Value js_createImageBitmap(Value, std::span<const Value> a) {
                 std::string err;
             };
             auto shared = std::make_shared<Result>();
-            auto work = [data = std::vector<uint8_t>(bytes, bytes + len), orient, crop, sx, sy, sw, sh,
-                         shared](render::DecodedImage& out, std::string& werr) -> bool {
+            auto work = [data = std::vector<uint8_t>(bytes, bytes + len), shape, shared](render::DecodedImage& out, std::string& werr) -> bool {
                 auto img = std::make_shared<render::DecodedImage>();
                 std::string decErr;
-                if (!render::decodeImageData(data.data(), data.size(), orient, *img, decErr) ||
+                if (!render::decodeImageData(data.data(), data.size(), shape.upright, *img, decErr) ||
                     img->rgba.empty()) {
                     werr = "Blob image decode failed: " +
                            (decErr.empty() ? std::string("SVG markup did not rasterize (no intrinsic size?)") : decErr);
@@ -395,8 +388,7 @@ static Value js_createImageBitmap(Value, std::span<const Value> a) {
                 img->isSvg = false;
                 img->svgMarkup.clear();
                 std::string cropErr;
-                shared->pixels = buildBitmap(img->rgba.data(), img->width, img->height,
-                                             crop, sx, sy, sw, sh, cropErr, img);
+                shared->pixels = shapeBitmap(img->rgba.data(), img->width, img->height, shape, cropErr, img);
                 if (!shared->pixels) {
                     werr = cropErr.empty() ? std::string("createImageBitmap failed") : cropErr;
                     shared->err = werr;
@@ -423,7 +415,7 @@ static Value js_createImageBitmap(Value, std::span<const Value> a) {
                         ev::Persistent bmpVal(makeBitmapValue(std::move(shared->pixels)));
                         ev::resolvePromise(held->get(), bmpVal.get());
                     } else {
-                        ev::Persistent errVal(makeTypeError(
+                        ev::Persistent errVal(hostMakeDomError("InvalidStateError",
                             shared->err.empty() ? std::string("createImageBitmap failed") : shared->err));
                         ev::rejectPromise(held->get(), errVal.get());
                     }
@@ -433,27 +425,44 @@ static Value js_createImageBitmap(Value, std::span<const Value> a) {
         } else if (ev::isObject(a[0])) {
             // Each read reduced to a number before the next getProperty
             // (which may allocate) runs; the data pointer is consumed by
-            // buildBitmap before anything else can.
+            // shapeBitmap before anything else can.
             int w = satCast<int>(ev::toDouble(ev::getProperty(a[0], "width")));
             int h = satCast<int>(ev::toDouble(ev::getProperty(a[0], "height")));
+            CanvasColorSpace space = CanvasColorSpace::Srgb;
+            const ev::CallResult named = ev::catchThrow([&]() -> Value {
+                space = readColorSpace(a[0], space);
+                return ev::undefined();
+            });
+            if (named.thrown) {
+                ev::rejectPromise(promise.get(), named.value);
+                return promise.get();
+            }
             Value dV = ev::getProperty(a[0], "data");
             auto info = ev::typedArrayInfo(dV);
             if (info.data && w > 0 && h > 0 && info.byteLength >= static_cast<size_t>(w) * h * 4) {
-                result = buildBitmap(info.data, w, h, crop, sx, sy, sw, sh, err);
+                if (space == CanvasColorSpace::Srgb) {
+                    result = shapeBitmap(info.data, w, h, shape, err);
+                } else {
+                    std::vector<uint8_t> converted(info.data, info.data + static_cast<size_t>(w) * h * 4);
+                    convertToSrgb(converted.data(), converted.size() / 4, space);
+                    result = shapeBitmap(converted.data(), w, h, shape, err);
+                }
             } else {
-                err = "Malformed image data source";
+                return reject("createImageBitmap: the source is no image");
             }
         } else {
-            err = "Unsupported source type";
+            return reject("createImageBitmap: the source is no image");
         }
     }
+    if (!result) return unusable(err.empty() ? "createImageBitmap failed" : err);
 
-    if (result) {
-        ev::Persistent bmpVal(makeBitmapValue(std::move(result)));
-        ev::resolvePromise(promise.get(), bmpVal.get());
-        return promise.get();
-    }
-    return reject(err.empty() ? "createImageBitmap failed" : err);
+    // By way of a promise that is kept already, so that this one is after the
+    // caller's own turn, as a browser's.
+    ev::Persistent bmpVal(makeBitmapValue(std::move(result)));
+    ev::Persistent kept(ev::createPromise());
+    ev::resolvePromise(kept.get(), bmpVal.get());
+    ev::resolvePromise(promise.get(), kept.get());
+    return promise.get();
 }
 
 void installImageBitmapGlobals() {

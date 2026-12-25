@@ -28,8 +28,18 @@ uint32_t JsepSession::addTransceiver(MediaKind kind, Direction direction, std::s
     t.senderTrack = std::move(track);
     t.senderStreams = std::move(streams);
     t.sendRids = std::move(sendRids);
+    // As another one of its kind has them already, or all of them.
+    const auto like = std::find_if(transceivers_.begin(), transceivers_.end(),
+                                   [&](const Transceiver& o) { return o.kind == kind && !o.stopping && !o.stopped; });
+    if (like != transceivers_.end()) {
+        t.extensions = like->extensions;
+    } else {
+        for (const HeaderExtension& e : kind == MediaKind::Audio ? config_.audioExtensions : config_.videoExtensions)
+            t.extensions.push_back({e.uri, e.direction});
+    }
     while (t.ssrc == 0) t.ssrc = random();
     while (t.rtxSsrc == 0 || t.rtxSsrc == t.ssrc) t.rtxSsrc = random();
+    while (t.fecSsrc == 0 || t.fecSsrc == t.ssrc || t.fecSsrc == t.rtxSsrc) t.fecSsrc = random();
     transceivers_.push_back(std::move(t));
     return transceivers_.back().id;
 }
@@ -77,6 +87,12 @@ bool JsepSession::setCodecPreferences(uint32_t id, std::vector<RtpCodec> codecs)
     }
     t->codecPreferences = std::move(codecs);
     return true;
+}
+
+void JsepSession::setExtensions(uint32_t id, const std::vector<std::optional<Direction>>& directions) {
+    Transceiver* const t = byId(id);
+    if (t == nullptr) return;
+    for (size_t i = 0; i < std::min(t->extensions.size(), directions.size()); ++i) t->extensions[i].direction = directions[i];
 }
 
 void JsepSession::stop(uint32_t id) {
@@ -281,7 +297,8 @@ void JsepSession::endLocalCandidates(uint32_t id) {
 
 bool JsepSession::negotiationNeeded() const {
     if (state_ == SignalingState::Closed) return false;
-    if (restartWanted_) return true;
+    // Before anything was agreed there is nothing to restart.
+    if (restartWanted_ && currentLocal_) return true;
     if (dataWanted_) {
         const auto has = [](const Description& d) {
             return d && std::any_of(d->sdp.media.begin(), d->sdp.media.end(), [](const MediaSection& s) {
@@ -381,6 +398,7 @@ std::vector<MediaPlan> JsepSession::media() const {
         plan.cname = cname_;
         plan.ssrc = t->ssrc;
         plan.rtxSsrc = t->rtxSsrc;
+        plan.fecSsrc = t->fecSsrc;
         // Layers go out as far as both ends spoke of them.
         for (const RidInfo& rid : ours.rids) {
             const bool wanted = std::any_of(theirs->simulcastReceive.begin(), theirs->simulcastReceive.end(),
@@ -411,6 +429,24 @@ std::optional<SctpPlan> JsepSession::sctp() const {
         plan.remotePort = theirs->sctpPort.value_or(uint16_t{5000});
         plan.remoteMaxMessageSize = theirs->maxMessageSize.value_or(uint64_t{65536});
         return plan;
+    }
+    return std::nullopt;
+}
+
+std::optional<SctpPlan> JsepSession::dataSection() const {
+    if (std::optional<SctpPlan> agreed = sctp()) return agreed;
+    for (const Description* d : {&pendingLocal_, &currentLocal_}) {
+        if (!*d) continue;
+        for (const MediaSection& s : (*d)->sdp.media) {
+            if (s.kind != MediaKind::Application || !s.unknownMedia.empty()) continue;
+            if (s.rejected() && !s.bundleOnly) continue;
+            const auto id = transportOf_.find(s.mid);
+            if (id == transportOf_.end()) continue;
+            SctpPlan plan;
+            plan.transport = id->second;
+            plan.mid = s.mid;
+            return plan;
+        }
     }
     return std::nullopt;
 }

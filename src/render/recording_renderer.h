@@ -76,6 +76,7 @@ public:
                     float letterSpacing, float blur,
                     float wordSpacing = 0.0f,
                     TextDirection direction = TextDirection::LTR) override;
+    bool drawTextBlob(const TextBlob* blob, float x, float y, bromath::Color color, float blur) override;
 
     void setFontFaces(FontFaces faces) override;
     FontFaces fontFaces() const override { return measureRenderer_ ? measureRenderer_->fontFaces() : nullptr; }

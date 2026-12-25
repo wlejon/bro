@@ -1,5 +1,5 @@
 // makeHostProxy: the property trap behind live DOM views (style, classList,
-// dataset, live lists, localStorage).
+// dataset, localStorage). The live lists have their own (host_list_proxy.h).
 //
 // Normal non-callable views share one per-realm Proxy handler object (6 shared
 // NativeFn traps via HostClass) and attach each view's callback pack + typed
@@ -13,7 +13,6 @@
 #include "bronze_host/host_class.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_list_iteration.h"
-#include "embed/embed_clone.h"
 
 #include <memory>
 #include <span>
@@ -59,58 +58,12 @@ TrapPack* unwrapPack(Value target) {
     return static_cast<TrapPack*>(g_hostProxyTargetClass.unwrap(target));
 }
 
-// A property key that is an array index (a canonical decimal under 2^32 - 1),
-// or "length": read off the string's own code units, allocating nothing.
-enum class IndexedKey { None, Index, Length };
-IndexedKey indexedKey(Value key, uint32_t& index) {
-    if (ev::isNumber(key)) {
-        const double d = ev::toDouble(key);
-        if (d >= 0 && d < 4294967295.0 && d == static_cast<double>(static_cast<uint32_t>(d))) {
-            index = static_cast<uint32_t>(d);
-            return IndexedKey::Index;
-        }
-        return IndexedKey::None;
-    }
-    if (!ev::isString(key)) return IndexedKey::None;
-    const ev::clone::Chars c = ev::clone::stringChars(key);
-    if (c.length == 0 || c.length > 10) return IndexedKey::None;
-    auto at = [&](uint32_t i) -> uint32_t {
-        return c.utf16 ? static_cast<const char16_t*>(c.data)[i] : static_cast<const unsigned char*>(c.data)[i];
-    };
-    if (c.length == 6 && at(0) == 'l' && at(1) == 'e' && at(2) == 'n' && at(3) == 'g' && at(4) == 't' && at(5) == 'h')
-        return IndexedKey::Length;
-    if (at(0) == '0' && c.length > 1) return IndexedKey::None;
-    uint64_t v = 0;
-    for (uint32_t i = 0; i < c.length; ++i) {
-        const uint32_t ch = at(i);
-        if (ch < '0' || ch > '9') return IndexedKey::None;
-        v = v * 10 + (ch - '0');
-    }
-    if (v >= 4294967295ull) return IndexedKey::None;
-    index = static_cast<uint32_t>(v);
-    return IndexedKey::Index;
-}
-
 Value sharedTrapGet(Value, std::span<const Value> a) {
     TrapPack* pack = unwrapPack(argAt(a, 0));
     if (!pack) return ev::undefined();
     Value key = argAt(a, 1);
     Value target = argAt(a, 0);
     Value receiver = argAt(a, 2);
-
-    if (pack->t.item) {
-        uint32_t index = 0;
-        switch (indexedKey(key, index)) {
-        case IndexedKey::Index: {
-            Value out = ev::undefined();
-            return pack->t.item(index, out) ? out : ev::undefined();
-        }
-        case IndexedKey::Length:
-            if (pack->t.length) return ev::fromDouble(static_cast<double>(pack->t.length()));
-            break;
-        case IndexedKey::None: break;
-        }
-    }
 
     if (ev::isSymbol(key)) {
         if (!ev::isUndefined(pack->methods.get())) {

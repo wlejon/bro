@@ -53,13 +53,16 @@ for (const i of boundaries) {
     assert(r.toString() === S, 'selectNodeContents toString');
 }
 
-// Out-of-range clamps to the code-unit length, not the byte length.
+// The last offset is the code-unit length, not the byte length: one more
+// throws and leaves the range as it was.
 {
     const r = document.createRange();
     r.setStart(t, 0);
-    r.setEnd(t, 9999);
-    assert(r.endOffset === S.length,
-           'end clamps to UTF-16 length, got ' + r.endOffset);
+    r.setEnd(t, S.length);
+    let name = 'nothing';
+    try { r.setEnd(t, S.length + 1); } catch (e) { name = e.name; }
+    assert(name === 'IndexSizeError', 'an offset past the UTF-16 length throws, got ' + name);
+    assert(r.endOffset === S.length, 'and the end stays, got ' + r.endOffset);
 }
 
 // ---- element-container offsets are child indices, NOT converted -----------

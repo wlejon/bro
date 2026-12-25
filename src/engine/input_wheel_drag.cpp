@@ -8,7 +8,9 @@
 #include "dom/anchor_follow.h"
 #include "dom/document.h"
 #include "dom/element.h"
+#include "dom/element_geometry.h"
 #include "dom/event.h"
+#include "dom/event_dispatch.h"
 #include "layout/el_textarea.h"
 #include "platform/keys.h"
 #include "platform/wheel.h"
@@ -21,10 +23,7 @@
 namespace bro::engine {
 
 void Engine::Impl::dispatchScrollEvent(dom::Element* el) {
-    if (!el) return;
-    dom::Event evt("scroll", false, false);
-    evt.setIsTrusted(true);
-    dispatchEvent(el, evt);
+    dom::dispatchScroll(el, "scroll");
 }
 
 void Engine::Impl::setViewportScrollY(float y) {
@@ -78,6 +77,46 @@ void Engine::scrollViewportTo(float y) {
     }
 }
 
+bool Engine::Impl::iframeHandleWheel(dom::Element* frameEl, float docX, float docY,
+                                     float pxX, float pxY, int mod) {
+    auto* dp = static_cast<IframeDoc*>(frameEl->iframeDoc());
+    if (!dp || !dp->document) return false;
+    const dom::AbsoluteRect box = dom::absoluteContentBox(frameEl);
+    const float lx = docX - box.x, ly = docY - box.y;
+    dom::Element* sub = iframeHitTest(dp, lx, ly);
+    if (!sub) return false;
+    if (sub->iframeDoc() && iframeHandleWheel(sub, lx, ly, pxX, pxY, mod)) return true;   // a frame in it
+
+    dom::WheelEvent wheelEvt("wheel", true, true);
+    populateMouseEvent(wheelEvt, lx, ly, -1, input_.pressedButtons, 0.0f, 0.0f, 0.0f, mod, 0.0f);
+    wheelEvt.setDeltaX(static_cast<double>(pxX));
+    wheelEvt.setDeltaY(static_cast<double>(-pxY));
+    wheelEvt.setDeltaZ(0.0);
+    wheelEvt.setDeltaMode(dom::WheelEvent::DOM_DELTA_PIXEL);
+    applyMouseOffset(wheelEvt, sub);
+    dom::dispatchDomEvent(sub, wheelEvt);
+    if (wheelEvt.defaultPrevented()) return true;
+    if (frameEl->iframeDoc() != dp || !dp->document) return true;   // a listener took the frame away
+
+    bool took = false;
+    for (const bool horizontal : {true, false}) {
+        const float delta = horizontal ? pxX : -pxY;
+        if (delta == 0.0f) continue;
+        bool moved = false;
+        dom::Element* el = wheelScrollChain(sub, horizontal, delta, moved);
+        if (!el) continue;
+        took = true;
+        if (!moved) continue;
+        dp->document->markDirty();
+        uiDirty_ = true;
+        dom::dispatchScroll(el, "scroll");
+        if (frameEl->iframeDoc() != dp || !dp->document) return true;
+        sub = iframeHitTest(dp, lx, ly);
+        if (!sub) break;
+    }
+    return took;
+}
+
 void Engine::handleWheel(float x, float y, float dx, float dy) {
     noteUserActivity();
     if (impl_->input_.inputAssist.invertScroll) {
@@ -100,6 +139,9 @@ void Engine::handleWheel(float x, float y, float dx, float dy) {
         return;
     }
 
+    // What is under the pointer, and which scrollers take the wheel, go by the
+    // styles as script has left them.
+    flushLayoutForRead(impl_->document_.get());
     float docX = x, docY = y - static_cast<float>(contentTop()) + impl_->scrollY_;
     dom::Element* target = hitTest(docX, docY);
 
@@ -107,6 +149,8 @@ void Engine::handleWheel(float x, float y, float dx, float dy) {
     const float pxPerTick = impl_->input_.config.scrollSpeed;
     const float pxX = platform::wheelDeltaToPixels(dx, pxPerTick);
     const float pxY = platform::wheelDeltaToPixels(dy, pxPerTick);
+
+    if (target && target->iframeDoc() && impl_->iframeHandleWheel(target, docX, docY, pxX, pxY, currentModState())) return;
 
     if (target) {
         dom::WheelEvent wheelEvt("wheel", true, true);

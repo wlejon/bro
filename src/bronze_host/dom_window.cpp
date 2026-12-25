@@ -4,9 +4,7 @@
 // (dom_globals.cpp), after `document` and before the families that own their
 // own files.
 //
-// Window listeners are held here as Persistent slots, keyed by the document
-// whose window list carries them, and dropped on reload by
-// clearWindowListeners (resetGlobalExpandos).
+// The window's listeners are its document's (host_dom_events.cpp).
 
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_builder.h"
@@ -48,25 +46,6 @@ std::unordered_map<uint64_t, std::string>& windowStatuses() {
     return *map;
 }
 
-struct WindowListener {
-    dom::ListenerHandle handle;
-    std::string type;
-    ev::Persistent fn;
-    // (type, listener, capture) is the registration's identity on the web:
-    // a repeat is a no-op and removal must name the same capture flag.
-    bool capture = false;
-    // The document whose window list holds it, so removal reaches that list
-    // even when a different document is current.
-    dom::Document* doc = nullptr;
-};
-
-// Process-lived, like the rest of the host state (dom_globals.cpp's lifetime
-// note): the listeners' own closures reach back into it.
-std::vector<WindowListener>& windowListeners() {
-    static auto* list = new std::vector<WindowListener>();
-    return *list;
-}
-
 // `window.getComputedStyle(el)` — and three.js's editor uses the bare one
 // (editor/js/Sidebar.js), so registering only the window property would leave
 // it a ReferenceError in exactly the code that needs it.
@@ -79,12 +58,6 @@ Value makeGetComputedStyle() {
 }
 
 }  // namespace
-
-void clearWindowListeners() {
-    windowListeners().clear();
-    windowNames().clear();
-    windowStatuses().clear();
-}
 
 void clearWindowName(uint64_t scopeId) {
     if (scopeId == 0) {
@@ -113,6 +86,7 @@ void installWindowGlobal(engine::Engine* enginePtr) {
     b.accessor("frameElement", [](Value, std::span<const Value>) { return ev::null(); }, nullptr);
     b.accessor("closed", [](Value, std::span<const Value>) { return ev::fromBool(false); }, nullptr);
     b.accessor("isSecureContext", [](Value, std::span<const Value>) { return ev::fromBool(true); }, nullptr);
+    b.accessor("crossOriginIsolated", [](Value, std::span<const Value>) { return ev::fromBool(false); }, nullptr);
     // window.length: the document's child navigables, its frames.
     defineReplaceableAttribute(b, "length", [](Value, std::span<const Value>) {
         dom::Document* doc = currentHostDocument();
@@ -239,90 +213,16 @@ void installWindowGlobal(engine::Engine* enginePtr) {
     // The window's listeners are its realm's document's, whichever realm
     // registers them (`frame.contentWindow.addEventListener` is the frame's).
     const uint64_t home = currentCompartmentId();
-    b.def("addEventListener", 3, [home](Value thisValue, std::span<const Value> a) {
-        // A bare `addEventListener(...)` arrives with no receiver; the
-        // listener's `this` is the window either way.
-        ev::Persistent self(ev::isObject(thisValue) ? thisValue
-                                                    : ev::globalValue("window").value);
-        Value typeV = argAt(a, 0);
-        if (ev::isObject(typeV) || ev::isUndefined(typeV)) {
-            return ev::throwTypeError("window.addEventListener: type must be a string");
-        }
-        // A null listener is no registration (DOM addEventListener step 2).
-        if (ev::isNull(argAt(a, 1)) || ev::isUndefined(argAt(a, 1))) return ev::undefined();
-        // A function, or an EventListener object (its handleEvent is called).
-        if (!ev::isObject(argAt(a, 1))) {
-            return ev::throwTypeError(
-                "window.addEventListener: listener must be a function or an object");
-        }
-        // Rooted before toUtf8/readOptions, which can allocate.
-        ev::Persistent fnP(argAt(a, 1));
-        std::string type = ev::toUtf8(argAt(a, 0));
-        dom::ListenerOptions opts = readOptions(argAt(a, 2));
-        dom::Document* targetDoc = compartmentDocument(home);
-        if (!targetDoc) {
-            return ev::throwError(
-                "window.addEventListener: the engine refused the registration");
-        }
-        // A repeat (type, listener, capture) is a no-op, as on the web.
-        for (const WindowListener& w : windowListeners()) {
-            if (w.doc == targetDoc && w.type == type && w.capture == opts.capture &&
-                ev::toBits(w.fn.get()) == ev::toBits(fnP.get())) {
-                return ev::undefined();
-            }
-        }
-        std::string origin = "window " + type + " listener";
-        bool isOnce = opts.once;
-        bool capture = opts.capture;
-        std::string lType = type;
-        dom::ListenerHandle handle = targetDoc->windowListeners().add(
-            type, [fnP, self, origin, targetDoc, isOnce, capture, lType](dom::Event& evt) {
-                if (isOnce) {
-                    auto& list = windowListeners();
-                    for (auto it = list.begin(); it != list.end(); ++it) {
-                        if (it->doc == targetDoc && it->type == lType && it->capture == capture &&
-                            ev::toBits(it->fn.get()) == ev::toBits(fnP.get())) {
-                            list.erase(it);
-                            break;
-                        }
-                    }
-                }
-                callBronzeListener(fnP, self, evt, origin.c_str(), targetDoc);
-            }, opts);
-        if (!handle) {
-            return ev::throwError(
-                "window.addEventListener: the engine refused the registration");
-        }
-        windowListeners().push_back(
-            {handle, std::move(type), std::move(fnP), capture, targetDoc});
-        return ev::undefined();
-    });
+    installEventTarget(
+        b,
+        [home](Value) {
+            EventTargetRef target;
+            target.window = compartmentDocument(home);
+            return target;
+        },
+        "window");
     defineReplaceableAttribute(b, "event", [](Value, std::span<const Value>) { return hostCurrentWindowEvent(); });
-    b.def("dispatchEvent", 1, [](Value, std::span<const Value> a) {
-        return hostDispatchToWindow(argAt(a, 0));
-    });
     installWindowEventHandlers(b);
-    b.def("removeEventListener", 3, [home](Value, std::span<const Value> a) {
-        Value typeV = argAt(a, 0);
-        if (ev::isObject(typeV) || ev::isUndefined(typeV)) return ev::undefined();
-        std::string type = ev::toUtf8(typeV);
-        dom::ListenerOptions opts = readOptions(argAt(a, 2));
-        dom::Document* targetDoc = compartmentDocument(home);
-        // The listener is read from its argument slot after toUtf8 and
-        // readOptions, which may allocate, and compared with nothing
-        // allocating in between.
-        const uint64_t fnBits = ev::toBits(argAt(a, 1));
-        auto& list = windowListeners();
-        for (auto it = list.begin(); it != list.end(); ++it) {
-            if (it->doc == targetDoc && it->type == type && it->capture == opts.capture &&
-                ev::toBits(it->fn.get()) == fnBits) {
-                if (it->doc) it->doc->windowListeners().remove(it->handle);
-                list.erase(it);
-                break;
-            }
-        }
-        return ev::undefined();
-    });
 
     // Registered before installWorkerGlobals' no-op `postMessage` stub,
     // whose found-guard then leaves this one in place.

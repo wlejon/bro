@@ -17,15 +17,21 @@ const mark = document.getElementById('mark');
 const at0 = mark.getBoundingClientRect().top;
 assert(Math.abs(at0 - 200) < 1, 'unscrolled, the marker is at 200, got ' + at0);
 
-let scrolls = 0;
-document.documentElement.addEventListener('scroll', () => ++scrolls);
+// The viewport's scroll event is the document's (CSSOM View, "run the scroll
+// steps"): it goes up to the window, and <html> does not hear it.
+let scrolls = 0, htmlScrolls = 0;
+const heard = () => ++scrolls;
+document.addEventListener('scroll', heard);
+document.documentElement.addEventListener('scroll', () => ++htmlScrolls);
 
 window.scrollTo(0, 150);
 assert(Math.abs(window.scrollY - 150) < 0.5, 'scrollTo moves the viewport, scrollY ' + window.scrollY);
 assert(Math.abs(document.documentElement.scrollTop - 150) < 0.5,
        '<html>.scrollTop reads the viewport, got ' + document.documentElement.scrollTop);
-assert(scrolls === 1, 'one scroll event, got ' + scrolls);
 flush();
+assert(scrolls === 1, 'one scroll event at the document, got ' + scrolls);
+assert(htmlScrolls === 0, '<html> hears none, got ' + htmlScrolls);
+document.removeEventListener('scroll', heard);
 
 const r = mark.getBoundingClientRect();
 assert(Math.abs(r.top - 50) < 1, 'the element rect takes the scroll off, got ' + r.top);

@@ -35,6 +35,9 @@ struct SweepGroup {
     struct DocSlot {
         ev::Persistent* p = nullptr;
         dom::Document* doc = nullptr;
+        // The document's wrapper, which the group is linked to; false for
+        // what only goes with it (its listeners).
+        bool link = true;
     };
     std::vector<Tree> trees;
     std::vector<dom::Document*> docs;

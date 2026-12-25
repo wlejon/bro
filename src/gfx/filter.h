@@ -39,6 +39,8 @@ struct Filter {
         Diffuse,        // light; p0: surface scale; p1: the constant; color
         Specular,       // and p2: the exponent
         Crop,           // only what lies in `crop`
+        Convolve,       // values: a kernel of p0 by p1, turned half round over the pixel at p2, p3 of it; p4: what the sum is
+                        // multiplied by; p5: added, by the alpha; tile: beyond the edges of `from`; only: alpha as it was
     };
     struct Light {
         enum class Kind : uint8_t { Distant, Point, Spot };

@@ -152,7 +152,9 @@ bro_define_pack(net
         "${_bro_pack_root}/native_net.cpp"
         "${_bro_pack_root}/host_steam.cpp"
         "${_bro_pack_root}/host_rtc.cpp"
-        "${_bro_pack_root}/host_rtc_media.cpp"
+        "${_bro_pack_root}/host_rtc_receive.cpp"
+        "${_bro_pack_root}/host_rtc_send.cpp"
+        "${_bro_pack_root}/host_rtc_transform.cpp"
     LIBS bro_net bro_steam bro_bronze_js_net
     EXCLUDE_LIBS
         libssl.a libcrypto.a

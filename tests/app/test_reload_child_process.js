@@ -33,7 +33,7 @@ function main() {
         '  const state = { boot };\n' +
         '  const c = cp.spawn("sleep", ["30"]);\n' +
         '  c.on("exit", () => console.log("EXIT boot=" + state.boot));\n' +
-        '  const d = cp.spawn("sleep", ["30"], { detached: true });\n' +
+        '  const d = cp.spawn("sleep", ["30"], { detached: true, stdio: "ignore" });\n' +
         '  process.env.RC_PID = String(c.pid);\n' +
         '  process.env.RC_DPID = String(d.pid);\n' +
         '}\n');

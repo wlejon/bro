@@ -43,7 +43,7 @@ dom::Element* Engine::Impl::systemHitTest(SystemDocument& doc, float x, float y)
     auto* root = doc.document->layoutRoot();
     if (!root) return nullptr;
     auto* node = htmlayout::layout::hitTest(root, x, y);
-    auto* hit = layout::hitElement(node, x, y);
+    auto* hit = layout::hitElement(node, x, y, 0.0f, renderer_.get());
     if (!hit) return nullptr;
     if (hit == doc.document->documentElement()) return nullptr;
     auto& tag = hit->tagName();

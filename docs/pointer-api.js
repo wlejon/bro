@@ -20,6 +20,13 @@
  *           neither bubbling (the elements both old and new targets sit in
  *           hear nothing). pressure reads 0.5 while any button is held, else 0.
  *
+ *   pen     drives the mouse, so it is pointerId 1 with the same events in the
+ *           same order, and the mouse events that follow them; pointerType is
+ *           "pen", and pressure (0 while it hovers), tiltX, tiltY, twist and
+ *           tangentialPressure are what the pen measures. Its eraser's contact
+ *           is button 5 (buttons 32). Windows and macOS; on Linux a pen is a
+ *           plain mouse.
+ *
  *   touch   one pointer per finger. pointerIds are unique per contact,
  *           minted monotonically starting at 2: they NEVER collide with the
  *           mouse's 1, and a lifted finger's id is not reused. The first
@@ -33,6 +40,13 @@
  * Pointer events hit-test their contact point per event (per finger, for
  * touch). Touch does not have implicit capture in bro, capture it
  * explicitly from pointerdown (below) if you want the drag idiom.
+ *
+ * A device reports faster than the page draws, and the OS merges what came in
+ * between into one event. pointermove's getCoalescedEvents() answers every
+ * report behind it, oldest first, each a PointerEvent with its own position,
+ * pressure and tilt; the last is the event's own. Where there was one report
+ * (always so on macOS and Linux, which merge none or do not say) the array
+ * holds the event alone.
  *
  * ── Per-pointer capture ────────────────────────────────────────────────────
  *
@@ -119,9 +133,13 @@
 /**
  * @typedef {MouseEvent} PointerEvent
  * @property {number}  pointerId   - 1 for the mouse; unique >= 2 per touch contact
- * @property {"mouse"|"touch"} pointerType
+ * @property {"mouse"|"pen"|"touch"} pointerType
  * @property {boolean} isPrimary   - mouse: always true; touch: first finger of the set
  * @property {number}  pressure    - 0..1 (0 on pointerup/pointercancel)
+ * @property {number}  tiltX       - pen: degrees from upright, -90..90, + to the right
+ * @property {number}  tiltY       - pen: the same, + towards the user
+ * @property {number}  twist       - pen: degrees clockwise about its axis, 0..359
+ * @property {number}  tangentialPressure - pen: an airbrush's wheel, -1..1
  * @property {number}  width       - contact width (currently 1)
  * @property {number}  height      - contact height (currently 1)
  */
@@ -135,7 +153,10 @@ el.addEventListener('pointerdown', (e) => {
     // you care about.
     el.setPointerCapture(e.pointerId);
 });
-el.addEventListener('pointermove', (e) => { /* per-pointer moves */ });
+el.addEventListener('pointermove', (e) => {
+    // A brush stroke through every report, not one point a frame.
+    for (const p of e.getCoalescedEvents()) brush.to(p.offsetX, p.offsetY, p.pressure);
+});
 el.addEventListener('pointerup', (e) => { /* capture auto-releases after this */ });
 el.addEventListener('pointercancel', (e) => { /* touch only. Never fires for the mouse */ });
 el.addEventListener('lostpointercapture', (e) => { /* the reliable mouse-drag cleanup hook */ });
@@ -143,6 +164,23 @@ el.addEventListener('lostpointercapture', (e) => { /* the reliable mouse-drag cl
 el.setPointerCapture(pointerId);      // route this pointer's events here
 el.releasePointerCapture(pointerId);  // explicit release (holder only)
 el.hasPointerCapture(pointerId);      // -> boolean
+
+// ── Pointer lock ────────────────────────────────────────────────────────────
+//
+// A locked pointer is hidden and stays where it is; the mouse events go to the
+// element that holds it, with how far the mouse moved in movementX / movementY.
+// Only the app's main window can lock it: in an <iframe>, an <appview> or
+// another window the promise rejects with a NotSupportedError. An element that
+// is not in the page is a WrongDocumentError. Either is also told with
+// `pointerlockerror` at the document. The motion is the device's own, with no
+// acceleration, whatever unadjustedMovement says; on macOS it is the system's
+// accelerated one, and { unadjustedMovement: true } a NotSupportedError.
+
+await el.requestPointerLock();         // or ({ unadjustedMovement: true })
+document.pointerLockElement;           // el, from the call on; null when free
+document.exitPointerLock();
+document.addEventListener('pointerlockchange', () => { /* locked or let go */ });
+document.addEventListener('pointerlockerror', () => { /* refused */ });
 
 // ── Touch events ────────────────────────────────────────────────────────────
 

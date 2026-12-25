@@ -4,6 +4,7 @@
 
 #include "bronze_host/webgpu_internal.h"
 
+#include "bronze_host/host_compartment.h"
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_video_frame.h"
 
@@ -13,6 +14,7 @@
 #include "video/video_pipeline.h"
 
 #include <algorithm>
+#include <map>
 
 namespace bro::bronze_host {
 
@@ -32,10 +34,12 @@ struct Imported {
     std::vector<FromVideo> videos;
     std::vector<FromFrame> frames;
 };
-Imported& imported() {
-    static Imported* const all = new Imported;   // (its Persistents are let go by gpuForgetExternalTextures)
+// By compartment (their Persistents are let go by gpuForgetExternalTextures).
+std::map<uint64_t, Imported>& importedByPage() {
+    static auto* const all = new std::map<uint64_t, Imported>;
     return *all;
 }
+Imported& imported() { return importedByPage()[currentCompartmentId()]; }
 
 /// What tells a video's picture from the one before. Null: it has none.
 template <class Video>
@@ -134,7 +138,7 @@ Value gpuImportExternalTexture(const std::shared_ptr<webgpu::GPUDevice>& device,
     if (const HostVideoFrame* frame = hostVideoFrameOf(source)) {
         if (!frame->picture) gpuDomError("InvalidStateError", "importExternalTexture: the VideoFrame is closed");
         const video::PictureRef picture = frame->picture;
-        if (!frame->whole() || !usePlanes(*picture, space, out.source)) {
+        if (!frame->whole() || frame->turned() || !usePlanes(*picture, space, out.source)) {
             const gfx::ImageRef& shown = frame->image();
             if (!shown || !shown->pixels())
                 gpuDomError("InvalidStateError", "importExternalTexture: the VideoFrame has no pixels");
@@ -188,9 +192,6 @@ void gpuExpireExternalTextures() {
         });
 }
 
-void gpuForgetExternalTextures() {
-    imported().videos.clear();
-    imported().frames.clear();
-}
+void gpuForgetExternalTextures(uint64_t compartment) { importedByPage().erase(compartment); }
 
 }  // namespace bro::bronze_host

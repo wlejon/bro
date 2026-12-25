@@ -1,5 +1,7 @@
 #include "net/rtc/connection.h"
 
+#include "net/rtc/media/frame_tap.h"
+
 #include <algorithm>
 #include <charconv>
 #include <utility>
@@ -31,6 +33,15 @@ RtpCodec codecOf(uint8_t payloadType, const char* name, uint32_t clockRate, uint
 
 IceCredentials credentialsOf(const IceParameters& p) { return {p.ufrag, p.pwd}; }
 
+IceServer serverAt(const NetAddress& address, const ServerUrl& url) {
+    return {address, url.turn, url.user, url.password, url.way, url.host};
+}
+
+/// Those over UDP in front: the first relay is the one that is liked best.
+void sortServers(std::vector<IceServer>& servers) {
+    std::stable_sort(servers.begin(), servers.end(), [](const IceServer& a, const IceServer& b) { return a.way < b.way; });
+}
+
 }  // namespace
 
 std::shared_ptr<RtcService> RtcService::get() {
@@ -51,12 +62,14 @@ std::optional<ServerUrl> ServerUrl::parse(std::string_view url) {
     if (!secure && scheme != "stun" && scheme != "turn") return std::nullopt;
     s.turn = scheme.starts_with("turn");
     s.port = secure ? 5349 : 3478;
-    s.usable = !secure;
+    s.usable = s.turn || !secure;
+    if (secure) s.way = ServerWay::Tls;
     std::string_view rest = url.substr(colon + 1);
     if (const size_t question = rest.find('?'); question != std::string_view::npos) {
         const std::string query = lowered(rest.substr(question + 1));
         if (!s.turn || (query != "transport=udp" && query != "transport=tcp")) return std::nullopt;
-        if (query == "transport=tcp") s.usable = false;
+        if (query == "transport=udp") s.usable = !secure;
+        else if (!secure) s.way = ServerWay::Tcp;
         rest = rest.substr(0, question);
     }
     std::string_view port;
@@ -106,21 +119,59 @@ void MediaSender::send(EncodedFrame frame) {
     });
 }
 
+void MediaSender::setTap(std::shared_ptr<FrameTap> tap, bool video) {
+    if (const std::shared_ptr<FrameTap> before = advice->tap()) before->detach();
+    if (tap) {
+        const auto write = [weak = weak_from_this()](TappedFrame f) {
+            const std::shared_ptr<MediaSender> self = weak.lock();
+            if (!self) return;
+            f.frame.through = true;
+            self->send(std::move(f.frame));
+        };
+        const auto askKey = [advice = advice](const std::optional<std::string>& rid) -> std::optional<uint8_t> {
+            const std::vector<EncodingSettings> all = advice->encodings();
+            size_t i = 0;
+            if (rid) {
+                // (One alone has no name on the wire.)
+                while (i < all.size() && all[i].rid != *rid) ++i;
+                if (all.size() < 2 || i == all.size()) return std::nullopt;
+            }
+            advice->keyFrames.fetch_or(1u << i);
+            return static_cast<uint8_t>(i);
+        };
+        tap->attach(FrameTap::Side::Sender, video, write, askKey);
+    }
+    advice->setTap(std::move(tap));
+    advice->keyFrames = ~0u;
+}
+
 const std::vector<RtpCodec>& rtcAudioCodecs() {
-    static const std::vector<RtpCodec> codecs = {codecOf(111, "opus", 48000, 2, "minptime=10;stereo=1;sprop-stereo=1", {})};
+    static const std::vector<RtpCodec> codecs = {
+        codecOf(111, "opus", 48000, 2, "minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1", {"transport-cc"}),
+        codecOf(63, "red", 48000, 2, "111/111", {}),
+        codecOf(110, "telephone-event", 48000, 1, "0-15", {}),
+    };
     return codecs;
 }
 
 const std::vector<RtpCodec>& rtcVideoCodecs() {
     static const std::vector<RtpCodec> codecs = {
-        codecOf(96, "VP8", 90000, 1, "", {"ccm fir", "nack", "nack pli"}),
-        codecOf(98, "VP9", 90000, 1, "profile-id=0", {"ccm fir", "nack", "nack pli"}),
+        codecOf(96, "VP8", 90000, 1, "", {"ccm fir", "nack", "nack pli", "transport-cc"}),
+        codecOf(97, "rtx", 90000, 1, "apt=96", {}),
+        codecOf(98, "VP9", 90000, 1, "profile-id=0", {"ccm fir", "nack", "nack pli", "transport-cc"}),
+        codecOf(99, "rtx", 90000, 1, "apt=98", {}),
+        codecOf(118, "flexfec-03", 90000, 1, "repair-window=10000000", {"transport-cc"}),
     };
     return codecs;
 }
 
 const std::vector<HeaderExtension>& rtcHeaderExtensions() {
-    static const std::vector<HeaderExtension> extensions = {{1, "urn:ietf:params:rtp-hdrext:sdes:mid", Direction::SendRecv}};
+    static const std::vector<HeaderExtension> extensions = {
+        {1, kMidUri, Direction::SendRecv},
+        {3, kTransportSequenceUri, Direction::SendRecv},
+        {4, kRidUri, Direction::SendRecv},
+        {5, kRepairedRidUri, Direction::SendRecv},
+    };
     return extensions;
 }
 
@@ -173,9 +224,10 @@ void Connection::resolveServers() {
     std::vector<ServerUrl> named;
     for (const ServerUrl& s : config_.servers) {
         if (!s.usable) continue;
-        if (const auto address = makeAddress(s.host, s.port)) servers_.push_back({*address, s.turn, s.user, s.password});
+        if (const auto address = makeAddress(s.host, s.port)) servers_.push_back(serverAt(*address, s));
         else named.push_back(s);
     }
+    sortServers(servers_);
     serversKnown_ = named.empty();
     if (serversKnown_) return;
     serversBy_ = TransportHost::now() + kServersWithin;
@@ -194,7 +246,7 @@ void Connection::resolveServers() {
                                    RtcEvent e;
                                    {
                                        const std::lock_guard<std::mutex> lock(asking->mutex);
-                                       if (!all.empty()) asking->found[i] = IceServer{all.front(), s.turn, s.user, s.password};
+                                       if (!all.empty()) asking->found[i] = serverAt(all.front(), s);
                                        if (--asking->left != 0) return;
                                        for (auto& f : asking->found)
                                            if (f) e.servers.push_back(std::move(*f));
@@ -309,6 +361,7 @@ void Connection::syncTransports() {
         t.mids = plan.mids;
         if (!isNew && !(plan.local == t.local)) {
             t.local = plan.local;
+            t.found.clear();
             // Until there is an answer, what is known of the other end is of
             // the generation that ends.
             if (jsep_->state() == SignalingState::Stable) t.remote = {};
@@ -318,15 +371,21 @@ void Connection::syncTransports() {
         }
         if (plan.controlling != t.controlling) {
             t.controlling = plan.controlling;
+            t.leads.reset();
             post(t, [on = plan.controlling](LinkRef& ref, Micros) { ref.peer->transport->ice().setControlling(on); });
         }
         if (!plan.hasRemote) continue;
-        if (!t.secured && plan.role != DtlsSetup::None) {
+        // Another certificate is another peer, which the first was handed over to.
+        const bool another = t.secured && !sameCertificate(t.prints, plan.remoteFingerprints);
+        if ((!t.secured || another) && plan.role != DtlsSetup::None) {
             t.secured = true;
+            t.prints = plan.remoteFingerprints;
+            t.certificate.clear();
             std::vector<CertFingerprint> prints;
             for (const Fingerprint& f : plan.remoteFingerprints) prints.push_back(toTransport(f));
             const DtlsRole ours = plan.role == DtlsSetup::Active ? DtlsRole::Client : DtlsRole::Server;
-            post(t, [ours, prints](LinkRef& ref, Micros now) {
+            post(t, [ours, prints, another](LinkRef& ref, Micros now) {
+                if (another) return ref.link->renew(ours, prints, now);
                 ref.link->setDtlsRole(ours);
                 ref.peer->transport->setRemote(ours, prints, now);
             });
@@ -334,6 +393,7 @@ void Connection::syncTransports() {
         if (!(plan.remote == t.remote)) {
             t.remote = plan.remote;
             t.told.clear();
+            t.theirs.clear();
             t.ended = false;
             post(t, [theirs = credentialsOf(plan.remote)](LinkRef& ref, Micros now) {
                 ref.peer->transport->ice().setRemote(theirs, now);
@@ -341,6 +401,7 @@ void Connection::syncTransports() {
         }
         for (const IceCandidate& c : plan.remoteCandidates) {
             if (!t.told.insert(writeCandidate(c)).second) continue;
+            t.theirs.push_back(c);
             post(t, [c = toTransport(c)](LinkRef& ref, Micros now) { ref.peer->transport->ice().addRemote(c, now); });
         }
         if (plan.remoteEndOfCandidates && !t.ended) {
@@ -360,10 +421,13 @@ void Connection::syncMedia() {
         m.direction = p.direction;
         m.sendCodecs = p.sendCodecs;
         m.receiveCodecs = p.receiveCodecs;
-        for (const HeaderExtension& e : p.extensions)
-            if (e.uri == rtcHeaderExtensions().front().uri && e.id < 256) m.midExtension = static_cast<uint8_t>(e.id);
         m.ssrc = p.ssrc;
-        for (const SsrcInfo& s : p.remoteSsrcs) m.remoteSsrcs.push_back(s.ssrc);
+        m.extensions = extensionIdsOf(p.extensions);
+        m.rtxSsrc = p.rtxSsrc;
+        m.fecSsrc = p.fecSsrc;
+        m.sendRids = p.sendRids;
+        m.remoteSsrcs = p.remoteSsrcs;
+        m.remoteSsrcGroups = p.remoteSsrcGroups;
         m.cname = p.cname;
         if (const auto it = sinks_.find(p.transceiver); it != sinks_.end()) m.sink = it->second;
         const std::shared_ptr<MediaSender> out = sender(p.transceiver);
@@ -433,8 +497,21 @@ std::shared_ptr<MediaSender> Connection::sender(uint32_t transceiver) {
     return s;
 }
 
+void Connection::playTone(uint32_t transceiver, uint8_t key, Micros lasts) {
+    const MediaPlan* const p = plan(transceiver);
+    const auto t = p ? transports_.find(p->transport) : transports_.end();
+    if (t == transports_.end()) return;
+    post(t->second, [=](LinkRef& ref, Micros now) { ref.link->playTone(transceiver, key, lasts, now); });
+}
+
 void Connection::setSink(uint32_t transceiver, std::shared_ptr<MediaSink> sink) {
     if (!closed_) sinks_[transceiver] = std::move(sink);
+}
+
+std::function<void()> Connection::networkWake() const {
+    return [weak = std::weak_ptr<RtcService>(service_)] {
+        if (const auto service = weak.lock()) service->host.post([](Micros) {});
+    };
 }
 
 const MediaPlan* Connection::plan(uint32_t transceiver) const {
@@ -468,6 +545,7 @@ bool Connection::settle(RtcEvent& e) {
     if (e.kind == RtcEvent::Kind::Servers) {
         if (e.id != serversAsked_ || serversKnown_) return false;
         servers_.insert(servers_.end(), e.servers.begin(), e.servers.end());
+        sortServers(servers_);
         serversKnown_ = true;
         if (std::exchange(waitingForServers_, false)) sync(true);
         return false;
@@ -482,16 +560,23 @@ bool Connection::settle(RtcEvent& e) {
         if (e.candidate.ufrag != t.local.ufrag || t.mids.empty()) return false;  // of a generation that is over
         const IceCandidate c = toSession(e.candidate);
         jsep_->addLocalCandidate(e.id, c);
+        t.found.push_back(c);
         e.text = writeCandidate(c);
         e.mid = t.mids.front();
         e.section = jsep_->sectionIndex(e.mid);
     } else if (e.kind == RtcEvent::Kind::Gathering) {
         t.gathering = static_cast<IceGathering>(e.state);
         if (t.gathering == IceGathering::Complete) jsep_->endLocalCandidates(e.id);
+        if (!t.mids.empty()) e.mid = t.mids.front();
+        e.section = jsep_->sectionIndex(e.mid);
+        e.candidate.ufrag = t.local.ufrag;
     } else if (e.kind == RtcEvent::Kind::Ice) {
         t.ice = static_cast<IceState>(e.state);
+        t.leads = e.flag;
+        t.route = e.route;
     } else {
         t.state = static_cast<TransportState>(e.state);
+        if (t.state == TransportState::Connected && !e.data.empty()) t.certificate = std::move(e.data);
         if (t.state == TransportState::Failed && t.ice == IceState::New) t.ice = IceState::Failed;  // no socket
     }
     return true;
@@ -526,11 +611,79 @@ Connection::States Connection::states() const {
     return s;
 }
 
+uint32_t Connection::transportId(std::string_view mid) const {
+    for (const auto& [id, t] : transports_)
+        if (std::find(t.mids.begin(), t.mids.end(), mid) != t.mids.end()) return id;
+    return 0;
+}
+
+std::string Connection::transportMid(uint32_t id) const {
+    const auto it = transports_.find(id);
+    return it == transports_.end() || it->second.mids.empty() ? std::string() : it->second.mids.front();
+}
+
 const char* Connection::transportState(std::string_view mid) const {
     static constexpr const char* kNames[] = {"new", "connecting", "connected", "connected", "failed", "closed"};
     for (const auto& [id, t] : transports_)
         if (std::find(t.mids.begin(), t.mids.end(), mid) != t.mids.end()) return kNames[static_cast<size_t>(t.state)];
     return "";
+}
+
+const Connection::Transport* Connection::transportFor(std::string_view mid) const {
+    for (const auto& [id, t] : transports_)
+        if (std::find(t.mids.begin(), t.mids.end(), mid) != t.mids.end()) return &t;
+    return nullptr;
+}
+
+Buffer Connection::remoteCertificate(std::string_view mid) const {
+    const Transport* const t = transportFor(mid);
+    return t ? t->certificate : Buffer{};
+}
+
+std::optional<Connection::IceView> Connection::iceView(std::string_view mid) const {
+    static constexpr const char* kStates[] = {"new", "checking", "connected", "disconnected", "failed", "closed"};
+    static constexpr const char* kGathering[] = {"new", "gathering", "complete"};
+    const Transport* const t = transportFor(mid);
+    if (!t) return std::nullopt;
+    IceView v;
+    v.role = t->leads.value_or(t->controlling) ? "controlling" : "controlled";
+    v.state = kStates[static_cast<size_t>(t->ice)];
+    v.gathering = kGathering[static_cast<size_t>(t->gathering)];
+    v.mid = t->mids.front();
+    v.section = jsep_->sectionIndex(v.mid);
+    v.local = t->local;
+    v.remote = t->remote;
+    v.hasRemote = !t->remote.ufrag.empty();
+    v.localCandidates = t->found;
+    v.remoteCandidates = t->theirs;
+    if (!t->route) return v;
+
+    // Ours is the best of its kind; theirs is one they told us of, if it is.
+    const IceCandidate* ours = nullptr;
+    for (const IceCandidate& c : t->found)
+        if ((c.type == "relay") == t->route->relayed && (!ours || c.priority > ours->priority)) ours = &c;
+    const std::string host = hostOf(t->route->remote);
+    const IceCandidate* theirs = nullptr;
+    for (const IceCandidate& c : t->theirs) {
+        if (c.port != t->route->remote.port) continue;
+        // A name is not given away.
+        if (c.address == host || (!theirs && c.address.ends_with(".local"))) theirs = &c;
+        if (c.address == host) break;
+    }
+    if (!ours) return v;
+    IceCandidate found;
+    if (theirs) {
+        found = *theirs;
+    } else {
+        found.foundation = "0";
+        found.priority = t->route->priority;
+        found.address = host;
+        found.port = t->route->remote.port;
+        found.type = iceTypeName(t->route->type);
+        found.ufrag = t->remote.ufrag;
+    }
+    v.selected.emplace(*ours, std::move(found));
+    return v;
 }
 
 void Connection::requestStats(uint32_t id) {

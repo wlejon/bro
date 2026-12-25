@@ -15,9 +15,12 @@
 // This is that behaviour, once, at the engine layer where the hit-test path
 // already lives.
 
+#include <functional>
+
 namespace bro::dom {
 class Element;
 class MouseEvent;
+class Node;
 }  // namespace bro::dom
 
 namespace bro::engine {
@@ -30,13 +33,22 @@ namespace bro::engine {
 /// behaviour runs: input and change for a checkbox or radio, submitting or
 /// resetting the form, the file picker, a link's download or navigation, a
 /// label's forward to its control, a <summary>'s disclosure.
-void dispatchActivatingClick(dom::Element* target, dom::MouseEvent& click);
+/// `target` may be any node: a text node's click activates the element it is in.
+void dispatchActivatingClick(dom::Node* target, dom::MouseEvent& click);
 
 /// `element.click()`: an untrusted click with activation, none at all for a
 /// disabled control.
 void clickElement(dom::Element* el);
 
-/// The click a key makes (Enter or Space on a button, Space on a checkbox):
+/// The file dialog of an <input type=file> (a folder dialog when it has
+/// webkitdirectory, whose files are then the ones picked), with input and
+/// change after a pick. False when `el` is no enabled file input.
+bool runFilePicker(dom::Element* el);
+/// Asked before that dialog opens: true when someone else gives `el` its files
+/// (a DevTools client, src/cdp), and none is to.
+void setFilePickerHook(std::function<bool(dom::Element* el)> hook);
+
+/// The click a key makes(Enter or Space on a button, Space on a checkbox):
 /// trusted, with activation.
 void keyboardClick(dom::Element* el);
 

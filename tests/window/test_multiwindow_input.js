@@ -159,15 +159,14 @@ assert(isGreen(probe(shot, 4)),
 assert(parentDrops === 0, 'the parent saw no drop, got ' + parentDrops);
 
 // ---------------------------------------------------------------------------
-// v1 refusals
+// What a secondary window is refused
 // ---------------------------------------------------------------------------
-// requestPointerLock from a host realm throws cleanly (the child caught it at
-// load; reaching here with the window alive and rendering is the assertion).
+// requestPointerLock is refused there (asked for as the child loaded).
 assert(win.closed === false, 'pointer-lock refusal did not kill the child window');
-// The child floods its background red if requestPointerLock did NOT throw.
+// The child floods its background red if it got the lock.
 shot = win.capture();
 assert(px(shot, 295, 120)[0] < 64,
-       'requestPointerLock threw in the host realm (background ' +
+       'requestPointerLock was refused in the child (background ' +
        rgb(px(shot, 295, 120)) + ')');
 assert(document.pointerLockElement === null ||
        document.pointerLockElement === undefined,

@@ -40,7 +40,9 @@
  *   - visibility: visible throughout when one end is visible; display:
  *     the non-none value throughout when one end is none
  *   Anything else is discrete: it flips at 50%.
- *   Values are not validated: they land in computed style verbatim.
+ *   A keyframe value its property cannot take is left out, as in a style rule.
+ *   initial, inherit, unset, revert, var(), currentcolor and em lengths stand
+ *   for what they are on the element.
  *
  * EASING: every <easing-function>, the same parser for WAAPI options,
  *   keyframe easings, and CSS transition/animation timing functions:
@@ -52,20 +54,6 @@
  *   canonical form ('steps(4, end)' reads 'steps(4)').
  *
  * DELIBERATE SIMPLIFICATIONS (vs the full spec):
- *   - Composite modes other than "replace" are ignored.
- *   - play() and pause() apply immediately (not pending). reverse(), and
- *     updatePlaybackRate() on a running animation, are pending as in
- *     Chromium: `playbackRate` answers the old rate, the current time holds,
- *     `pending` is true and `ready` resolves on the next frame, which
- *     applies the rate. Setting `playbackRate` applies at once and drops a
- *     pending rate. `effect` cannot be swapped and has no
- *     setKeyframes; `new KeyframeEffect(...)` is not constructible;
- *     iterationStart is always 0.
- *   - Object-form keyframes distribute values evenly; an explicit `offset`
- *     list inside the object form is ignored (use the array form for
- *     explicit offsets). An `easing` array is applied cyclically across the
- *     merged keyframes.
- *   - reverse() on an infinite animation seeks to 0 (spec throws).
  *   - A starting style inherits from the parent's style, not the parent's
  *     starting style.
  *
@@ -139,6 +127,20 @@ el.animate({ opacity: [0, 1], transform: ['scale(0.5)', 'scale(1)'] }, 400);
 // Single keyframe animates from the element's current (base) value.
 el.animate([{ opacity: 0.2 }], { duration: 300, fill: 'forwards' });
 
+// The object form takes offset, easing and composite as values or lists too.
+el.animate({ opacity: [0, 1, 0], offset: [0, 0.2, 1], easing: 'ease' }, 400);
+
+// composite says how a value goes with what is under it (the styles, and the
+// animations below this one): 'replace' it, 'add' to it, or 'accumulate'. A
+// transform added is done after the one under it; accumulated, functions of one
+// kind add their numbers. An option of the effect, or a member of one keyframe;
+// in CSS, animation-composition.
+el.animate({ transform: 'translateX(20px)' }, { duration: 300, composite: 'add' });
+// iterationComposite: 'accumulate' starts each iteration from where the last
+// ended.
+el.animate({ rotate: ['0deg', '90deg'] },
+           { duration: 300, iterations: 4, iterationComposite: 'accumulate' });
+
 // Missing offsets are auto-distributed (first → 0, last → 1, interior spaced
 // evenly). Non-monotonic or out-of-range offsets throw a TypeError.
 
@@ -156,7 +158,9 @@ anim.finish();           // jump to the end (start when playbackRate < 0);
 anim.reverse();          // flip playbackRate and play (from the end if done)
 anim.updatePlaybackRate(2); // change the rate without a jump in currentTime
 anim.commitStyles();     // write the effect's current values into the target's
-                         // inline style (keep an end state, then cancel())
+                         // inline style (keep an end state, then cancel()); a
+                         // finished one's end values, whatever its fill.
+                         // InvalidStateError when the target is not rendered
 anim.persist();          // exempt a finished fill-forwards animation from
                          // automatic removal (see "Replaced animations")
 
@@ -164,7 +168,10 @@ anim.currentTime;        // number ms (null when idle), get/set to seek
 anim.currentTime = 500;  // seek; un-finishes a finished animation
 anim.playbackRate;       // get/set; 0 freezes, negative runs backwards
 anim.playState;          // 'idle' | 'running' | 'paused' | 'finished'
-anim.pending;            // always false (control ops apply immediately)
+anim.pending;            // true after animate(), play(), pause(), reverse() and
+                         // updatePlaybackRate() until the next frame, which
+                         // counts from the time of the call; a new playbackRate
+                         // reads back only then
 anim.id;                 // the options.id string (get/set)
 
 // Promise resolved with the animation when it finishes; rejected with an
@@ -173,19 +180,22 @@ anim.id;                 // the options.id string (get/set)
 // a finished animation is played/seeked back into the running state.
 await anim.finished;
 
-// The finish event is a task of its own, queued after the promise's
-// reactions (also after finish()); an animation cancelled or replayed before
-// that task runs fires none.
-anim.onfinish = (e) => { /* e.type === 'finish', e.currentTime, e.target */ };
-anim.oncancel = (e) => { /* e.type === 'cancel' */ };
+// The events (AnimationPlaybackEvent) go out before the next frame's
+// requestAnimationFrame callbacks, after the promises' reactions and never
+// inside the call that caused them: finish(), then cancel(), fires both. With
+// the animation* and transition* events they are ordered by the time each was
+// due, then in composite order.
+anim.onfinish = (e) => { /* e.type === 'finish', e.currentTime, e.timelineTime, e.target */ };
+anim.oncancel = (e) => { /* e.type === 'cancel', e.currentTime === null */ };
 anim.onremove = (e) => { /* e.type === 'remove': replaced, see below */ };
 anim.replaceState;       // 'active' | 'removed' | 'persisted'
-// An Animation is an EventTarget: the same events reach listeners, after
-// the on<type> handler.
+// An Animation is an EventTarget: the same events reach listeners, an
+// on<type> handler being one from when it was first set.
 anim.addEventListener('finish', (e) => { /* e.currentTime */ }, { once: true });
+new AnimationPlaybackEvent('finish', { currentTime: 100, timelineTime: null });
 
-// Resolved with the animation; a fresh pending promise while a playback
-// rate change (reverse(), updatePlaybackRate()) waits for the next frame.
+// Resolved with the animation once nothing is pending; rejected with an
+// AbortError when cancel() comes first.
 await anim.ready;
 
 // ── Timeline & start time ────────────────────────────────────────────────────
@@ -196,8 +206,8 @@ await anim.ready;
 document.timeline.currentTime;
 anim.timeline === document.timeline;   // true
 
-// Timeline time at which currentTime was 0; null while paused, finished via
-// a hold, or idle. For a running animation:
+// Timeline time at which currentTime was 0; null while paused, idle, or
+// waiting to play. For a running animation:
 //   anim.currentTime === (document.timeline.currentTime - anim.startTime) * anim.playbackRate
 anim.startTime;
 anim.startTime = document.timeline.currentTime - 250;   // seek to 250 ms and run
@@ -207,7 +217,8 @@ anim.startTime = document.timeline.currentTime - 250;   // seek to 250 ms and ru
 // An animation on a progress timeline follows a scroll position, not the clock.
 // From CSS: animation-timeline: scroll([nearest|root|self] [axis]) |
 // view([axis] [inset]) | --name (scroll-timeline / view-timeline on the element
-// or an ancestor, or anywhere under an element whose timeline-scope names it);
+// or an ancestor, else the last of that name in the document; timeline-scope
+// keeps a name to the elements under it);
 // animation-range: [normal | <length-percentage> | cover | contain | entry |
 // exit | entry-crossing | exit-crossing | scroll ...]; and
 // `entry 50% { ... }` selectors in @keyframes. The `animation` shorthand resets
@@ -216,6 +227,10 @@ const st = new ScrollTimeline({ source: list, axis: 'block' });  // source: the 
 const vt = new ViewTimeline({ subject: card, axis: 'block', inset: '10px 0px' });
 st.source; st.axis;           // vt also has subject, startOffset, endOffset (CSSUnitValue px)
 st.currentTime;               // CSSUnitValue { value, unit: 'percent' }; null with nothing to scroll
+vt.getCurrentTime('entry');   // the same within one of the ranges below; null for any other word
+CSS.percent(25);              // makes a CSSUnitValue; so do CSS.px(), CSS.em(), CSS.s(), ...
+// A box scrolls with its containing block's scroller, the nearest that scrolls
+// along the axis. A sticky subject is where it sticks.
 
 const reveal = card.animate([{ opacity: 0 }, { opacity: 1 }],
     { timeline: vt, rangeStart: 'entry 0%', rangeEnd: 'cover 40%', fill: 'both' });
@@ -234,7 +249,7 @@ card.animate([{ opacity: 0, offset: 'entry 0%' }, { opacity: 1, offset: 'entry 1
 // A KeyframeEffect (an AnimationEffect); the same object on every read.
 const fx = anim.effect;
 fx.target;               // the animated element (null once it is gone)
-fx.getTiming();          // { delay, endDelay, fill, iterationStart: 0, iterations,
+fx.getTiming();          // { delay, endDelay, fill, iterationStart, iterations,
                          //   duration, direction, easing } as given
 fx.getComputedTiming();  // getTiming() plus { activeDuration, endTime, localTime,
                          //   progress, currentIteration }; progress is directed
@@ -246,6 +261,15 @@ fx.updateTiming({ duration: 2000, easing: 'steps(4)' });
                          // any EffectTiming members; a finished animation whose
                          // end moves past its current time runs again. Invalid
                          // values throw a TypeError.
+fx.setKeyframes({ opacity: [1, 0] });   // null: none
+fx.composite = 'add';    // and iterationComposite, target, pseudoElement: get/set
+
+// An effect alone, given to an animation (or taken away with null). It belongs
+// to one animation at a time.
+const fade = new KeyframeEffect(el, { opacity: [0, 1] }, { duration: 300 });
+const made = new Animation(fade, document.timeline);   // idle until play()
+made.play();
+made.effect = new KeyframeEffect(fade);                 // a copy
 
 // ── Replaced animations ──────────────────────────────────────────────────────
 //

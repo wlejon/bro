@@ -72,8 +72,10 @@ public:
         double percent = 0;            // of the way from `start` to `end`
         float scroll = 0, max = 0;     // the scroller's offset, and its largest
         float start = 0, end = 0;      // the offsets of 0% and 100%
-        float subject = 0, size = 0;   // View: the box in the scrolled content
-        float viewStart = 0, viewEnd = 0;  // View: the insets
+        // View: the offsets at which the subject's end meets the scrollport's
+        // end, and its start the scrollport's start: from the first to the last
+        // of them, which differ while a sticky box holds it there.
+        double inEndFirst = 0, inEndLast = 0, outStartFirst = 0, outStartLast = 0;
         float port = 0;                // the scrollport's size
         float fontSize = 16;
     };
@@ -84,6 +86,9 @@ public:
     double edgePercent(const TimelineRangeEdge& edge, bool start) const;
     // Of a position `fraction` along the named range (a keyframe's "entry 25%").
     double rangePercent(const std::string& range, double fraction) const;
+    // How far the last sample is along the named range, in percent of it; false
+    // for a name that is none of this timeline's.
+    bool percentWithin(const std::string& range, double& out) const;
 
     // The scrolling element (the document element for the viewport), or the
     // View's subject; null when there is none now.

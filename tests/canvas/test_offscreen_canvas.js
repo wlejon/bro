@@ -64,7 +64,7 @@ shown.width = 50; shown.height = 50;
 document.body.appendChild(shown);
 const control = shown.transferControlToOffscreen();
 assert(threw(() => shown.getContext('2d').fillRect(0, 0, 1, 1)) !== '' && threw(() => shown.transferControlToOffscreen()) === 'InvalidStateError', 'it is drawn from elsewhere now');
-assert(threw(() => w.postMessage({ canvas: control })) === 'TypeError', 'transferred, never copied');
+assert(threw(() => w.postMessage({ canvas: control })) === 'DataCloneError', 'transferred, never copied');
 w.postMessage({ canvas: control }, [control]);
 assert(control.width === 0 && threw(() => control.getContext('2d')) === 'InvalidStateError', 'gone from here');
 assert(until(() => got) && !got.error, 'the worker drew: ' + JSON.stringify(got));

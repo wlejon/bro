@@ -1373,14 +1373,11 @@ function registerProcessor(name, processorCtor) {}
 // ── Microphone ───────────────────────────────────────────────────────────────
 
 /**
- * Starts engine mic capture (default device) and resolves with a MediaStream
- * for `ctx.createMediaStreamSource`. The constraints are ignored. Rejects
- * with Error("Failed to access microphone") when capture cannot start.
- *
+ * A microphone as a MediaStream for `ctx.createMediaStreamSource`. Which one,
+ * echo cancellation, and choosing the output: docs/media-devices-api.js.
  * Capture feeds the graph through createMediaStreamSource, the mic analysis ring
  * (AnalyserNode `source` 1 / 2) and every `bro.mic` tap. The engine does not play it unless `ctx.micMuted = false` (then at
  * `ctx.micMonitorGain`, on `ctx.micBus`). `ctx.close()` stops capture.
- * The same function is also the global `__nativeGetUserMedia`.
  *
  * For fixed-size PCM chunks at a chosen rate (speech, ML, level meters) use
  * `bro.mic` instead: `bro.mic.start({ chunkFrames, targetRate, agc, live,

@@ -77,6 +77,9 @@ void installProfilerApi(Value broRoot);
 void installMotionApi(Value broRoot);
 void installModelsApi(Value broRoot);
 void installCasApi(Value broRoot);
+void installPdfReadApi(Value broRoot);   // bro.pdf.open and view (host_pdf_read.cpp)
+void installPdfPrintApi(Value broRoot);  // bro.pdf.print, window.print (native_pdf_print.cpp)
+void installPdfCheckApi(Value broRoot);  // bro.pdf.validate (native_pdf_check.cpp)
 void installCameraApi(Value broRoot);
 void installBroadcastApi(Value broRoot);
 void installDunderBroApi(Value dunderRoot);

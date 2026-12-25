@@ -31,7 +31,8 @@ struct CanvasCmd {
         kReset,
         // The whole bitmap becomes `img` (putImage): adopted rather than
         // drawn when nothing else follows a reset (see adoptImage).
-        kAdoptImage
+        kAdoptImage,
+        kDrawVector   // `vector` draws it
     };
     Type type;
     gfx::Paint paint;
@@ -68,6 +69,7 @@ struct CanvasCmd {
     // An image command whose picture is on its way to the GPU ahead of its first
     // draw (an ImageBitmap, a big <img>).
     gfx::PreloadRef upload;
+    std::shared_ptr<const std::function<void(gfx::Canvas&)>> vector;
 };
 
 /// The state behind a CanvasPattern: an immutable image snapshot, the
@@ -242,6 +244,10 @@ public:
     const std::string& wordSpacing() const { return state_.wordSpacingStr; }
     void setFontKerning(const std::string& v) { if (v == "auto" || v == "normal" || v == "none") state_.fontKerning = v; }
     const std::string& fontKerning() const { return state_.fontKerning; }
+    // `textRendering`: auto, optimizeSpeed, optimizeLegibility, or
+    // geometricPrecision, which measures and draws unhinted, as SVG text is.
+    void setTextRendering(const std::string& v);
+    const std::string& textRendering() const { return state_.textRendering; }
 
     // Shadows. Negative or non-finite blur and non-finite offsets are
     // ignored, as the spec says for these attributes. A shadow is drawn only
@@ -336,6 +342,12 @@ public:
                    float sx, float sy, float sw, float sh,
                    float dx, float dy, float dw, float dh,
                    gfx::PreloadRef upload = nullptr);
+
+    /// What `draw` draws, as one picture under this context's transform, clip,
+    /// globalAlpha, composite operation, filter and shadow. It is called when
+    /// the commands are replayed, on whichever thread does that, once or more:
+    /// it holds what it needs, and that does not change.
+    void drawVector(std::function<void(gfx::Canvas&)> draw);
 
     /// The whole bitmap becomes `img` (w x h, the canvas's size), as
     /// putImageData at (0, 0) would make it, without reading its pixels on
@@ -585,6 +597,7 @@ private:
     // for drawing(). Not whole: some of it is not known.
     std::vector<CanvasCmd> kept_;
     bool keptWhole_ = true;
+    bool clipped_ = false;      // canvas_ has a clip made outside any save
     std::unordered_set<uint64_t> keptImages_;
     uint64_t keptPixels_ = 0;   // of those
     bool preferRaster_ = false;
@@ -642,7 +655,7 @@ private:
         int textAlignVal = 0;
         int textBaselineVal = 0;
         int directionVal = 0;
-        std::string letterSpacingStr = "0px", wordSpacingStr = "0px", fontKerning = "auto";
+        std::string letterSpacingStr = "0px", wordSpacingStr = "0px", fontKerning = "auto", textRendering = "auto";
         float shadowBlurVal = 0;
         uint8_t shadowR = 0, shadowG = 0, shadowB = 0, shadowA = 0;
         float shadowOX = 0, shadowOY = 0;

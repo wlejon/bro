@@ -405,6 +405,7 @@ double Engine::Impl::drmTickWorld(double scaledFrameDtMs) {
         util::FramePhaseScope phase(util::FramePhase::Scene);
         sg.graph->render();
     }
+    if (!uiDirty_ && framePresenter_->isRasterIdle() && subDocLayersChanged()) uiDirty_ = true;
 
     return now;
 }

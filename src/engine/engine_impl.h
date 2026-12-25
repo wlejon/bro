@@ -11,6 +11,7 @@
 #include "engine/frame_presenter.h"
 #include "engine/scroll_layers.h"
 #include "engine/canvas_scenes.h"
+#include "engine/classic_scripts.h"
 #include "engine/drag_drop.h"
 #include "engine/mouse_dispatch_state.h"
 #include "engine/ui_layer.h"
@@ -75,8 +76,7 @@ struct Engine::Impl {
     }
     GraphicsConfig graphicsConfig_;
     std::shared_ptr<TerminalLayers> terminalLayers_;  // (terminal_layers.h)
-    enum : uint8_t { kScriptInline = 0, kScriptFetched = 1, kScriptFailed = 2 };
-    mutable std::vector<uint8_t> classicScriptFetch_;
+    mutable ClassicScripts classicScripts_;  // the page's, as pageScriptUnits last read them
     std::vector<std::string> failedSheets_;
     bool pageHideFired_ = false;
     double lastBusySplashMs_ = 0.0;
@@ -259,6 +259,8 @@ struct Engine::Impl {
     void dispatchEvent(dom::Element* target, dom::Event& event);
     void dispatchPointerAlias(const char* type, dom::Element* target,
                               const dom::MouseEvent& src);
+    // The device, pressure and tilt of a pointer event of the mouse or pen.
+    void describePointer(dom::MouseEvent& pe);
     void pumpVideoEvents();
     layout::ElTerminal* focusedTerminal(dom::Element** elOut = nullptr);
     bool terminalKeyDown(int keycode, int scancode, int mod, bool repeat);
@@ -381,13 +383,8 @@ struct Engine::Impl {
                                  std::vector<UILayer>& outLayers);
     void ensureReplacedElements(dom::Element* elem);
     void initAppRealm();
-    std::vector<std::string> classicScriptTexts() const;
-    std::string combineClassicScripts(const std::vector<std::string>& texts, size_t first = 0) const;
     void fireLinkedSheetEvents();
-    void nameClassicScriptLines(const std::vector<std::string>& texts, const std::string& code,
-                                const std::string& name, size_t first);
-    void runClassicScripts(const std::vector<std::string>& texts, const std::string& code,
-                           const std::string& name, size_t first = 0);
+    void runClassicScripts(const std::string& code, const std::string& name);
     void beginPageCompile();
     void beginAudioWarmup();
     broaudio::AudioDeviceConfig audioDeviceConfig() const;
@@ -415,6 +412,11 @@ struct Engine::Impl {
     bool systemHandleMouseUp(float x, float y, int button);
     void drainDocumentFrees();
     void recordIframeLayers();
+    /// Lay an iframe's or a secondary window's document out at its box and
+    /// record it, the frames in it first (sub_doc_layers.cpp).
+    void recordHostedDoc(SubDocRef d);
+    /// Whether a canvas the GPU draws in one of those has drawn since it was recorded.
+    bool subDocLayersChanged() const;
     void replayIframeLayers(render::SurfaceRenderer* renderer);
     void quiesceRasterForCapture();
     dom::Element* iframeHitTest(IframeDoc* dp, float localX, float localY);
@@ -424,9 +426,14 @@ struct Engine::Impl {
                              int button, float movementX, float movementY, int mod);
     bool iframeHandleMouseMove(dom::Element* frameEl, float docX, float docY,
                                float movementX, float movementY, int mod);
+    /// The wheel over a frame, in the frame's own document first (deltas in px,
+    /// +pxY up). False when nothing in it took it: the page scrolls then.
+    bool iframeHandleWheel(dom::Element* frameEl, float docX, float docY,
+                           float pxX, float pxY, int mod);
     bool systemHandleMouseMove(float x, float y);
     void setAppHover(dom::Element* target, float x, float y, float xrel, float yrel);
     dom::Element* iframeSetHover(dom::Element* frameEl, float docX, float docY);
+    void iframeClearHover(dom::Element* frameEl);
     void hostSetHover(WindowHost& h, dom::Element* target, float x, float y, float xrel, float yrel);
     dom::Element* systemHoverHit(float x, float y, SystemDocument*& doc);
     void systemSetHover(dom::Element* target, SystemDocument* doc, float x, float y);
@@ -491,6 +498,12 @@ struct Engine::Impl {
     dom::Element* liveElementOf(const SceneGraphEntry& entry) const;
     void pruneDetachedSceneGraphs();
     void clearSceneGraphs();
+    // `scene` becomes `canvas`'s 2D bitmap: the compositor's to raster for the
+    // app's document, its own document's for a sub-document's.
+    canvas::CanvasScene* bindCanvasScene(dom::Element* canvas, std::unique_ptr<canvas::CanvasScene> scene);
+    // What the GPU draws for `doc`, a sub-document about to go: its canvases'
+    // contexts and displays, and its scenes.
+    void releaseCanvasesOf(dom::Document* doc);
     void recordWindowHostLayers();
     void replayWindowHostLayers(render::SurfaceRenderer* renderer);
     dom::Element* windowHostHitTest(WindowHost& h, float x, float y);
@@ -513,6 +526,9 @@ struct Engine::Impl {
     void windowHostDispatchDrop(WindowHost& h, float x, float y,
                                 const std::vector<std::string>* paths, const std::string* text);
     void windowHostRepaint(WindowHost& h);
+    // A key bound to one of the engine's own actions (F8, the perf panel).
+    // handleGlobalHotkey runs it, after the page's keydown, which may cancel it.
+    std::string globalHotkeyAction(int keycode, int mod, bool repeat) const;
     bool handleGlobalHotkey(int keycode, int mod, bool repeat);
     static bool isPreferencesChord(int keycode, int mod);
     std::string pageSource() const;

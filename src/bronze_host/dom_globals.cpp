@@ -29,9 +29,11 @@
 #include "bronze_host/host_canvas2d.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_image.h"
+#include "bronze_host/host_inserted_scripts.h"
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_eye_creative.h"
 #include "bronze_host/host_file_system.h"
+#include "bronze_host/host_fullscreen.h"
 #include "bronze_host/host_repeatable.h"
 #include "bronze_host/host_offscreen_canvas.h"
 #include "bronze_host/host_document.h"
@@ -56,6 +58,7 @@
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_html_interfaces.h"
 #include "bronze_host/host_range.h"
+#include "bronze_host/host_selected_content.h"
 #include "bronze_host/host_selection.h"
 #include "bronze_host/host_natives.h"
 #include "bronze_host/host_compartment.h"
@@ -70,10 +73,13 @@
 #include "bronze_host/host_dom_events_types.h"
 #include "bronze_host/host_storage.h"
 #include "bronze_host/host_realm_link.h"
+#include "bronze_host/host_performance_entries.h"
 #include "bronze_host/host_scheduler.h"
+#include "bronze_host/host_speech_synthesis.h"
 #include "bronze_host/host_service_worker.h"
 #include "bronze_host/host_web_animations.h"
 #include "bronze_host/host_worker_role.h"
+#include "cdp/cdp.h"
 
 #include "engine/engine.h"
 #include "layout/form_validation.h"
@@ -218,7 +224,9 @@ void fireAnimationFrames() {
 //     of the same kind and are pumped in the same position.
 //
 //  4. Timers, then 5. rAF. The order bro's own loop uses (timers_->tick at
-//     step 2, fireAnimationFrames at step 3a).
+//     step 2, fireAnimationFrames at step 3a). Between them, 4d: animations
+//     brought to this frame's time and their events sent, as the web's
+//     "update animations and send events" step is (host_web_animations.h).
 //
 //  6. The microtask checkpoint. AFTER rAF, not before: an rAF callback is the
 //     main producer of promise jobs in a render loop — three.js's own
@@ -263,6 +271,7 @@ void hostFrame(double dtMs) {
     HostFrameState& fs = frameState();
     fs.clockMs += dtMs;                                  // 2
     noteRunClock(fs.clockMs);
+    beginFrameTiming();                                  //     (host_performance_entries.h)
     drainHostTasks();                                    // 3
     pumpBrokitTicks();                                   // 3b
     drainWorkerMessages();                               // 3c
@@ -273,17 +282,25 @@ void hostFrame(double dtMs) {
     drainSteamEvents();                                  // 3e
     drainHostWindowMessages();                           // 3f
     runScheduledTasks(TaskPriority::UserBlocking);       // 3g, scheduler.postTask
+    markFrameTiming(FrameSpan::Tasks);
     fireHostTimers(fs.clockMs);                          // 4
+    markFrameTiming(FrameSpan::Timers);
     runScheduledTasks(TaskPriority::UserVisible);        // 4b
+    markFrameTiming(FrameSpan::Tasks);
     fireVideoFrameCallbacks(fs.clockMs);                 // 4c
+    updateAnimationsAndSendEvents();                     // 4d
     fireAnimationFrames();                               // 5
     drainMicrotasksAndLocalFetches(/*always=*/true);     // 6
+    markFrameTiming(FrameSpan::Animation);
     fireHostObserverFrame();                             // 6b
     deliverWebAnimationFinishEvents();
     drainMicrotasksAndLocalFetches(/*always=*/true);     // 6c
+    markFrameTiming(FrameSpan::Observers);
     showOffscreenCanvases();
     fireEyeWatchFrame();                                 // 6d, what bro.eye.watch looks at
     runScheduledTasks(TaskPriority::Background);         // 6e
+    markFrameTiming(FrameSpan::Tasks);
+    endFrameTiming();
     hostDomSweepFrame(dtMs);                             // 7a
     hostNotifyIdleFrame(dtMs);                           // 7
     flushHostStorage();
@@ -348,8 +365,8 @@ double hostFrameDueInMs() {
     if (!fs->rafPending.empty() || ev::microtasksPending()) return 0.0;
     // A picture finished decoding off the page thread: the frame pump has its
     // load to settle and its paint to redo.
-    if (layout::imageSettlesPending() || scheduledTasksPending()) return 0.0;
-    double due = nextHostTimerDueMs() - fs->clockMs;
+    if (layout::imageSettlesPending() || scheduledTasksPending() || performanceFrameDue()) return 0.0;
+    double due = std::min(nextHostTimerDueMs() - fs->clockMs, speechDueInMs());
     due = std::min(due, ev::nextAsyncAtomicsTimeoutMs());
     // A painted animated image's next frame (render/animated_image.h), on
     // the engine's clock.
@@ -450,6 +467,7 @@ std::string thrownValueText(Value thrown) {
 void reportBronzeError(const char* origin, Value thrown) {
     ev::Persistent root(thrown);
     if (hostDispatchUncaughtError(root.get())) return;
+    cdp::exceptionThrown(root.get(), false);
     const std::string text = thrownValueText(root.get());
     if (verifierInterceptsRuntimeFaults()) {
         Compartment* c = currentCompartment();
@@ -514,7 +532,6 @@ void installWebHostGlobals(engine::Engine& engine) {
             fs->rafPending.clear();
             fs->rafActiveBatchCancelled.clear();
         }
-        ctx.fullscreenElement = nullptr;
         ctx.hdrOutputHolds = 0;
         ctx.errorDispatchDepth = 0;
         ctx.resetSlot(HostSlot::HeadlessHooks);
@@ -566,6 +583,7 @@ void installWebHostGlobals(engine::Engine& engine) {
     // it is, every `pattern` constraint silently matches everything.
     installHostPatternTester();
     layout::installValidityForSelectors();
+    installSelectedContent(engine);
     // Notification clicks and dismissals, taken from the desktop once a frame.
     installNotificationPump(engine);
     installMediaSessionPump(engine);
@@ -574,6 +592,7 @@ void installWebHostGlobals(engine::Engine& engine) {
     installMainThreadRejectionTracking();
     // Escape → close request → the topmost modal dialog's cancel/close.
     installDialogHooks(engine);
+    installFullscreenPump(engine);
     installOffscreenCanvasHooks(engine);
     installOffscreenCanvasGlobals();
     // A promise job runs in the compartment that subscribed it.
@@ -583,6 +602,7 @@ void installWebHostGlobals(engine::Engine& engine) {
 
     // Everything the app's own code sees, in its realm.
     installRealmHostGlobals(engine, appCompartment());
+    installNamedAccess();
 
     // The app's alone: the headless driver's globals, the agent-control
     // commands that need its realm (eval, dom, inspect), and the embedder's
@@ -592,6 +612,8 @@ void installWebHostGlobals(engine::Engine& engine) {
     if (engine.installHostBindings()) {
         engine.installHostBindings()(engine);
     }
+    // Among what a reload keeps.
+    cdp::realmReady(engine, appCompartment());
 
     snapshotBaselineGlobalProps();
 }
@@ -613,6 +635,7 @@ void installRealmHostGlobals(engine::Engine& engine, Compartment& c) {
         }
         installClassicScriptEvents();
         installAttributeHandlerHook();
+        installSheetLoader();
     }
     // window, self, top, parent and the window-shaped surface (dom_window.cpp).
     installWindowGlobal(hostContext().engine);
@@ -692,7 +715,7 @@ void installRealmHostGlobals(engine::Engine& engine, Compartment& c) {
     // off globalThis at the point of use.
     installObserversModule();
     // document.styleSheets, CSSStyleSheet and the CSSRule family
-    // (js/cssom.js), over the DOM interfaces installed above.
+    // (js/cssom_*.js), over the DOM interfaces installed above.
     installCssomModule();
     // FontFace and document.fonts (js/font_face.js).
     installFontFaceModule();
@@ -725,6 +748,9 @@ void installRealmHostGlobals(engine::Engine& engine, Compartment& c) {
     // A sub-document is a service worker's client from here; the app's page is
     // as it is read (prepareServiceWorkerPage).
     if (!app) attachServiceWorkerDocument();
+    // A DevTools client's agent, over all of the above. The app's comes after
+    // what installWebHostGlobals still adds.
+    if (!app) cdp::realmReady(engine, c);
 }
 
 // Object.getOwnPropertyNames(globalThis), as strings. Every heap value is

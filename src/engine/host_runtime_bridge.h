@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -80,6 +81,13 @@ public:
     virtual void installWebHostGlobals(Engine&) {}
     virtual void runHostSubDocScripts(Engine&, dom::Document*, const std::vector<ScriptEntry>&,
                                       const std::string&, const std::string&, bool) {}
+    /// Runs `body` as `doc`'s own code would run: what it reads is asked of that
+    /// document's grants (an appview's, not the page's). False, and `body` not
+    /// run, when the document's app has been stopped.
+    virtual bool runAsDocument(Engine&, dom::Document*, const std::function<void()>& body) {
+        body();
+        return true;
+    }
     virtual void drainMicrotasksIfPending() {}
     virtual void resetRealmForReload() {}
     virtual void clearModuleRegistry() {}
@@ -132,8 +140,9 @@ public:
     virtual bool runButtonCommand(dom::Element*) { return false; }
     /// Scrolls `el` into view, no further than it takes.
     virtual void revealElement(dom::Element*) {}
-    /// Closes `dialog`; `button` (or null) is what it was answered with.
-    virtual void closeDialog(dom::Element* dialog, dom::Element* button) { (void)dialog; (void)button; }
+    /// Submits a form that was checked and whose submit event was not cancelled:
+    /// its entries go where its action and method say (host_form_submission.h).
+    virtual void submitForm(dom::Element* form, dom::Element* submitter) { (void)form; (void)submitter; }
     /// The form of a form-associated custom element was reset.
     virtual void resetCustomControl(dom::Element*) {}
     /// A press on an element (null: on none) closes the popovers it is outside of.

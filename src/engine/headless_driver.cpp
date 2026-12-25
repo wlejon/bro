@@ -20,6 +20,7 @@ using bro::engine::findAncestorProjectRoot;
 #include "util/exe_dir.h"
 #include "util/interrupt.h"
 #include "util/log.h"
+#include "util/storage_file.h"
 
 #include <charconv>
 #include <chrono>
@@ -145,6 +146,7 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
     std::string appDir;
     std::string scriptPath;
     std::string scriptLogPath;
+    std::string pdfPath;
     std::vector<std::string> inlineExprs;
     std::vector<std::string> scriptArgs;
     bool claimInstance = false;
@@ -152,6 +154,7 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
     std::string aotBuildDir;
     std::string aotRunDir;
     std::vector<std::string> hostGrants;
+    bool devTools = false;
 
     // bro.app.schedule records a headless run's launches and reaches no OS,
     // as bro.app.open starts nothing, unless BRO_SCHEDULE_OS=1 (a test of
@@ -213,6 +216,8 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
                 "  --audio         Enable real audio output\n"
                 "  --no-gpu        Skip Vulkan and hidden window initialization\n"
                 "                  (fast pure-CPU mode; bro.kernel.gpu === false)\n"
+                "  --pdf <out>     Print the page to a PDF, after -e and the script\n"
+                "                  (docs/pdf-api.js)\n"
                 "  --script-log <path>\n"
                 "                  Write script console.* output and uncaught errors to <path>\n"
                 "  --find <words>  Which call does that? Searches docs/ and exits\n"
@@ -241,6 +246,10 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
                 "  --notification <args>\n"
                 "                  Start as a click on a notification would: the page\n"
                 "                  hears notificationclick after load (docs/sys-api.js)\n"
+                "  --remote-debugging-port=N\n"
+                "                  Serve the Chrome DevTools Protocol on 127.0.0.1:N (0: any\n"
+                "                  free port); without a script the page runs in real time\n"
+                "                  until it is closed (docs/devtools-protocol.md)\n"
                 "  --single-instance\n"
                 "                  Honour the app's \"singleInstance\": take its channel, or\n"
                 "                  hand `-- args` to the instance holding it and exit 0\n"
@@ -272,6 +281,8 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
             realAudio = true;
         } else if (strcmp(argv[i], "--no-gpu") == 0) {
             noGpu = true;
+        } else if (strcmp(argv[i], "--pdf") == 0 && i + 1 < argc) {
+            pdfPath = argv[++i];
         } else if (strcmp(argv[i], "--script-log") == 0 && i + 1 < argc) {
             scriptLogPath = argv[++i];
         } else if (strncmp(argv[i], "--script-log=", 13) == 0) {
@@ -310,6 +321,16 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
             aotBuildDir = argv[++i];
         } else if (strcmp(argv[i], "--aot") == 0 && i + 1 < argc) {
             aotRunDir = argv[++i];
+        } else if (strncmp(argv[i], "--remote-debugging-port=", 24) == 0) {
+            if (!hooks.requestDevTools || !hooks.serveDevTools || !hooks.runForDevTools) {
+                fprintf(stderr, "Error: %s takes no --remote-debugging-port\n", hooks.programName.c_str());
+                return 1;
+            }
+            if (!hooks.requestDevTools(argv[i] + 24)) {
+                fprintf(stderr, "Error: --remote-debugging-port takes a port from 0 to 65535, not '%s'\n", argv[i] + 24);
+                return 1;
+            }
+            devTools = true;
         } else if (strcmp(argv[i], "--grant") == 0 && i + 1 < argc) {
             // What this run's host grants the app outright (tests, development).
             appendGrantList(argv[++i], hostGrants);
@@ -532,16 +553,17 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
             exitCode = 1;
         }
 
-        if (!inlineExprs.empty()) {
-            std::ostringstream oss;
-            for (size_t i = 0; i < inlineExprs.size(); ++i) {
-                if (i > 0) oss << ";\n";
-                oss << inlineExprs[i];
-            }
-            // The control eval (bro-ctl eval): the completion value comes back
-            // as text — a string as itself, anything else as JSON — and a
-            // promise is awaited, played out on virtual time. It prints on
-            // stdout; a throw or rejection prints its stack on stderr.
+        if (devTools) {
+            if (!hooks.serveDevTools(*engine)) exitCode = 1;
+            else if (scriptPath.empty() && inlineExprs.empty() && pdfPath.empty()) hooks.runForDevTools(*engine);
+        }
+
+        // The control eval (bro-ctl eval): the completion value comes back
+        // as text — a string as itself, anything else as JSON — and a
+        // promise is awaited, played out on virtual time. It prints on
+        // stdout when it is asked for; a throw or rejection prints its stack
+        // on stderr.
+        auto evaluate = [&](const std::string& code, const char* option, bool printed) {
             // A page without scripts has no realm yet, and the eval command
             // registers with it.
             if (!hostRuntimeBridge().isWebHostGlobalsInstalled()) {
@@ -553,7 +575,7 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
                 std::string payload;
             };
             auto evalState = std::make_shared<EvalState>();
-            engine->control().dispatch({"eval", oss.str()}, [evalState](bool o, std::string p) {
+            engine->control().dispatch({"eval", code}, [evalState](bool o, std::string p) {
                 evalState->ok = o;
                 evalState->payload = std::move(p);
                 evalState->done = true;
@@ -564,17 +586,26 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
             engine->flush();
             drainAppReloads();
             if (!evalState->done) {
-                std::cerr << "-e: the result did not settle\n";
+                std::cerr << option << ": the result did not settle\n";
                 exitCode = 1;
             } else if (!evalState->ok) {
                 std::cerr << evalState->payload << "\n";
                 exitCode = 1;
-            } else if (evalState->payload != "undefined") {
+            } else if (printed && evalState->payload != "undefined") {
                 std::cout << evalState->payload << std::endl;
             }
             if (hostRuntimeBridge().hasTestFailure() || engine->hasTestFailure()) {
                 exitCode = 1;
             }
+        };
+
+        if (!inlineExprs.empty()) {
+            std::ostringstream oss;
+            for (size_t i = 0; i < inlineExprs.size(); ++i) {
+                if (i > 0) oss << ";\n";
+                oss << inlineExprs[i];
+            }
+            evaluate(oss.str(), "-e", true);
         }
 
         if (!scriptPath.empty()) {
@@ -590,6 +621,9 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
                 exitCode = 1;
             }
         }
+
+        if (!pdfPath.empty())
+            evaluate("writeFile(" + bro::util::jsonQuote(pdfPath) + ", bro.pdf.print(document))", "--pdf", false);
 
         if (profiling && !hooks.finishProfile()) exitCode = 1;
         engine.reset();

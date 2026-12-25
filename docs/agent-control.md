@@ -19,6 +19,10 @@ bro-ctl record 3 /tmp/rec                     # 3 s of every presented frame
 bro-ctl trace 5                               # pacing over the last 5 s
 ```
 
+Puppeteer, Playwright and Chrome's own DevTools drive bro too, through the
+Chrome DevTools Protocol: `bro --remote-debugging-port=9222 <app>`
+([devtools-protocol.md](devtools-protocol.md)).
+
 From another machine, through ssh, with nothing to set up on either end:
 
 ```bash

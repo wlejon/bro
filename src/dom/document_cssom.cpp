@@ -2,7 +2,7 @@
 // (a <style>, a <link rel=stylesheet>), their tree order, a CSSOM edit's
 // text, the disabled flag, and the constructed sheets a document or shadow
 // root adopts. The CSSOM objects themselves are JavaScript (bronze_host's
-// js/cssom.js); this is what they read and write.
+// js/cssom_sheets.js); this is what they read and write.
 //
 // The cascade is rebuilt from retainedSheets_ whenever a sheet is removed,
 // edited, disabled, reordered or adopted; a <style> appended after every
@@ -24,6 +24,11 @@
 namespace bro::dom {
 
 bool isStylesheetLink(const Element* el) {
+    if (el->hasAttribute("disabled")) return false;
+    // A type that is not CSS's says the link is no use here.
+    std::string type = el->getAttribute("type");
+    for (auto& c : type) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (type.find_first_not_of(" \t\r\n\f") != std::string::npos && type.find("text/css") == std::string::npos) return false;
     // rel is a space-separated token list; "stylesheet" among them, and not
     // an alternate stylesheet (which does not apply).
     std::string rel = el->getAttribute("rel");
@@ -42,13 +47,90 @@ bool isStylesheetLink(const Element* el) {
     return sheet && !alternate;
 }
 
+bool isCssStyleElement(const Element* el) {
+    if (el->tagName() != "STYLE") return false;
+    std::string type = el->getAttribute("type");
+    for (auto& c : type) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return type.empty() || type == "text/css";
+}
+
+Document::SheetLoader Document::s_sheetLoader = nullptr;
+
+bool Document::sheetApplies(const RetainedSheet& rs) const {
+    if (rs.disabled) return false;
+    if (!rs.owner || rs.adopted || !hasMediaContext_) return true;
+    const std::string media = rs.mediaSet ? rs.media : std::string(rs.owner->getAttribute("media"));
+    return media.find_first_not_of(" \t\r\n\f") == std::string::npos ||
+           htmlayout::css::evaluateMediaQuery(media, mediaContext_);
+}
+
+std::string Document::linkHref(const Element* link) const {
+    auto it = linkHrefs_.find(link);
+    return it == linkHrefs_.end() ? std::string() : it->second;
+}
+
+bool Document::loadLinks(const std::vector<Element*>& all) {
+    // One that left the tree asks again when it is back.
+    std::unordered_map<const Element*, std::string> kept;
+    std::vector<Element*> ask;
+    bool lost = false;
+    for (Element* e : all) {
+        if (e->tagName() != "LINK") continue;
+        const std::string href = isStylesheetLink(e) ? e->getAttribute("href") : std::string();
+        const std::string asked = linkHref(e);
+        if (!href.empty()) kept.emplace(e, href);
+        if (href == asked) continue;
+        if (!href.empty()) {
+            ask.push_back(e);   // the sheet it has stays until the new one is read
+            continue;
+        }
+        const size_t before = retainedSheets_.size();
+        retainedSheets_.erase(std::remove_if(retainedSheets_.begin(), retainedSheets_.end(),
+                                             [e](const RetainedSheet& rs) { return rs.owner == e && !rs.scope; }),
+                              retainedSheets_.end());
+        lost = lost || retainedSheets_.size() != before;
+    }
+    linkHrefs_ = std::move(kept);
+    if (s_sheetLoader)
+        for (Element* e : ask) s_sheetLoader(e);
+    return lost;
+}
+
+void Document::setLinkedSheet(Element* link, const AuthorSheet* sheet) {
+    auto it = std::find_if(retainedSheets_.begin(), retainedSheets_.end(),
+                           [link](const RetainedSheet& rs) { return rs.owner == link && !rs.scope; });
+    if (!sheet) {
+        if (it == retainedSheets_.end()) return;
+        retainedSheets_.erase(it);
+        rebuildCascade();
+        return;
+    }
+    RetainedSheet fresh{htmlayout::css::parse(sheet->css), nullptr, htmlayout::css::Origin::Author, false};
+    fresh.sheet.baseUrl = sheet->baseUrl;
+    fresh.sheet.file = sheet->file;
+    fresh.owner = link;
+    fresh.source = sheet->css;
+    if (it != retainedSheets_.end()) *it = std::move(fresh);
+    else retainedSheets_.push_back(std::move(fresh));
+    std::vector<Element*> all;
+    if (root_) collectElements(root_, all);
+    orderSheets(all);
+    rebuildCascade();
+}
+
 void Document::rebuildCascade() {
     cascade_.clear();
     for (auto& rs : retainedSheets_)
-        if (!rs.disabled)
+        if (sheetApplies(rs))
             cascade_.addStylesheet(rs.sheet, rs.scope, hasMediaContext_ ? &mediaContext_ : nullptr, rs.origin);
     mediaRebuilt_ = true;
     markDirty();
+}
+
+bool Document::registerCustomProperty(const htmlayout::css::PropertyRule& rule) {
+    if (!cascade_.registerProperty(rule)) return false;
+    rebuildCascade();
+    return true;
 }
 
 void Document::orderSheets(const std::vector<Element*>& order) {
@@ -72,7 +154,7 @@ void Document::orderSheets(const std::vector<Element*>& order) {
 // A <style> inserted at runtime (createElement("style") + head.appendChild, the
 // CSS-in-JS pattern) never went through parse(), so its rules aren't in the
 // cascade; one removed takes its rules with it; one whose text changed is
-// parsed again (unless a CSSOM edit owns its rules now). Runs from
+// parsed again (a CSSOM edit owns its rules until its children change). Runs from
 // resolveStyles when the tree's structure changed. Returns whether the rules
 // changed.
 bool Document::reconcileStyleElements() {
@@ -82,8 +164,7 @@ bool Document::reconcileStyleElements() {
     collectElements(root_, all);
     std::unordered_set<const Element*> connected;
     for (auto* e : all) {
-        const std::string& tag = e->tagName();
-        if (tag == "STYLE" || tag == "LINK") connected.insert(e);
+        if (isCssStyleElement(e) || e->tagName() == "LINK") connected.insert(e);
     }
 
     bool changed = sheetsStale_;
@@ -96,6 +177,7 @@ bool Document::reconcileStyleElements() {
                                          }),
                           retainedSheets_.end());
     if (retainedSheets_.size() != before) changed = true;
+    if (loadLinks(all)) changed = true;
 
     std::unordered_map<const Element*, size_t> byOwner;
     for (size_t idx = 0; idx < retainedSheets_.size(); ++idx) {
@@ -108,7 +190,7 @@ bool Document::reconcileStyleElements() {
     std::vector<size_t> fresh;  // indices into retainedSheets_ of sheets added here
     bool seenNew = false;
     for (auto* e : all) {
-        if (e->tagName() != "STYLE") {
+        if (!isCssStyleElement(e)) {
             if (e->tagName() == "LINK" && byOwner.count(e) && seenNew) appendedOnly = false;
             continue;
         }
@@ -122,10 +204,20 @@ bool Document::reconcileStyleElements() {
             rs.sheet = parseStyleElement(e, css);
             rs.source = std::move(css);
             changed = true;
+            if (s_sheetLoader) s_sheetLoader(e);
             continue;
         }
         std::string css = e->textContent();
-        if (css.empty()) continue;   // its content may be assigned after insertion
+        if (s_sheetLoader) s_sheetLoader(e);
+        if (css.empty()) {
+            // An empty one has a sheet too (its content may come later); it
+            // changes nothing in the cascade.
+            RetainedSheet rs{{}, nullptr, htmlayout::css::Origin::Author, false};
+            rs.owner = e;
+            retainedSheets_.push_back(std::move(rs));
+            e->setStyleSheetAdded(true);
+            continue;
+        }
         RetainedSheet rs{parseStyleElement(e, css), nullptr, htmlayout::css::Origin::Author, false};
         rs.owner = e;
         rs.source = std::move(css);
@@ -140,7 +232,7 @@ bool Document::reconcileStyleElements() {
         // sheets already in the cascade stay.
         for (size_t i : fresh) {
             auto& rs = retainedSheets_[i];
-            cascade_.addStylesheet(rs.sheet, rs.scope, hasMediaContext_ ? &mediaContext_ : nullptr, rs.origin);
+            if (sheetApplies(rs)) cascade_.addStylesheet(rs.sheet, rs.scope, hasMediaContext_ ? &mediaContext_ : nullptr, rs.origin);
         }
         return true;
     }
@@ -176,6 +268,11 @@ void Document::setOwnedSheetText(Element* owner, const std::string& css) {
         rs.sheet.file = file + " (as a script changed it)";
         rs.source = css;
         rs.edited = true;
+        if (!rs.scope) {  // (one that was empty may stand out of place)
+            std::vector<Element*> all;
+            if (root_) collectElements(root_, all);
+            orderSheets(all);
+        }
         rebuildCascade();
         return;
     }
@@ -188,6 +285,31 @@ void Document::setOwnedSheetDisabled(Element* owner, bool disabled) {
         rebuildCascade();
         return;
     }
+}
+
+void Document::forgetSheetEdit(const Element* owner) {
+    for (auto& rs : retainedSheets_) {
+        if (rs.owner != owner || rs.scope || !rs.edited) continue;
+        rs.edited = false;
+        rs.source.assign(1, '\0');  // no element's text: the reconcile reads it anew
+        styleElsDirty_ = true;
+    }
+}
+
+void Document::setOwnedSheetMedia(Element* owner, const std::string& media) {
+    for (auto& rs : retainedSheets_) {
+        if (!owner || rs.owner != owner) continue;
+        rs.mediaSet = true;
+        rs.media = media;
+        rebuildCascade();
+        return;
+    }
+}
+
+std::string Document::ownedSheetBase(const Element* owner) const {
+    for (const auto& rs : retainedSheets_)
+        if (owner && rs.owner == owner) return rs.sheet.baseUrl;
+    return {};
 }
 
 void Document::setAdoptedSheets(void* scope, const std::vector<std::string>& css) {
@@ -225,6 +347,7 @@ void Document::setAdoptedSheet(const htmlayout::css::Stylesheet& sheet) {
 }
 
 void Document::forgetSheetOwner(const Element* owner) {
+    linkHrefs_.erase(owner);
     for (auto& rs : retainedSheets_) {
         if (rs.owner != owner) continue;
         rs.owner = nullptr;
@@ -259,10 +382,27 @@ void Document::forgetShadowScope(const ShadowRoot* sr, bool keepAdopted) {
 }
 
 void Document::addShadowStylesheet(ShadowRoot* sr, const std::string& css, Element* owner) {
-    if (!sr || css.empty()) return;
+    if (!sr || (css.empty() && !owner)) return;
+    // An empty <style> has a sheet too; its text may come later.
+    const auto had = std::find_if(retainedSheets_.begin(), retainedSheets_.end(),
+                                  [owner](const RetainedSheet& rs) { return owner && rs.owner == owner; });
+    if (had != retainedSheets_.end() && (css.empty() || had->edited)) return;
     auto sheet = htmlayout::css::parse(css);
     sheet.file = "<style> in the shadow of <" + (sr->host() ? sr->host()->tagName() : std::string("?")) + ">";
     for (char& c : sheet.file) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (had != retainedSheets_.end()) {
+        had->sheet = std::move(sheet);
+        had->scope = static_cast<void*>(sr);
+        had->source = css;
+        rebuildCascade();
+        return;
+    }
+    if (css.empty()) {
+        RetainedSheet rs{std::move(sheet), static_cast<void*>(sr), htmlayout::css::Origin::Author, false};
+        rs.owner = owner;
+        retainedSheets_.push_back(std::move(rs));
+        return;
+    }
     addSheetToCascade(std::move(sheet), static_cast<void*>(sr));
     retainedSheets_.back().owner = owner;
     retainedSheets_.back().source = css;

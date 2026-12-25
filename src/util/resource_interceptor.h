@@ -27,6 +27,8 @@ using ResourceInterceptor = std::optional<InterceptedResource> (*)(const std::st
 /// `generation` names whose answers these are, so that a store keyed by what
 /// was loaded does not take one worker's answer for another's (interceptorTag).
 void setResourceInterceptor(ResourceInterceptor interceptor, uint64_t generation = 0);
+/// The same for a developer's tool (cdp/cdp_intercept.cpp), asked first.
+void setToolInterceptor(ResourceInterceptor interceptor, uint64_t generation);
 bool resourceInterceptorInstalled();
 /// "" with none installed.
 std::string interceptorTag();

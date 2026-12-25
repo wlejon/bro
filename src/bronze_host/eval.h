@@ -29,7 +29,7 @@ struct Compartment;
 /// (bronze `EvalOptions::classicScript`); `let`, `const` and `class` stay the
 /// unit's. `ClassicScripts`: several classic scripts joined into one unit, each
 /// entered by its `classicScriptMarker` statement
-/// (`Engine::combineClassicScripts`), so a function of a later script is not
+/// (`engine::ClassicScripts`), so a function of a later script is not
 /// yet defined while an earlier runs and each script's own `"use strict"`
 /// directive prologue is honoured.
 enum class ScriptGoal { Module, Unit, ClassicScript, ClassicScripts };
@@ -88,7 +88,7 @@ int takeClassicScriptMarker();
 /// unit set), or -1 outside a classic unit. Read without clearing it.
 int currentClassicScript();
 /// Records the document's classic <script> elements, in document order, as
-/// the page's classic scripts start (Engine::runClassicScripts): the
+/// its classic scripts start (engine::ClassicScripts::run): the
 /// elements document.currentScript names by currentClassicScript()'s
 /// ordinal. A script element inserted while they run is not one of them
 /// (dom_document.cpp).
@@ -97,7 +97,7 @@ void snapshotClassicScripts();
 /// running now (currentClassicScript's element): a trusted Event that neither
 /// bubbles nor cancels, as HTML fires at a script element whose fetch
 /// succeeded (after it ran) or failed (in place of running it). The unit's
-/// text carries it (Engine::combineClassicScripts); installClassicScriptEvents
+/// text carries it (engine::ClassicScripts); installClassicScriptEvents
 /// puts the function it calls on the realm's global.
 std::string classicScriptEventCall(const char* type);
 void installClassicScriptEvents();

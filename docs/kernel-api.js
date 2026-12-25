@@ -448,8 +448,8 @@ if (bro.kernel.gpu) {
 // a Worker to populate vertex/field data directly without structured-clone
 // copies; guard concurrent Worker writes with double-buffering + `Atomics`.
 //
-// Main thread only, like the GPU half; null in an iframe's document and on
-// a canvas that has another context (and the other contexts are null on it).
+// Main thread only, like the GPU half; null in an <appview> and on a canvas
+// that has another context (and the other contexts are null on it).
 // Errors: a non-KernelBuffer or an unknown format throws a TypeError; texels
 // past the buffer's end or a bad byteOffset (negative, fractional, not a
 // whole texel) a RangeError; present() inside

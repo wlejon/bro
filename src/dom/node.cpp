@@ -38,23 +38,24 @@ static Document* findDocument(Node* node) {
 // subtree's cached geometry, where the document-wide form throws the whole
 // layout tree away (~150ms on a few-thousand-element document). Idempotent —
 // it sets flags — so a caller that also marks explicitly costs nothing.
-static void notifyChildListChanged(Node* parent) {
+//
+// `child` is what came (`added`) or went.
+static void notifyChildListChanged(Node* parent, Node* child, bool added) {
     if (!parent) return;
     if (Document* doc = parent->document()) doc->noteValidityChange();
     if (parent->nodeType() == NodeType::Element) {
         auto* el = static_cast<Element*>(parent);
         el->markStructureDirty();
+        if (el->tagName() == "STYLE" && el->document()) el->document()->forgetSheetEdit(el);
         // A SHADOW HOST's child list is its shadow tree's slot input: the
         // light-DOM children are what `distributeSlots` hands to the <slot>
         // elements, so adding or removing one leaves the assignment cache
         // stale. A component that appends into itself after attaching its
         // shadow root — the ordinary build order — otherwise sees the new
         // child rendered nowhere and `assignedSlot` answer null forever.
-        if (el->hasShadow()) {
-            if (ShadowRoot* sr = el->shadowRoot()) sr->invalidateSlots();
-        }
+        if (ShadowRoot* sr = el->shadowRoot()) sr->lightChildChanged(child, added);
         // And a <slot> may have come or gone anywhere inside a shadow tree.
-        if (ShadowRoot* sr = el->containingShadowRoot()) sr->invalidateSlots();
+        if (ShadowRoot* sr = el->containingShadowRoot()) sr->shadowChildChanged(el, child);
         return;
     }
     // A ShadowRoot's child list is a SCOPE as well as a tree. Two things have
@@ -66,7 +67,7 @@ static void notifyChildListChanged(Node* parent) {
     // Node::appendChild, ShadowRoot::setInnerHTML, engine C++ — got neither,
     // and shadow CSS simply never reached the cascade.
     if (auto* sr = dynamic_cast<ShadowRoot*>(parent)) {
-        sr->invalidateSlots();
+        sr->shadowChildChanged(sr, child);
         Document* doc = sr->document();
         if (!doc && sr->host()) doc = sr->host()->document();
         sr->registerStyleElements(doc);
@@ -77,6 +78,8 @@ static void notifyChildListChanged(Node* parent) {
         if (doc) doc->markStructureDirty();
         return;
     }
+    // Nothing in a plain fragment is laid out.
+    if (parent->nodeType() == NodeType::DocumentFragment) return;
     if (auto* doc = findDocument(parent)) {
         doc->markStructureDirty();
     }
@@ -153,7 +156,7 @@ void Node::appendChild(Node* child) {
     // Live ranges: boundary points past the insertion index shift (DOM "insert").
     if (auto* doc = findDocument(this))
         doc->notifyChildInserted(this, static_cast<int>(children_.size()) - 1);
-    notifyChildListChanged(this);
+    notifyChildListChanged(this, child, true);
     notifyChildListMutation(this, child, nullptr, prev, nullptr);
 }
 
@@ -173,7 +176,7 @@ void Node::removeChild(Node* child) {
         notifyChildListMutation(this, nullptr, child, prev, next);
         (*it)->setParent(nullptr);
         children_.edit().erase(it);
-        notifyChildListChanged(this);
+        notifyChildListChanged(this, child, false);
     }
 }
 
@@ -201,7 +204,7 @@ void Node::insertBefore(Node* newChild, Node* refChild) {
         const int index = static_cast<int>(it - children_.begin());
         children_.edit().insert(it, newChild);
         if (auto* doc = findDocument(this)) doc->notifyChildInserted(this, index);
-        notifyChildListChanged(this);
+        notifyChildListChanged(this, newChild, true);
         notifyChildListMutation(this, newChild, nullptr, prev, refChild);
     }
 }

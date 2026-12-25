@@ -93,6 +93,7 @@ void DrawTraversal::drawTextDecorations(const std::vector<TextDecoration>& layer
     if (!(lineWidth > 0)) return;
     for (const TextDecoration& t : layers) {
         const float th = t.thickness;
+        const auto waveSwing = [](float thick) { return 0.5f + std::round(3 * thick + 0.5f); };
         const bromath::Color color = maskText_ ? cfromColor8({0, 0, 0, 255}) : t.color;
         // `y` is the line's middle; `away` the side a second line or a wave goes.
         const auto stretch = [&](float x, float width, float y, float away) {
@@ -117,7 +118,7 @@ void DrawTraversal::drawTextDecorations(const std::vector<TextDecoration>& layer
                 return;
             }
             // A wave as long as Chromium's, cut where the text ends.
-            const float period = 1 + 2 * std::round(2 * th + 0.5f), swing = 0.5f + std::round(3 * th + 0.5f);
+            const float period = 1 + 2 * std::round(2 * th + 0.5f), swing = waveSwing(th);
             const float mid = y + away * swing * 0.3f;
             std::snprintf(buf, sizeof buf, "M%g %g", x - std::fmod(x, period), mid);
             std::string d = buf;
@@ -134,9 +135,13 @@ void DrawTraversal::drawTextDecorations(const std::vector<TextDecoration>& layer
         const auto line = [&](float y, float away) {
             std::vector<std::pair<float, float>> gaps;
             if (text && t.skipInk != TextDecoration::SkipInk::None) {
-                const float half = t.style == TextDecoration::Style::Wavy ? 1.0f + std::round(3 * th + 0.5f) + th : th / 2;
+                // A wave's curve goes sqrt(3)/6 of the way to its control points.
+                const bool wavy = t.style == TextDecoration::Style::Wavy;
+                const float swing = waveSwing(th);
+                const float half = wavy ? 0.289f * swing + th / 2 : th / 2;
+                const float mid = wavy ? y + away * swing * 0.3f : y;
                 const float second = t.style == TextDecoration::Style::Double ? away * (th + 1) : 0.0f;
-                gaps = inkGaps(*text, lineX, baseline, y + std::min(second, 0.0f) - half, y + std::max(second, 0.0f) + half,
+                gaps = inkGaps(*text, lineX, baseline, mid + std::min(second, 0.0f) - half, mid + std::max(second, 0.0f) + half,
                                std::max(1.0f, th), t.skipInk == TextDecoration::SkipInk::All);
             }
             float from = lineX;
@@ -206,15 +211,7 @@ int DrawTraversal::beginPseudoEffects(dom::Element* host, const htmlayout::css::
             ++saved;
         }
     }
-    if (const std::string& c = styleOf(style, "clip-path"); !c.empty() && c != "none") {
-        auto pts = parseClipPathPolygon(c, bw, bh, fontSizeOf(style, 16));
-        if (!pts.empty()) {
-            for (auto& p : pts) { p.x += bx; p.y += by; }
-            renderer_->save();
-            renderer_->setClipPolygon(pts);
-            ++saved;
-        }
-    }
+    if (pushClipPath(*renderer_, style, bx, by, bw, bh)) ++saved;
     return saved;
 }
 

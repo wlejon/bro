@@ -5,6 +5,8 @@
 #include "bronze_host/host_storage.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_class.h"
+#include "bronze_host/host_compartment.h"
+#include "bronze_host/host_realm_link.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_events.h"
 #include "bronze_host/host_proxy.h"
@@ -18,7 +20,9 @@
 
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -220,37 +224,36 @@ void reloadHostStorage(const std::string& basePath) {
     util::readStorageFile(st.path, st.items);
 }
 
-static void dispatchStorageEvent(bool isSession,
-                                 const std::string* key,
-                                 const std::string* oldVal,
-                                 const std::string* newVal) {
+namespace {
+
+// A change as the documents that did not make it hear of it. Nothing for a
+// value there is none of: the key of clear(), the old value of a new item.
+struct StorageChange {
+    bool isSession = false;
+    std::string storage;  // which one changed: storageKey() where it was
+    std::optional<std::string> key, oldValue, newValue;
+    std::string url;      // of the document that changed it
+};
+
+// Names the storage the running document's localStorage or sessionStorage is.
+std::string storageKey(bool isSession) {
+    const std::string base = currentStorageBasePath();
+    return isSession ? base : storageFilePathFor(base);
+}
+
+Value textOrNull(const std::optional<std::string>& text) { return text ? ev::fromUtf8(*text) : ev::null(); }
+
+// At the running document's window, when the storage is its own too.
+void fireStorageEvent(const StorageChange& change) {
+    if (storageKey(change.isSession) != change.storage) return;
     // The StorageEventInit; the event is a real StorageEvent made from it.
     ObjectBuilder evObj;
-    if (key) {
-        evObj.set("key", ev::fromUtf8(*key));
-    } else {
-        evObj.set("key", ev::null());
-    }
-    if (oldVal) {
-        evObj.set("oldValue", ev::fromUtf8(*oldVal));
-    } else {
-        evObj.set("oldValue", ev::null());
-    }
-    if (newVal) {
-        evObj.set("newValue", ev::fromUtf8(*newVal));
-    } else {
-        evObj.set("newValue", ev::null());
-    }
+    evObj.set("key", textOrNull(change.key));
+    evObj.set("oldValue", textOrNull(change.oldValue));
+    evObj.set("newValue", textOrNull(change.newValue));
+    evObj.set("url", ev::fromUtf8(change.url));
 
-    std::string urlStr;
-    ev::GlobalValue loc = ev::globalValue("location");
-    if (loc.found && ev::isObject(loc.value)) {
-        Value hrefVal = ev::getProperty(loc.value, "href");
-        if (ev::isString(hrefVal)) urlStr = ev::toUtf8(hrefVal);
-    }
-    evObj.set("url", ev::fromUtf8(urlStr));
-
-    ev::GlobalValue storageGlobal = ev::globalValue(isSession ? "sessionStorage" : "localStorage");
+    ev::GlobalValue storageGlobal = ev::globalValue(change.isSession ? "sessionStorage" : "localStorage");
     if (storageGlobal.found && ev::isObject(storageGlobal.value)) {
         evObj.set("storageArea", storageGlobal.value);
     } else {
@@ -261,7 +264,30 @@ static void dispatchStorageEvent(bool isSession,
     if (ev::isObject(evt.get())) hostDispatchToWindow(evt.get(), /*trusted=*/true);
 }
 
-namespace {
+// Every other document sharing the storage hears of a change, as a task of its
+// own; the one that made it does not (HTML "broadcast").
+void broadcastStorageChange(bool isSession, std::optional<std::string> key, std::optional<std::string> oldValue,
+                            std::optional<std::string> newValue) {
+    const uint64_t self = currentCompartmentId();
+    std::shared_ptr<StorageChange> change;
+    for (const Compartment* c : allCompartments()) {
+        if (c->id == self || c->dying) continue;
+        if (!change) {
+            change = std::make_shared<StorageChange>();
+            change->isSession = isSession;
+            change->storage = storageKey(isSession);
+            change->key = std::move(key);
+            change->oldValue = std::move(oldValue);
+            change->newValue = std::move(newValue);
+            const ev::GlobalValue loc = ev::globalValue("location");
+            if (loc.found && ev::isObject(loc.value)) {
+                const Value href = ev::getProperty(loc.value, "href");
+                if (ev::isString(href)) change->url = ev::toUtf8(href);
+            }
+        }
+        postToRealm(realmLinkOfCompartment(c->id), [change] { fireStorageEvent(*change); });
+    }
+}
 
 // The key a Storage proxy answers with its kind ("local" / "session"), which
 // Storage.prototype's members read to find their map. Not a key a page can
@@ -273,21 +299,26 @@ StorageState& storageOf(bool isSession) { return isSession ? currentSessionStora
 void writeItem(bool isSession, const std::string& key, const std::string& val) {
     StorageState& st = storageOf(isSession);
     auto it = st.items.find(key);
-    const bool hasOld = it != st.items.end();
-    const std::string oldVal = hasOld ? it->second : std::string();
-    st.items[key] = val;
+    std::optional<std::string> oldVal;
+    if (it != st.items.end()) {
+        if (it->second == val) return;
+        oldVal = std::move(it->second);
+        it->second = val;
+    } else {
+        st.items.emplace(key, val);
+    }
     if (!isSession) scheduleSaveStorage(st);
-    dispatchStorageEvent(isSession, &key, hasOld ? &oldVal : nullptr, &val);
+    broadcastStorageChange(isSession, key, std::move(oldVal), val);
 }
 
 void removeItem(bool isSession, const std::string& key) {
     StorageState& st = storageOf(isSession);
     auto it = st.items.find(key);
     if (it == st.items.end()) return;
-    const std::string oldVal = it->second;
+    std::string oldVal = std::move(it->second);
     st.items.erase(it);
     if (!isSession) scheduleSaveStorage(st);
-    dispatchStorageEvent(isSession, &key, &oldVal, nullptr);
+    broadcastStorageChange(isSession, key, std::move(oldVal), std::nullopt);
 }
 
 // Which storage `self` is; throws "Illegal invocation" for anything else.
@@ -325,7 +356,7 @@ void decorateStorageProto(ObjectBuilder& b) {
         if (!st.items.empty()) {
             st.items.clear();
             if (!session) scheduleSaveStorage(st);
-            dispatchStorageEvent(session, nullptr, nullptr, nullptr);
+            broadcastStorageChange(session, std::nullopt, std::nullopt, std::nullopt);
         }
         return ev::undefined();
     });

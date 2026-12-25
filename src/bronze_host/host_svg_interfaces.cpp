@@ -8,11 +8,14 @@
 // without its own interface (or an unknown one) is a plain SVGElement.
 
 #include "bronze_host/host_html_interfaces.h"
+#include "bronze_host/host_reflect.h"
 #include "bronze_host/host_svg_interfaces.h"
+#include "bronze_host/host_url_reflect.h"
 
 #include <cctype>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 namespace bro::bronze_host {
@@ -72,7 +75,7 @@ constexpr SvgTag kSvgTagInterfaces[] = {
     {"SVGMaskElement", "SVGElement", "mask"},
     {"SVGPatternElement", "SVGElement", "pattern"},
     {"SVGMarkerElement", "SVGElement", "marker"},
-    {"SVGSymbolElement", "SVGElement", "symbol"},
+    {"SVGSymbolElement", "SVGGraphicsElement", "symbol"},
     {"SVGFilterElement", "SVGElement", "filter"},
     {"SVGTitleElement", "SVGElement", "title"},
     {"SVGDescElement", "SVGElement", "desc"},
@@ -131,11 +134,14 @@ void installSvgInterfaces() {
     for (size_t i = 0; i < kBaseCount; ++i) {
         g_svgBaseClasses[i].install(kSvgBases[i].name, 0, illegalSvgConstructor, nullptr);
         g_svgBaseClasses[i].inherit(*(*g_svgByName)[kSvgBases[i].parent]);
+        installReflection(kSvgBases[i].name, g_svgBaseClasses[i].prototype());
         (*g_svgByName)[kSvgBases[i].name] = &g_svgBaseClasses[i];
     }
     for (size_t i = 0; i < kTagCount; ++i) {
-        g_svgTagClasses[i].install(kSvgTagInterfaces[i].name, 0, illegalSvgConstructor, nullptr);
+        const bool link = std::string_view(kSvgTagInterfaces[i].tag) == "a";
+        g_svgTagClasses[i].install(kSvgTagInterfaces[i].name, 0, illegalSvgConstructor, link ? decorateUrlParts : nullptr);
         g_svgTagClasses[i].inherit(*(*g_svgByName)[kSvgTagInterfaces[i].parent]);
+        installReflection(kSvgTagInterfaces[i].name, g_svgTagClasses[i].prototype());
         (*g_svgByTag)[kSvgTagInterfaces[i].tag] = &g_svgTagClasses[i];
     }
 }

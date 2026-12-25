@@ -37,6 +37,10 @@ void setToStringTag(Value obj, const std::string& name);
 /// What it throws propagates.
 Value reflectGet(Value obj, Value key, Value receiver);
 
+/// obj[name], where what a getter throws propagates (ev::getProperty answers
+/// undefined for it): how a WebIDL dictionary reads its members.
+Value getOrThrow(Value obj, const char* name);
+
 /// Reflect.has(obj, key): membership without invoking accessors.
 bool reflectHas(Value obj, Value key);
 

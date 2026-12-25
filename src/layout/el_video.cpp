@@ -8,6 +8,7 @@
 #include <limits>
 #include <thread>
 
+#include "broaudio/bus_output.h"
 #include "broaudio/engine.h"
 #include "broaudio/media_element_output.h"
 #include "dom/element.h"
@@ -552,21 +553,26 @@ const std::shared_ptr<broaudio::MediaElementOutput>& ElVideo::graphOutput() {
     return graph_;
 }
 
+void ElVideo::setOutput(std::shared_ptr<broaudio::BusOutput> output) {
+    // The one it had is let go last: its bus is still in use until then.
+    output_.swap(output);
+    applyAudioVolume();
+}
+
 void ElVideo::applyAudioVolume() {
     if (graph_) {
         graphGain_ = graph_->gain;
         graphPan_ = graph_->pan;
         graphBus_ = graph_->bus;
     }
+    const int bus = graph_ ? graphBus_ : output_ ? output_->bus() : 0;
     if (live_)
         for (const auto& sound : live_->sounds)
-            sound->setLevel(muted_ ? 0.0f : static_cast<float>(volume_) * graphGain_, graphPan_, graphBus_);
+            sound->setLevel(muted_ ? 0.0f : static_cast<float>(volume_) * graphGain_, graphPan_, bus);
     if (!audioEngine_ || audioStreamId_ < 0) return;
     audioEngine_->setPlaybackGain(audioStreamId_, muted_ ? 0.0f : static_cast<float>(volume_) * graphGain_);
-    if (graph_) {
-        audioEngine_->setPlaybackPan(audioStreamId_, graphPan_);
-        audioEngine_->setPlaybackBus(audioStreamId_, graphBus_);
-    }
+    if (graph_) audioEngine_->setPlaybackPan(audioStreamId_, graphPan_);
+    audioEngine_->setPlaybackBus(audioStreamId_, bus);
 }
 
 void ElVideo::getContentSize(float& w, float& h) {
@@ -775,7 +781,7 @@ void ElVideo::pumpEvents(bool advanceClock) {
         }
     }
 
-    if (pendingCanPlayThrough_ && !pendingLoadedMetadata_ && isReady()) {
+    if (pendingCanPlayThrough_ && !pendingLoadedMetadata_ && !tracksLoading && isReady()) {
         pendingCanPlayThrough_ = false;
         for (const char* type : {"loadeddata", "canplay", "canplaythrough"})
             if (!fire(type)) return;
@@ -795,7 +801,7 @@ void ElVideo::pumpEvents(bool advanceClock) {
         // Unless a listener has sent it on again.
         if (!seeking_ && !fire("seeked")) return;
     }
-    if (pendingPlaying_ && isReady()) {
+    if (pendingPlaying_ && !pendingCanPlayThrough_ && isReady()) {
         pendingPlaying_ = waiting_ = false;
         if (!fire("playing")) return;
     }

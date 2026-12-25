@@ -1,6 +1,5 @@
-// <input pattern=...> must use the ECMAScript RegExp dialect (compiled with
-// the 'u' flag — the spec-sanctioned approximation of 'v'), implicitly anchored as ^(?:pattern)$, and
-// matched over the UTF-16 form of the value.
+// <input pattern=...> is an ECMAScript RegExp with the 'v' flag, implicitly
+// anchored as ^(?:pattern)$, matched over the UTF-16 form of the value.
 
 const root = document.getElementById('root');
 root.innerHTML = '<input id="p" type="text">';
@@ -46,6 +45,7 @@ assert(!check('日本語', '日本'), 'literal CJK prefix mismatches');
 // ---- invalid pattern → constraint ignored (element stays valid) -----------
 assert(check('(', 'anything'), 'unclosed group: pattern ignored, valid');
 assert(check('a{2,1}', 'zzz'), 'bad quantifier range: pattern ignored, valid');
+assert(check('a)(b', 'zzz'), 'a pattern only inside the anchors is none: ignored, valid');
 
 // ---- empty value never mismatches ----------------------------------------
 p.setAttribute('pattern', '\\d+');

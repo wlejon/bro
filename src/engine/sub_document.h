@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "dom/document.h"
 #include "engine/engine.h"
 #include "render/surface.h"
 #include "engine/app_loader.h"
@@ -12,6 +13,8 @@
 #include <memory>
 #include <string>
 #include <vector>
+
+namespace bro::util { struct ObjectURLData; }
 
 namespace bro::engine {
 
@@ -40,13 +43,26 @@ struct SubDocSource {
     std::string urlSuffix;    // the src's query and fragment ("?a=1#x"), kept for its URL
     AppManifest manifest;
     std::string html;
-    std::string authorStyles;
+    std::vector<dom::Document::AuthorSheet> sheets;  // one for each linked sheet, in order
+    std::string xmlType;      // the content type of an XML page (XHTML, SVG), else ""
+    bool image = false;       // a page made to show one picture
 };
 
 /// Resolve `srcAttr` against `basePath` (honouring asset mounts) and load the
-/// bro app it names.
+/// bro app it names. A blob: URL is a page of its own, based at `basePath`:
+/// markup as it is, an image or text shown, a PDF viewed. `held` is what the
+/// URL named when it was set, for one revoked since (null: looked up here).
+/// An image file, and a data: URL of an image, is a page showing it. Any other
+/// data: URL is refused: the web gives it an origin of its own, and here it
+/// would run as the app's page.
 SubDocSource loadSubDocSource(const std::string& basePath, const std::string& srcAttr,
-                              const util::AssetMounts* mounts, const char* what);
+                              const util::AssetMounts* mounts, const char* what,
+                              std::shared_ptr<const util::ObjectURLData> held = nullptr);
+
+/// An <iframe>'s srcdoc as a page (its URL about:srcdoc), and the page a frame
+/// that names none shows (about:blank), both based at the frame's own page.
+SubDocSource srcdocSource(const std::string& basePath, const std::string& html, const util::AssetMounts* mounts);
+SubDocSource blankSource(const std::string& basePath);
 
 /// Parse the loaded HTML into a fresh Document whose media context is the
 /// sub-doc's own box, its transitions and animations on `clock` (the engine's
@@ -62,19 +78,12 @@ void finishSubDocLoad(SubDocRef d, const SubDocSource& src,
                       render::Renderer* renderer, const std::function<broaudio::Engine*()>& audio,
                       layout::ShapedTextMetrics& metrics);
 
-/// Log a clear warning for each <iframe> in a sub-document that cannot host one.
-void warnNestedIframes(SubDocRef d, const char* what);
-
 /// Report whether it needs (re)recording this frame — never recorded, DOM changed, or animating.
 bool tickSubDoc(SubDocRef d, double nowMs);
 
-/// Main thread: style + lay the sub-document out at its box, stage its canvas
-/// commands, and record its paint into `cmdBuffer`.
-void recordSubDoc(SubDocRef d, render::RecordingRenderer* rec,
-                  layout::DrawTraversal* traversal, layout::ShapedTextMetrics& metrics);
-
-/// Raster thread: replay `cmdBuffer` into a box-sized surface and publish it
-/// (a GPU image once `renderer` has submitted it, at endFrame).
+/// Raster thread: replay `cmdBuffer` (Engine::Impl::recordHostedDoc's) into a
+/// box-sized surface and publish it (a GPU image once `renderer` has submitted
+/// it, at endFrame).
 void replaySubDoc(SubDocRef d, render::SurfaceRenderer* renderer);
 
 /// Draw a canvas where it lies in a sub-document or panel (one surface, its

@@ -20,6 +20,10 @@ const d = make('date', ''); d.valueAsDate = new Date(Date.UTC(2024, 1, 29)); sam
 assert(threw(() => { make('text', '').valueAsNumber = 1; }) === 'InvalidStateError', 'text throws');
 const s = make('number', '0.2', { step: 0.1, max: 0.45 }); s.stepUp(); same(s.value, '0.3', 'up'); s.stepUp(5); same(s.value, '0.4', 'up to max'); s.stepDown(2); same(s.value, '0.2', 'down');
 const o = make('number', '7', { step: 5 }); o.stepUp(); same(o.value, '10', 'to the next step');
+const st = (value, attrs, n = 1, type = 'number') => { const e = make(type, value, attrs); n > 0 ? e.stepUp(n) : e.stepDown(-n); return e.value; };
+same(st('3', { min: 7 }, -1), '3', 'down from under the min'); same(st('', { min: 7 }, -1), '7', 'from nothing, to the min');
+same(st('0', { min: 10, max: 5 }), '0', 'no range'); same(st('0', { step: 3, max: 7 }, 3), '6', 'the last step under the max'); same(st('20:13', { min: '21:13' }, -1, 'time'), '20:13', 'a time');
+assert(threw(() => { d.valueAsDate = {}; }) === 'TypeError' && threw(() => { make('text', '').valueAsNumber = Infinity; }) === 'TypeError', 'neither a Date nor finite');
 const w = make('date', '2026-12-31'); w.stepUp(); same(w.value, '2027-01-01', 'a day');
 
 const t = document.createElement('template');

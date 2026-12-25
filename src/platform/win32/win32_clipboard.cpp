@@ -20,7 +20,7 @@
 #include "platform/clipboard.h"
 #include "platform/win32/win32_backend.h"
 
-
+#include <cstdio>
 #include <cstring>
 
 namespace bro::platform::win32 {
@@ -68,6 +68,21 @@ HGLOBAL textGlobal(const std::vector<uint8_t>& utf8) {
         crlf.push_back(w[i]);
     }
     return toGlobal(crlf.c_str(), (crlf.size() + 1) * sizeof(wchar_t));
+}
+
+// Markup as the "HTML Format": a header of byte offsets, ten digits each so
+// that their own length is known, then the document around the fragment.
+std::string htmlFormat(const std::vector<uint8_t>& html) {
+    const std::string open = "<html><body><!--StartFragment-->", close = "<!--EndFragment--></body></html>";
+    const auto header = [](size_t start, size_t end, size_t from, size_t to) {
+        char buf[160];
+        snprintf(buf, sizeof buf,
+                 "Version:0.9\r\nStartHTML:%010zu\r\nEndHTML:%010zu\r\nStartFragment:%010zu\r\nEndFragment:%010zu\r\n",
+                 start, end, from, to);
+        return std::string(buf);
+    };
+    const size_t start = header(0, 0, 0, 0).size(), from = start + open.size(), to = from + html.size();
+    return header(start, to + close.size(), from, to) + open + std::string(html.begin(), html.end()) + close;
 }
 
 // A PNG's length up to the end of its IEND chunk: GlobalSize rounds a block
@@ -124,6 +139,11 @@ Result setData(const std::vector<ClipboardData>& items) {
                 add(CF_DIBV5, toGlobal(v5.data(), v5.size()));
             }
         } else {
+            // What Office and browsers paste as rich text, beside the MIME name.
+            if (it.mimeType == "text/html") {
+                const std::string html = htmlFormat(it.bytes);
+                add(RegisterClipboardFormatW(L"HTML Format"), toGlobal(html.c_str(), html.size() + 1));
+            }
             add(RegisterClipboardFormatA(it.mimeType.c_str()), toGlobal(it.bytes.data(), it.bytes.size()));
         }
     }

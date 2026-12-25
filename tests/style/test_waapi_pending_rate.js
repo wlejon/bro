@@ -11,7 +11,7 @@ root.innerHTML = '<div id="box" style="width:100px;height:20px"></div>';
 const box = document.getElementById('box');
 
 const b = box.animate({ width: ['100px', '300px'] }, { duration: 200, iterations: 2, direction: 'alternate' });
-assert(b.pending === false, 'a fresh animation is not pending here');
+assert(b.pending === true, 'a fresh animation waits for the next frame to play');
 b.reverse();
 assert(b.playbackRate === 1, 'playbackRate answers the old rate until ready, got ' + b.playbackRate);
 assert(b.pending === true, 'reverse() leaves the animation pending');
@@ -38,18 +38,25 @@ assert(c.currentTime === before, 'the current time holds');
 advanceTime(16);
 assert(c.playbackRate === 2 && c.pending === false, 'applied on the next frame');
 advanceTime(100);
-assert(Math.abs(c.currentTime - (before + 200)) < 1, 'runs at the new rate from where it was, got ' + c.currentTime);
+// (A pending play is ready as of the time it was asked for: 116 ms at 2.)
+assert(Math.abs(c.currentTime - (before + 232)) < 1, 'runs at the new rate from where it was, got ' + c.currentTime);
 
-// Setting playbackRate applies at once and drops a pending rate.
+// Setting playbackRate applies at once and drops a pending rate; the play
+// that was waiting with it still waits.
 c.updatePlaybackRate(3);
 c.playbackRate = 0.5;
-assert(c.playbackRate === 0.5 && c.pending === false, 'playbackRate = x applies at once');
+assert(c.playbackRate === 0.5, 'playbackRate = x applies at once');
 advanceTime(16);
-assert(c.playbackRate === 0.5, 'the dropped pending rate is not applied later');
+assert(c.playbackRate === 0.5 && c.pending === false, 'the dropped pending rate is not applied later');
 
-// On a paused animation updatePlaybackRate applies at once.
+// On a paused animation updatePlaybackRate applies at once; with the pause
+// itself still pending, along with it.
 const d = box.animate({ opacity: [1, 0] }, { duration: 1000 });
 d.pause();
+d.updatePlaybackRate(2);
+assert(d.playbackRate === 1 && d.pending === true, 'pausing: applied with the pause');
+advanceTime(16);
+assert(d.playbackRate === 2 && d.pending === false && d.playState === 'paused', 'the pause took hold');
 d.updatePlaybackRate(-1);
 assert(d.playbackRate === -1 && d.pending === false, 'paused: applied at once');
 b.cancel(); c.cancel(); d.cancel();

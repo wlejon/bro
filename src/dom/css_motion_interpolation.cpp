@@ -2,6 +2,8 @@
 // offset-* properties (Motion Path 1): `none` is the identity, a missing
 // component its default, lengths of different units meet in calc().
 
+#include "dom/css_transform_matrix.h"
+#include "dom/length_sum.h"
 #include "dom/motion_path.h"
 #include "gfx/path.h"
 
@@ -49,11 +51,16 @@ bool mixLength(const std::string& a, const std::string& b, double t, std::string
         if (ub.empty() && vb == 0) ub = ua;
         if (ua.empty()) ua = "px";
         if (ub.empty()) ub = "px";
-        if (ua == ub) out = number(va + (vb - va) * t) + ua;
-        else out = "calc(" + number(va * (1 - t)) + ua + " + " + number(vb * t) + ub + ")";
-        return true;
+        if (ua == ub) {
+            out = number(va + (vb - va) * t) + ua;
+            return true;
+        }
     }
     if ((!da && !isMath(a)) || (!db && !isMath(b))) return false;
+    if (const auto x = parseLengthSum(a), y = parseLengthSum(b); x && y) {
+        out = mixLengthSums(*x, *y, t).text();
+        return true;
+    }
     out = "calc(" + a + " * " + number(1 - t) + " + " + b + " * " + number(t) + ")";
     return true;
 }
@@ -75,27 +82,34 @@ std::vector<std::string> wordsOf(const std::string& v) {
     return splitValueWords(v);
 }
 
+// The lengths of a translate, those at the end that move nothing left out.
+std::string translateText(std::vector<std::string> parts) {
+    while (parts.size() > 1 && (parts.back() == "0px" || parts.back() == "0")) parts.pop_back();
+    std::string out;
+    for (const std::string& p : parts) out += (out.empty() ? "" : " ") + p;
+    return out;
+}
+
 bool mixTranslate(const std::string& from, const std::string& to, double t, std::string& out) {
     std::vector<std::string> a = wordsOf(from), b = wordsOf(to);
     const size_t n = std::max(a.size(), b.size());
     if (n > 3) return false;
+    if (n == 0) {
+        out = "none";
+        return true;
+    }
     a.resize(n, "0px");
     b.resize(n, "0px");
-    out.clear();
-    for (size_t i = 0; i < n; ++i) {
-        std::string part;
-        if (!mixLength(a[i], b[i], t, part)) return false;
-        if (i) out += ' ';
-        out += part;
-    }
-    if (n == 0) out = "none";
+    std::vector<std::string> parts(n);
+    for (size_t i = 0; i < n; ++i)
+        if (!mixLength(a[i], b[i], t, parts[i])) return false;
+    out = translateText(std::move(parts));
     return true;
 }
 
-bool scaleOf(const std::string& v, double (&s)[3], size_t& count) {
+bool scaleOf(const std::string& v, double (&s)[3]) {
     const std::vector<std::string> w = wordsOf(v);
     if (w.size() > 3) return false;
-    count = std::max(count, w.size());
     for (size_t i = 0; i < w.size(); ++i) {
         std::string unit;
         if (!dimension(w[i], s[i], unit) || (!unit.empty() && unit != "%")) return false;
@@ -105,30 +119,58 @@ bool scaleOf(const std::string& v, double (&s)[3], size_t& count) {
     return true;
 }
 
+// A scale with only the factors it needs: `2`, `2 1`, `2 2 3`.
+std::string scaleText(const double (&s)[3]) {
+    const std::string x = number(s[0]), y = number(s[1]), z = number(s[2]);
+    if (z != "1") return x + " " + y + " " + z;
+    return x == y ? x : x + " " + y;
+}
+
 bool mixScale(const std::string& from, const std::string& to, double t, std::string& out) {
-    double a[3] = {1, 1, 1}, b[3] = {1, 1, 1};
-    size_t count = 0;
-    if (!scaleOf(from, a, count) || !scaleOf(to, b, count)) return false;
-    out.clear();
-    for (size_t i = 0; i < std::max<size_t>(count, 2); ++i) {
-        if (i) out += ' ';
-        out += number(a[i] + (b[i] - a[i]) * t);
+    if (from == "none" && to == "none") {
+        out = "none";
+        return true;
     }
+    double a[3] = {1, 1, 1}, b[3] = {1, 1, 1};
+    if (!scaleOf(from, a) || !scaleOf(to, b)) return false;
+    for (int i = 0; i < 3; ++i) a[i] += (b[i] - a[i]) * t;
+    out = scaleText(a);
     return true;
 }
 
 struct Rotation {
-    double axis[3] = {0, 0, 1};
+    double axis[3] = {0, 0, 1};  // as written, of any length
     double deg = 0;
     bool none = false;
+
+    AxisAngle unit() const {
+        const double len = std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+        if (len < 1e-9) return {};  // about no axis it does nothing
+        return {{axis[0] / len, axis[1] / len, axis[2] / len}, deg};
+    }
 };
 
+// `90deg` about z, `x 90deg` and `y 90deg`, else the axis and the angle.
+std::string rotateText(const Rotation& r) {
+    const std::string x = number(r.axis[0]), y = number(r.axis[1]), z = number(r.axis[2]);
+    const auto zero = [](const std::string& s) { return s == "0" || s == "-0"; };
+    // Along a negative axis is the other way about the positive one.
+    const auto about = [&](double along) { return number(along < 0 ? -r.deg : r.deg) + "deg"; };
+    if (zero(x) && zero(y) && !zero(z)) return about(r.axis[2]);
+    if (zero(y) && zero(z) && !zero(x)) return "x " + about(r.axis[0]);
+    if (zero(x) && zero(z) && !zero(y)) return "y " + about(r.axis[1]);
+    return x + " " + y + " " + z + " " + number(r.deg) + "deg";
+}
+
 bool rotationOf(const std::string& v, Rotation& r) {
-    const std::vector<std::string> w = wordsOf(v);
+    std::vector<std::string> w = wordsOf(v);
     if (w.empty()) {
         r.none = true;
         return true;
     }
+    // The angle may come first: `90deg x`.
+    if (w.size() > 1 && w[0].size() > 1 && std::isalpha(static_cast<unsigned char>(w[0].back())))
+        std::rotate(w.begin(), w.begin() + 1, w.end());
     if (!toDegrees(w.back(), r.deg)) return false;
     if (w.size() == 1) return true;
     if (w.size() == 2) {
@@ -137,15 +179,10 @@ bool rotationOf(const std::string& v, Rotation& r) {
         return true;
     }
     if (w.size() != 4) return false;
-    double len = 0;
     for (int i = 0; i < 3; ++i) {
         std::string unit;
         if (!dimension(w[i], r.axis[i], unit) || !unit.empty()) return false;
-        len += r.axis[i] * r.axis[i];
     }
-    len = std::sqrt(len);
-    if (len < 1e-9) return false;
-    for (double& c : r.axis) c /= len;
     return true;
 }
 
@@ -158,39 +195,15 @@ bool mixRotate(const std::string& from, const std::string& to, double t, std::st
     }
     if (a.none) std::copy(b.axis, b.axis + 3, a.axis);
     if (b.none) std::copy(a.axis, a.axis + 3, b.axis);
-    double dot = 0;
-    for (int i = 0; i < 3; ++i) dot += a.axis[i] * b.axis[i];
-    Rotation r = a;
-    if (dot > 1 - 1e-6) {
-        r.deg = a.deg + (b.deg - a.deg) * t;
-    } else {
-        // Different axes: the shortest turn between the two orientations.
-        double q[2][4];
-        const Rotation* ends[2] = {&a, &b};
-        for (int k = 0; k < 2; ++k) {
-            const double half = ends[k]->deg * kPi / 360.0;
-            for (int i = 0; i < 3; ++i) q[k][i] = ends[k]->axis[i] * std::sin(half);
-            q[k][3] = std::cos(half);
-        }
-        double c = 0;
-        for (int i = 0; i < 4; ++i) c += q[0][i] * q[1][i];
-        if (c < 0) {
-            c = -c;
-            for (double& v : q[1]) v = -v;
-        }
-        const double angle = std::acos(std::min(c, 1.0));
-        const double s = std::sin(angle);
-        const double wa = s > 1e-6 ? std::sin((1 - t) * angle) / s : 1 - t;
-        const double wb = s > 1e-6 ? std::sin(t * angle) / s : t;
-        double m[4];
-        for (int i = 0; i < 4; ++i) m[i] = q[0][i] * wa + q[1][i] * wb;
-        const double sinHalf = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
-        r.deg = 2 * std::atan2(sinHalf, m[3]) * 180.0 / kPi;
-        if (sinHalf > 1e-9)
-            for (int i = 0; i < 3; ++i) r.axis[i] = m[i] / sinHalf;
-    }
-    if (r.axis[2] > 1 - 1e-9) out = number(r.deg) + "deg";
-    else out = number(r.axis[0]) + " " + number(r.axis[1]) + " " + number(r.axis[2]) + " " + number(r.deg) + "deg";
+    const AxisAngle x = a.unit(), y = b.unit();
+    const AxisAngle mixed = mixRotations(x, y, t);
+    Rotation r;
+    r.deg = mixed.degrees;
+    std::copy(mixed.axis, mixed.axis + 3, r.axis);
+    // About the axis of one of them: as that one has it written.
+    if (std::equal(mixed.axis, mixed.axis + 3, x.axis)) std::copy(a.axis, a.axis + 3, r.axis);
+    else if (std::equal(mixed.axis, mixed.axis + 3, y.axis)) std::copy(b.axis, b.axis + 3, r.axis);
+    out = rotateText(r);
     return true;
 }
 
@@ -261,7 +274,7 @@ std::optional<gfx::Path> pathOf(const std::string& v) {
     if (open == std::string::npos) return std::nullopt;
     const size_t close = v.find(v[open], open + 1);
     if (close == std::string::npos) return std::nullopt;
-    return gfx::parseSvgPath(std::string_view(v).substr(open + 1, close - open - 1));
+    return gfx::wholeSvgPath(std::string_view(v).substr(open + 1, close - open - 1));
 }
 
 struct Ray {
@@ -331,8 +344,44 @@ bool mixPath(const std::string& from, const std::string& to, double t, std::stri
 
 }  // namespace
 
+std::string individualTransformText(const std::string& property, const std::string& value) {
+    if (value.empty() || value == "none") return value;
+    if (property == "translate") {
+        std::vector<std::string> parts = splitValueWords(value);
+        for (std::string& p : parts)
+            if (const auto sum = parseLengthSum(p)) p = sum->text();
+        return parts.empty() ? value : translateText(std::move(parts));
+    }
+    if (property == "scale") {
+        double s[3] = {1, 1, 1};
+        return scaleOf(value, s) ? scaleText(s) : value;
+    }
+    Rotation r;
+    return property == "rotate" && rotationOf(value, r) ? rotateText(r) : value;
+}
+
+bool originParts(const std::string& property, const std::string& value, std::string (&out)[3]) {
+    std::vector<std::string> words = splitValueWords(value);
+    out[2] = "0px";
+    if (property == "transform-origin" && words.size() == 3) {
+        out[2] = words.back();
+        words.pop_back();
+    }
+    std::string xy[2];
+    if (!positionPair(words, xy)) return false;
+    out[0] = std::move(xy[0]);
+    out[1] = std::move(xy[1]);
+    return true;
+}
+
+std::string originText(const std::string (&parts)[3]) {
+    const bool flat = parts[2] == "0px" || parts[2] == "0";
+    return parts[0] + " " + parts[1] + (flat ? "" : " " + parts[2]);
+}
+
 bool isMotionProperty(const std::string& property) {
-    return property == "translate" || property == "rotate" || property == "scale" ||
+    return property == "translate" || property == "rotate" || property == "scale" || property == "transform-origin" ||
+           property == "perspective-origin" ||
            (property.rfind("offset-", 0) == 0 &&
             (property == "offset-path" || property == "offset-distance" || property == "offset-rotate" ||
              property == "offset-anchor" || property == "offset-position"));
@@ -343,6 +392,14 @@ bool interpolateMotionValue(const std::string& property, const std::string& from
     if (property == "translate") return mixTranslate(from, to, t, out);
     if (property == "scale") return mixScale(from, to, t, out);
     if (property == "rotate") return mixRotate(from, to, t, out);
+    if (property == "transform-origin" || property == "perspective-origin") {
+        std::string a[3], b[3], mixed[3];
+        if (!originParts(property, from, a) || !originParts(property, to, b)) return false;
+        for (int i = 0; i < 3; ++i)
+            if (!mixLength(a[i], b[i], t, mixed[i])) return false;
+        out = originText(mixed);
+        return true;
+    }
     if (property == "offset-path") return mixPath(from, to, t, out);
     if (property == "offset-distance") return mixLength(from, to, t, out);
     if (property == "offset-rotate") {

@@ -275,6 +275,16 @@ pub fn position(fc: vec2<f32>, d: f32) -> vec3<f32> {
 // premultiplied, what it lets through thinned by its alpha but its
 // reflection (its light with no body: black, a dielectric's 4 % at normal
 // incidence and more at grazing) whole over what shows through.
+// Fog thins what it hides, so that what is behind the canvas shows. Over a sky of the scene's own
+// (an environment drawn as the background) that is the sky, and a solid surface, which has already
+// replaced it, stays solid.
+fn faded(alpha: f32, fog: f32, blended: bool) -> f32 {
+    if (!blended && lighting::lighting.ibl_params.x > 0.5) {
+        return alpha;
+    }
+    return mix(alpha, 0.0, fog);
+}
+
 pub fn light(s: Surface, pos: vec3<f32>, occlusion: f32, blended: bool) -> vec4<f32> {
     return light_voxel(s, pos, occlusion, blended, -1.0).color;
 }
@@ -382,7 +392,7 @@ pub fn light_with(dry: Surface, pos: vec3<f32>, occlusion: f32, blended: bool, s
         if ((flags & REFLECTANCE) != 0u) {
             alpha = reflectance(s.normal, view, s.base_color, s.metallic, s.roughness);
         }
-        alpha = mix(alpha, 0.0, air.fade);
+        alpha = faded(alpha, air.fade, blended);
         // (What it mirrors is as bright however thin it is; nothing shows through at 1.)
         if (blended && alpha < 0.998) {
             var bare = ls;
@@ -394,7 +404,7 @@ pub fn light_with(dry: Surface, pos: vec3<f32>, occlusion: f32, blended: bool, s
         }
     }
     if ((flags & UNLIT) != 0u) {
-        alpha = mix(alpha, 0.0, air.fade);
+        alpha = faded(alpha, air.fade, blended);
         if (blended) {
             color *= alpha;
         }

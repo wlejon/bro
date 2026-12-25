@@ -15,6 +15,7 @@ Rect Filter::reach(const Rect& r) const {
         }
         case Kind::Dilate: out = out.outset(p[0], p[1]); break;
         case Kind::Displace: out = out.outset(std::fabs(p[0]) * 0.5f, std::fabs(p[0]) * 0.5f); break;
+        case Kind::Convolve: out = out.outset(1.5f * p[0], 1.5f * p[1]); break;   // the steps rounded to pixels
         case Kind::Merge: case Kind::Blend: case Kind::Arithmetic:
             for (size_t k = 1; k < in.size(); ++k) out = out.join(input(k));
             break;
@@ -25,7 +26,8 @@ Rect Filter::reach(const Rect& r) const {
                        kind == Kind::Diffuse || kind == Kind::Specular ||
                        (kind == Kind::ColorMatrix && values.size() >= 20 && values[19] != 0) ||
                        (kind == Kind::Table && table.size() >= 1024 && table[768] != 0) ||
-                       (kind == Kind::Arithmetic && p[3] != 0) || (kind == Kind::Blur && tile != Tile::None);
+                       (kind == Kind::Arithmetic && p[3] != 0) ||
+                       ((kind == Kind::Blur || kind == Kind::Convolve) && tile != Tile::None);
     if (fills) out = {-1e6f, -1e6f, 1e6f, 1e6f};
     return crop ? out.intersect(*crop) : out;
 }
@@ -46,6 +48,11 @@ Rect Filter::needs(Rect r, float pixel) const {
         case Kind::Displace: {
             const float d = std::fabs(p[0]) * 0.5f + pixel;
             return input(0, r.outset(d, d)).join(input(1, r));
+        }
+        case Kind::Convolve: {
+            // Its steps are whole pixels, and one at least.
+            const float d = std::max(1.5f, pixel);
+            return input(0, tile == Tile::None ? r.outset(p[0] * d + pixel, p[1] * d + pixel) : from.outset(pixel, pixel));
         }
         case Kind::Repeat: return input(0, from.outset(pixel, pixel));
         case Kind::Flood: case Kind::Paint: case Kind::Turbulence: return {};

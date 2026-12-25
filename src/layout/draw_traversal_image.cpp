@@ -77,7 +77,11 @@ std::shared_ptr<const render::DecodedImage> DrawTraversal::paintImage(const std:
 
 std::shared_ptr<const render::DecodedImage> DrawTraversal::elementPaintImage(dom::Element* elem, bool oriented) {
     std::shared_ptr<render::ImageRequest> req = elem->imageRequest();
+    // The source it chose (image_candidates.h).
+    const std::string& chosen = elem->imageProbedSrc();
     if (!req) {
+        // A lazy one waiting for the viewport.
+        if (!chosen.empty()) return nullptr;
         // An <img> whose load has not started (markup the replaced-element
         // pass has not reached): the painter asks for its src itself.
         return paintImage(elem->getAttribute("src"), oriented, elem);
@@ -87,7 +91,7 @@ std::shared_ptr<const render::DecodedImage> DrawTraversal::elementPaintImage(dom
     // image-orientation: none on a photo that carries a turn: the pixels as
     // stored, a request of their own.
     if (img && !oriented && img->orientation != 1 && !img->isSvg)
-        return paintImage(elem->getAttribute("src"), /*oriented=*/false, elem);
+        return paintImage(chosen, /*oriented=*/false, elem);
     return currentFrame(std::move(img), elem);
 }
 

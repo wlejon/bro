@@ -1,4 +1,5 @@
 #include "bronze_host/host_canvas_pattern.h"
+#include "bronze_host/host_canvas_source.h"
 #include "bronze_host/host_offscreen_canvas.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_compartment.h"
@@ -143,11 +144,8 @@ PatternSource resolvePatternSource(Value srcIn) {
                 out.threw = true;
                 return out;
             }
-            if (el->webgpuContext()) {
-                std::vector<uint8_t> px;
-                int w = 0, h = 0;
-                if (readWebGPUCanvas(el, px, w, h))
-                    out.image = gfx::Image::copy(px.data(), w, h, static_cast<size_t>(w) * 4, false);
+            if (isGpuCanvas(el)) {
+                out.image = gpuCanvasPicture(el);
                 if (!out.image) out.bad = true;
                 return out;
             }

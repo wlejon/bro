@@ -33,17 +33,40 @@ void IceAgent::gather(Micros now) {
             servers_.push_back(std::move(server));
         }
     }
-    if (!config_.relayOnly) {
-        uint16_t preference = 65535;
-        for (const NetAddress& host : config_.hosts) {
-            const NetAddress* const none = nullptr;
-            tell(Candidate::Type::Host, host, preference--, none, hostOf(host));
-        }
-    }
+    tellHosts();
     for (size_t i = 0; i < servers_.size(); ++i) startServer(i, now);
     checkGathered();
     setWake(now);
     flush();
+}
+
+void IceAgent::tellHosts() {
+    if (config_.relayOnly) return;
+    uint16_t preference = 65535;
+    for (const NetAddress& host : config_.hosts) {
+        const NetAddress* const none = nullptr;
+        tell(Candidate::Type::Host, host, preference--, none, hostOf(host));
+    }
+}
+
+void IceAgent::gatheringAgain() {
+    if (gathering_ != IceGathering::Complete) return;
+    gathering_ = IceGathering::Gathering;
+    events_.push_back([this] { if (callbacks_.gathering) callbacks_.gathering(IceGathering::Gathering); });
+}
+
+// With other hosts than before, in the same generation.
+void IceAgent::gatherMore(Micros now) {
+    if (gathering_ == IceGathering::New) return;  // gather() will
+    gatheringAgain();
+    tellHosts();
+    for (size_t i = 0; i < servers_.size(); ++i) {
+        Server& s = servers_[i];
+        // An address on a relay may still be ours, from a network that stays.
+        if (s.turn && s.turn->state() == TurnClient::State::Ready) s.turn->confirm(now);
+        else startServer(i, now);
+    }
+    checkGathered();
 }
 
 void IceAgent::startServer(size_t index, Micros now) {
@@ -128,12 +151,27 @@ bool IceAgent::fromServer(const NetAddress& from, ByteView datagram, Micros now)
     return false;
 }
 
+void IceAgent::serverLost(const NetAddress& address, Micros now) {
+    if (state_ == IceState::Closed) return;
+    now_ = now;
+    for (size_t i = 0; i < servers_.size(); ++i) {
+        if (!servers_[i].turn || servers_[i].config.address != address) continue;
+        servers_[i].turn->lost();
+        watchRelay(i, now);
+    }
+    setWake(now);
+    flush();
+}
+
 void IceAgent::watchRelay(size_t index, Micros now) {
     Server& s = servers_[index];
     const Base base = static_cast<Base>(index) + 1;
     if (s.turn->state() == TurnClient::State::Ready && !s.relayTold) {
         s.relayTold = true;
         s.done = true;
+        s.again = true;
+        // Those of an address it had before, with their permissions.
+        std::erase_if(pairs_, [base](const Pair& p) { return p.base == base; });
         const auto mapped = s.turn->mapped();
         if (mapped) tellReflexive(*mapped, now);
         tell(Candidate::Type::Relayed, s.turn->relayed(), static_cast<uint16_t>(65535 - index),
@@ -157,6 +195,10 @@ void IceAgent::watchRelay(size_t index, Micros now) {
             for (Pair& p : pairs_)
                 if (p.base != base && !p.nominating) p.state = Pair::State::Waiting;
             setState(IceState::Checking);
+        }
+        if (std::exchange(s.again, false)) {
+            gatheringAgain();
+            startServer(index, now);
         }
         checkGathered();
     }

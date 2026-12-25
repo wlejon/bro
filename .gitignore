@@ -55,6 +55,7 @@ build.bat
 
 # app runtime
 .storage.json
+.cookies.json
 .service-workers.json
 .caches/
 

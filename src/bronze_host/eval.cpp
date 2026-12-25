@@ -1,10 +1,12 @@
 #include "bronze_host/eval.h"
 #include "bronze_host/eval_jit.h"
+#include "bronze_host/eval_reads.h"
 #include "bronze_host/host_access.h"
 #include "bronze_host/host_context.h"
 #include "bronze_host/host_gc.h"
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_compartment.h"
+#include "bronze_host/host_trusted_types.h"
 
 #include "api/api.h"  // brokit::api::RequireDirGuard
 #include "embed/embed.h"
@@ -216,6 +218,8 @@ bronze::Value dynamicFunction(ev::DynamicFunctionKind kind, std::span<const bron
         }
     }
 
+    body = trustedCodeText(body, "Function");
+
     // Per compartment: a function is its realm's (it runs there whoever calls
     // it), so one compartment's compiled `new Function` is never another's.
     const std::string cacheKey = std::to_string(currentCompartmentId()) + "\n" +
@@ -246,7 +250,10 @@ bronze::Value dynamicEval(bronze::Value source) {
     if (!activeEngine) {
         return ev::throwError("eval: no active engine available");
     }
-    const std::string code = ev::toUtf8(source);
+    const std::string code = trustedCodeText(ev::toUtf8(source), "eval");
+
+    // Text that only reads globals and their members needs no compile.
+    if (const auto value = evalReads(code)) return *value;
 
     // One compile of the text as written. bronze's evaluator answers the
     // completion value (the last statement that gave one), so there is no

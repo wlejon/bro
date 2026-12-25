@@ -62,6 +62,9 @@ struct DocumentPerf {
     uint64_t nodeVisits = 0;
     uint64_t nodeRevisitsSkipped = 0; // same-pass re-visits answered from the box
     uint64_t nodesReused = 0;
+    uint64_t flowSteps = 0;    // children of long block lists the flow was run over
+    uint64_t flowBounds = 0;   // ... and those whose hit bounds were looked at
+    uint64_t boxesSynced = 0;  // boxes looked at to write layout back to elements
     uint64_t measureCalls = 0;
     uint64_t styleLookups = 0; // styleVal() map lookups inside layoutTree()
     // Why nodes were relaid rather than reused, by first failing condition:

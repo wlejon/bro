@@ -7,6 +7,7 @@
 
 #include "dom/element.h"
 #include "dom/comment_node.h"
+#include "dom/custom_registry.h"
 #include "dom/document.h"
 #include "dom/serialize.h"
 #include "dom/text_node.h"
@@ -111,6 +112,7 @@ void Element::setOuterHTML(const std::string& html) {
 
     // Parse the new HTML into a temporary container
     auto* tempContainer = document_->createElement("DIV");
+    standInForRegistry(parent_, tempContainer);
     document_->parseInnerHTML(tempContainer, html);
 
     // Insert all parsed children before this element in the parent

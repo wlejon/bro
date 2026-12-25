@@ -1,3 +1,10 @@
 extern "C" void bro_net_sync_main() {}
 extern "C" void bro_rtc_objects_main() {}
-extern "C" void bro_rtc_main() {}
+extern "C" void bro_rtc_config_main() {}
+extern "C" void bro_rtc_transports_main() {}
+extern "C" void bro_rtc_channels_main() {}
+extern "C" void bro_rtc_dtmf_main() {}
+extern "C" void bro_rtc_transform_main() {}
+extern "C" void bro_rtc_media_main() {}
+extern "C" void bro_rtc_stats_main() {}
+extern "C" void bro_rtc_connection_main() {}

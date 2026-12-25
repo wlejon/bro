@@ -78,6 +78,8 @@ public:
     /// replay of this one (WebGLClient::endFrame): a presenter submission
     /// shows this frame or the one before. Empty while lost.
     render::LayerImage frameEnd(bool mayLag = false);
+    /// Whether anything was drawn since the last frameEnd().
+    bool frameWaiting() const { return !lost_ && client_.frameWaiting(); }
     /// The canvas as tightly packed, top-down RGBA (canvasWidth() x
     /// canvasHeight()). False while lost.
     bool readCanvasPixels(std::vector<uint8_t>& out);
@@ -94,10 +96,17 @@ public:
     ContextEvent takeContextEvent();
     /// The lost event was not cancelled: restoreContext may not restore.
     void forbidRestore() { restoreAllowed_ = false; }
+    /// The canvas's document is going: the context is lost for good, with no
+    /// event. What script elsewhere still holds of it answers as a lost
+    /// context's does.
+    void retire();
     /// getError while lost: CONTEXT_LOST_WEBGL once, then NO_ERROR.
     GLenum takeLostError();
 
 private:
+    // The frame-end hook goes, and the teardown callbacks run.
+    void letGo();
+
     int width_;
     int height_;
     int version_;

@@ -11,6 +11,7 @@
 
 #include <objbase.h>
 #include <shellapi.h>
+#include <wtsapi32.h>
 
 namespace bro::platform {
 
@@ -59,6 +60,23 @@ public:
                          ? "not found"
                          : "ShellExecute failed (" + std::to_string(r) + ")";
         return false;
+    }
+
+    std::optional<UserActivity> userActivity() override {
+        LASTINPUTINFO last{};
+        last.cbSize = sizeof last;
+        if (!GetLastInputInfo(&last)) return std::nullopt;
+        UserActivity now;
+        now.idleMs = static_cast<double>(GetTickCount() - last.dwTime);  // both wrap at 32 bits
+        LPWSTR data = nullptr;
+        DWORD size = 0;
+        if (WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTSSessionInfoEx, &data, &size)) {
+            const auto* info = reinterpret_cast<const WTSINFOEXW*>(data);
+            now.locked = size >= sizeof *info && info->Level == 1 &&
+                         info->Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_LOCK;
+            WTSFreeMemory(data);
+        }
+        return now;
     }
 };
 

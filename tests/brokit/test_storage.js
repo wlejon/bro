@@ -96,43 +96,50 @@ assert(JSON.stringify(JSON.parse(fs.readFileSync(storePath, 'utf-8'))) === '{}',
        'clear() writes an empty object');
 
 // ── StorageEvent dispatch ───────────────────────────────────────────────────
-const storageEvents = [];
-window.addEventListener('storage', (e) => {
-  storageEvents.push({
-    type: e.type,
-    key: e.key,
-    oldValue: e.oldValue,
-    newValue: e.newValue,
-    url: e.url,
-    storageArea: e.storageArea,
-    isTrusted: e.isTrusted
-  });
+//
+// A change is told to the OTHER documents of the storage. Two frames of one
+// folder share theirs; this page, in another folder, has its own.
+const frames = [0, 1].map(() => {
+  const el = document.createElement('iframe');
+  el.setAttribute('src', 'iframe_child');
+  document.body.appendChild(el);
+  return el;
 });
+assert(waitUntil(() => frames.every((f) => f.contentWindow && f.contentWindow.localStorage)), 'the frames load');
+const [writer, reader] = frames.map((f) => f.contentWindow);
+writer.localStorage.clear();
+flush();
 
-localStorage.setItem('testKey', 'val1');
-assert(storageEvents.length === 1, 'setItem fired StorageEvent');
-assert(storageEvents[0].key === 'testKey', 'event.key is testKey');
-assert(storageEvents[0].oldValue === null, 'event.oldValue is null');
-assert(storageEvents[0].newValue === 'val1', 'event.newValue is val1');
-assert(storageEvents[0].storageArea === localStorage, 'event.storageArea is localStorage');
-assert(storageEvents[0].isTrusted === true, 'event.isTrusted is true');
+const heard = { page: [], writer: [], reader: [] };
+window.addEventListener('storage', (e) => heard.page.push(e));
+writer.addEventListener('storage', (e) => heard.writer.push(e));
+reader.addEventListener('storage', (e) => heard.reader.push(e));
 
-localStorage.setItem('testKey', 'val2');
-assert(storageEvents.length === 2, 'second setItem fired StorageEvent');
-assert(storageEvents[1].oldValue === 'val1', 'event.oldValue is val1');
-assert(storageEvents[1].newValue === 'val2', 'event.newValue is val2');
-
-localStorage.removeItem('testKey');
-assert(storageEvents.length === 3, 'removeItem fired StorageEvent');
-assert(storageEvents[2].oldValue === 'val2', 'removeItem event.oldValue is val2');
-assert(storageEvents[2].newValue === null, 'removeItem event.newValue is null');
-
-localStorage.setItem('toClear', 'val');
-assert(storageEvents.length === 4, 'setItem toClear fired StorageEvent');
-
+writer.localStorage.setItem('testKey', 'val1');
+assert(heard.reader.length === 0, 'the event is a task of its own');
+writer.localStorage.setItem('testKey', 'val1');  // no change
+writer.localStorage.setItem('testKey', 'val2');
+writer.localStorage.removeItem('testKey');
+writer.localStorage.removeItem('testKey');       // no change
+writer.localStorage.toClear = 'val';
+writer.localStorage.clear();
+writer.localStorage.clear();                     // no change
+writer.sessionStorage.setItem('s', '1');
+assert(waitUntil(() => heard.reader.length >= 6), 'the reader hears: ' + heard.reader.length);
+flush();
+const told = heard.reader.map((e) => [e.key, e.oldValue, e.newValue].join('|'));
+assert(told.join(' ') === 'testKey||val1 testKey|val1|val2 testKey|val2| toClear||val || s||1',
+       'each change once, in order: ' + told.join(' '));
+assert(heard.reader[0].oldValue === null && heard.reader[4].key === null && heard.reader[4].newValue === null,
+       'null where there is no value');
+assert(heard.reader[0].storageArea === reader.localStorage && heard.reader[5].storageArea === reader.sessionStorage,
+       "storageArea is the hearer's own");
+assert(heard.reader[0].isTrusted === true && heard.reader[0].type === 'storage', 'trusted');
+assert(heard.reader[0].url === writer.location.href, 'url is the writer\'s: ' + heard.reader[0].url);
+assert(heard.writer.length === 0, 'the document that wrote hears nothing');
+localStorage.setItem('elsewhere', '1');
 localStorage.clear();
-assert(storageEvents.length === 5, 'clear fired StorageEvent');
-assert(storageEvents[4].key === null, 'clear event.key is null');
-assert(storageEvents[4].oldValue === null, 'clear event.oldValue is null');
-assert(storageEvents[4].newValue === null, 'clear event.newValue is null');
+flush();
+assert(heard.page.length === 0 && heard.reader.length === 6, 'nor does one of another storage');
+for (const f of frames) f.remove();
 

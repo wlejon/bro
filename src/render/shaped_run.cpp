@@ -83,6 +83,124 @@ void ShapedRun::reorderRunsVisually() {
     runs_          = std::move(nr);
 }
 
+namespace {
+
+// The character at byte `at` of well-formed UTF-8.
+uint32_t codePointAt(std::string_view s, std::size_t at) {
+    const auto lead = static_cast<unsigned char>(s[at]);
+    const std::size_t n = lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+    uint32_t c = n == 1 ? lead : lead & (0x7Fu >> n);
+    for (std::size_t k = 1; k < n && at + k < s.size(); ++k) c = c << 6 | (static_cast<unsigned char>(s[at + k]) & 0x3Fu);
+    return c;
+}
+
+enum class Spaced : uint8_t { Other, Mark, Ideograph, Letter, Digit, Open, Close, Middle };
+
+Spaced spacedAs(uint32_t c) {
+    switch (c) {
+        case 0x3008: case 0x300A: case 0x300C: case 0x300E: case 0x3010: case 0x3014: case 0x3016: case 0x3018:
+        case 0x301A: case 0x301D: case 0xFF08: case 0xFF3B: case 0xFF5B: case 0xFF5F:
+            return Spaced::Open;
+        case 0x3001: case 0x3002: case 0x3009: case 0x300B: case 0x300D: case 0x300F: case 0x3011: case 0x3015:
+        case 0x3017: case 0x3019: case 0x301B: case 0x301E: case 0x301F: case 0xFF09: case 0xFF0C: case 0xFF0E:
+        case 0xFF3D: case 0xFF5D: case 0xFF60:
+            return Spaced::Close;
+        case 0x3000: case 0x30FB: return Spaced::Middle;
+        case 0x30FC: return Spaced::Ideograph;
+        default: break;
+    }
+    hb_unicode_funcs_t* const unicode = hb_unicode_funcs_get_default();
+    const hb_unicode_general_category_t kind = hb_unicode_general_category(unicode, c);
+    switch (kind) {
+        case HB_UNICODE_GENERAL_CATEGORY_NON_SPACING_MARK:
+        case HB_UNICODE_GENERAL_CATEGORY_ENCLOSING_MARK:
+        case HB_UNICODE_GENERAL_CATEGORY_SPACING_MARK:
+            return Spaced::Mark;
+        case HB_UNICODE_GENERAL_CATEGORY_LOWERCASE_LETTER:
+        case HB_UNICODE_GENERAL_CATEGORY_UPPERCASE_LETTER:
+        case HB_UNICODE_GENERAL_CATEGORY_TITLECASE_LETTER:
+        case HB_UNICODE_GENERAL_CATEGORY_MODIFIER_LETTER:
+        case HB_UNICODE_GENERAL_CATEGORY_OTHER_LETTER:
+        case HB_UNICODE_GENERAL_CATEGORY_LETTER_NUMBER:
+        case HB_UNICODE_GENERAL_CATEGORY_DECIMAL_NUMBER:
+            break;
+        default: return Spaced::Other;
+    }
+    const hb_script_t script = hb_unicode_script(unicode, c);
+    if (script == HB_SCRIPT_HAN || script == HB_SCRIPT_HIRAGANA || script == HB_SCRIPT_KATAKANA) return Spaced::Ideograph;
+    // The other wide letters and digits stand apart as they are.
+    if (script == HB_SCRIPT_HANGUL || script == HB_SCRIPT_BOPOMOFO || script == HB_SCRIPT_YI || (c >= 0xFF00 && c <= 0xFFEF))
+        return Spaced::Other;
+    return kind == HB_UNICODE_GENERAL_CATEGORY_DECIMAL_NUMBER ? Spaced::Digit : Spaced::Letter;
+}
+
+}  // namespace
+
+void ShapedRun::spaceIdeographs(std::string_view cssFeatures) {
+    const std::size_t entry = cssFeatures.rfind("cjk=");
+    if (entry == std::string_view::npos || entry + 4 >= cssFeatures.size() || glyphs_.empty()) return;
+    // Ideographs, kana and their punctuation start with a byte from E2 on.
+    if (std::none_of(text_.begin(), text_.end(), [](char c) { return static_cast<unsigned char>(c) >= 0xE2; })) return;
+    for (const auto& r : runs_)
+        if (r.bidiLevel & 1) return;
+    const int asked = cssFeatures[entry + 4] - '0';
+    const bool letters = asked & 1, digits = asked & 2, trims = asked & 4;
+
+    float shift = 0.0f;
+    Spaced before = Spaced::Other;
+    std::size_t previous = 0;       // the first glyph of the character `before` is of
+    float previousSize = 0.0f;
+    for (const auto& r : runs_) {
+        const float em = r.font.size;
+        // Punctuation drawn in one half of a full-width glyph.
+        const auto halves = [&](std::size_t g, bool leftHalf) {
+            const gfx::Rect& ink = ink_[g];
+            return advances_[g] > em * 0.95f && !ink.empty() && (leftHalf ? ink.right <= em * 0.6f : ink.left >= em * 0.4f);
+        };
+        for (std::size_t k = 0; k < r.count; ++k) {
+            const std::size_t g = r.first + k;
+            const uint32_t byte = glyphClusters_[g];
+            const bool begins = g == 0 || glyphClusters_[g - 1] != byte;
+            if (begins && byte < text_.size()) {
+                const Spaced now = spacedAs(codePointAt(text_, byte));
+                if (now == Spaced::Mark) {
+                    positions_[g].x += shift;
+                    continue;
+                }
+                const auto parts = [&](Spaced a, Spaced b) {
+                    return a == Spaced::Ideograph && ((b == Spaced::Letter && letters) || (b == Spaced::Digit && digits));
+                };
+                if (g > 0 && (parts(before, now) || parts(now, before))) {
+                    const float gap = 0.125f * em;
+                    advances_[g - 1] += gap;
+                    shift += gap;
+                }
+                const bool full = now == Spaced::Close || now == Spaced::Middle;
+                if (trims && g > 0 && before == Spaced::Close && full && halves(previous, true)) {
+                    advances_[previous] -= previousSize * 0.5f;
+                    shift -= previousSize * 0.5f;
+                }
+                const bool beside = before == Spaced::Open || before == Spaced::Close || before == Spaced::Middle;
+                if (trims && g > 0 && now == Spaced::Open && beside && halves(g, false)) {
+                    positions_[g].x += shift;
+                    offsets_[g].x -= em * 0.5f;
+                    advances_[g] -= em * 0.5f;
+                    shift -= em * 0.5f;
+                    before = now;
+                    previous = g;
+                    previousSize = em;
+                    continue;
+                }
+                before = now;
+                previous = g;
+                previousSize = em;
+            }
+            positions_[g].x += shift;
+        }
+    }
+    naturalWidth_ += shift;
+}
+
 void ShapedRun::expandTabs(std::string_view cssFeatures) {
     if (text_.find('\t') == std::string::npos || glyphs_.empty()) return;
     // CSS tab-size: htmlayout's entry after the features, "tab=4" in spaces
@@ -557,6 +675,7 @@ const ShapedRun* TextShapingEngine::shape(std::string_view utf8,
     run->text_.assign(utf8);
     run->baseDirection_ = direction;
     shapeInto(*run, primary, style, fallback, ligatures, cssFeatures);
+    run->spaceIdeographs(cssFeatures);
     run->expandTabs(cssFeatures);
     // Rule L2 before the clusters are found: they are taken in the order the
     // glyphs are stored, which is the visual one only then.
@@ -610,6 +729,8 @@ void TextShapingEngine::shapeInto(ShapedRun& run, const gfx::Font& primary, gfx:
     // last, so an explicit setting of a tag above wins as later features
     // do in HarfBuzz.
     appendCssFeatures(cssFeatures, features);
+    // A font lists its forms for scripts under the script of mathematics.
+    const bool mathematical = cssFeatures.find("ssty=") != std::string_view::npos;
 
     if (fonts_->made.size() > Fonts::kMost) fonts_->made.clear();
     hb_buffer_t* const buffer = fonts_->buffer;
@@ -634,7 +755,9 @@ void TextShapingEngine::shapeInto(ShapedRun& run, const gfx::Font& primary, gfx:
         hb_buffer_add_utf8(buffer, utf8.data(), static_cast<int>(utf8.size()), static_cast<unsigned>(at),
                            static_cast<int>(end - at));
         hb_buffer_set_direction(buffer, levels[l].isRtl() ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
-        hb_buffer_set_script(buffer, scripts[s].script);
+        const hb_script_t script = scripts[s].script;
+        const bool letters = script == HB_SCRIPT_COMMON || script == HB_SCRIPT_LATIN || script == HB_SCRIPT_GREEK;
+        hb_buffer_set_script(buffer, mathematical && letters ? HB_SCRIPT_MATH : script);
         hb_buffer_set_language(buffer, language);
         hb_buffer_guess_segment_properties(buffer);
         hb_shape(font.get(), buffer, features.data(), static_cast<unsigned>(features.size()));

@@ -1,6 +1,7 @@
 #include "engine/view_document.h"
 
 #include "dom/accessibility.h"
+#include "dom/control_state.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/element_internals.h"
@@ -229,13 +230,13 @@ struct ViewWalk {
         auto aria = [&](const char* n) -> const std::string& { return dom::ariaValue(el, n); };
         bool on = false;
         if (tag == "input" && (role == "checkbox" || role == "radio" || role == "switch"))
-            on = el->hasAttribute("checked");
+            on = dom::isChecked(el);
         if (aria("aria-checked") == "true" || aria("aria-checked") == "mixed" || aria("aria-selected") == "true" ||
             aria("aria-pressed") == "true" || aria("aria-pressed") == "mixed")
             on = true;
         const std::string& current = aria("aria-current");
         if (!current.empty() && current != "false") on = true;
-        if (tag == "option" && el->hasAttribute("selected")) on = true;
+        if (tag == "option" && dom::isSelected(el)) on = true;
         if (on) it.flags += '*';
         if ((el->hasAttribute("disabled") &&
              (tag == "button" || tag == "input" || tag == "select" || tag == "textarea" || tag == "option" ||
@@ -250,19 +251,14 @@ struct ViewWalk {
             role == "slider") {
             std::string v;
             if (tag == "input") {
-                v = el->getAttribute("value");
-                if (el->getAttribute("type") == "password") v = std::string(std::min<size_t>(v.size(), 12), '*');
+                v = dom::editText(el);
+                if (dom::inputKindOf(el) == dom::InputKind::Password) v = std::string(std::min<size_t>(v.size(), 12), '*');
             } else if (tag == "textarea") {
-                v = el->hasAttribute("value") ? el->getAttribute("value") : el->textContent();
+                v = dom::editText(el);
             } else if (tag == "select") {
-                if (auto* sel = el->selectControl()) {
-                    auto opts = sel->getOptions();
-                    const int i = sel->selectedIndex();
-                    if (i >= 0 && i < static_cast<int>(opts.size())) v = opts[static_cast<size_t>(i)].text;
-                } else {
-                    for (const dom::Element* o : el->children())
-                        if (o->hasAttribute("selected")) v = dom::renderedText(o);
-                }
+                const std::vector<dom::Element*> options = dom::optionsOf(el);
+                const int i = dom::selectedIndexOf(el);
+                if (i >= 0 && i < static_cast<int>(options.size())) v = dom::optionLabel(options[static_cast<size_t>(i)]);
             } else if (!aria("aria-valuetext").empty()) {
                 v = aria("aria-valuetext");
             } else if (!aria("aria-valuenow").empty()) {
@@ -456,6 +452,14 @@ struct ViewWalk {
         // A terminal: its line (focus, title, cwd), then its screen's rows.
         if (tag == "terminal" && el->terminalControl()) {
             if (shown && admit(depth)) emitTerminal(el, depth, r);
+            return;
+        }
+
+        // A formula standing by itself: one line, and its links under it. In a
+        // line of text it is part of that text.
+        if (role == "math") {
+            if (shown && !muteText && admit(depth)) emit(el, depth, role, dom::accessibleName(el, doc, role), r);
+            if (below(el).interactive) muted([&] { children(depth + 1); });
             return;
         }
 

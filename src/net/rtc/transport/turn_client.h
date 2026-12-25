@@ -31,6 +31,9 @@ struct Resend {
     }
 };
 
+/// What carries the messages to a server.
+enum class ServerWay : uint8_t { Udp, Tcp, Tls };
+
 class TurnClient {
 public:
     enum class State : uint8_t { Idle, Allocating, Ready, Failed, Closed };
@@ -48,7 +51,12 @@ public:
     void receive(ByteView datagram, Micros now);
     void tick(Micros now);
     Micros wake() const;
+    /// Asks whether the server still has the address for us: this machine may
+    /// come to it from elsewhere now. Failed when it has not.
+    void confirm(Micros now);
     void close(Micros now);  // gives the address back
+    /// The connection to the server is gone, and the address with it.
+    void lost();
 
     State state() const { return state_; }
     const NetAddress& relayed() const { return relayed_; }  // once Ready

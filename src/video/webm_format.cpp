@@ -246,6 +246,7 @@ void readWebmTracks(Element all, WebmHeader& into) {
                 case mkv::kCodecPrivate: info.codecPrivate = e.bytes(); break;
                 case mkv::kDefaultDuration: t.frameDuration = static_cast<TimeNs>(std::min<uint64_t>(e.number(), 3'600'000'000'000ull)); break;
                 case mkv::kSeekPreRoll: t.preRoll = static_cast<TimeNs>(std::min<uint64_t>(e.number(), 10'000'000'000ull)); break;
+                case mkv::kCodecDelay: t.delay = static_cast<TimeNs>(std::min<uint64_t>(e.number(), 10'000'000'000ull)); break;
                 case mkv::kLanguage: if (info.language.empty()) info.language = e.text(); break;
                 case mkv::kLanguageTag: info.language = e.text(); break;
                 case mkv::kEncodings: done = readEncodings(e); break;
@@ -459,6 +460,7 @@ bool readWebmBlock(Element body, bool group, int64_t clusterTicks, const WebmHea
     if (!track) return true;
     TimeNs at = 0, whole = 0;
     if (!header.time(ticks, at)) return false;
+    at -= track->delay;
     if (lasts > 0) header.time(lasts, whole);
 
     std::vector<size_t> sizes;

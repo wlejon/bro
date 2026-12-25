@@ -1,14 +1,14 @@
-// `__bro_rtc`, what js/rtc.js is written over:
+// `__bro_rtc`, what js/rtc_*.js are written over:
 //   open({servers: [{url, user, password}], relayOnly, bundlePolicy, certificate}) -> a connection
 //   server(url)        0 for no URL of RTCIceServer, 1 for STUN, 2 for TURN
-//   certificate()      a certificate; print() is its fingerprint in SDP's form
+//   certificate(bits)  one of RSA with so many bits, or of ECDSA with 0; print() is its fingerprint in SDP's form
 //   codecs(kind)       what is sent and received: {mimeType, clockRate, channels, sdpFmtpLine}
 //   extensions()       the header extensions' URIs
 //
 // A connection's calls are below. Those that can fail return {error, message,
 // line}, the DOMException's name first, and otherwise what they are for. What
-// happens on the network waits in it until next() is called, which js/rtc.js
-// does once a frame.
+// happens on the network waits in it until next() is called, which
+// js/rtc_connection.js does once a frame.
 
 #include "bronze_host/host_rtc.h"
 
@@ -29,7 +29,13 @@
 #include <vector>
 
 extern "C" void bro_rtc_objects_main();
-extern "C" void bro_rtc_main();
+extern "C" void bro_rtc_config_main();
+extern "C" void bro_rtc_transports_main();
+extern "C" void bro_rtc_channels_main();
+extern "C" void bro_rtc_dtmf_main();
+extern "C" void bro_rtc_media_main();
+extern "C" void bro_rtc_stats_main();
+extern "C" void bro_rtc_connection_main();
 
 namespace bro::bronze_host {
 
@@ -176,6 +182,30 @@ std::vector<ServerUrl> serversOf(Value list) {
     return out;
 }
 
+/// [{rid, active, maxBitrate, scaleResolutionDownBy, maxFramerate, weight, temporal, spatial}]
+std::vector<EncodingSettings> encodingsOf(Value list) {
+    std::vector<EncodingSettings> out;
+    eachOf(list, [&](Value v) {
+        const ev::Persistent from(v);
+        const auto number = [&](const char* key, double otherwise) {
+            const Value n = ev::getProperty(from.get(), key);
+            return missing(n) ? otherwise : ev::toDouble(n);
+        };
+        EncodingSettings e;
+        e.rid = textOf(from.get(), "rid");
+        e.active = flagOf(from.get(), "active");
+        const double bits = number("maxBitrate", 0);
+        if (bits > 0) e.mostKbps = std::max(satCast<int>(bits / 1000), 1);
+        e.scaleDown = std::max(number("scaleResolutionDownBy", 1), 1.0);
+        e.mostFps = number("maxFramerate", 0);
+        e.priority = number("weight", 1);
+        e.temporalLayers = std::clamp(satCast<int>(number("temporal", 1)), 1, 3);
+        e.spatialLayers = std::clamp(satCast<int>(number("spatial", 1)), 1, 3);
+        out.push_back(std::move(e));
+    });
+    return out;
+}
+
 // --- Descriptions ---
 
 /// Each transceiver has what it receives with before it is to receive.
@@ -252,6 +282,18 @@ Value eventValue(Held& h, RtcEvent& e) {
             o.set("section", ev::fromDouble(e.section));
             o.set("ufrag", e.candidate.ufrag);
             break;
+        case RtcEvent::Kind::Association:
+            // streams: those of the channels that were there before it was up
+            o.set("kind", "association");
+            o.set("client", ev::fromBool(e.flag));
+            o.set("most", ev::fromDouble(e.state));
+            o.set("streams", hostArrayOf(e.streams.size(), [&](size_t i) {
+                ObjectBuilder b;
+                b.set("id", ev::fromDouble(e.streams[i].first));
+                b.set("stream", ev::fromDouble(e.streams[i].second));
+                return b.get();
+            }));
+            break;
         case RtcEvent::Kind::Channel: {
             o.set("kind", "channel");
             h.channels[e.id] = e.count;
@@ -297,6 +339,12 @@ Value eventValue(Held& h, RtcEvent& e) {
         default:   // of a transport: states() says what it comes to
             o.set("kind", "state");
             o.set("message", e.text);
+            if (e.kind != RtcEvent::Kind::Gathering || e.mid.empty()) break;
+            // With the last candidate of a section it says which one.
+            o.set("ended", ev::fromBool(static_cast<IceGathering>(e.state) == IceGathering::Complete));
+            o.set("mid", e.mid);
+            o.set("section", ev::fromDouble(e.section));
+            o.set("ufrag", e.candidate.ufrag);
             break;
     }
     return o.get();
@@ -365,13 +413,13 @@ void decorateDescriptions(ObjectBuilder& b) {
 }
 
 void decorateTransceivers(ObjectBuilder& b) {
-    // addTransceiver(kind, direction, track or "", streams) -> its id
-    b.def("addTransceiver", 4, [](Value t, std::span<const Value> a) {
+    // addTransceiver(kind, direction, track or "", streams, rids of simulcast) -> its id
+    b.def("addTransceiver", 5, [](Value t, std::span<const Value> a) {
         Held* h = heldOf(t);
         if (!h) return closedValue();
         const std::string kind = textAt(a, 0), direction = textAt(a, 1), track = textAt(a, 2);
-        const std::vector<std::string> streams = textsOf(argAt(a, 3));
-        const uint32_t id = h->connection->jsep().addTransceiver(kindNamed(kind), directionNamed(direction), track, streams);
+        const std::vector<std::string> streams = textsOf(argAt(a, 3)), rids = textsOf(argAt(a, 4));
+        const uint32_t id = h->connection->jsep().addTransceiver(kindNamed(kind), directionNamed(direction), track, streams, rids);
         giveReceivers(*h);
         return ev::fromDouble(id);
     });
@@ -435,8 +483,43 @@ void decorateTransceivers(ObjectBuilder& b) {
         const Transceiver* of = h ? h->connection->jsep().transceiver(u32At(a, 0)) : nullptr;
         return of ? transceiverValue(*of) : ev::null();
     });
+    // extensionsOf(id) -> [{uri, direction}], as it offers them, or null; setExtensions(id, a direction for
+    // each). One that is not offered is "stopped".
+    b.def("extensionsOf", 1, [](Value t, std::span<const Value> a) {
+        Held* h = heldOf(t);
+        const Transceiver* of = h ? h->connection->jsep().transceiver(u32At(a, 0)) : nullptr;
+        if (!of) return ev::null();
+        const std::vector<ExtensionUse> all = of->extensions;
+        return hostArrayOf(all.size(), [&](size_t i) {
+            ObjectBuilder e;
+            e.set("uri", all[i].uri);
+            e.set("direction", all[i].direction ? directionName(*all[i].direction) : "stopped");
+            return e.get();
+        });
+    });
+    b.def("setExtensions", 2, [](Value t, std::span<const Value> a) {
+        Held* h = heldOf(t);
+        if (!h) return ev::undefined();
+        const uint32_t id = u32At(a, 0);
+        std::vector<std::optional<Direction>> directions;
+        for (const std::string& name : textsOf(argAt(a, 1)))
+            directions.push_back(name == "stopped" ? std::optional<Direction>() : directionNamed(name));
+        h->connection->jsep().setExtensions(id, directions);
+        return ev::undefined();
+    });
+    // tone(id, key, ms): 0 to 9, 10 for *, 11 for #, 12 to 15 for A to D
+    b.def("tone", 3, [](Value t, std::span<const Value> a) {
+        const uint32_t key = u32At(a, 1);
+        if (Held* h = heldOf(t); h && key < 16)
+            h->connection->playTone(u32At(a, 0), static_cast<uint8_t>(key), satCast<int64_t>(numAt(a, 2) * 1000));
+        return ev::undefined();
+    });
+    b.def("cname", 0, [](Value t, std::span<const Value>) {
+        Held* h = heldOf(t);
+        return ev::fromUtf8(h ? h->connection->jsep().cname() : std::string());
+    });
     // plan(id): what was agreed for it last, or null:
-    // {direction, transport, cname, reducedSize, send: codecs, receive: codecs, extensions}
+    // {direction, transport, cname, reducedSize, send: codecs, receive: codecs, extensions, rids}
     b.def("plan", 1, [](Value t, std::span<const Value> a) {
         Held* h = heldOf(t);
         const MediaPlan* found = h ? h->connection->plan(u32At(a, 0)) : nullptr;
@@ -449,10 +532,12 @@ void decorateTransceivers(ObjectBuilder& b) {
         o.set("reducedSize", ev::fromBool(p.reducedRtcp));
         o.set("send", codecsValue(p.sendCodecs, p.kind, true));
         o.set("receive", codecsValue(p.receiveCodecs, p.kind, true));
+        o.set("rids", textsValue(p.sendRids));   // of the encodings the other end takes
         o.set("extensions", hostArrayOf(p.extensions.size(), [&](size_t i) {
             ObjectBuilder e;
             e.set("uri", p.extensions[i].uri);
             e.set("id", ev::fromDouble(p.extensions[i].id));
+            e.set("direction", directionName(p.extensions[i].direction));
             e.set("encrypted", ev::fromBool(false));
             return e.get();
         }));
@@ -465,21 +550,122 @@ void decorateTransceivers(ObjectBuilder& b) {
         if (it == h->receivers.end()) return ev::null();
         return g_receiverClass.createInstance(std::make_unique<ReceiverRef>(it->second));
     });
-    // sending(id, codec, bitrate, scaleDown): what encodes for it
-    b.def("sending", 4, [](Value t, std::span<const Value> a) {
+    // sending(id, codec, encodings): what encodes for it
+    b.def("sending", 3, [](Value t, std::span<const Value> a) {
         Held* h = heldOf(t);
         if (!h) return ev::null();
         auto sending = std::make_shared<std::unique_ptr<RtcSending>>(std::make_unique<RtcSending>(
-            h->connection->sender(u32At(a, 0)), textAt(a, 1), satCast<int>(numAt(a, 2)), numAt(a, 3)));
+            h->connection->sender(u32At(a, 0)), textAt(a, 1), encodingsOf(argAt(a, 2))));
         std::erase_if(h->sendings, [](const auto& w) { return w.expired(); });
         h->sendings.push_back(sending);
         return g_sendingClass.createInstance(std::make_unique<SendingRef>(std::move(sending)));
     });
 }
 
+void decorateTaps(ObjectBuilder& b) {
+    // tapSender(id, tap), tapReceiver(id, tap): what its frames go through, of
+    // `__bro_rtc_transform`, or null
+    b.def("tapSender", 2, [](Value t, std::span<const Value> a) {
+        Held* h = heldOf(t);
+        const Transceiver* of = h ? h->connection->jsep().transceiver(u32At(a, 0)) : nullptr;
+        if (of) h->connection->sender(of->id)->setTap(rtcFrameTapOf(argAt(a, 1)), of->kind == MediaKind::Video);
+        return ev::undefined();
+    });
+    b.def("tapReceiver", 2, [](Value t, std::span<const Value> a) {
+        Held* h = heldOf(t);
+        const auto it = h ? h->receivers.find(u32At(a, 0)) : std::map<uint32_t, std::shared_ptr<RtcReceiver>>::iterator{};
+        if (!h || it == h->receivers.end()) return ev::undefined();
+        const bool video = dynamic_cast<RtcPictureReceiver*>(it->second.get()) != nullptr;
+        it->second->setTap(rtcFrameTapOf(argAt(a, 1)), video, h->connection->networkWake());
+        return ev::undefined();
+    });
+}
+
+/// As RTCIceCandidateInit.
+Value candidateValue(const IceCandidate& c, const Connection::IceView& of) {
+    ObjectBuilder o;
+    o.set("candidate", writeCandidate(c));
+    o.set("sdpMid", of.mid);
+    o.set("sdpMLineIndex", of.section < 0 ? ev::null() : ev::fromDouble(of.section));
+    o.set("usernameFragment", c.ufrag.empty() ? ev::null() : ev::fromUtf8(c.ufrag));
+    return o.get();
+}
+
+Value candidatesValue(const std::vector<IceCandidate>& all, const Connection::IceView& of) {
+    return hostArrayOf(all.size(), [&](size_t i) { return candidateValue(all[i], of); });
+}
+
+Value parametersValue(const IceParameters& p) {
+    ObjectBuilder o;
+    o.set("usernameFragment", p.ufrag);
+    o.set("password", p.pwd);
+    return o.get();
+}
+
+void decorateTransports(ObjectBuilder& b) {
+    // transportId(mid) -> 0 for none; transportMid(id) -> a section it has, "" once it is gone
+    b.def("transportId", 1, [](Value t, std::span<const Value> a) {
+        Held* h = heldOf(t);
+        return ev::fromDouble(h ? h->connection->transportId(textAt(a, 0)) : 0);
+    });
+    b.def("transportMid", 1, [](Value t, std::span<const Value> a) {
+        Held* h = heldOf(t);
+        return ev::fromUtf8(h ? h->connection->transportMid(u32At(a, 0)) : std::string());
+    });
+    b.def("transportState", 1, [](Value t, std::span<const Value> a) {
+        Held* h = heldOf(t);
+        const std::string state = h ? h->connection->transportState(textAt(a, 0)) : "closed";
+        return ev::fromUtf8(state.empty() ? "new" : state);
+    });
+    // iceTransport(mid), of the one a section runs over, or null: {role, state, gathering, local, remote or
+    // null: {usernameFragment, password}, localCandidates, remoteCandidates, selected: {local, remote} or null}
+    b.def("iceTransport", 1, [](Value t, std::span<const Value> a) {
+        Held* h = heldOf(t);
+        const auto found = h ? h->connection->iceView(textAt(a, 0)) : std::nullopt;
+        if (!found) return ev::null();
+        const Connection::IceView& v = *found;
+        ObjectBuilder o;
+        o.set("role", v.role);
+        o.set("state", v.state);
+        o.set("gathering", v.gathering);
+        o.set("local", parametersValue(v.local));
+        o.set("remote", v.hasRemote ? parametersValue(v.remote) : ev::null());
+        o.set("localCandidates", candidatesValue(v.localCandidates, v));
+        o.set("remoteCandidates", candidatesValue(v.remoteCandidates, v));
+        if (v.selected) {
+            ObjectBuilder pair;
+            pair.set("local", candidateValue(v.selected->first, v));
+            pair.set("remote", candidateValue(v.selected->second, v));
+            o.set("selected", pair.get());
+        } else {
+            o.set("selected", ev::null());
+        }
+        return o.get();
+    });
+    // remoteCertificates(mid): DER, none before DTLS is done
+    b.def("remoteCertificates", 1, [](Value t, std::span<const Value> a) {
+        Held* h = heldOf(t);
+        const Buffer der = h ? h->connection->remoteCertificate(textAt(a, 0)) : Buffer{};
+        return hostArrayOf(der.empty() ? 0 : 1, [&](size_t) { return makeUint8Array(der); });
+    });
+    // dataTransport(): {transport, mid, maxMessageSize}, or null before a description of ours has data
+    b.def("dataTransport", 0, [](Value t, std::span<const Value>) {
+        Held* h = heldOf(t);
+        const auto s = h ? h->connection->jsep().dataSection() : std::nullopt;
+        if (!s) return ev::null();
+        ObjectBuilder o;
+        o.set("transport", ev::fromDouble(s->transport));
+        o.set("mid", s->mid);
+        o.set("maxMessageSize", ev::fromDouble(static_cast<double>(s->remoteMaxMessageSize)));
+        return o.get();
+    });
+}
+
 void decorateConnection(ObjectBuilder& b) {
     decorateDescriptions(b);
     decorateTransceivers(b);
+    decorateTaps(b);
+    decorateTransports(b);
     b.def("setServers", 2, [](Value t, std::span<const Value> a) {
         if (Held* h = heldOf(t)) h->connection->setServers(serversOf(argAt(a, 0)), boolAt(a, 1));
         return ev::undefined();
@@ -495,7 +681,7 @@ void decorateConnection(ObjectBuilder& b) {
         init.maxRetransmits = smallOf(from.get(), "maxRetransmits");
         init.maxPacketLifeTime = smallOf(from.get(), "maxPacketLifeTime");
         init.negotiated = flagOf(from.get(), "negotiated");
-        if (init.negotiated) init.id = smallOf(from.get(), "id");
+        init.id = smallOf(from.get(), "id");
         const std::string priority = textOf(from.get(), "priority");
         init.priority = priority == "very-low" ? 128 : priority == "medium" ? 512 : priority == "high" ? 1024 : 256;
         auto count = std::make_shared<ChannelCount>();
@@ -547,22 +733,6 @@ void decorateConnection(ObjectBuilder& b) {
         if (Held* h = heldOf(t)) h->connection->closeChannel(u32At(a, 0));
         return ev::undefined();
     });
-    // sctp(): {transport, mid, maxMessageSize}, or null
-    b.def("sctp", 0, [](Value t, std::span<const Value>) {
-        Held* h = heldOf(t);
-        const auto s = h ? h->connection->jsep().sctp() : std::nullopt;
-        if (!s) return ev::null();
-        ObjectBuilder o;
-        o.set("transport", ev::fromDouble(s->transport));
-        o.set("mid", s->mid);
-        o.set("maxMessageSize", ev::fromDouble(static_cast<double>(s->remoteMaxMessageSize)));
-        return o.get();
-    });
-    b.def("transportState", 1, [](Value t, std::span<const Value> a) {
-        Held* h = heldOf(t);
-        const std::string state = h ? h->connection->transportState(textAt(a, 0)) : "closed";
-        return ev::fromUtf8(state.empty() ? "new" : state);
-    });
     // next(): what happened, with the states as of then, or null
     b.def("next", 0, [](Value t, std::span<const Value>) {
         Held* h = heldOf(t);
@@ -598,7 +768,7 @@ void decorateSending(ObjectBuilder& b) {
     b.def("picture", 2, [](Value t, std::span<const Value> a) {
         const HostVideoFrame* f = hostVideoFrameOf(argAt(a, 0));
         RtcSending* s = sendingOf(t);
-        if (s && f && f->picture) s->picture(f->visible(), satCast<int64_t>(numAt(a, 1)));
+        if (s && f && f->picture) s->picture(f->upright(), satCast<int64_t>(numAt(a, 1)));
         return ev::undefined();
     });
     b.def("sound", 4, [](Value t, std::span<const Value> a) {
@@ -606,6 +776,12 @@ void decorateSending(ObjectBuilder& b) {
         RtcSending* s = sendingOf(t);
         if (s && readFloatVector(argAt(a, 0), samples))
             s->sound(std::move(samples), satCast<int64_t>(numAt(a, 1)), u32At(a, 2), u32At(a, 3));
+        return ev::undefined();
+    });
+    // change(encodings): as many of them, while it goes on
+    b.def("change", 1, [](Value t, std::span<const Value> a) {
+        std::vector<EncodingSettings> encodings = encodingsOf(argAt(a, 0));
+        if (RtcSending* s = sendingOf(t)) s->change(std::move(encodings));
         return ev::undefined();
     });
     b.def("tick", 1, [](Value t, std::span<const Value> a) {
@@ -628,6 +804,26 @@ void decorateReceiver(ObjectBuilder& b) {
     b.def("heard", 0, [](Value t, std::span<const Value>) {
         const auto* r = receiverOf<RtcReceiver>(t);
         return ev::fromDouble(r ? static_cast<double>(r->heard()) : 0.0);
+    });
+    // sources(contributing): [{source, rtpTimestamp, age, audioLevel}] of the last ten seconds, age in ms
+    b.def("sources", 1, [](Value t, std::span<const Value> a) {
+        const auto* r = receiverOf<RtcReceiver>(t);
+        const std::vector<RtcReceiver::From> all = r ? r->sources(boolAt(a, 0)) : std::vector<RtcReceiver::From>{};
+        const double level = r ? r->level() : 0;
+        const net::Micros now = TransportHost::now();
+        return hostArrayOf(all.size(), [&](size_t i) {
+            ObjectBuilder o;
+            o.set("source", ev::fromDouble(all[i].source));
+            o.set("rtpTimestamp", ev::fromDouble(all[i].timestamp));
+            o.set("age", ev::fromDouble(static_cast<double>(now - all[i].at) / 1000));
+            o.set("audioLevel", ev::fromDouble(level));
+            return o.get();
+        });
+    });
+    // setTarget(ms): at least so long everything waits
+    b.def("setTarget", 1, [](Value t, std::span<const Value> a) {
+        if (auto* r = receiverOf<RtcReceiver>(t)) r->setTarget(satCast<int64_t>(numAt(a, 0) * 1000));
+        return ev::undefined();
     });
     // attach(sound), detach(sound): a playSound of `__bro_media`, which it feeds itself
     b.def("attach", 1, [](Value t, std::span<const Value> a) {
@@ -707,14 +903,29 @@ void installRtcModule() {
         const auto url = ServerUrl::parse(textAt(a, 0));
         return ev::fromDouble(!url ? 0 : url->turn ? 2 : 1);
     });
-    b.def("certificate", 0, [](Value, std::span<const Value>) {
-        std::shared_ptr<const Certificate> made = Certificate::make();
+    b.def("certificate", 1, [](Value, std::span<const Value> a) {
+        std::shared_ptr<const Certificate> made = Certificate::make(satCast<int>(numAt(a, 0)));
         if (!made) return ev::throwValue(hostMakeDomError("OperationError", "the certificate could not be made"));
         return g_certificateClass.createInstance(std::make_unique<CertificateRef>(std::move(made)));
     });
     b.def("codecs", 1, [](Value, std::span<const Value> a) {
         const MediaKind kind = kindNamed(textAt(a, 0));
-        return codecsValue(kind == MediaKind::Video ? rtcVideoCodecs() : rtcAudioCodecs(), kind, false);
+        // RTX once, as browsers have it, whatever it repeats.
+        std::vector<RtpCodec> codecs;
+        bool repeats = false;
+        for (RtpCodec c : kind == MediaKind::Video ? rtcVideoCodecs() : rtcAudioCodecs()) {
+            if (c.isNamed("rtx")) {
+                if (std::exchange(repeats, true)) continue;
+                c.fmtp.clear();
+            }
+            codecs.push_back(std::move(c));
+        }
+        return codecsValue(codecs, kind, false);
+    });
+    // checkpoint(): the microtasks an event led to, before the next one
+    b.def("checkpoint", 0, [](Value, std::span<const Value>) {
+        if (ev::microtasksPending()) ev::drainMicrotasks();
+        return ev::undefined();
     });
     b.def("extensions", 0, [](Value, std::span<const Value>) {
         const auto& all = rtcHeaderExtensions();
@@ -722,7 +933,14 @@ void installRtcModule() {
     });
     ev::registerGlobal("__bro_rtc", b.get());
     ev::runEntry(bro_rtc_objects_main);
-    ev::runEntry(bro_rtc_main);
+    ev::runEntry(bro_rtc_config_main);
+    ev::runEntry(bro_rtc_transports_main);
+    ev::runEntry(bro_rtc_channels_main);
+    ev::runEntry(bro_rtc_dtmf_main);
+    installRtcTransforms(/*worker=*/false);
+    ev::runEntry(bro_rtc_media_main);
+    ev::runEntry(bro_rtc_stats_main);
+    ev::runEntry(bro_rtc_connection_main);
     for (const char* name : kRtcGlobals) adoptGlobalProperty(name);
 }
 

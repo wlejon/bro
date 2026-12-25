@@ -139,12 +139,21 @@ function launch(project, tile) {
         proc = cp.spawn(BRO, [project.path], {
             cwd: path.dirname(project.path),
             detached: true,
+            stdio: 'ignore',
         });
     } catch (e) {
         setStatus(`Failed to launch: ${e.message}`);
         if (tile) tile.classList.remove('launching');
         return;
     }
+
+    // A program that could not be started has no pid, and never exits.
+    proc.on('error', (e) => {
+        if (proc.pid === undefined) running.delete(key);
+        render();
+        setStatus(`Failed to launch: ${e.message}`);
+    });
+    if (proc.pid === undefined) return;
 
     running.set(key, { proc, tile });
     touchProject(project.path);

@@ -116,7 +116,7 @@ bool hostDispatchUncaughtError(Value thrown) {
     if (made.thrown || !ev::isObject(made.value)) return cancelled;
     ev::Persistent evtP(made.value);
 
-    Value notPrevented = hostDispatchToWindow(evtP.get());
+    Value notPrevented = hostDispatchToWindow(evtP.get(), /*trusted=*/true);
     if (ev::isBool(notPrevented) && !ev::toBool(notPrevented)) cancelled = true;
     return cancelled;
 }

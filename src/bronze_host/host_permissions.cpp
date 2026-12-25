@@ -28,6 +28,7 @@
 #include "bronze_host/host_confine.h"
 #include "bronze_host/host_event_classes.h"
 #include "bronze_host/host_permission_prompts.h"
+#include "bronze_host/host_permission_status.h"
 #include "bronze_host/host_permissions.h"
 #include "bronze_host/host_extensions.h"
 #include "bronze_host/host_proxy.h"
@@ -557,6 +558,7 @@ void installPermissionsPump(engine::Engine& engine) {
         if (now - *lastPollMs < 250.0) return;
         *lastPollMs = now;
         if (appPermissions().storeChanged()) afterGrantChange(appPermissions().reload());
+        checkPermissionStatuses();
         appPermissions().flushUsage();
     });
     engine.addShutdownHook([verify] {

@@ -227,6 +227,8 @@ struct SvgFilterPrimitive {
         DiffuseLighting,   // p0 = surfaceScale, p1 = diffuseConstant; color; light below
         SpecularLighting,  // p0 = surfaceScale, p1 = specularConstant, p2 = exponent; color
         Image,             // p0..p3 = dst x, y, w, h; p4, p5 = src w, h; data = packed RGBA8
+        ConvolveMatrix,    // p0, p1 = order x, y; p2, p3 = target x, y; p4 = 1 / divisor; p5 = bias;
+                           // mode = edges (0 duplicate, 1 wrap, 2 none) | preserveAlpha << 2; data = the kernel
         Passthrough,       // `in`, unchanged (unknown primitives)
     };
     enum CompositeOp : uint8_t { Over, In, Out, Atop, Xor, Arithmetic };

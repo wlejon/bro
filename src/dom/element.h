@@ -1,6 +1,7 @@
 #pragma once
 #include "dom/node.h"
 #include "dom/event_target.h"
+#include "dom/image_choice.h"
 #include "dom/shadow_root.h"
 #include "dom/style_proxy.h"
 #include "dom/string_flat_map.h"
@@ -36,6 +37,8 @@ namespace bro::dom {
 class Document;
 class TextNode;
 struct ElementInternalsData;  // dom/element_internals.h
+struct ControlState;          // dom/control_state.h
+struct NamespacedAttributes;  // dom/namespaced_attributes.h
 
 // ---------------------------------------------------------------------------
 // Debug-only use-after-free tripwire for Element storage.
@@ -109,6 +112,18 @@ public:
     void setAttribute(const std::string& name, const std::string& val);
     void removeAttribute(const std::string& name);
     const StringFlatMap& attributes() const { return attributes_; }
+    // Those in a namespace their name does not say, kept apart; null for none.
+    NamespacedAttributes* namespacedAttributes() const { return rare_ ? rare_->nsAttributes.get() : nullptr; }
+    void setNamespacedAttributes(std::shared_ptr<NamespacedAttributes> a) { ensureRare().nsAttributes = std::move(a); }
+    // An upgraded custom element (`:defined`): the hook hears of every
+    // attribute write to it, `old` or `now` null for no attribute.
+    using AttributeHook = void (*)(Element*, const std::string& name, const std::string* old, const std::string* now);
+    static void setCustomAttributeHook(AttributeHook hook) { s_attributeHook = hook; }
+    void setCustomDefined() { customDefined_ = true; markPaintDirty(); }
+    bool customDefined() const { return customDefined_; }
+    void tellAttributeHook(const std::string& name, const std::string* old, const std::string* now) {
+        if (customDefined_ && s_attributeHook) s_attributeHook(this, name, old, now);
+    }
 
     // Content
     std::string textContent() const;
@@ -305,10 +320,6 @@ public:
     // axis (Document::scrollContainers).
     void noteScrollContainerStyle();
 
-    // The draw traversal's stacking-context walk: whether a box below this
-    // one is a stacking context or positioned, as of the paint epoch it was
-    // looked at in. While nothing under it is stamped since, a subtree with
-    // none is not walked again (DrawTraversal::buildStackingContextTree).
     // The draw traversal's scroll layer check (layout/scroll_layer.h): what in
     // this scroller's subtree keeps it from being composited as a layer of
     // its own (0: nothing), as of the paint epoch it was looked at in.
@@ -318,12 +329,25 @@ public:
         scrollLayerScanEpoch_ = epoch;
         scrollLayerScanVeto_ = veto;
     }
+    // The draw traversal's stacking-context walk: whether a box below this
+    // one is a stacking context or positioned, and whether this one is
+    // neither (nor a float), as of the paint epoch it was looked at in. While
+    // nothing under it is stamped since, a subtree with none is not walked
+    // again (DrawTraversal::buildStackingContextTree).
     uint64_t stackScanEpoch() const { return stackScanEpoch_; }
     bool stackScanFoundAny() const { return stackScanFoundAny_; }
-    void setStackScan(uint64_t epoch, bool foundAny) {
+    void setStackScan(uint64_t epoch, bool foundAny, bool selfClear) {
         stackScanEpoch_ = epoch;
         stackScanFoundAny_ = foundAny;
+        stackSelfClear_ = selfClear;
     }
+    bool stackScanClear() const {
+        return stackSelfClear_ && !stackScanFoundAny_ && stackScanEpoch_ != 0 && paintStamp() < stackScanEpoch_;
+    }
+    // The children notePathDirty came through since the last take of the flag
+    // below, in no order: true when they are few in a long list, false when
+    // every child has to be looked at. Call before taking the flag.
+    bool takeMarkedChildren(bool style, std::vector<const Node*>& out);
     bool takeStyleDescendantDirty() { bool d = styleDescDirty_; styleDescDirty_ = false; return d; }
     bool takeLayoutDescendantDirty() { bool d = layoutDescDirty_; layoutDescDirty_ = false; return d; }
 
@@ -344,12 +368,8 @@ public:
     const StyledPlace& styledPlace() const { return styledPlace_; }
     void setStyledPlace(const StyledPlace& p) { styledPlace_ = p; }
 
-    // Owner document — storage and accessors live on Node (see node.h).
-
-    // Resolve a relative URL against the owning Document's basePath.
-    // Absolute paths are returned unchanged. Kept on Element so callers
-    // that can't pull the full document.h
-    // still have a convenient resolver — mirrors what Image and fetch do.
+    // Resolve a relative URL against the owning Document's basePath, for
+    // callers without document.h. Absolute paths are returned unchanged.
     std::string resolveUrl(const std::string& src) const;
 
     // Computed style (set by Cascade::resolve during style resolution)
@@ -358,11 +378,15 @@ public:
         styleShareKey_.reset();
         inheritToken_ = 0;
         notePaintChanged();
+        styleStamp_ = paintEpoch();
         return computedStyle_;
     }
+    // The paint epoch the computed style was last written in.
+    uint64_t styleStamp() const { return styleStamp_; }
     void setComputedStyle(htmlayout::css::ComputedStyle style) {
         computedStyle_ = std::move(style);
         notePaintChanged();
+        styleStamp_ = paintEpoch();
         noteScrollContainerStyle();
         styleShareKey_.reset();
         inheritToken_ = 0;
@@ -419,12 +443,19 @@ public:
         if (!rare_ || !rare_->pseudo) return empty;
         if (which == "before") return rare_->pseudo->beforeContent;
         if (which == "after")  return rare_->pseudo->afterContent;
+        if (which == "footnote-call" && rare_->pseudo->call) return rare_->pseudo->call->content;
         return empty;
     }
+    bool hasFootnoteCall() const { return rare_ && rare_->pseudo && rare_->pseudo->call; }
+    // Counts the calls that came and went, in any document: which a layout
+    // node's children are follows them (LayoutNodeAdapter::children).
+    static uint32_t footnoteCallEpoch() { return s_footnoteCallEpoch.load(std::memory_order_relaxed); }
+    static bool anyFootnoteCall() { return s_footnoteCalls.load(std::memory_order_relaxed) > 0; }
     bool hasPseudo(const std::string& which) const {
         if (!rare_ || !rare_->pseudo) return false;
         if (which == "before") return rare_->pseudo->beforeActive;
         if (which == "after")  return rare_->pseudo->afterActive;
+        if (which == "footnote-call") return rare_->pseudo->call != nullptr;
         return partStyle(partOf(which)) != nullptr;
     }
     const htmlayout::css::ComputedStyle& pseudoStyle(const std::string& which) const {
@@ -432,6 +463,7 @@ public:
         if (!rare_ || !rare_->pseudo) return empty;
         if (which == "before") return rare_->pseudo->beforeStyle;
         if (which == "after")  return rare_->pseudo->afterStyle;
+        if (which == "footnote-call" && rare_->pseudo->call) return rare_->pseudo->call->style;
         const auto* part = partStyle(partOf(which));
         return part ? *part : empty;
     }
@@ -454,51 +486,17 @@ public:
         if (!rare_ || !rare_->pseudo) return empty;
         if (which == "before") return rare_->pseudo->beforeBox;
         if (which == "after")  return rare_->pseudo->afterBox;
+        if (which == "footnote-call" && rare_->pseudo->call) return rare_->pseudo->call->box;
         return empty;
     }
-    htmlayout::layout::LayoutBox& pseudoBoxMut(const std::string& which) {
-        static htmlayout::layout::LayoutBox empty;
-        if (which != "before" && which != "after") return empty;
-        auto& p = ensurePseudo();
-        return (which == "before") ? p.beforeBox : p.afterBox;
-    }
-    void setPseudo(const std::string& which,
-                   std::string content,
-                   htmlayout::css::ComputedStyle style) {
-        if (which != "before" && which != "after") return;
-        auto& p = ensurePseudo();
-        notePaintChanged();
-        if (which == "before") {
-            p.beforeContent = std::move(content);
-            p.beforeStyle = std::move(style);
-            p.beforeActive = true;
-        } else {
-            p.afterContent = std::move(content);
-            p.afterStyle = std::move(style);
-            p.afterActive = true;
-        }
-    }
+    // (element_pseudo.cpp)
+    htmlayout::layout::LayoutBox& pseudoBoxMut(const std::string& which);
+    void setPseudo(const std::string& which, std::string content, htmlayout::css::ComputedStyle style);
+    void clearPseudo(const std::string& which);
     void clearPseudos() {
         clearPseudo("before");
         clearPseudo("after");
-    }
-    void clearPseudo(const std::string& which) {
-        if (!rare_ || !rare_->pseudo) return;
-        notePaintChanged();
-        auto& p = *rare_->pseudo;
-        if (which == "before") {
-            p.beforeContent.clear();
-            p.beforeStyle.clear();
-            p.beforeActive = false;
-        } else if (which == "after") {
-            p.afterContent.clear();
-            p.afterStyle.clear();
-            p.afterActive = false;
-        }
-        // Release the block once neither pseudo is live, so a transient pseudo
-        // does not leave the heap footprint attached to the element forever.
-        if (!p.beforeActive && !p.afterActive && !p.parts[0] && !p.parts[1])
-            rare_->pseudo.reset();
+        if (hasFootnoteCall()) clearPseudo("footnote-call");
     }
 
     // Shadow DOM
@@ -506,6 +504,8 @@ public:
     ShadowRoot* shadowRoot() const { return rare_ ? rare_->shadowRoot : nullptr; }
     void clearShadowRoot() { if (rare_) rare_->shadowRoot = nullptr; }
     bool hasShadow() const { return shadowRoot() != nullptr; }
+    std::vector<uint32_t>& manualSlotted() { return ensureRare().manualSlotted; }  // a slot's assign(), by node id
+    bool hasManualSlotted() const { return rare_ && !rare_->manualSlotted.empty(); }
 
     // Returns the ShadowRoot this element is inside, or nullptr if not in shadow DOM
     ShadowRoot* containingShadowRoot() const;
@@ -524,9 +524,15 @@ public:
         static const std::vector<std::string> empty;
         return rare_ ? rare_->selectedFiles : empty;
     }
-    void setSelectedFiles(std::vector<std::string> paths) {
+    // Each file's webkitRelativePath, where folders were picked; else empty.
+    const std::vector<std::string>& selectedRelativePaths() const {
+        static const std::vector<std::string> empty;
+        return rare_ ? rare_->selectedRelativePaths : empty;
+    }
+    void setSelectedFiles(std::vector<std::string> paths, std::vector<std::string> relative = {}) {
         if (paths.empty() && !rare_) return;
         ensureRare().selectedFiles = std::move(paths);
+        ensureRare().selectedRelativePaths = std::move(relative);
     }
 
     // Element-level scroll offset (for overflow:auto/scroll elements)
@@ -623,8 +629,14 @@ public:
     // HTML's "already started" of a <script>.
     bool scriptStarted() const { return scriptStarted_; }
     void setScriptStarted(bool v) { scriptStarted_ = v; }
+    // HTML's "force async": a <script> a program made is async until its
+    // `async` is set or the attribute is given; one from a parser never is.
+    bool scriptForceAsync() const { return scriptForceAsync_; }
+    void setScriptForceAsync(bool v) { scriptForceAsync_ = v; }
     bool imageOk() const { return rare_ ? rare_->imageOk : false; }
     int imageOrientation() const { return rare_ ? rare_->imageOrientation : 1; }
+    ImageChoice& imageChoice() { return ensureRare().imageChoice; }
+    const ImageChoice& imageChoice() const { return rare_ ? rare_->imageChoice : kNoImageChoice; }
     void setImageLoadState(std::shared_ptr<render::ImageRequest> req, bool complete, bool ok,
                            int orientation) {
         auto& r = ensureRare();
@@ -632,14 +644,6 @@ public:
         r.imageComplete = complete;
         r.imageOk = ok;
         r.imageOrientation = orientation;
-    }
-
-    bool hasPendingSelectedIndex() const { return rare_ ? rare_->pendingSelIndexSet : false; }
-    int  pendingSelectedIndex() const { return rare_ ? rare_->pendingSelIndex : 0; }
-    void setPendingSelectedIndex(int i) {
-        auto& r = ensureRare();
-        r.pendingSelIndex = i;
-        r.pendingSelIndexSet = true;
     }
 
     void noteReplacedControlInstalled(bool rebuildChildren = false);
@@ -677,6 +681,7 @@ public:
     void setCanvasScene(void* scene, void (*onDestroy)(void*) = nullptr) {
         if (!scene && !rare_) return;
         auto& r = ensureRare();
+        if (scene && scene != r.canvasScene) notePaintChanged();
         r.canvasScene = scene;
         r.canvasSceneOnDestroy = onDestroy;
     }
@@ -685,6 +690,7 @@ public:
     // WebGL context (opaque pointer — set by engine, read by draw traversal)
     void setWebglContext(void* ctx) {
         if (!ctx && !rare_) return;
+        if (ctx && ctx != webglContext()) notePaintChanged();
         ensureRare().webglContext = ctx;
     }
     void* webglContext() const { return rare_ ? rare_->webglContext : nullptr; }
@@ -692,6 +698,7 @@ public:
     // A 'kernel' canvas's display (render::KernelCanvas; opaque pointer).
     void setKernelCanvas(void* canvas) {
         if (!canvas && !rare_) return;
+        if (canvas && canvas != kernelCanvas()) notePaintChanged();
         ensureRare().kernelCanvas = canvas;
     }
     void* kernelCanvas() const { return rare_ ? rare_->kernelCanvas : nullptr; }
@@ -699,6 +706,7 @@ public:
     // A 'webgpu' canvas's context (webgpu::GPUCanvasContext; opaque pointer).
     void setWebgpuContext(void* ctx) {
         if (!ctx && !rare_) return;
+        if (ctx && ctx != webgpuContext()) notePaintChanged();
         ensureRare().webgpuContext = ctx;
     }
     void* webgpuContext() const { return rare_ ? rare_->webgpuContext : nullptr; }
@@ -706,6 +714,7 @@ public:
     // Scene graph (opaque pointer — separate from canvasScene so both can coexist).
     void setSceneGraph(void* graph) {
         if (!graph && !rare_) return;
+        if (graph && graph != sceneGraph()) notePaintChanged();
         ensureRare().sceneGraph = graph;
     }
     void* sceneGraph() const { return rare_ ? rare_->sceneGraph : nullptr; }
@@ -714,6 +723,7 @@ public:
     void setIframeDoc(void* d, uint64_t id) {
         const bool had = (rare_ && rare_->iframeDoc != nullptr);
         const bool changed = had != (d != nullptr);
+        if (changed && d) notePaintChanged();
         if (d || rare_) {
             auto& r = ensureRare();
             r.iframeDoc = d;
@@ -729,7 +739,18 @@ public:
     static bool isFrameHostTag(std::string_view tag) {
         return tag == "iframe" || tag == "IFRAME" || tag == "appview" || tag == "APPVIEW";
     }
-    bool isFrameHost() const { return isFrameHostTag(tagName()); }
+    /// An <iframe> or <appview>, or an <embed> or <object> that shows its source.
+    bool isFrameHost() const {
+        const std::string_view tag = tagName();
+        if (isFrameHostTag(tag)) return true;
+        return (tag == "embed" || tag == "EMBED" || tag == "object" || tag == "OBJECT") && embedsPage();
+    }
+    /// What a frame shows: an <object>'s `data`, any other's `src`.
+    const std::string& frameSource() const;
+    /// Of an <embed> or <object>: its source is one bro shows, and has not
+    /// failed to load (embedded_content.h).
+    bool embedsPage() const;
+    void setFailedFrameSource(const std::string& source) { ensureRare().failedFrameSource = source; }
 
     void setSceneLayerReady(bool ready) {
         if (!ready && !rare_) return;
@@ -754,17 +775,22 @@ public:
         bool operator==(const Validity&) const = default;
     };
     Validity validity() const { return validity_; }
+    // The same once whatever changed since has been looked at; that of an
+    // element in no document, which the pass does not reach, is worked out here.
+    Validity currentValidity();
     void setValidity(Validity v);
-    // The user has edited it, or tried to submit its form: :user-invalid applies.
-    // Its ::before or ::after has carried an animation or a transition: they
-    // are resolved again with it.
+    // Its ::before or ::after has carried an animation: they resolve with it.
     bool pseudoAnimated() const { return pseudoAnimated_; }
     void notePseudoAnimated() { pseudoAnimated_ = true; }
+    // The user has edited it, or tried to submit its form: :user-invalid applies.
     bool userTouched() const { return userTouched_; }
     void setUserTouched(bool touched);
     // Something its validity depends on may have changed.
     void noteValidityInput();
 
+    // What a form control is at, or null while its attributes say all of it.
+    ControlState* controlState() const { return rare_ ? rare_->controlState.get() : nullptr; }
+    ControlState& ensureControlState();
     // What attachInternals() keeps here (dom/element_internals.h), or null.
     ElementInternalsData* internals() const { return rare_ ? rare_->internals.get() : nullptr; }
     ElementInternalsData& ensureInternals();
@@ -779,12 +805,9 @@ public:
     void* jsWrapper() const { return jsWrapper_; }
     void setJsWrapper(void* w) { jsWrapper_ = w; }
 
-    // <template>.content — the parsed children of a <template>, held in a
-    // DocumentFragment that is NOT part of the tree, so they never render and
-    // never match a document query. Per spec the fragment is stable: the same
-    // object every time .content is read, so mutations to it stick. Null on
-    // every element that is not a <template>, and on a <template> whose content
-    // has not been materialized yet.
+    // <template>.content: the parsed children of a <template>, in a fragment
+    // that is NOT part of the tree and stays the same object. Null on any other
+    // element, and on a <template> whose content has not been materialized yet.
     Element* templateContent() const { return rare_ ? rare_->templateContent : nullptr; }
     void setTemplateContent(Element* frag) {
         if (Element* prev = templateContent()) {
@@ -801,10 +824,8 @@ public:
     }
     Element* templateHost() const { return rare_ ? rare_->templateHost : nullptr; }
 
-    // True on the fragment side of the link above. The orphan sweep frees any
-    // parentless, childless #DOCUMENT-FRAGMENT it finds a wrapper for; a
-    // <template> with no children owns exactly such a fragment, and it must
-    // survive because the template still points at it.
+    // True on the fragment side of the link above: the orphan sweep keeps it,
+    // empty or not, because the template points at it.
     bool isTemplateContent() const { return isTemplateContent_; }
     void setIsTemplateContent(bool val) { isTemplateContent_ = val; }
 
@@ -823,17 +844,14 @@ public:
     // Sets from a URI: the three known ones map to their enum, "" to None.
     void setNamespaceURI(const std::string& uri);
 
-    // Debug: detect use-after-free
-    //
-    // NOTE: magic_ is stamped 0xDEAD by ~Element and nowhere else, so a false
-    // return does not mean "live element in a bad state" — it means the storage
-    // is ALREADY FREED and reading magic_ was itself a use-after-free. Never
-    // call this to decide whether a pointer is safe to dereference; use
+    // Debug: false means the storage is ALREADY FREED (~Element stamps magic_), so
+    // asking was itself a use-after-free. Whether a pointer is safe is for
     // Document::ownsNode / isNodeLive / resolveNode, which never deref.
     bool isAlive() const { return magic_ == 0xB00E; }
 
 private:
     friend class Document;  // queueElementEvent counts its tasks
+    friend struct RegistrySlot;  // custom_registry.cpp
     void incrementQueuedEventTasks() { ++ensureRare().queuedEventTasks; }
     void decrementQueuedEventTasks() {
         if (rare_ && rare_->queuedEventTasks > 0) --rare_->queuedEventTasks;
@@ -850,6 +868,13 @@ private:
         bool beforeActive = false;
         bool afterActive = false;
         std::unique_ptr<htmlayout::css::ComputedStyle> parts[2];   // partStyle()
+        // ::footnote-call, laid out and painted where the footnote would be.
+        struct Call {
+            std::string content;
+            htmlayout::css::ComputedStyle style;
+            htmlayout::layout::LayoutBox box;
+        };
+        std::unique_ptr<Call> call;
     };
 
     struct ElementRareData {
@@ -857,15 +882,16 @@ private:
         uint32_t queuedEventTasks = 0;
         std::unique_ptr<NativeListenerList> nativeListeners;
         ShadowRoot* shadowRoot = nullptr;
+        std::vector<uint32_t> manualSlotted;
+        uint64_t customRegistry = 0;
         Element* templateContent = nullptr;
         Element* templateHost = nullptr;
         std::string otherNs;
         std::string qualifiedName;
         std::vector<std::string> selectedFiles;
+        std::vector<std::string> selectedRelativePaths;
         std::unique_ptr<PseudoData> pseudo;
         std::unique_ptr<ReplacedControl> control;
-        int pendingSelIndex = 0;
-        bool pendingSelIndexSet = false;
         std::string imageProbedSrc;
         int imageNaturalWidth = 0;
         int imageNaturalHeight = 0;
@@ -873,8 +899,11 @@ private:
         int imageOrientation = 1;
         bool imageComplete = false;
         bool imageOk = false;
+        ImageChoice imageChoice;
         std::string customValidity;
         std::shared_ptr<ElementInternalsData> internals;
+        std::shared_ptr<ControlState> controlState;
+        std::shared_ptr<NamespacedAttributes> nsAttributes;
         void* canvasScene = nullptr;
         void (*canvasSceneOnDestroy)(void*) = nullptr;
         void* webglContext = nullptr;
@@ -883,6 +912,7 @@ private:
         void* sceneGraph = nullptr;
         void* iframeDoc = nullptr;
         uint64_t iframeDocId = 0;
+        std::string failedFrameSource;
         bool sceneLayerReady = false;
     };
 
@@ -895,15 +925,27 @@ private:
         if (!r.pseudo) r.pseudo = std::make_unique<PseudoData>();
         return *r.pseudo;
     }
+    static inline std::atomic<uint32_t> s_footnoteCallEpoch{0};
+    static inline std::atomic<int> s_footnoteCalls{0};
 
     // Stamps `from` and its ancestors (notePaintChanged).
     static void stampPaint(Node* from);
+
+    // takeMarkedChildren's record, kept by a list once it is long.
+    struct MarkedChildren {
+        std::vector<const Node*> style, layout;   // compared, never followed
+        bool allStyle = false, allLayout = false;
+    };
+    // `child` null: one that is not in this element's own list (a shadow root's).
+    void noteMarkedChild(const Node* child, bool style, bool layout);
+    std::unique_ptr<MarkedChildren> marked_;
 
     // Hot inline fields
     std::string tag_;
     StringFlatMap attributes_;
     StyleProxy style_;
     std::atomic<uint64_t> paintStamp_{0};
+    uint64_t styleStamp_ = 0;
     uint64_t stackScanEpoch_ = 0;
     uint64_t scrollLayerScanEpoch_ = 0;
     StyledPlace styledPlace_;
@@ -940,39 +982,18 @@ private:
     bool layoutDescDirty_ = false;
     bool scrollAbsorbed_ = false;
     bool stackScanFoundAny_ = false;
+    bool stackSelfClear_ = false;
     bool scrollToBottom_ = false;
     bool styleSheetAdded_ = false;
     bool scriptStarted_ = false;
+    bool scriptForceAsync_ = true;
     bool userTouched_ = false;
     bool pseudoAnimated_ = false;
+    bool customDefined_ = false;
     Validity validity_;
+    static inline AttributeHook s_attributeHook = nullptr;
 };
 
-// Template implementation — must be in header
-template<typename Fn>
-void Element::forEachComposedChild(Fn&& fn) const {
-    // No shadow tree and no <slot> child: the composed children are the
-    // children, read in place rather than copied (a per-frame walk of the whole
-    // document called this for every element). By index, so a callback that
-    // changes the list cannot step past its end.
-    if (!hasShadow()) {
-        const auto& kids = childNodes();
-        bool slot = false;
-        for (auto* n : kids)
-            if (n->nodeType() == NodeType::Element && static_cast<const Element*>(n)->tagName() == "SLOT") {
-                slot = true;
-                break;
-            }
-        if (!slot) {
-            for (size_t i = 0; i < kids.size(); ++i)
-                if (kids[i]->nodeType() == NodeType::Element) fn(static_cast<Element*>(kids[i]));
-            return;
-        }
-    }
-    for (auto* node : composedChildNodes()) {
-        if (node->nodeType() == NodeType::Element)
-            fn(static_cast<Element*>(node));
-    }
-}
-
 } // namespace bro::dom
+
+#include "dom/element_composed.h"

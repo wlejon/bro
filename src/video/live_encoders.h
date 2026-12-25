@@ -41,9 +41,25 @@ public:
     virtual void setBitrate(int kbps) = 0;
 };
 
-/// Opus, in packets of 20 ms, from sound of any rate in one or two channels.
+struct OpusSettings {
+    enum class For : uint8_t { Audio, Voip, LowDelay };
+    enum class Signal : uint8_t { Any, Music, Voice };
+    int rate = 48000, channels = 2;
+    int bitrate = 0;          // bits a second; 0 as Opus thinks best
+    bool constantRate = false;
+    int packetUs = 20000;     // a multiple of 2500, up to 120000
+    int complexity = -1;      // 0 to 10; -1 as Opus has it
+    int lossPercent = 0;      // of packets expected to be lost
+    bool repair = false;      // some of each packet again in the next, for a lost one
+    bool skipSilence = false;
+    For application = For::Audio;
+    Signal signal = Signal::Any;
+};
+
+/// Opus, in packets of one length, from sound of any rate in one or two channels.
 class OpusStream {
 public:
+    static std::unique_ptr<OpusStream> create(const OpusSettings& settings, std::string& error);
     /// `bitrate` in bits a second; 0 as Opus thinks best.
     static std::unique_ptr<OpusStream> create(int rate, int channels, int bitrate, std::string& error);
     virtual ~OpusStream() = default;

@@ -5,6 +5,7 @@
 #include "dom/comment_node.h"
 #include "dom/document_fragment.h"
 #include "dom/document_type.h"
+#include "dom/xml_nodes.h"
 #include "dom/document_observers.h"
 #include "dom/document_types.h"
 #include "dom/shadow_root.h"
@@ -13,6 +14,7 @@
 #include "css/cascade.h"
 #include "layout/box.h"
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <string>
 #include <memory>
@@ -23,14 +25,14 @@
 
 namespace bro::render { class Renderer; }
 namespace htmlayout::html { struct Node; }
-namespace bro::dom { class LayoutNodeAdapter; class TransitionManager; class AnimationManager; class WebAnimationManager; }
+namespace bro::dom { class LayoutNodeAdapter; class TransitionManager; class AnimationManager; class WebAnimationManager; class SvgAnimations; }
 
 namespace bro::dom {
 
 class Range;
-class Selection;
+class Selection; struct PagedContent;
 
-class Document : public DocumentObservers {
+class Document: public DocumentObservers {
 public:
     Document();
     // A document no other thread or document reaches (an <img>'s SVG, parsed
@@ -72,11 +74,16 @@ public:
     // parsererror namespace whose text says what and where — and this
     // returns false. document_xml.cpp.
     bool parseXml(const std::string& xml);
+    // User-agent rules, for a document parse() is not given them with. Before parseXml.
+    void addUserAgentSheet(const std::string& css);
 
     // Node creation — Document owns all nodes via ownedNodes_.
     Element* createElement(const std::string& tag);
     TextNode* createTextNode(const std::string& text);
     CommentNode* createComment(const std::string& data);
+    ProcessingInstruction* createProcessingInstruction(const std::string& target, const std::string& data);
+    CDataSection* createCDataSection(const std::string& data);
+    AttrStandIn* createAttrStandIn();
     DocumentFragment* createDocumentFragment();
 
     // Native structural clone (the DOM cloneNode algorithm), owned by this
@@ -88,26 +95,26 @@ public:
     // copied, the id among them, so a clone can replace its original.
     Node* cloneNode(Node* src, bool deep);
 
-    // The document's children besides comments (DOM §4.5): at most one
-    // doctype, then at most one element. The doctype is parsed from
-    // <!DOCTYPE>, made by DOMImplementation, null when there is none; neither
-    // child has a parentNode in this tree (the host answers the document).
+    // The document's children (DOM §4.5): at most one doctype, at most one
+    // element, comments and processing instructions. None has a parentNode()
+    // in this tree: documentNode() stands for the document where a node is
+    // wanted (a Range's boundary) and lists them; treeParent() answers it.
+    DocumentNode* documentNode() { return &documentNode_; }
+    const std::vector<Node*>& topLevelNodes() const { return documentNode_.childNodes(); }
+    bool isTopLevel(const Node* n) const;
+    void insertTopLevel(Node* n, Node* before);   // `n`: parentless, of this document
+    void removeTopLevel(Node* n);                 // `n` becomes a detached root
     DocumentType* doctype() const { return doctype_; }
     DocumentType* createDocumentType(const std::string& name, const std::string& publicId,
                                      const std::string& systemId);
-    // Attach `dt` (a node of this document) as the doctype, or detach the
-    // current one (null); the old one becomes a detached root.
+    // Put one in the place of the last (null: only take that out). `body()`
+    // follows the element.
     void setDoctype(DocumentType* dt);
-    // Replace the document element (null removes it, leaving a detached
-    // root): createDocument's root element, appendChild / removeChild on the
-    // document. `body()` follows it.
     void setDocumentElement(Element* el);
-    // An XML document (DOMParser's XML types, createDocument, new Document):
-    // createElement keeps the name's case and makes null-namespace elements.
+    // An XML document: createElement keeps case, in the null namespace.
     bool isXml() const { return xml_; }
     void setXml(bool xml) { xml_ = xml; }
-    // The document's content type (`document.contentType`): text/html for an
-    // HTML document, the parser's or createDocument's type for an XML one.
+    // `document.contentType`: an XML document's is its maker's.
     const std::string& contentType() const { return contentType_; }
     void setContentType(std::string type) { contentType_ = std::move(type); }
 
@@ -132,20 +139,11 @@ public:
     void freeNode(Node* node);
 
     // Empty `parent`'s child list for a wholesale rewrite (textContent=,
-    // innerHTML=), DETACHING the element children instead of destroying them.
-    //
-    // A rewrite is not a statement that the old children are finished with.
-    // The idiom that proves it is jQuery's buildFragment: it parses markup into
-    // a temporary node, takes the children out, and clears the temp with
-    // `textContent = ""` — after which the children it is holding must still be
-    // live nodes it can re-parent. Destroying them here leaves the caller with
-    // wrappers whose node is gone, and the re-append fails with "argument is
-    // not a node".
-    //
-    // Element children therefore become parentless roots — still owned by this
-    // document, still reachable through any wrapper the program holds — with
-    // their ids unregistered so a detached subtree stops answering
-    // getElementById. Text and comment nodes are freed — unless the script
+    // innerHTML=), DETACHING the element children instead of destroying them:
+    // the caller may still hold them (jQuery's buildFragment takes a temporary
+    // node's children, then clears it). They become parentless roots, still
+    // owned by this document, their ids unregistered so a detached subtree
+    // stops answering getElementById. Text and comment nodes are freed — unless the script
     // host has an identity for one (setNodeRetainQuery: a wrapper the program
     // holds, a MutationRecord naming it), in which case it is detached like an
     // element — or, with `deferFree`, detached and handed back for the caller
@@ -212,15 +210,10 @@ public:
     // Subtrees queued by freeNode() and not yet destroyed.
     size_t pendingFreeCount() const { return pendingFrees_.size(); }
 
-    // Visit every Element whose memory is still alive in this document — both
-    // owned nodes and nodes queued in pendingFrees_ (with their subtrees).
-    //
-    // Engine teardown uses this to sever Element->CanvasScene back-pointers
-    // before destroying the scenes. Severing from the scene side instead
-    // (scene->backingElement()) is NOT sufficient: the link is not reliably
-    // 1:1 — an Element can hold a scene that the scene no longer names — so
-    // that approach leaves stale pointers which ~Element then dereferences.
-    // May visit an Element more than once; callers must be idempotent.
+    // Visit every Element whose memory is still alive in this document, owned
+    // or queued in pendingFrees_ (with their subtrees), some more than once.
+    // Engine teardown severs Element->CanvasScene back-pointers by it: a scene
+    // does not reliably name every element that holds it.
     void forEachLiveElement(const std::function<void(Element*)>& fn);
 
     // True if `n` is still a node owned by this document (i.e. present in
@@ -242,9 +235,9 @@ public:
     // Bumped by every element scroll that moves (Element::setScrollTopValue /
     // Left) and the viewport's: what is under a still pointer may have
     // changed (engine recheckHover).
-    /// `e` (null: the viewport) moved from (x, y).
-    void noteScrolled(Element* e, float x, float y) {
+    void noteScrolled(Element* e, float x, float y) {  // `e` (null: the viewport) moved from (x, y)
         ++scrollGeneration_;
+        if (cascade_.usesScrollState()) markDirty();
         if (scrollMotion_) scrollMotion_->noteMoved(e, x, y);
     }
     // Smooth scrolls, snapping and scrollend (dom/scroll_motion.h): only in
@@ -286,18 +279,13 @@ public:
     }
     const std::unordered_set<Element*>& videoElements() const { return videoElements_; }
 
-    // True if `n` points at a node whose memory is still alive — either owned
-    // (in the tree / offscreen) or queued in pendingFrees_ but not yet drained.
-    // Both checks are pointer-value lookups, so this is safe to call on a
-    // possibly-dangling pointer: it never dereferences `n`. CanvasScene uses it
-    // to decide whether its raw backing-Element pointer is safe to touch.
+    // True if `n`'s memory is still alive: owned, or queued in pendingFrees_.
+    // A pointer-value lookup that never dereferences `n`, so safe on a
+    // dangling one.
     bool isNodeLive(const Node* n) const;
 
-    // Generation-checked resolve backing NodeHandle: returns `ptr` iff its
-    // memory is still alive in this document (owned or pending free) AND the
-    // node at that address still carries nodeId `id`. Safe on dangling
-    // pointers (pointer-value lookup before any dereference), and immune to
-    // address reuse because node ids are never recycled.
+    // Behind NodeHandle: `ptr` iff isNodeLive and the node there still carries
+    // nodeId `id`. Ids are never recycled, so a reused address does not pass.
     Node* resolveNode(const Node* ptr, uint32_t id) const;
 
     // True if `doc` points at a live Document. Documents register/unregister
@@ -314,11 +302,18 @@ public:
     std::vector<Element*> querySelectorAll(const std::string& selector);
 
     // Tree accessors
-    Element* body() const { return body_; }
+    // The first <body> or <frameset> of an <html> root, and its first <head>.
+    Element* body() const;
+    Element* head() const;
     Element* documentElement() const { return documentElement_; }
 
     // Focus tracking
-    Element* activeElement() const { return focusedElement_ ? focusedElement_ : body_; }
+    // (Of an SVG or XML document without a body, its root.)
+    Element* activeElement() const {
+        if (focusedElement_) return focusedElement_;
+        Element* b = body();
+        return b ? b : documentElement_;
+    }
     void setActiveElement(Element* el);
     // Something under `from` (or at it, with `includeSelf`) changed that a
     // :has() can read — a child added or removed, a class or attribute, focus,
@@ -340,18 +335,11 @@ public:
 
     // ---------- The top layer (CSS Position 4 §top-layer, HTML §6.3) ----------
     // An ordered set of elements painted above the whole document, each over
-    // its own ::backdrop, in insertion order (last = topmost), regardless of
-    // z-index, stacking contexts or ancestor overflow clipping; hit testing
-    // tries them first, topmost first. A modal dialog and a popover are in it.
-    //
-    // `modal` marks an entry that makes everything outside it inert: the
-    // topmost modal entry is the "blocking element" — it matches :modal, only
-    // its subtree (and top-layer entries above it) can be hit or focused.
-    //
-    // `requiredAttribute`, when non-empty, is a condition the entry holds
-    // only while the element carries that attribute (a dialog's `open`):
-    // pruneTopLayer() drops an entry whose element lost it, or left the
-    // document. Removal from the tree and freeing prune immediately.
+    // its own ::backdrop, in insertion order (last = topmost), outside z-index,
+    // stacking contexts and overflow clips; hit testing tries them first. A
+    // modal dialog and a popover are in it. `modal`: all outside it is inert,
+    // and the topmost such entry is the "blocking element" (:modal).
+    // `requiredAttribute`: an entry whose element lost it goes (pruneTopLayer).
     struct TopLayerEntry {
         Element* element = nullptr;
         bool modal = false;
@@ -361,15 +349,27 @@ public:
         bool popover = false;
         Element* invoker = nullptr;
         Element* focusBefore = nullptr;
+        bool fullscreen = false;   // put there by addFullscreen
     };
-    // Append (moving it to the top when already present). Marks the document
-    // dirty: the element's :modal state and its paint order change.
+    // Append (moving it to the top when already present).
     void addToTopLayer(Element* el, bool modal, std::string requiredAttribute = {});
     void addPopover(Element* el, Element* invoker, Element* focusBefore);
+    // The elements shown fullscreen, each over the one before (Fullscreen API;
+    // bronze_host/host_fullscreen.cpp has the window follow). The document
+    // element is one without being in the top layer. fullscreenElement: the
+    // last of them, or null.
+    void addFullscreen(Element* el);
+    bool removeFullscreen(Element* el);
+    Element* fullscreenElement() const;
+    bool isFullscreen(const Element* el) const;   // any of them: `:fullscreen`
     // False when `el` was not in the top layer.
     bool removeFromTopLayer(Element* el);
     bool isInTopLayer(const Element* el) const;
     const std::vector<TopLayerEntry>& topLayer() const { return topLayer_; }
+    // What is painted there, bottom to top: the entries, and the elements that
+    // left while a transition holds their `overlay` at auto.
+    std::vector<Element*> topLayerPainted() const;
+    bool paintsInTopLayer(const Element* el) const;
     // The topmost modal entry, or null.
     Element* topLayerBlockingElement() const;
     // True when a blocking element exists and `node` is outside it: not a
@@ -380,7 +380,10 @@ public:
     // attribute. Cheap when the top layer is empty. Returns true if any went.
     bool pruneTopLayer();
 
-    // Title
+    // Title (HTML 3.1.5): an SVG document's is its root's own <title>, any
+    // other's the first HTML <title>, its white space collapsed. Setting it
+    // makes the element where there is none, in a <head> or an <svg> root.
+    Element* titleElement() const;
     std::string title() const;
     void setTitle(const std::string& title);
     // Called after setTitle (document.title = ...) with the new title: how the
@@ -500,8 +503,8 @@ public:
     bool isStructureDirty() const { return structureDirty_; }
     void clearStructureDirty() { structureDirty_ = false; }
 
-    // CSS cascade — add stylesheets, resolve styles
     htmlayout::css::Cascade& cascade() { return cascade_; }
+    bool registerCustomProperty(const htmlayout::css::PropertyRule& rule);   // CSS.registerProperty(); false: refused
 
     // Resolve computed styles for all elements in the tree
     void resolveStyles();
@@ -511,6 +514,7 @@ public:
         transitionManager_ = tm;
         transitionTime_ = time;
     }
+    TransitionManager* transitionManager() const { return transitionManager_; }
     void setAnimationManager(AnimationManager* am) {
         animationManager_ = am;
     }
@@ -525,6 +529,12 @@ public:
     void setAnimationClock(std::function<double()> clock) { animationClock_ = std::move(clock); }
     // The time the last resolve sampled them at.
     double animationTime() const { return transitionTime_; }
+    // Its SVG animation elements (dom/svg_animation.h), sampled at that same
+    // time by each resolve; null while it never had one.
+    SvgAnimations* svgAnimations() const { return svgAnimations_.get(); }
+    // The same, made where there is none: a clock set before the first
+    // animation element is that element's.
+    SvgAnimations& ensureSvgAnimations();
 
     // Perform layout on the tree using htmlayout
     void performLayout(float viewportWidth, htmlayout::layout::TextMetrics& metrics);
@@ -545,6 +555,8 @@ public:
     // answers to it — see the note on idMap_.
     void registerElementId(const std::string& id, Element* elem);
     void unregisterElementId(const std::string& id, const Element* elem);
+    // Whether an element, attached or not, has this id: one map lookup.
+    bool hasIdCandidate(const std::string& id) const { return idMap_.count(id) != 0; }
 
     // Parse an HTML string and replace an element's children (innerHTML setter)
     void parseInnerHTML(Element* parent, const std::string& html);
@@ -553,7 +565,7 @@ public:
     // tree's <style> it came from.
     void addShadowStylesheet(ShadowRoot* sr, const std::string& css, Element* owner = nullptr);
 
-    // --- CSSOM (document_cssom.cpp; the JavaScript is js/cssom.js) ---
+    // --- CSSOM (document_cssom.cpp; the JavaScript is js/cssom_sheets.js) ---
     // A <style> or <link rel=stylesheet> element's sheet: whether it has one,
     // its CSS text (a CSSOM edit's text once one was made, else what the
     // element loaded), and its disabled flag.
@@ -568,6 +580,28 @@ public:
     // left as it is.
     void setOwnedSheetText(Element* owner, const std::string& css);
     void setOwnedSheetDisabled(Element* owner, bool disabled);
+    // A <style>'s children changed: its rules are those of its text again.
+    void forgetSheetEdit(const Element* owner);
+    // Its media are now these, whatever the element's attribute says; and what
+    // its relative URLs are against ("" for the document).
+    void setOwnedSheetMedia(Element* owner, const std::string& media);
+    std::string ownedSheetBase(const Element* owner) const;
+    // A <link rel=stylesheet> put in the tree after parse(), or given another
+    // href: the loader is told of it once the sheets are next brought up to
+    // the tree, reads it on a later task, and gives it to setLinkedSheet
+    // (null: it could not be read, and the link has none). linkHref: the href
+    // the link last asked for, "" for none. It is told as well of a <style>
+    // whose sheet was just read, which owes a `load`.
+    using SheetLoader = void (*)(Element* link);
+    static void setSheetLoader(SheetLoader loader) { s_sheetLoader = loader; }
+    void setLinkedSheet(Element* link, const AuthorSheet* sheet);
+    std::string linkHref(const Element* link) const;
+    // A <link>'s href, rel or media, or a <style>'s media, changed.
+    void noteSheetAttribute() {
+        if (parsingPage_) return;
+        styleElsDirty_ = true;
+        sheetsStale_ = true;
+    }
     // The constructed sheets adopted by the document (scope null) or a shadow
     // root (scope = the ShadowRoot*), in order: they cascade after that
     // scope's own sheets.
@@ -634,12 +668,14 @@ public:
     // calling again later (OS theme flip, settings change) re-evaluates every
     // retained sheet and marks the document dirty for restyle.
     void setMediaColorScheme(const std::string& scheme);
+    // "screen", or "print" while a page is made into a PDF (pdf/write/print.h).
+    void setMediaType(const std::string& type);
 
-    // What the viewer asks of every page (engine/viewer_style.h): the media
-    // features (prefers-reduced-motion, prefers-contrast, forced-colors,
-    // prefers-reduced-transparency) and the adjustments over every computed
-    // style (text size and spacing, a font, forced colours). A change
-    // restyles the whole document.
+    // While it is printed, what generated content has of the pages
+    // (dom/paged_content.h), else null. A change restyles the document.
+    void setPagedContent(PagedContent* paged);
+
+    // What the viewer asks of every page (engine/viewer_style.h). A change restyles it all.
     void setViewerPrefs(const ViewerPrefs& prefs);
     // What the viewer's animation speed makes CSS durations (ViewerPrefs).
     float animationScale() const { return animationScale_; }
@@ -683,15 +719,14 @@ public:
     void registerRange(Range* r);
     void unregisterRange(Range* r);
 
-    // Notify live ranges about mutations.
-    // Call BEFORE performing the removal so ranges can observe parent/index.
+    // Tell live ranges. Before a removal, which is still to be found; after
+    // [offset, offset + count) became `newLen` bytes; after splitText, `tail`
+    // holding [offset, end); before `from`, whose text is in `into` from
+    // `offset` on now, goes; after a child came in at `index`.
     void notifyNodeRemoved(Node* removed);
-    // Call AFTER text data is replaced. offset/count is the region that was
-    // replaced; newLen is the length of its replacement.
     void notifyTextDataChanged(Node* node, int offset, int count, int newLen);
-    // Call AFTER splitText. `tail` is the new node holding [offset, end).
     void notifyTextSplit(Node* node, int offset, Node* tail);
-    // Call AFTER a child is inserted at `index` under `parent`.
+    void notifyTextMerged(Node* from, Node* into, int offset);
     void notifyChildInserted(Node* parent, int index);
 
     // Queue a `selectionchange` for the document (coalesced: one outstanding
@@ -701,6 +736,17 @@ public:
     using TaskPoster = void (*)(std::function<void()>);
     static void setTaskPoster(TaskPoster poster) { s_taskPoster = poster; }
 
+    // Told on the main thread of a <track> that came into its parent or is
+    // leaving it (`media`: the <audio> or <video> it is a child of), and of
+    // one whose attribute changed (`media`: the <track>). It is called in the
+    // middle of the change: the host looks at the tree in a task.
+    using TrackNotice = void (*)(Element* media);
+    static void setTrackNotice(TrackNotice notice) { s_trackNotice = notice; }
+    void noteTrack(Node* track, Node* parent);
+    void noteTrackAttribute(Element* track) {
+        if (listed_ && s_trackNotice) s_trackNotice(track);
+    }
+
     // Queue a trusted, non-bubbling, non-cancelable event named `type` at
     // `target` as a task (an <img>'s `load` / `error`). Dropped if the
     // element is gone by the time the task runs; a no-op without a poster.
@@ -709,6 +755,7 @@ public:
     // Delivers `notice` to the mutation observers (DocumentObservers), unless
     // a replace-all has muted them.
     void notifyMutation(const MutationNotice& notice);
+    void muteMutations(bool on) { muteMutationNotices_ += on ? 1 : -1; }
 
 private:
     // Push this frame's invalidation into the layout tree, right before layout
@@ -795,6 +842,8 @@ private:
     // q::before would make that true everywhere), and never cleared, since the
     // element that tripped it may still be around.
     bool statefulGenContent_ = false;
+    bool statefulOnScreen_ = false;   // as it was before pagedContent_ came
+    PagedContent* pagedContent_ = nullptr;
 
     template<typename T, typename... Args>
     T* allocateNode(Args&&... args) {
@@ -807,8 +856,16 @@ private:
         ownedNodes_[raw] = std::move(ptr);
         ++s_nodeAllocations;
         if (trackDetached_) detachCandidates_.push_back(raw);
+        if constexpr (std::is_same_v<T, Element>) noteSvgAnimation(raw);
         return raw;
     }
+
+    // `el` is this document's: kept by svgAnimations_ when it is an <animate>
+    // or another of them.
+    void noteSvgAnimation(Element* el);
+    std::unique_ptr<SvgAnimations> svgAnimations_;
+    // An animation of any kind can lay a value over `el`'s computed style.
+    bool hasStyleOverlay(const Element* el) const;
 
     bool trackDetached_ = false;
     std::vector<Node*> detachCandidates_;
@@ -821,14 +878,19 @@ private:
     Node* root_ = nullptr;
     Element* documentElement_ = nullptr;
     DocumentType* doctype_ = nullptr;
+    DocumentNode documentNode_{this};
+    void swapTopLevel(Node* old, Node* fresh, bool atFront);
     bool xml_ = false;
     std::string contentType_ = "text/html";
-    Element* body_ = nullptr;
     Element* focusedElement_ = nullptr;
     bool focusVisible_ = false;                      // see focusVisible()
     static bool isTextEntry(const Element* el);      // a field that always shows its focus
     static inline bool s_keyboardModality = true;    // last user input was a key (before any: script focus shows)
     std::vector<TopLayerEntry> topLayer_;
+    std::vector<Element*> fullscreen_;               // null: the document element
+    struct LeavingTopLayer { Element* el; uint32_t id; const Element* under; };
+    std::vector<LeavingTopLayer> leavingTopLayer_;   // in the order they left
+    void setOverlay(Element* el, htmlayout::css::ComputedStyle& style) const;   // `overlay` is the engine's to set
     bool dirty_ = false;
     uint64_t mutationEpoch_ = 0;
     uint64_t layoutCurrentEpoch_ = UINT64_MAX;   // never "current" before a pass
@@ -848,16 +910,10 @@ private:
     std::string pageFile_;
     bool parsingPage_ = false;
     ImportMap importMap_;
-    // Every element that has ever claimed an id, keyed by the id. A *list* per
-    // id, not one element, because the map is a cache of a tree query and the
-    // tree does not enforce uniqueness: two elements can hold the same id at
-    // once, legally (a redraw that builds its replacement before clearing the
-    // old content) or by mistake, and a single slot forces one of them to be
-    // forgotten. Which one it forgot used to depend on the order of the writes,
-    // so getElementById could return null for an element sitting in the tree,
-    // or hand back a detached predecessor that measured zero and was wired to
-    // nothing. Membership here says only "claimed this id at some point";
-    // getElementById is what decides which candidate is in the document now.
+    // Every element that has claimed an id, keyed by the id: a list, for two
+    // elements can hold one id at once (a redraw that builds its replacement
+    // before clearing the old content). Detached ones stay in it;
+    // getElementById decides which candidate is in the document now.
     std::unordered_map<std::string, std::vector<Element*>> idMap_;
     std::function<void(const std::string&)> titleListener_;
     std::string readyState_ = "complete";
@@ -903,6 +959,8 @@ private:
         bool disabled = false;
         bool adopted = false;
         bool viewer = false;   // the viewer's user-origin sheet (ViewerPrefs::userCss)
+        bool mediaSet = false; // a script gave it `media`, in place of the element's
+        std::string media;
     };
     std::string viewerCss_;
     float animationScale_ = 1.0f;
@@ -914,6 +972,13 @@ private:
     // Put the document's element-owned sheets in tree order (`order` is the
     // connected elements in tree order) and constructed ones after them.
     void orderSheets(const std::vector<Element*>& order);
+    // Whether the sheet applies: not disabled, its element's media matching.
+    bool sheetApplies(const RetainedSheet& rs) const;
+    // Asks for the links of `all`, the tree's elements, whose sheets were not
+    // asked for. True when a link lost its sheet.
+    bool loadLinks(const std::vector<Element*>& all);
+    std::unordered_map<const Element*, std::string> linkHrefs_;  // each link's href asked for
+    static SheetLoader s_sheetLoader;
     // A sheet was removed or changed outside a reconcile; the next one rebuilds.
     bool sheetsStale_ = false;
     std::vector<RetainedSheet> retainedSheets_;
@@ -966,9 +1031,7 @@ private:
 
     // Selection + live ranges (registered via Range::setDocument()).
     std::unique_ptr<Selection> selection_;
-    // The selection range's endpoints, compared across a mutation so a DOM
-    // change that moves them reports selectionchange and one that does not
-    // stays quiet.
+    // Compared across a mutation: one that moves them is a selectionchange.
     struct SelectionBoundaries {
         Node* startNode = nullptr; int startOffset = 0;
         Node* endNode = nullptr;   int endOffset = 0;
@@ -977,9 +1040,9 @@ private:
     SelectionBoundaries selectionBoundaries() const;
     bool selectionChangeQueued_ = false;
     static TaskPoster s_taskPoster;
+    static TrackNotice s_trackNotice;
     std::unordered_set<Range*> liveRanges_;
-    // While above zero notifyMutation drops notices: a replace-all reports
-    // itself once, after the per-node inserts it is made of.
+    // Above zero notifyMutation drops notices: a replace-all reports itself once.
     int muteMutationNotices_ = 0;
     static NodeRetainQuery s_retainQuery;
 };

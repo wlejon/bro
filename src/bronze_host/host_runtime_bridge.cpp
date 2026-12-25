@@ -5,9 +5,12 @@
 #include "bronze_host/eval.h"
 #include "bronze_host/eval_jit.h"
 #include "bronze_host/host_anchor_download.h"
+#include "bronze_host/host_compartment.h"
+#include "bronze_host/host_form_submission.h"
 #include "bronze_host/host_gc.h"
 #include "bronze_host/host_headless.h"
 #include "bronze_host/host_js_modules.h"
+#include "bronze_host/host_performance_entries.h"
 #include "bronze_host/host_permissions.h"
 #include "bronze_host/host_script_log.h"
 #include "bronze_host/host_repeatable.h"
@@ -22,6 +25,7 @@
 #include "bronze_host/host_window_open.h"
 #include "bronze_host/native_window.h"
 #include "bronze_host/script_pump.h"
+#include "cdp/cdp.h"
 #include "embed/embed.h"
 #include "engine/host_runtime_bridge.h"
 
@@ -87,6 +91,11 @@ public:
     void setUnitSpans(const std::string& unit, const std::vector<UnitSpan>& spans) override {
         std::vector<bronze::runtime::SourceSpan> out;
         for (const UnitSpan& s : spans) out.push_back({s.line, s.file, s.fileLine, s.cols});
+        // The debugger knows a unit by its path with forward slashes.
+        std::string slashed = unit;
+        for (char& c : slashed)
+            if (c == '\\') c = '/';
+        if (slashed != unit) bronze::embed::setSourceSpans(slashed, out);
         bronze::embed::setSourceSpans(unit, std::move(out));
     }
     void snapshotClassicScripts() override { bro::bronze_host::snapshotClassicScripts(); }
@@ -97,7 +106,11 @@ public:
     bool pageWaitsForRealm(engine::Engine& engine) override {
         return bro::bronze_host::hasServiceWorkers(engine);
     }
-    void preparePage(engine::Engine& engine) override { bro::bronze_host::prepareServiceWorkerPage(engine); }
+    void preparePage(engine::Engine& engine) override {
+        bro::bronze_host::notePerformanceNavigation(engine.pageUrl());
+        bro::bronze_host::prepareServiceWorkerPage(engine);
+        bro::cdp::pageStarting(engine);
+    }
     bool isWebHostGlobalsInstalled() override { return bro::bronze_host::isWebHostGlobalsInstalled(); }
     void installWebHostGlobals(engine::Engine& engine) override {
         bro::bronze_host::installWebHostGlobals(engine);
@@ -107,6 +120,13 @@ public:
                               const std::string& appDir, const std::string& basePath,
                               bool isChild) override {
         bro::bronze_host::runHostSubDocScripts(engine, subDoc, scripts, appDir, basePath, isChild);
+    }
+    bool runAsDocument(engine::Engine& engine, dom::Document* doc, const std::function<void()>& body) override {
+        if (!bro::bronze_host::isWebHostGlobalsInstalled()) bro::bronze_host::installWebHostGlobals(engine);
+        const CompartmentScope scope(compartmentForDocument(doc));
+        if (!scope.entered()) return false;
+        body();
+        return true;
     }
     void drainMicrotasksIfPending() override {
         if (bronze::embed::microtasksPending()) bronze::embed::drainMicrotasks();
@@ -188,7 +208,9 @@ public:
     void revealElement(dom::Element* el) override {
         bro::bronze_host::hostRevealElement(el);
     }
-    void closeDialog(dom::Element* dialog, dom::Element* button) override { closeDialogWith(dialog, button); }
+    void submitForm(dom::Element* form, dom::Element* submitter) override {
+        bro::bronze_host::submitForm(form, submitter);
+    }
     void resetCustomControl(dom::Element* el) override { bro::bronze_host::resetCustomControl(el); }
     bool runButtonCommand(dom::Element* button) override { return bro::bronze_host::runButtonCommand(button); }
     void dismissPopovers(dom::Document* doc, dom::Element* pressed) override { bro::bronze_host::dismissPopovers(doc, pressed); }

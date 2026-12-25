@@ -60,9 +60,7 @@ void DrawTraversal::paintTopLayer(dom::Element* root) {
     dom::Document* doc = root->document();
     if (!doc) return;
     // The paint may not touch the list; iterate a copy of the element order.
-    std::vector<dom::Element*> order;
-    order.reserve(doc->topLayer().size());
-    for (const auto& e : doc->topLayer()) order.push_back(e.element);
+    const std::vector<dom::Element*> order = doc->topLayerPainted();
     for (dom::Element* el : order) {
         auto it = topLayerSCs_.find(el);
         if (it == topLayerSCs_.end()) continue;   // not rendered (display:none)

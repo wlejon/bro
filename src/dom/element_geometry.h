@@ -63,12 +63,18 @@ AbsoluteFrame computeAbsoluteFrame(const Element* el);
 
 /// How far a `position: sticky` box's scroll-time clamp moves it from where
 /// layout put it (layout leaves it in flow; its top/right/bottom/left are
-/// thresholds, not shifts). Against its nearest scroll container's scrollport
-/// (the viewport when it has none), inset by those thresholds, and never out
-/// of its containing block. (0, 0) for any other box. Paint and geometry both
-/// add it, so a sticky header is drawn and hit where it is seen.
+/// thresholds, not shifts). Each axis has its own scroller, the nearest that
+/// scrolls that way (the viewport when none does); the box is held in its
+/// content box, inset by those thresholds, and never out of its containing
+/// block. (0, 0) for any other box. Paint and geometry both add it, so a
+/// sticky header is drawn and hit where it is seen.
 AbsolutePoint stickyOffset(const Element* el);
+/// What that offset would be on one axis were `scroller` (null: the viewport)
+/// scrolled to `scroll` on it.
+float stickyOffsetAt(const Element* el, bool horizontal, const Element* scroller, float scroll);
 bool isStickyPosition(const Element* el);
+/// The size of that scroller on the axis, which the thresholds' percentages are of.
+float stickyScrollportSize(const Element* el, bool horizontal);
 
 /// Absolute, transform-correct top-left of `el`'s content box. This is the
 /// point most engine-side callers actually need (gizmo/highlight/mouse

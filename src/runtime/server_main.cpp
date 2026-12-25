@@ -128,11 +128,12 @@ int bro::runtime::runServerMain(int argc, char* argv[]) {
         config.appArgs = scriptArgs;
 
         if (!bro::engine::resolveLaunchTarget(target, config)) {
-            // If target is directly a script file (.js/.mjs/.cjs/.ts/.mts):
+            // If target is directly a script file:
             std::error_code ec;
             const std::string ext = std::filesystem::path(target).extension().string();
             if (std::filesystem::is_regular_file(target, ec) &&
-                (ext == ".js" || ext == ".mjs" || ext == ".cjs" || ext == ".ts" || ext == ".mts")) {
+                (ext == ".js" || ext == ".mjs" || ext == ".cjs" || ext == ".ts" || ext == ".mts" ||
+                 ext == ".cts" || ext == ".jsx" || ext == ".tsx")) {
                 scriptPath = target;
                 config.appDir = bro::util::executableDir();
                 standaloneScript = true;

@@ -42,6 +42,8 @@ void ensureReplacedElements(dom::Element* elem, render::Renderer* renderer,
 
     const auto& tag = elem->tagName();
 
+    if (tag == "INPUT" && dom::isImageButton(elem)) layout::updateImageElement(elem);
+
     if (tag == "INPUT" && !elem->inputControl()) {
         auto ctrl = std::make_unique<layout::ElInput>(renderer);
         ctrl->setElement(elem);
@@ -53,7 +55,6 @@ void ensureReplacedElements(dom::Element* elem, render::Renderer* renderer,
     } else if (tag == "SELECT" && !elem->selectControl()) {
         auto ctrl = std::make_unique<layout::ElSelect>(renderer);
         ctrl->setElement(elem);
-        ctrl->initSelectedIndex();
         elem->setSelectControl(std::move(ctrl));
     } else if ((tag == "SVG" || tag == "svg") && !elem->svgControl()) {
         auto ctrl = std::make_unique<layout::ElSvg>(renderer);
@@ -61,22 +62,13 @@ void ensureReplacedElements(dom::Element* elem, render::Renderer* renderer,
         ctrl->parseAttributes();
         elem->setSvgControl(std::move(ctrl));
     } else if (tag == "IMG" || tag == "img") {
-        // Start the image's load (layout/image_loading.h): a src set in
-        // markup, through setAttribute or innerHTML. The decode runs off the
+        // Start the image's load (layout/image_loading.h), if what it shows
+        // is another picture now. The decode runs off the
         // page thread; layout gets the intrinsic size from the header now
         // where that is cheap — without one an <img> is not a replaced
         // element and lays out as an empty inline box — and the load / error
         // event follows as a task when the picture lands.
-        //
-        // Only when `src` changes: this runs on every DOM-dirty pass.
-        const std::string src = elem->getAttribute("src");
-        if (!src.empty() && src != elem->imageProbedSrc()) {
-            layout::loadImageElement(elem, src);
-        } else if (src.empty() && !elem->imageProbedSrc().empty()) {
-            // src removed: drop the stale size rather than keep sizing the
-            // box from an image that is no longer referenced.
-            layout::loadImageElement(elem, "");
-        }
+        layout::updateImageElement(elem);
     } else if (tag == "VIDEO" || tag == "video" || tag == "AUDIO" || tag == "audio") {
         const std::string src = layout::ElVideo::sourceOf(elem);
         if (auto* control = elem->videoControl()) {

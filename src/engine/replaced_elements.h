@@ -145,6 +145,11 @@ void focusNewControl(
     float x, float y,
     PressIntent intent = {});
 
+/// Open the calendar or clock of a date, month, week, time or datetime-local
+/// field (control_picker.cpp). False for any other control, and for one that is
+/// disabled or readonly.
+bool openDatePicker(const ControlContext& ctx, dom::Element* el);
+
 // ---------------------------------------------------------------------------
 // Inline helpers
 // ---------------------------------------------------------------------------

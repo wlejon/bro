@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bronze_host/host_canvas2d_settings.h"
 #include "bronze_host/host_document.h"
 #include "gfx/gpu.h"
 #include <memory>
@@ -56,28 +57,32 @@ Value wrapHostImageBitmap(std::shared_ptr<const render::DecodedImage> pixels,
 gfx::PreloadRef startTransferUpload(const HostImageBitmap& bmp);
 void installImageBitmapGlobals();
 
-// ImageData helpers
-Value makeImageDataValue(int width, int height, Value dataArr);
-Value makeImageDataValue(int width, int height, const uint8_t* pixels);
+// ImageData helpers. `space` is the one the pixels are in already.
+Value makeImageDataValue(int width, int height, Value dataArr, CanvasColorSpace space = CanvasColorSpace::Srgb);
+Value makeImageDataValue(int width, int height, const uint8_t* pixels, CanvasColorSpace space = CanvasColorSpace::Srgb);
 
 // ---------------------------------------------------------------------------
 // customElements
 // ---------------------------------------------------------------------------
 
 void installCustomElementsGlobals();
-// Connect/disconnect walk the inserted subtree: a registered element is
-// upgraded on the way in (parsed markup carries no constructor call) and
-// every upgraded element in the subtree gets its lifecycle callback.
+// (The rest of what a DOM call tells them is host_custom_elements.h.)
+// Connect/disconnect walk the inserted subtree, shadow trees included: a
+// registered element is upgraded when it comes into the document (parsed
+// markup carries no constructor call) and every upgraded element in the
+// subtree gets its lifecycle callback.
 void onCustomElementConnected(dom::Element* el);
 void onCustomElementDisconnected(dom::Element* el);
+// moveBefore moved `el`: each upgraded element in it gets
+// connectedMoveCallback, or without one the disconnected and connected pair.
+void onCustomElementMoved(dom::Element* el);
 // Upgrade the registered elements under `root` (root excluded) — the hook
 // for HTML that arrives through a parser (innerHTML) rather than an insert.
 // Elements already in the document also get connectedCallback.
 void upgradeCustomElementsInSubtree(dom::Node* root);
 void onCustomElementAttributeChanged(dom::Element* el, const std::string& name,
                                      const char* oldValue, const char* newValue);
-Value constructCustomElement(dom::Element* el, const std::string& tagName);
-// The HTMLElement/Element constructor body. `newObject` is the receiver the
+// The HTMLElement constructor body. `newObject` is the receiver the
 // `new` produced, which is what names the class when this is a direct
 // `new MyElement()` rather than an upgrade.
 Value constructCustomElementBase(Value newObject);
@@ -113,7 +118,12 @@ Value makeSessionStorageValue();
 // window (dom_window.cpp)
 // ---------------------------------------------------------------------------
 void installWindowGlobal(engine::Engine* engine);
+// Every window's addEventListener registrations (host_dom_events.cpp).
 void clearWindowListeners();
+// What document.open() takes off `doc` and its window: their listeners, and
+// their on<type> handlers (host_event_handlers.cpp).
+void eraseDocumentListeners(dom::Document* doc);
+void eraseDocumentHandlers(dom::Document* doc);
 // A compartment's window.name (0: every one).
 void clearWindowName(uint64_t compartmentId = 0);
 

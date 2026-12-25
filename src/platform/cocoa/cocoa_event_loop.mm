@@ -131,6 +131,7 @@ void CocoaEventLoop::dispatch(const Event& e) {
         case Event::Kind::MouseDown: if (onMouseDown) onMouseDown(w, e.x, e.y, static_cast<uint8_t>(e.a)); break;
         case Event::Kind::MouseUp: if (onMouseUp) onMouseUp(w, e.x, e.y, static_cast<uint8_t>(e.a)); break;
         case Event::Kind::MouseMove: if (onMouseMove) onMouseMove(w, e.x, e.y, e.dx, e.dy); break;
+        case Event::Kind::PointerSamples: if (onPointerSamples) onPointerSamples(w, 0, e.samples); break;
         case Event::Kind::PointerLeft: if (onPointerLeft) onPointerLeft(w); break;
         case Event::Kind::Wheel: if (onWheel) onWheel(w, e.x, e.y, e.dx, e.dy); break;
         case Event::Kind::KeyDown: if (onKeyDown) onKeyDown(w, e.a, e.b, e.mods, e.repeat); break;

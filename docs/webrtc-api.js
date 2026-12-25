@@ -9,12 +9,21 @@
  *     candidates and `restartIce()`: perfect negotiation works as written for
  *     browsers. The app carries the descriptions and candidates to the other
  *     end by a way of its own, such as a WebSocket.
- *   - ICE over UDP, with STUN and TURN servers. Servers over TCP or TLS
- *     (`stuns:`, `turns:`, `?transport=tcp`) are taken and not used.
- *   - data channels, reliable or not
- *   - sound as Opus, pictures as VP8 or VP9. Lost packets are asked for again,
- *     and what stays lost is filled in, or a whole picture asked for. The rate
- *     of the pictures follows the loss and the delay the other end reports.
+ *   - ICE over UDP, with STUN servers over UDP and TURN servers over UDP, TCP
+ *     (`?transport=tcp`) and TLS (`turns:`). An end that no longer agrees to
+ *     be sent to is not sent to.
+ *   - data channels, reliable or not, with priorities
+ *   - sound as Opus, pictures as VP8 or VP9, each in several encodings
+ *     (simulcast) or in layers (`scalabilityMode`). Lost packets are sent
+ *     again (RTX) or worked out from others (FlexFEC, and RED and Opus's own
+ *     correction for sound). What stays lost is filled in, or a whole picture
+ *     asked for.
+ *   - a rate that follows the network, by when each packet arrived at the
+ *     other end and by what was lost. Pictures get smaller, and encodings and
+ *     layers are left out, where it is low.
+ *   - Sound waits as long as the network is uneven and is stretched or
+ *     shortened by whole periods of the voice to get there; pictures wait for
+ *     the sound of the same stream, and it for them.
  *
  * Tracks to send: the microphone (`getUserMedia`), a Web Audio graph
  * (`AudioContext.createMediaStreamDestination()`), and `captureStream()` of a
@@ -27,15 +36,18 @@
  * the app has `mic` or `camera`; without them it is given mDNS names
  * (`<uuid>.local`), which only machines of the same network can resolve.
  *
- * Differs from browsers: of several `sendEncodings` the first is sent, with
- * its `active`, `maxBitrate` and `scaleResolutionDownBy`. `sender.dtmf` is
- * null. Certificates are ECDSA P-256. New ICE servers given to
- * `setConfiguration()` are for the transports made after it. Pages only: not
- * in a Worker, and not in a build without the `net` pack.
+ * Another peer may take the call over: an answer or offer whose certificate is
+ * another, with new ICE credentials, starts the transport anew. Open data
+ * channels close then, and those not yet open are for the new peer. Another
+ * certificate without new credentials is an InvalidAccessError.
+ *
+ * Differs from browsers: new ICE servers given to `setConfiguration()` are for
+ * the transports made after it. Not in a build without the `net` pack. Pages
+ * only: a Worker has just what an RTCRtpScriptTransform brings it.
  *
  * Not described below, as they are the web's: RTCSessionDescription,
  * RTCIceCandidate, RTCCertificate, RTCError, RTCErrorEvent, RTCTrackEvent,
- * RTCDataChannelEvent, RTCPeerConnectionIceEvent, RTCDtlsTransport and
+ * RTCDataChannelEvent, RTCPeerConnectionIceEvent, RTCDTMFToneChangeEvent and
  * RTCSctpTransport.
  *
  * @example
@@ -92,8 +104,10 @@ class RTCPeerConnection extends EventTarget {
   /**
    * @param {Object} [configuration]
    * @param {Array<{urls: (string|string[]), username: (string|undefined), credential: (string|undefined)}>} [configuration.iceServers]
-   *   `stun:host:port` and `turn:host:port`. A SyntaxError for another URL, an
-   *   InvalidAccessError for a TURN server without username and credential.
+   *   `stun:host:port`, `turn:host:port`, `turn:host:port?transport=tcp` and
+   *   `turns:host:port`; `stuns:` is taken and not used. A SyntaxError for
+   *   another URL, an InvalidAccessError for a TURN server without username
+   *   and credential.
    * @param {string} [configuration.iceTransportPolicy] 'all', or 'relay': only through TURN
    * @param {string} [configuration.bundlePolicy] 'balanced', 'max-compat' or 'max-bundle'
    * @param {RTCCertificate[]} [configuration.certificates] Left out: a new one
@@ -101,7 +115,9 @@ class RTCPeerConnection extends EventTarget {
   constructor(configuration) {}
 
   /**
-   * @param {(string|Object)} algorithm `{ name: 'ECDSA', namedCurve: 'P-256' }`;
+   * @param {Object} algorithm `{ name: 'ECDSA', namedCurve: 'P-256' }`, or
+   *   `{ name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256', modulusLength: 2048,
+   *   publicExponent: new Uint8Array([1, 0, 1]) }` with 2048 to 8192 bits;
    *   another is a NotSupportedError. `expires`: milliseconds, at most 30 days.
    * @returns {Promise<RTCCertificate>}
    */
@@ -159,7 +175,8 @@ class RTCPeerConnection extends EventTarget {
 
   /**
    * What the data channels run over: transport, state, maxMessageSize,
-   * maxChannels. Null before a description had them.
+   * maxChannels (null until it is connected). There from the first local
+   * description with data channels on, null before.
    * @readonly
    * @type {RTCSctpTransport|null}
    */
@@ -203,7 +220,8 @@ class RTCPeerConnection extends EventTarget {
   addIceCandidate(candidate) {}
 
   /**
-   * The next offer looks for a way anew: `negotiationneeded` follows.
+   * The next offer looks for a way anew: `negotiationneeded` follows, unless
+   * nothing was negotiated yet.
    */
   restartIce() {}
 
@@ -305,7 +323,7 @@ class RTCDataChannel extends EventTarget {
   protocol;
 
   /**
-   * Null until it is known, once there is a connection.
+   * Null until it is known: when `pc.sctp` is connected.
    * @readonly
    * @type {number|null}
    */
@@ -401,23 +419,41 @@ class RTCRtpSender {
   transport;
 
   /**
+   * The keys of a telephone; null for a sender of pictures.
+   * @readonly
+   * @type {RTCDTMFSender|null}
+   */
+  dtmf;
+
+  /**
+   * @type {RTCRtpScriptTransform|null}
+   */
+  transform;
+
+  /**
    * @param {string} kind 'audio' or 'video'
    * @returns {{codecs: Object[], headerExtensions: Object[]}|null}
    */
   static getCapabilities(kind) {}
 
   /**
-   * `encodings` has one entry: `active`; `maxBitrate` in bits a second (left
-   * out: 2.5 million for pictures); and for pictures `scaleResolutionDownBy`,
-   * 1 or more.
+   * `encodings` has an entry for each of `sendEncodings`, one if there were
+   * none; sound has one, pictures up to four. Each has `rid` (of several),
+   * `active`, `maxBitrate` in bits a second, `priority` and `networkPriority`
+   * ('very-low', 'low', 'medium' or 'high') and `codec`. For pictures also
+   * `scaleResolutionDownBy` (1 or more), `maxFramerate` and `scalabilityMode`
+   * ('L1T1' to 'L3T3': sizes and rates of pictures in one encoding; several
+   * sizes only with VP9).
    * @returns {Object} transactionId, encodings, codecs, headerExtensions, rtcp
    */
   getParameters() {}
 
   /**
-   * Change the encodings.
-   * @param {Object} parameters What `getParameters()` just gave, changed. An
-   *   InvalidModificationError for any other.
+   * Change the encodings, without negotiating.
+   * @param {Object} parameters What `getParameters()` gave in the same task,
+   *   its `encodings` changed. An InvalidStateError without that call, an
+   *   InvalidModificationError when anything else, a `rid` or the number of
+   *   encodings has changed.
    * @returns {Promise<void>}
    */
   setParameters(parameters) {}
@@ -430,6 +466,8 @@ class RTCRtpSender {
   replaceTrack(track) {}
 
   /**
+   * The streams the other end is told the track belongs to, from the next
+   * negotiation on.
    * @param {...MediaStream} streams
    */
   setStreams(...streams) {}
@@ -442,9 +480,96 @@ class RTCRtpSender {
 }
 
 /**
+ * Sends the tones of a telephone's keys beside the sound (RFC 4733).
+ *
+ * Events: `tonechange`, whose `tone` is the one that begins, or '' after the
+ * last. It has its `on` attribute.
+ */
+class RTCDTMFSender extends EventTarget {
+
+  /**
+   * Whether tones can be sent now: connected, sending a live track, and the
+   * other end takes them.
+   * @readonly
+   * @type {boolean}
+   */
+  canInsertDTMF;
+
+  /**
+   * Those still to come.
+   * @readonly
+   * @type {string}
+   */
+  toneBuffer;
+
+  /**
+   * In the place of those still to come.
+   * @param {string} tones 0 to 9, A to D, `*`, `#`, and `,` for a pause of two
+   *   seconds. InvalidCharacterError for another, InvalidStateError when
+   *   `canInsertDTMF` is false.
+   * @param {number} [duration] Milliseconds of each, 40 to 6000. Default 100
+   * @param {number} [interToneGap] Between them, 30 or more. Default 70
+   */
+  insertDTMF(tones, duration, interToneGap) {}
+
+}
+
+/**
+ * Has a Worker see each encoded frame of a sender, before it is sent, or of a
+ * receiver, before it is decoded, and change it: end-to-end encryption, or
+ * data of one's own beside the picture. The `transform` of an RTCRtpSender or
+ * RTCRtpReceiver; null there takes it away. One belongs to the first sender or
+ * receiver it is given to, and any other throws an InvalidStateError.
+ *
+ * The Worker gets the event `rtctransform` (`onrtctransform`), whose
+ * `transformer` has:
+ *   readable, writable     streams of RTCEncodedVideoFrame or
+ *                          RTCEncodedAudioFrame. A frame is written once, in
+ *                          the order they came; one that is not is left out,
+ *                          and a new key frame follows where that is needed
+ *   options                what the constructor was given
+ *   generateKeyFrame(rid)  of a video sender: a promise, resolved just before
+ *                          the key frame can be read
+ *   sendKeyFrameRequest()  of a video receiver
+ *
+ * A frame has `data`, an ArrayBuffer that can be written into or replaced,
+ * `getMetadata()`, and of a picture `type`, 'key' or 'delta'. The metadata has
+ * no audioLevel and no senderCaptureTimeOffset. Frames can be cloned and
+ * posted; a copy cannot be written to the transformer.
+ *
+ * @example
+ *   // page
+ *   sender.transform = new RTCRtpScriptTransform(worker, { side: 'send' });
+ *   // worker
+ *   onrtctransform = ({ transformer: { readable, writable } }) => {
+ *     readable.pipeThrough(new TransformStream({
+ *       transform(frame, controller) {
+ *         const bytes = new Uint8Array(frame.data);
+ *         for (let i = 10; i < bytes.length; i++) bytes[i] ^= 0x5a;
+ *         controller.enqueue(frame);
+ *       },
+ *     })).pipeTo(writable);
+ *   };
+ */
+class RTCRtpScriptTransform {
+
+  /**
+   * @param {Worker} worker
+   * @param {*} [options]  cloned
+   * @param {Object[]} [transfer]  of what is in it
+   */
+  constructor(worker, options, transfer) {}
+}
+
+/**
  * What receives one track.
  */
 class RTCRtpReceiver {
+
+  /**
+   * @type {RTCRtpScriptTransform|null}
+   */
+  transform;
 
   /**
    * There from the start, and `muted` until something arrives.
@@ -466,9 +591,29 @@ class RTCRtpReceiver {
   static getCapabilities(kind) {}
 
   /**
+   * How long to hold back what arrives, at least, in milliseconds from 0 to
+   * 4000; null for as long as the network needs. More than 800 ms beyond that
+   * is not held for sound.
+   * @type {number|null}
+   */
+  jitterBufferTarget;
+
+  /**
    * @returns {Object} codecs, headerExtensions, rtcp
    */
   getParameters() {}
+
+  /**
+   * Who was heard or seen in the last ten seconds, the newest first.
+   * @returns {Array<{source: number, timestamp: number, rtpTimestamp: number, audioLevel: (number|undefined)}>}
+   */
+  getSynchronizationSources() {}
+
+  /**
+   * The same of those a mixer between the ends names.
+   * @returns {Array<{source: number, timestamp: number, rtpTimestamp: number, audioLevel: (number|undefined)}>}
+   */
+  getContributingSources() {}
 
   /**
    * @returns {Promise<RTCStatsReport>}
@@ -521,6 +666,25 @@ class RTCRtpTransceiver {
   setCodecPreferences(codecs) {}
 
   /**
+   * @returns {Array<{uri: string, direction: string}>} What the next offer has
+   */
+  getHeaderExtensionsToNegotiate() {}
+
+  /**
+   * @param {Array<{uri: string, direction: string}>} extensions What
+   *   `getHeaderExtensionsToNegotiate()` gave, with other directions; 'stopped'
+   *   leaves one out. That of the mid has to stay. An InvalidModificationError
+   *   for another list.
+   */
+  setHeaderExtensionsToNegotiate(extensions) {}
+
+  /**
+   * @returns {Array<{uri: string, direction: string}>} What was agreed;
+   *   'stopped' for one that was not
+   */
+  getNegotiatedHeaderExtensions() {}
+
+  /**
    * End both, for good.
    */
   stop() {}
@@ -528,10 +692,107 @@ class RTCRtpTransceiver {
 }
 
 /**
+ * What the packets are encrypted by. Those that share a transport share the object.
+ *
+ * Events: `statechange` and `error`, each with its `on` attribute.
+ */
+class RTCDtlsTransport extends EventTarget {
+
+  /**
+   * @readonly
+   * @type {RTCIceTransport}
+   */
+  iceTransport;
+
+  /**
+   * 'new', 'connecting', 'connected', 'failed' or 'closed'.
+   * @readonly
+   * @type {string}
+   */
+  state;
+
+  /**
+   * @returns {ArrayBuffer[]} DER; none before it is connected
+   */
+  getRemoteCertificates() {}
+
+}
+
+/**
+ * The way to the other end.
+ *
+ * Events: `statechange`, `gatheringstatechange` and
+ * `selectedcandidatepairchange`, each with its `on` attribute.
+ */
+class RTCIceTransport extends EventTarget {
+
+  /**
+   * 'unknown', 'controlling' or 'controlled'.
+   * @readonly
+   * @type {string}
+   */
+  role;
+
+  /**
+   * Always 'rtp'.
+   * @readonly
+   * @type {string}
+   */
+  component;
+
+  /**
+   * As `pc.iceConnectionState`, of this one.
+   * @readonly
+   * @type {string}
+   */
+  state;
+
+  /**
+   * 'new', 'gathering' or 'complete'.
+   * @readonly
+   * @type {string}
+   */
+  gatheringState;
+
+  /**
+   * @returns {RTCIceCandidate[]}
+   */
+  getLocalCandidates() {}
+
+  /**
+   * @returns {RTCIceCandidate[]}
+   */
+  getRemoteCandidates() {}
+
+  /**
+   * @returns {{local: RTCIceCandidate, remote: RTCIceCandidate}|null} What is used
+   */
+  getSelectedCandidatePair() {}
+
+  /**
+   * @returns {{usernameFragment: string, password: string}|null}
+   */
+  getLocalParameters() {}
+
+  /**
+   * @returns {{usernameFragment: string, password: string}|null}
+   */
+  getRemoteParameters() {}
+
+}
+
+/**
  * What `getStats()` gives: a read-only Map of objects by their `id`, each with
  * a `type` and a `timestamp`. The types: 'peer-connection', 'transport',
  * 'candidate-pair', 'local-candidate', 'remote-candidate', 'data-channel',
- * 'codec', 'inbound-rtp', 'outbound-rtp' and 'remote-inbound-rtp'.
+ * 'codec', 'inbound-rtp', 'outbound-rtp' (one for each encoding) and
+ * 'remote-inbound-rtp'. Of a call over a bad network these say the most:
+ * `availableOutgoingBitrate` of the pair; `targetBitrate`,
+ * `retransmittedPacketsSent`, `fecPacketsSent`, `qualityLimitationReason` and
+ * `totalPacketSendDelay` of what is sent; `packetsLost`, `jitter`,
+ * `concealedSamples`, `freezeCount`, `totalFreezesDuration` and
+ * `jitterBufferDelay` of what is received; `fractionLost` and `roundTripTime`
+ * of what the other end reports.
  */
 class RTCStatsReport {
 

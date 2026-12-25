@@ -52,9 +52,9 @@ bool localFillBoundsImpl(const dom::Element* el, const dom::Element* idScope,
                          SvgTextMeasurer* meas, FillBounds& out, int depth,
                          std::vector<const dom::Element*>& activeUse, int& visited,
                          float vpW, float vpH) {
-    constexpr int kMaxVisits = 16384;
+    constexpr int kMaxVisits = 1 << 18;   // what uses of uses may multiply to
     if (!el || depth > 12 || visited >= kMaxVisits) return false;
-    ++visited;
+    if (!activeUse.empty()) ++visited;
     std::string tag = lower(el->tagName());
     if (isNonRendered(tag)) return false;
 
@@ -68,7 +68,8 @@ bool localFillBoundsImpl(const dom::Element* el, const dom::Element* idScope,
     if (tag == "rect" || tag == "image" || tag == "foreignobject") {
         float w = attrLength(el, "width", vpW), h = attrLength(el, "height", vpH);
         float x = attrLength(el, "x", vpW), y = attrLength(el, "y", vpH);
-        if (!std::isfinite(w) || !std::isfinite(h) || !std::isfinite(x) || !std::isfinite(y) || w < 0 || h < 0)
+        // One with no width or height is not drawn, and has no box.
+        if (!std::isfinite(w) || !std::isfinite(h) || !std::isfinite(x) || !std::isfinite(y) || w <= 0 || h <= 0)
             return false;
         out.join(x, y, x + w, y + h);
         return true;
@@ -77,7 +78,7 @@ bool localFillBoundsImpl(const dom::Element* el, const dom::Element* idScope,
         float vpDiag = (vpW > 0.0f && vpH > 0.0f) ? (std::hypot(vpW, vpH) * 0.70710678f) : 0.0f;
         float r = attrLength(el, "r", vpDiag);
         float cx = attrLength(el, "cx", vpW), cy = attrLength(el, "cy", vpH);
-        if (!std::isfinite(r) || !std::isfinite(cx) || !std::isfinite(cy) || r < 0) return false;
+        if (!std::isfinite(r) || !std::isfinite(cx) || !std::isfinite(cy) || r <= 0) return false;
         out.join(cx - r, cy - r, cx + r, cy + r);
         return true;
     }
@@ -86,7 +87,7 @@ bool localFillBoundsImpl(const dom::Element* el, const dom::Element* idScope,
         if (rx < 0) rx = ry; // rx="auto" tracks ry and vice versa
         if (ry < 0) ry = rx;
         float cx = attrLength(el, "cx", vpW), cy = attrLength(el, "cy", vpH);
-        if (!std::isfinite(rx) || !std::isfinite(ry) || !std::isfinite(cx) || !std::isfinite(cy) || rx < 0 || ry < 0)
+        if (!std::isfinite(rx) || !std::isfinite(ry) || !std::isfinite(cx) || !std::isfinite(cy) || rx <= 0 || ry <= 0)
             return false;
         out.join(cx - rx, cy - ry, cx + rx, cy + ry);
         return true;
@@ -108,7 +109,7 @@ bool localFillBoundsImpl(const dom::Element* el, const dom::Element* idScope,
         return true;
     }
     if (tag == "path") {
-        const std::string& d = attrOf(el, "d");
+        const std::string d = svgcommon::shapeToPathData(el, vpW, vpH);
         if (d.empty()) return false;
         const std::optional<gfx::Path> path = gfx::parseSvgPath(d);
         if (!path || path->empty()) return false;
@@ -171,7 +172,7 @@ bool localFillBoundsImpl(const dom::Element* el, const dom::Element* idScope,
             auto it = cs.find("display");
             if (it != cs.end() && it->second == "none") continue;
             FillBounds cb;
-            if (!localFillBoundsImpl(child, idScope, meas, cb, depth + 1, activeUse, visited, vpW, vpH)) continue;
+            if (!localFillBoundsImpl(child, idScope, meas, cb, depth, activeUse, visited, vpW, vpH)) continue;
             gfx::Rect mapped = ownTransform(child, ctag)
                                 .map(gfx::Rect{cb.l, cb.t, cb.r, cb.b});
             out.joinRect(mapped);
@@ -227,12 +228,13 @@ bool svgChildBoundingClientRect(const dom::Element* el, dom::AbsoluteRect& out,
         if (it != cs.end() && it->second == "none") return true;
     }
 
+    auto& box = svgRoot->layoutBox();
+    const svgcommon::SvgPassScope pass(svgRoot, box.contentRect.width, box.contentRect.height, renderer);
     RendererTextMeasurer meas(renderer);
     FillBounds fb;
     if (!localFillBounds(el, svgRoot, &meas, fb, 0)) return true; // no geometry → zeros
 
     // CTM: viewport(viewBox) ∘ ancestor transforms ∘ el's own transform.
-    auto& box = svgRoot->layoutBox();
     gfx::Matrix ctm = viewportMatrix(box.contentRect.width, box.contentRect.height,
                                   attrOf(svgRoot, "viewBox"),
                                   attrOf(svgRoot, "preserveAspectRatio"));
@@ -275,6 +277,9 @@ bool svgElementBBox(const dom::Element* el, float out[4], render::Renderer* rend
     const dom::Element* svgRoot = outermostSvg(el);
     if (!svgRoot) return false;
     out[0] = out[1] = out[2] = out[3] = 0;
+    // Not of what it is in: a shape in <defs> or an undisplayed group has one.
+    const auto& style = el->computedStyle();
+    if (const auto it = style.find("display"); it != style.end() && it->second == "none") return true;
     RendererTextMeasurer meas(renderer);
     FillBounds fb;
     if (!localFillBounds(el, svgRoot, &meas, fb, 0)) return true;
@@ -288,13 +293,7 @@ bool svgElementBBox(const dom::Element* el, float out[4], render::Renderer* rend
 bool svgElementPath(const dom::Element* el, gfx::Path& out) {
     // Percentages are of the nearest <svg>'s viewBox, or its box.
     float vpW = 0, vpH = 0;
-    for (const dom::Element* e = el->parentElement(); e; e = e->parentElement()) {
-        if (lower(e->tagName()) != "svg") continue;
-        const std::vector<float> vb = parseNumberList(attrOf(e, "viewBox"));
-        if (vb.size() == 4) { vpW = vb[2]; vpH = vb[3]; }
-        else { vpW = e->layoutBox().contentRect.width; vpH = e->layoutBox().contentRect.height; }
-        break;
-    }
+    svgcommon::viewportOf(el, vpW, vpH);
     const std::string d = svgcommon::shapeToPathData(el, vpW, vpH);
     if (d.empty()) return false;
     std::optional<gfx::Path> p = gfx::parseSvgPath(d);
@@ -317,6 +316,12 @@ bool svgElementCTM(const dom::Element* el, bool screen, double out[6]) {
     if (screen) {
         dom::AbsoluteFrame frame = dom::computeAbsoluteFrame(svgRoot);
         ctm = gfx::Matrix::translate(frame.ox, frame.oy) * ctm;
+        // CSS transforms on the svg itself and on what it is in.
+        if (frame.hasTransform) {
+            ctm = gfx::Matrix::from4x4(frame.transform.m) * ctm;
+            ctm.g = ctm.h = 0;
+            ctm.i = 1;
+        }
     }
     out[0] = ctm.a;
     out[1] = ctm.b;

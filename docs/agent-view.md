@@ -90,6 +90,8 @@ w3:
   tree (`dom/accessibility.h`, shared with `src/a11y`): ARIA roles explicit
   or implicit; names from `aria-labelledby`, `aria-label`, a `<label>`,
   `alt`, the content (for roles named from content), `title`, `placeholder`.
+  A `<math>` reads as one line, `math "x^2 = (a + b)/2"` or its `alttext`, and
+  within a line of text as part of that text.
 - **Scope:** by default the window lines, `w0`'s elements, and the focused
   window's. `view w2` gives that window's instead.
 - **Truncation:** names and values (terminal rows included) are cut at 80

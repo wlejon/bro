@@ -5,6 +5,7 @@
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_class.h"
 #include "bronze_host/host_compartment.h"
+#include "bronze_host/host_extensions.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_service_worker.h"
 #include "bronze_host/host_web_globals.h"
@@ -77,6 +78,20 @@ static std::string percentDecode(const std::string& s) {
 
 }  // namespace
 
+bool postRtcTransform(Value worker, std::shared_ptr<void> pipe, std::span<const Value> dataAndTransfer) {
+    WorkerInstance* const w = getWorker(worker);
+    if (!w || dataAndTransfer.empty()) return false;
+    const Rooted payload(dataAndTransfer[0]);
+    const std::vector<ev::Persistent> transfers = collectTransferList(dataAndTransfer);
+    auto msg = std::make_unique<Message>();
+    const std::vector<Value> transferVals = currentValues(transfers);
+    // (What cannot be cloned is an error of its own.)
+    if (!serializeMessage(payload.get(), transferVals, *msg)) return true;
+    msg->rtcTransform = std::move(pipe);
+    w->postToWorker(std::move(msg));
+    return true;
+}
+
 bool workerScriptPath(const std::string& url, std::string& path, std::string& err) {
     auto startsWith = [&](const char* p) { return url.rfind(p, 0) == 0; };
     std::string rest;
@@ -143,55 +158,26 @@ void WorkerInstance::drainMessagesToMain() {
     } drainScope(this, threadDone);
     if (batch.empty()) return;
 
+    const auto tell = [&](Value event, const char* type, Value handler) {
+        page().events.dispatch(drainScope.selfPin.get(), event, type, handler, /*scopeError=*/false,
+                               [type](Value thrown) { reportBronzeError((std::string("Worker ") + type).c_str(), thrown); });
+    };
     for (auto& msg : batch) {
         if (gcFreed_) break;
         if (msg->isError) {
-            ev::Persistent evt(makeWorkerErrorEvent(msg->errorMessage, msg->errorFilename,
-                                                    msg->errorLineno));
-
-            if (ev::isFunction(page_->onerror.get())) {
-                ev::Persistent cbRoot(page_->onerror.get());
-                Value event = evt.get();
-                ev::call(cbRoot.get(), ev::undefined(), std::span<const Value>(&event, 1));
-            }
-
-            std::vector<ev::Persistent> errorListeners;
-            for (const auto& entry : page_->listeners) {
-                if (entry.type == "error" && ev::isFunction(entry.fn.get())) {
-                    errorListeners.emplace_back(entry.fn.get());
-                }
-            }
-            for (auto& lfn : errorListeners) {
-                Value event = evt.get();
-                ev::call(lfn.get(), ev::undefined(), std::span<const Value>(&event, 1));
-            }
+            tell(makeWorkerErrorEvent(msg->errorMessage, msg->errorFilename, msg->errorLineno), "error",
+                 page().onerror.get());
         } else {
             std::vector<ev::Persistent> ports;
             ev::CallResult data = ev::catchThrow([&] { return deserializeMessage(*msg, 0, &ports); });
             if (data.thrown) {
                 LOG_ERROR("[bronze:worker] dropping a message that does not deserialize: %s",
                           thrownValueText(data.value).c_str());
+                tell(makeWorkerMessageErrorEvent(), "messageerror", page().onmessageerror.get());
                 continue;
             }
             ev::Persistent dataRoot(data.value);
-            ev::Persistent evt(makeWorkerMessageEvent(dataRoot, ports));
-
-            if (ev::isFunction(page_->onmessage.get())) {
-                ev::Persistent cbRoot(page_->onmessage.get());
-                Value event = evt.get();
-                ev::call(cbRoot.get(), ev::undefined(), std::span<const Value>(&event, 1));
-            }
-
-            std::vector<ev::Persistent> msgListeners;
-            for (const auto& entry : page_->listeners) {
-                if (entry.type == "message" && ev::isFunction(entry.fn.get())) {
-                    msgListeners.emplace_back(entry.fn.get());
-                }
-            }
-            for (auto& lfn : msgListeners) {
-                Value event = evt.get();
-                ev::call(lfn.get(), ev::undefined(), std::span<const Value>(&event, 1));
-            }
+            tell(makeWorkerMessageEvent(dataRoot, ports), "message", page().onmessage.get());
         }
     }
 }
@@ -326,42 +312,40 @@ void installWorkerGlobals(engine::Engine& engine) {
             return w->pinnedWrapper();
         },
         [](ObjectBuilder& proto) {
-            proto.accessor("onmessage",
-                [](Value thisVal, std::span<const Value>) -> Value {
-                    auto* w = getWorker(thisVal);
-                    return w ? w->getOnMessage() : ev::undefined();
-                },
-                [](Value thisVal, std::span<const Value> a) -> Value {
-                    if (auto* w = getWorker(thisVal)) {
-                        w->setOnMessage(a.empty() ? ev::undefined() : a[0]);
-                    }
-                    return ev::undefined();
-                });
-
-            proto.accessor("onerror",
-                [](Value thisVal, std::span<const Value>) -> Value {
-                    auto* w = getWorker(thisVal);
-                    return w ? w->getOnError() : ev::undefined();
-                },
-                [](Value thisVal, std::span<const Value> a) -> Value {
-                    if (auto* w = getWorker(thisVal)) {
-                        w->setOnError(a.empty() ? ev::undefined() : a[0]);
-                    }
-                    return ev::undefined();
-                });
+            for (const char* name : {"onmessage", "onmessageerror", "onerror"}) {
+                proto.accessor(name,
+                    [name](Value thisVal, std::span<const Value>) -> Value {
+                        auto* w = getWorker(thisVal);
+                        const ev::Persistent* slot = w ? w->handler(name + 2) : nullptr;
+                        return slot && ev::isFunction(slot->get()) ? slot->get() : ev::null();
+                    },
+                    [name](Value thisVal, std::span<const Value> a) -> Value {
+                        if (auto* w = getWorker(thisVal))
+                            w->handler(name + 2)->set(!a.empty() && ev::isFunction(a[0]) ? a[0] : ev::null());
+                        return ev::undefined();
+                    });
+            }
 
             proto.def("addEventListener", 2, [](Value thisVal, std::span<const Value> a) -> Value {
-                auto* w = getWorker(thisVal);
-                if (!w || a.size() < 2 || !ev::isString(a[0])) return ev::undefined();
-                w->addEventListener(ev::toUtf8(a[0]), a[1]);
+                if (auto* w = getWorker(thisVal)) w->page().events.add(a);
                 return ev::undefined();
             });
 
             proto.def("removeEventListener", 2, [](Value thisVal, std::span<const Value> a) -> Value {
-                auto* w = getWorker(thisVal);
-                if (!w || a.size() < 2 || !ev::isString(a[0])) return ev::undefined();
-                w->removeEventListener(ev::toUtf8(a[0]), a[1]);
+                if (auto* w = getWorker(thisVal)) w->page().events.remove(a);
                 return ev::undefined();
+            });
+
+            proto.def("dispatchEvent", 1, [](Value thisVal, std::span<const Value> a) -> Value {
+                auto* w = getWorker(thisVal);
+                if (!w) return ev::throwTypeError("Worker.dispatchEvent: not a Worker");
+                return w->page().events.dispatchEvent(
+                    thisVal, a, /*scope=*/false,
+                    [w](const std::string& type) {
+                        const ev::Persistent* slot = w->handler(type);
+                        return slot ? slot->get() : ev::undefined();
+                    },
+                    [](Value thrown) { reportBronzeError("Worker event", thrown); });
             });
 
             proto.def("postMessage", 1, [](Value thisVal, std::span<const Value> a) -> Value {
@@ -389,6 +373,13 @@ void installWorkerGlobals(engine::Engine& engine) {
                 return ev::undefined();
             });
         });
+
+    // A Worker is an EventTarget, with its own listener methods over that one's.
+    const ev::GlobalValue target = ev::globalValue("EventTarget");
+    if (target.found && ev::isFunction(target.value)) {
+        ev::setPrototype(g_workerClass.prototype(), ev::getProperty(target.value, "prototype"));
+        ev::setPrototype(g_workerClass.constructor(), target.value);
+    }
 
     if (!ev::globalValue("postMessage").found) {
         ev::registerGlobal("postMessage", ev::makeFunction(

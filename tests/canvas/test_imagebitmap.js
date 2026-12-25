@@ -165,7 +165,7 @@ try {
 assert(rejected === true, 'malformed source rejects the promise');
 
 // =========================================================================
-// close() — releases the backing image eagerly; further draws are a no-op
+// close() — releases the backing image eagerly; it is not drawn any more
 // =========================================================================
 const closable = await createImageBitmap({ width: W, height: H, data: rgba });
 assert(closable.width === W, 'closable bitmap has size before close');
@@ -176,10 +176,38 @@ assert(closable.height === 0, 'height = 0 after close');
 ctx.clearRect(0, 0, 64, 64);
 ctx.fillStyle = '#123456';
 ctx.fillRect(0, 0, 4, 4);
-ctx.drawImage(closable, 0, 0); // no-op — must not throw, must not alter the canvas
+let closedError = null;
+try { ctx.drawImage(closable, 0, 0); } catch (e) { closedError = e; }
+assert(closedError && closedError.name === 'InvalidStateError', 'drawImage(closed bitmap) throws, got ' + closedError);
 px = ctx.getImageData(0, 0, 1, 1).data;
 assert(px[0] === 0x12 && px[1] === 0x34 && px[2] === 0x56,
-       'drawImage(closed bitmap) is a no-op, got ' + Array.from(px));
+       'and leaves the canvas as it was, got ' + Array.from(px));
+
+// =========================================================================
+// Parts beyond the source, and the options
+// =========================================================================
+{
+    const source = { width: W, height: H, data: rgba };   // red, green / blue, yellow
+    const at = (b, x, y) => {
+        ctx.clearRect(0, 0, 64, 64);
+        ctx.drawImage(b, 0, 0);
+        return Array.from(ctx.getImageData(x, y, 1, 1).data).join();
+    };
+    const beyond = await createImageBitmap(source, -2, -2, 4, 4);
+    assert(beyond.width === 4 && beyond.height === 4, 'a part keeps its size where the source has none');
+    assert(at(beyond, 0, 0) === '0,0,0,0' && at(beyond, 2, 2) === '255,0,0,255', 'which is transparent there: ' + at(beyond, 2, 2));
+    const back = await createImageBitmap(source, 4, 4, -2, -2);
+    assert(back.width === 2 && at(back, 0, 0) === '255,255,0,255', 'a negative size goes left and up: ' + at(back, 0, 0));
+    const over = await createImageBitmap(source, { imageOrientation: 'flipY' });
+    assert(at(over, 0, 0) === '0,0,255,255' && at(over, 0, 3) === '255,0,0,255', 'flipY: ' + at(over, 0, 0));
+    const wide = await createImageBitmap(source, { resizeWidth: 16, resizeQuality: 'pixelated' });
+    assert(wide.width === 16 && wide.height === 16, 'one size said, the other follows: ' + wide.width + 'x' + wide.height);
+    assert(at(wide, 7, 0) === '255,0,0,255' && at(wide, 8, 0) === '0,255,0,255', 'pixelated has edges');
+    const why = async (...args) => { try { await createImageBitmap(...args); } catch (e) { return e.name; } return 'none'; };
+    const said = [await why(source, 0, 0, 0, 4), await why(source, { resizeWidth: 0 }), await why(source, { resizeQuality: 'best' }),
+        await why(closable), await why(document.createElement('video')), await why(document.createElement('div'))];
+    assert(said.join() === 'RangeError,InvalidStateError,TypeError,InvalidStateError,InvalidStateError,TypeError', 'refusals: ' + said);
+}
 
 // =========================================================================
 // WebGL texImage2D consumption (GPU headless mode only)

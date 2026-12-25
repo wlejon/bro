@@ -35,7 +35,7 @@ std::atomic<double> g_clock{0.0};
 // held by statics (the image store's cache) unregister during exit.
 struct Scheduler {
     std::mutex mu;
-    std::unordered_map<const AnimatedImage*, double> due;
+    std::unordered_map<const void*, double> due;   // by who asked
     size_t live = 0;
     uint64_t paints = 0;
     uint64_t decoded = 0;
@@ -95,6 +95,12 @@ double nextImageAnimationDueMs() {
     double best = std::numeric_limits<double>::infinity();
     for (const auto& [a, t] : s.due) best = std::min(best, t);
     return best;
+}
+
+void scheduleImageRepaint(const void* who, double dueMs) {
+    Scheduler& s = sched();
+    std::lock_guard<std::mutex> lk(s.mu);
+    s.due[who] = dueMs;
 }
 
 bool takeDueImageAnimations(double nowMs) {

@@ -14,6 +14,7 @@
 #include "engine/engine.h"
 #include "layout/image_loading.h"
 #include "bronze_host/host_bro_namespaces.h"
+#include "bronze_host/host_media_devices.h"
 #include "bronze_host/host_media_session.h"
 #include "platform/desktop_notifications.h"
 #include "platform/dialogs.h"
@@ -211,6 +212,7 @@ void installHeadlessGlobals(engine::Engine& engine) {
     regBoth("waitForImages", ev::makeFunction(
         [&engine](Value, std::span<const Value> a) -> Value {
             const double timeoutMs = a.empty() || ev::isUndefined(a[0]) ? 10000.0 : ev::toDouble(a[0]);
+            pumpHostImageDecodes();  // the lazy ones near the viewport begin
             layout::settleImageLoads(timeoutMs);
             pumpHostImageDecodes();
             engine.flush();
@@ -529,6 +531,14 @@ void installHeadlessGlobals(engine::Engine& engine) {
                 return ev::throwTypeError("mediaCommand: no such command");
             return ev::undefined();
         }, 2, "mediaCommand"));
+    // audioDevices(list) / audioDevicePeak(id): silent devices to plug in and
+    // out, and how loud one was played to (host_media_devices.cpp).
+    regBoth("audioDevices", ev::makeFunction(
+        [](Value, std::span<const Value> a) -> Value { return setTestAudioDevices(argAt(a, 0)); }, 1, "audioDevices"));
+    regBoth("audioDevicePeak", ev::makeFunction(
+        [](Value, std::span<const Value> a) -> Value {
+            return ev::fromDouble(testAudioDevicePeak(a.empty() ? std::string() : ev::toUtf8(a[0])));
+        }, 1, "audioDevicePeak"));
     // notificationResponse(appDir, args, action?, close?): a click (or with
     // close, a dismissal) the desktop delivered to this process for a
     // notification the app at appDir posted, `args` its activation text, as

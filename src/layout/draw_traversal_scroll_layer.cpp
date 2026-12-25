@@ -57,11 +57,14 @@ bool withinElement(const dom::Element* e, const dom::Element* root) {
 // outside it) or one painted before it (a negative z-index), one that is
 // composited on its own, a control, a video. Positioned boxes and stacking
 // contexts it does move are pieces of its layer (ScrollLayerHost::
-// beginScrollPiece).
-ScrollLayerVeto scanScrollLayerContent(dom::Element* root) {
+// beginScrollPiece). `clearAt`: the paint epoch of the last look, when that
+// found nothing (0: none did); what is not stamped since and holds no
+// positioned box is not looked at again.
+ScrollLayerVeto scanScrollLayerContent(dom::Element* root, uint64_t clearAt) {
     ScrollLayerVeto found = ScrollLayerVeto::None;
     std::function<void(dom::Element*)> visit = [&](dom::Element* e) {
         if (found != ScrollLayerVeto::None) return;
+        if (e->paintStamp() < clearAt && e->stackScanClear()) return;
         const auto& s = e->computedStyle();
         auto disp = s.find("display");
         if (disp != s.end() && disp->second == "none") return;
@@ -118,7 +121,8 @@ ScrollLayerVeto DrawTraversal::scrollLayerVeto(dom::Element* elem, const htmlayo
     if (parentPerspective(elem) > 0) return ScrollLayerVeto::Effects;
     if (elem->scrollLayerScanEpoch() != 0 && elem->paintStamp() < elem->scrollLayerScanEpoch())
         return static_cast<ScrollLayerVeto>(elem->scrollLayerScanVeto());
-    const ScrollLayerVeto v = scanScrollLayerContent(elem);
+    const bool wasClear = elem->scrollLayerScanVeto() == static_cast<uint8_t>(ScrollLayerVeto::None);
+    const ScrollLayerVeto v = scanScrollLayerContent(elem, wasClear ? elem->scrollLayerScanEpoch() : 0);
     elem->setScrollLayerScan(dom::Element::paintEpoch(), static_cast<uint8_t>(v));
     return v;
 }

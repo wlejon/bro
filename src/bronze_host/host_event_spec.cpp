@@ -1,11 +1,10 @@
 // The descriptor `dispatchEvent` takes, and the engine event it becomes.
 //
 // A program dispatches either a plain `{type, detail}` descriptor (the
-// README's CustomEvent shape) or an instance of one of js/events.js's
-// classes — `new MouseEvent('click', {clientX: 10})`. Both are objects with
-// a `type`; what differs is which fields matter. For the mouse and pointer
-// families the coordinates, buttons and modifiers cross into a
-// dom::MouseEvent so a listener sees them, and the numeric `detail` is the
+// README's CustomEvent shape) or an Event — `new MouseEvent('click',
+// {clientX: 10})`. What differs is which fields matter. For the mouse and
+// pointer families the coordinates, buttons and modifiers cross into a
+// dom::MouseEvent so native code sees them, and the numeric `detail` is the
 // click count UIEvent defines rather than a CustomEvent payload; for the key
 // family `key` and `code` cross into a dom::KeyboardEvent; everything else
 // is a CustomEvent when a detail was given and a plain Event otherwise.
@@ -13,6 +12,7 @@
 #include "bronze_host/host_event_spec.h"
 
 #include "dom/event.h"
+#include "embed/embed_events.h"
 
 namespace bro::bronze_host {
 
@@ -70,45 +70,67 @@ void fillMouse(dom::MouseEvent& m, const EventSpec& spec) {
     if (spec.pressure >= 0.0) m.setPressure(spec.pressure);
 }
 
+EventKind kindOfType(const std::string& t) {
+    if (isKeyType(t)) return EventKind::Key;
+    if (isWheelType(t)) return EventKind::Wheel;
+    return isMouseType(t) ? EventKind::Mouse : EventKind::Plain;
+}
+
+// By the members its constructor put on it: a page's own subclass of
+// MouseEvent has them too.
+EventKind kindOfEvent(Value event) {
+    if (ev::isNumber(ev::getProperty(event, "clientX")) && ev::isNumber(ev::getProperty(event, "button")))
+        return ev::isNumber(ev::getProperty(event, "deltaMode")) ? EventKind::Wheel : EventKind::Mouse;
+    if (ev::isString(ev::getProperty(event, "code")) && ev::isString(ev::getProperty(event, "key")))
+        return EventKind::Key;
+    return EventKind::Plain;
+}
+
 }  // namespace
 
-bool readEventSpec(Value descV, const char* what, EventSpec& out) {
+void readEventSpec(Value descV, const char* what, EventSpec& out) {
     if (!ev::isObject(descV)) {
         ev::throwTypeError(std::string(what) +
-                           ".dispatchEvent: expects an event object, e.g. "
+                           ".dispatchEvent: expects an Event, or an event object, e.g. "
                            "{ type: 'app:ping', detail: 'text' }");
-        return false;
     }
     ev::Persistent desc(descV);
-    Value typeV = ev::getProperty(desc.get(), "type");
-    if (ev::isObject(typeV) || ev::isUndefined(typeV) || ev::isNull(typeV)) {
-        ev::throwTypeError(std::string(what) +
-                           ".dispatchEvent: the event object needs a string `type`");
-        return false;
-    }
-    out.type = ev::toUtf8(typeV);
-    if (out.type.empty()) {
-        ev::throwTypeError(std::string(what) +
-                           ".dispatchEvent: `type` must not be empty");
-        return false;
-    }
-
-    out.bubbles = boolAt(desc.get(), "bubbles");
-    out.cancelable = boolAt(desc.get(), "cancelable");
-    {
+    if (ev::isEvent(descV)) {
+        out.type = ev::eventType(descV);
+        const uint32_t flags = ev::eventFlags(desc.get());
+        out.bubbles = (flags & ev::EventFlag::Bubbles) != 0;
+        out.cancelable = (flags & ev::EventFlag::Cancelable) != 0;
+        out.composed = (flags & ev::EventFlag::Composed) != 0;
+        out.hasComposed = true;
+        out.kind = kindOfEvent(desc.get());
+    } else {
+        Value typeV = ev::getProperty(desc.get(), "type");
+        if (ev::isObject(typeV) || ev::isUndefined(typeV) || ev::isNull(typeV)) {
+            ev::throwTypeError(std::string(what) +
+                               ".dispatchEvent: the event object needs a string `type`");
+        }
+        out.type = ev::toUtf8(typeV);
+        if (out.type.empty()) {
+            ev::throwTypeError(std::string(what) + ".dispatchEvent: `type` must not be empty");
+        }
+        out.bubbles = boolAt(desc.get(), "bubbles");
+        out.cancelable = boolAt(desc.get(), "cancelable");
         Value compV = ev::getProperty(desc.get(), "composed");
         if (!ev::isUndefined(compV)) {
             out.hasComposed = true;
             out.composed = ev::toBool(compV);
         }
+        out.isTrusted = boolAt(desc.get(), "isTrusted");
+        out.kind = kindOfType(out.type);
     }
-    out.isTrusted = boolAt(desc.get(), "isTrusted");
-    out.ctrlKey = boolAt(desc.get(), "ctrlKey");
-    out.shiftKey = boolAt(desc.get(), "shiftKey");
-    out.altKey = boolAt(desc.get(), "altKey");
-    out.metaKey = boolAt(desc.get(), "metaKey");
+    if (out.kind != EventKind::Plain) {
+        out.ctrlKey = boolAt(desc.get(), "ctrlKey");
+        out.shiftKey = boolAt(desc.get(), "shiftKey");
+        out.altKey = boolAt(desc.get(), "altKey");
+        out.metaKey = boolAt(desc.get(), "metaKey");
+    }
 
-    if (isMouseType(out.type)) {
+    if (out.kind == EventKind::Mouse || out.kind == EventKind::Wheel) {
         out.clientX = numberAt(desc.get(), "clientX", 0);
         out.clientY = numberAt(desc.get(), "clientY", 0);
         out.screenX = numberAt(desc.get(), "screenX", out.clientX);
@@ -126,20 +148,20 @@ bool readEventSpec(Value descV, const char* what, EventSpec& out) {
         out.pointerType = stringAt(desc.get(), "pointerType");
         out.isPrimary = boolAt(desc.get(), "isPrimary");
         out.pressure = numberAt(desc.get(), "pressure", -1.0);
-        return true;
+        return;
     }
 
-    if (isKeyType(out.type)) {
+    if (out.kind == EventKind::Key) {
         out.key = stringAt(desc.get(), "key");
         out.code = stringAt(desc.get(), "code");
         out.repeat = boolAt(desc.get(), "repeat");
-        return true;
+        return;
     }
 
     // Rooted: the stringify lookup may run a getter and allocate.
     ev::Persistent detailP(ev::getProperty(desc.get(), "detail"));
     if (!ev::isUndefined(detailP.get()) && !ev::isNull(detailP.get())) {
-        out.hasDetail = true;
+        out.kind = EventKind::Custom;
         if (ev::isObject(detailP.get())) {
             ev::GlobalValue g = ev::globalValue("JSON");
             if (g.found && ev::isObject(g.value)) {
@@ -157,19 +179,13 @@ bool readEventSpec(Value descV, const char* what, EventSpec& out) {
             out.detail = ev::toUtf8(detailP.get());
         }
     }
-    // `key` / `code` on a non-key type are still carried, as they were: a
-    // program that dispatches its own `{type: 'hotkey', key: 'F5'}` reads
-    // them back off the copy.
-    out.key = stringAt(desc.get(), "key");
-    out.code = stringAt(desc.get(), "code");
-    return true;
 }
 
 bool dispatchEventSpec(const EventSpec& spec, const std::function<void(dom::Event&)>& dispatch) {
     // Runs DOM listeners, re-entering this layer for compiled listeners.
     // Single-threaded and re-entrant by construction: nothing here holds a
     // bare Value across the call.
-    if (isKeyType(spec.type)) {
+    if (spec.kind == EventKind::Key) {
         dom::KeyboardEvent k(spec.type, spec.bubbles, spec.cancelable);
         k.setIsTrusted(spec.isTrusted);
         if (spec.hasComposed) k.setComposed(spec.composed);
@@ -183,7 +199,7 @@ bool dispatchEventSpec(const EventSpec& spec, const std::function<void(dom::Even
         dispatch(k);
         return !k.defaultPrevented();
     }
-    if (isWheelType(spec.type)) {
+    if (spec.kind == EventKind::Wheel) {
         dom::WheelEvent w(spec.type, spec.bubbles, spec.cancelable);
         w.setIsTrusted(spec.isTrusted);
         if (spec.hasComposed) w.setComposed(spec.composed);
@@ -195,7 +211,7 @@ bool dispatchEventSpec(const EventSpec& spec, const std::function<void(dom::Even
         dispatch(w);
         return !w.defaultPrevented();
     }
-    if (isMouseType(spec.type)) {
+    if (spec.kind == EventKind::Mouse) {
         dom::MouseEvent m(spec.type, spec.bubbles, spec.cancelable);
         m.setIsTrusted(spec.isTrusted);
         if (spec.hasComposed) m.setComposed(spec.composed);
@@ -203,7 +219,7 @@ bool dispatchEventSpec(const EventSpec& spec, const std::function<void(dom::Even
         dispatch(m);
         return !m.defaultPrevented();
     }
-    if (spec.hasDetail) {
+    if (spec.kind == EventKind::Custom) {
         dom::CustomEvent custom(spec.type, spec.bubbles, spec.cancelable);
         custom.setIsTrusted(spec.isTrusted);
         if (spec.hasComposed) custom.setComposed(spec.composed);

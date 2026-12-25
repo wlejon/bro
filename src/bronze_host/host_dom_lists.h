@@ -8,7 +8,7 @@
 //
 // A static list (querySelectorAll) is an ordinary object born on
 // NodeList.prototype holding its nodes as indexed properties. A live list is a
-// host proxy (host_proxy.h) on its interface's prototype whose length and
+// list proxy (host_list_proxy.h) on its interface's prototype whose length and
 // indices are read from the tree at each access: childNodes and children are
 // one such object per node (`el.children === el.children`), cached on the
 // node's entry.
@@ -52,13 +52,12 @@ Value makeLiveNodeList(std::function<std::vector<dom::Node*>()> items);
 // place at each read; `list` answers null once the node is gone.
 Value makeLiveNodeListOver(std::function<const std::vector<dom::Node*>*()> list);
 
-enum class CollectionKind { HTMLCollection, Options, FormControls, RadioNodes };
+enum class CollectionKind { HTMLCollection, FormControls, RadioNodes };
 
-// A live HTMLCollection (or one of its HTML subclasses) over what `items`
-// answers at each read: indices, then the named properties (an element's id,
-// or its name attribute) that the prototype's members do not shadow.
-// HTMLOptionsCollection's `length` is writable: a smaller length removes the
-// options past it (`select.options.length = 0` empties a select).
+// A live HTMLCollection (a form's HTMLFormControlsCollection, a RadioNodeList)
+// over what `items` answers at each read: indices, then the named properties
+// (an element's id, or its name attribute) that the prototype's members do not
+// shadow. (A select's options are host_select_options.cpp's.)
 // With a `version`, `items` is asked only when that number has changed, so a
 // loop over the indices does not make the list at each of them.
 Value makeLiveCollection(std::function<std::vector<dom::Element*>()> items,
@@ -68,5 +67,9 @@ Value makeLiveCollection(std::function<std::vector<dom::Element*>()> items,
 // node.childNodes and parentNode.children: live, the same object every time.
 Value hostChildNodesList(HostNodeState* st);
 Value hostChildrenCollection(HostNodeState* st);
+
+// `st`'s own object called `name`, made at the first ask: the same one every
+// time after ([SameObject]).
+Value hostCachedMember(HostNodeState* st, const char* name, const std::function<Value()>& make);
 
 }  // namespace bro::bronze_host

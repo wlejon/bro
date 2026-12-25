@@ -58,8 +58,8 @@ assert(def.indexOf(bdy) >= 0, 'assignedNodes includes the element child');
 assert(defaultSlot.assignedElements().length === 1,
        'assignedElements drops the text node assignedNodes keeps: ' +
        defaultSlot.assignedElements().length);
-assert(host.assignedNodes().length === 0,
-       'assignedNodes on something that is not a slot is empty, not a throw');
+assert(host.assignedNodes === undefined && host.assignedElements === undefined,
+       'only a slot has assignedNodes and assignedElements');
 
 // --- getRootNode({composed}) ---------------------------------------------
 const inner = document.createElement('b');

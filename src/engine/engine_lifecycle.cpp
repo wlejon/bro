@@ -40,6 +40,7 @@
 #include "layout/el_terminal.h"
 #include "layout/element_ref_adapter.h"
 #include "layout/shaped_text_metrics.h"
+#include "layout/svg_common.h"
 #include "render/kernel_shader.h"
 #include "render/system_fonts.h"
 #include "render/recording_renderer.h"
@@ -499,6 +500,10 @@ void Engine::applyLocale(bool announce) {
                          next.overrides.dateOrder != cur->overrides.dateOrder ||
                          next.overrides.firstDay != cur->overrides.firstDay ||
                          next.imperial != cur->imperial || next.fahrenheit != cur->fahrenheit;
+    // What an SVG's systemLanguage is held against.
+    std::string languages;
+    for (const std::string& tag : next.languages) languages += (languages.empty() ? "" : ",") + tag;
+    layout::svgcommon::setUserLanguages(languages);
     setViewerLocale(std::move(next));
     if (changed && announce) {
         dom::Event evt("languagechange", false, false);

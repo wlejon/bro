@@ -1,6 +1,6 @@
 // Ogg Vorbis decode end-to-end: createClipFromFile / decodeAudioData on real
 // Vorbis fixtures (embedded base64: ffmpeg/libvorbis 0.5 s sine tones at
-// amplitude 0.5 — mono 440 Hz @ 22050 Hz, stereo L=440/R=880 @ 44100 Hz),
+// amplitude 0.5 ï¿½ mono 440 Hz @ 22050 Hz, stereo L=440/R=880 @ 44100 Hz),
 // playback through the mixer with recorded output, and corrupt-file errors.
 
 const fs = require('fs');
@@ -207,8 +207,10 @@ fs.writeFileSync(stereoPath, b64bytes(STEREO_OGG));
     fs.writeFileSync(badPath, b64bytes(MONO_OGG).slice(0, 120));  // truncated
     const clipId = ctx.createClipFromFile(badPath);
     assert(clipId === -1, 'truncated Vorbis file fails cleanly, got ' + clipId);
-    const d = ctx.decodeAudioData(b64bytes(MONO_OGG).slice(0, 120));
-    assert(d === null || d === undefined, 'decodeAudioData rejects truncated Vorbis');
+    let refused = null;
+    ctx.decodeAudioData(b64bytes(MONO_OGG).slice(0, 120)).then(() => { refused = false; }, (e) => { refused = e; });
+    assert(waitUntil(() => refused !== null), 'decodeAudioData settles');
+    assert(refused && refused.name === 'EncodingError', 'decodeAudioData rejects truncated Vorbis');
     fs.unlinkSync(badPath);
 }
 

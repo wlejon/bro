@@ -1,4 +1,5 @@
 #include "dom/shadow_root.h"
+#include "dom/custom_registry.h"
 #include "dom/element.h"
 #include "dom/document.h"
 #include "dom/text_node.h"
@@ -104,6 +105,7 @@ void ShadowRoot::setInnerHTML(const std::string& html, Document* doc) {
     // Parse HTML via the document's parseInnerHTML mechanism.
     // We create a temporary element, parse into it, then steal its children.
     auto* temp = doc->createElement("div");
+    standInForRegistry(this, temp);
     doc->parseInnerHTML(temp, html);
 
     // Move children from temp to shadow root
@@ -149,134 +151,14 @@ void ShadowRoot::registerStyleElements(Document* doc) {
                 if (!css.empty()) {
                     elem->setStyleSheetAdded(true);
                     styleSheets_.push_back(css);
-                    if (doc) doc->addShadowStylesheet(this, css, elem);
                 }
+                if (doc) doc->addShadowStylesheet(this, css, elem);
             }
             continue;
         }
         const auto& kids = elem->childNodes();
         for (auto it = kids.rbegin(); it != kids.rend(); ++it) stack.push_back(*it);
     }
-}
-
-// ---------------------------------------------------------------------------
-// Slot distribution
-// ---------------------------------------------------------------------------
-
-void ShadowRoot::collectSlots(Node* node, std::vector<Element*>& slots) const {
-    if (!node) return;
-    if (node->nodeType() == NodeType::Element) {
-        auto* elem = static_cast<Element*>(node);
-        if (elem->tagName() == "SLOT") {
-            slots.push_back(elem);
-        }
-        // A nested host's light children are still in this tree (its own
-        // shadow root is not among them).
-        for (auto* child : elem->childNodes()) {
-            collectSlots(child, slots);
-        }
-    }
-}
-
-void ShadowRoot::distributeSlots() {
-    if (slotsValid_) return;
-
-    slotAssignments_.clear();
-    nodeToSlot_.clear();
-
-    // Find all <slot> elements in shadow tree
-    std::vector<Element*> slots;
-    for (auto* child : children_) {
-        collectSlots(child, slots);
-    }
-
-    if (slots.empty()) {
-        slotsValid_ = true;
-        return;
-    }
-
-    // Create assignment entries
-    for (auto* slot : slots) {
-        SlotAssignment sa;
-        sa.slot = slot;
-        slotAssignments_.push_back(sa);
-    }
-
-    // Distribute host's light DOM children to slots
-    if (!host_) {
-        slotsValid_ = true;
-        return;
-    }
-
-    Element* defaultSlot = nullptr;
-    std::unordered_map<std::string, size_t> namedSlots;
-
-    for (size_t i = 0; i < slotAssignments_.size(); i++) {
-        auto* slot = slotAssignments_[i].slot;
-        std::string slotName = slot->getAttribute("name");
-        if (slotName.empty()) {
-            if (!defaultSlot) defaultSlot = slot;
-        } else {
-            namedSlots.emplace(slotName, i);
-        }
-    }
-
-    for (auto* child : host_->childNodes()) {
-        std::string assignedName;
-        if (child->nodeType() == NodeType::Element) {
-            assignedName = static_cast<Element*>(child)->getAttribute("slot");
-        }
-
-        if (!assignedName.empty()) {
-            // Named slot
-            auto it = namedSlots.find(assignedName);
-            if (it != namedSlots.end()) {
-                slotAssignments_[it->second].assignedNodes.push_back(child);
-                nodeToSlot_[child] = slotAssignments_[it->second].slot;
-            }
-        } else if (defaultSlot) {
-            // Default slot
-            for (auto& sa : slotAssignments_) {
-                if (sa.slot == defaultSlot) {
-                    sa.assignedNodes.push_back(child);
-                    nodeToSlot_[child] = defaultSlot;
-                    break;
-                }
-            }
-        }
-    }
-
-    slotsValid_ = true;
-}
-
-namespace {
-ShadowRoot::SlotChangeHook g_slotChangeHook = nullptr;
-}
-
-void ShadowRoot::setSlotChangeHook(SlotChangeHook hook) {
-    g_slotChangeHook = hook;
-}
-
-void ShadowRoot::invalidateSlots() {
-    slotsValid_ = false;
-    if (slotChangeQueued_ || !g_slotChangeHook || !host_) return;
-    slotChangeQueued_ = true;
-    g_slotChangeHook(this);
-}
-
-std::vector<Element*> ShadowRoot::takeSlotChanges() {
-    slotChangeQueued_ = false;
-    distributeSlots();
-    std::vector<Element*> changed;
-    for (const SlotAssignment& now : slotAssignments_) {
-        auto before = std::find_if(signalled_.begin(), signalled_.end(),
-                                   [&](const SlotAssignment& s) { return s.slot == now.slot; });
-        const bool same = before != signalled_.end() ? before->assignedNodes == now.assignedNodes
-                                                     : now.assignedNodes.empty();
-        if (!same) changed.push_back(now.slot);
-    }
-    signalled_ = slotAssignments_;
-    return changed;
 }
 
 ListenerHandle ShadowRoot::addEventListener(const std::string& type, EventCallback cb, ListenerOptions opts) {
@@ -287,59 +169,6 @@ ListenerHandle ShadowRoot::addEventListener(const std::string& type, EventCallba
 
 bool ShadowRoot::removeEventListener(ListenerHandle handle) {
     return nativeListeners_ && nativeListeners_->remove(handle);
-}
-
-std::vector<Node*> ShadowRoot::assignedNodes(Element* slot) const {
-    const_cast<ShadowRoot*>(this)->distributeSlots();
-    for (auto& sa : slotAssignments_) {
-        if (sa.slot == slot) return sa.assignedNodes;
-    }
-    return {};
-}
-
-Element* ShadowRoot::assignedSlot(Node* node) const {
-    const_cast<ShadowRoot*>(this)->distributeSlots();
-    auto it = nodeToSlot_.find(node);
-    return (it != nodeToSlot_.end()) ? it->second : nullptr;
-}
-
-std::vector<Element*> ShadowRoot::findSlots() const {
-    std::vector<Element*> slots;
-    for (auto* child : children_) {
-        collectSlots(child, slots);
-    }
-    return slots;
-}
-
-std::vector<Node*> ShadowRoot::composedChildren() const {
-    // The composed tree is the shadow tree, but with <slot> elements
-    // replaced by their assigned nodes (or fallback content if no assignments)
-    const_cast<ShadowRoot*>(this)->distributeSlots();
-    return composeNodes(children_.nodes());
-}
-
-std::vector<Node*> ShadowRoot::composeNodes(const std::vector<Node*>& nodes) const {
-    std::vector<Node*> result;
-    for (auto* node : nodes) {
-        if (node->nodeType() == NodeType::Element) {
-            auto* elem = static_cast<Element*>(node);
-            if (elem->tagName() == "SLOT") {
-                // Replace <slot> with assigned nodes, or fallback to slot's children
-                auto assigned = assignedNodes(elem);
-                if (!assigned.empty()) {
-                    for (auto* n : assigned)
-                        result.push_back(n);
-                } else {
-                    // Fallback: use slot's own children
-                    for (auto* child : elem->childNodes())
-                        result.push_back(child);
-                }
-                continue;
-            }
-        }
-        result.push_back(node);
-    }
-    return result;
 }
 
 } // namespace bro::dom

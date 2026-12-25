@@ -1,0 +1,216 @@
+// Tracing and heap snapshots: the engine's profile as a Chrome trace
+// (bronze_host/profile_report.h) and bronze's heap as a .heapsnapshot, each
+// handed over in the pieces a client reads. IO is how it reads a stream.
+
+#include "cdp/cdp_host.h"
+
+#include "bronze_host/host_node_sweep.h"
+#include "bronze_host/profile_capture.h"
+#include "embed/embed_gc.h"
+#include "engine/engine.h"
+#include "util/string_utils.h"
+
+#include <algorithm>
+#include <iterator>
+#include <map>
+#include <unordered_map>
+
+namespace bro::cdp {
+
+namespace {
+
+constexpr size_t kPiece = 256 * 1024;
+
+bool g_tracing = false;
+uint64_t g_tracer = 0;  // whose connection it is
+bool g_asStream = false;
+
+struct Stream {
+    std::string bytes;
+    size_t at = 0;  // how far it is read
+    bool binary = false;
+};
+std::map<std::string, Stream> g_streams;  // by handle
+int g_nextStream = 1;
+
+// At most `size` bytes of `text` from `at`, ending between characters.
+std::string_view piece(const std::string& text, size_t at, size_t size) {
+    size_t end = std::min(text.size(), at + std::max<size_t>(size, 4));
+    while (end < text.size() && end > at && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) --end;
+    return std::string_view(text).substr(at, end - at);
+}
+
+void startTracing(Host& h, const CallPtr& c) {
+    if (g_tracing) return h.fail(c, kServerError, "Tracing has already been started (possibly in another tab).");
+    bronze_host::ProfileCaptureOptions options;
+    options.label = "DevTools";
+    std::string error;
+    if (!bronze_host::startCapture(options, &h.engine(), &error)) return h.fail(c, kServerError, error);
+    g_tracing = true;
+    g_tracer = c->conn;
+    g_asStream = c->str("transferMode") == "ReturnAsStream";
+    h.reply(c);
+}
+
+void endTracing(Host& h, const CallPtr& c) {
+    if (!g_tracing) return h.fail(c, kServerError, "Tracing is not started");
+    g_tracing = false;
+    bronze_host::CapturedProfile profile;
+    std::string error;
+    if (!bronze_host::finishCapture(true, profile, &error)) return h.fail(c, kServerError, error);
+    h.reply(c);
+    const Session* s = h.sessionOf(c);
+    if (!s) return;
+    std::string stream;
+    if (g_asStream) {
+        stream = openStream(std::move(profile.trace), /*binary=*/false);
+    } else {
+        // The events alone, which the trace's text has between its first
+        // bracket and its last.
+        const size_t from = profile.trace.find('['), to = profile.trace.rfind(']');
+        if (from != std::string::npos && to != std::string::npos && to > from)
+            h.eventTo(*s, "Tracing.dataCollected", "{\"value\":" + profile.trace.substr(from, to - from + 1) + "}");
+    }
+    h.eventTo(*s, "Tracing.tracingComplete", object([&](JsonOut& j) {
+        j.key("dataLossOccurred").boolean(false);
+        if (!stream.empty()) j.key("stream").string(stream).key("traceFormat").string("json").key("streamCompression").string("none");
+    }));
+}
+
+void readStream(Host& h, const CallPtr& c) {
+    const auto it = g_streams.find(c->str("handle"));
+    if (it == g_streams.end()) return h.fail(c, kInvalidParams, "Invalid stream handle");
+    Stream& s = it->second;
+    if (c->param("offset").isNumber())
+        s.at = std::min(s.bytes.size(), static_cast<size_t>(std::max(0.0, c->num("offset"))));
+    const double asked = c->num("size");
+    const size_t size = asked > 0 ? static_cast<size_t>(asked) : kPiece;
+    const std::string_view data = s.binary ? std::string_view(s.bytes).substr(s.at, size) : piece(s.bytes, s.at, size);
+    s.at += data.size();
+    h.reply(c, object([&](JsonOut& j) {
+        j.key("base64Encoded").boolean(s.binary).key("data");
+        if (s.binary) j.string(util::base64Encode(reinterpret_cast<const uint8_t*>(data.data()), data.size()));
+        else j.string(data);
+        j.key("eof").boolean(s.at >= s.bytes.size());
+    }));
+}
+
+// ---- the heap ---------------------------------------------------------------
+
+// V8's snapshot format: every node and edge a few numbers in one flat list,
+// the names in a table. bronze's references carry no names, so an edge says
+// only what kind it is.
+std::string snapshotJson(const bronze::embed::HeapSnapshot& heap) {
+    std::vector<std::string> strings;
+    std::unordered_map<std::string, size_t> known;
+    const auto name = [&](const std::string& s) {
+        const auto [it, added] = known.emplace(s, strings.size());
+        if (added) strings.push_back(s);
+        return it->second;
+    };
+    enum NodeType { Hidden = 0, Array = 1, String = 2, Object = 3, Closure = 5, Native = 8, Synthetic = 9 };
+    static const NodeType types[] = {Synthetic, Object, Closure, Array, Native, String, Hidden};
+    constexpr size_t kNodeFields = 6;
+    constexpr int kInternalEdge = 3;
+
+    // Node 0 is the one all others hang from; bronze's own follow in order.
+    std::unordered_map<uint32_t, size_t> place;
+    for (size_t i = 0; i < heap.nodes.size(); ++i) place[heap.nodes[i].id] = i + 1;
+    std::vector<std::vector<const bronze::embed::HeapSnapshotEdge*>> from(heap.nodes.size() + 1);
+    size_t edgeCount = 0, rootCount = 0;
+    for (const auto& e : heap.edges) {
+        const auto src = place.find(e.src);
+        if (src == place.end() || !place.count(e.dst)) continue;
+        from[src->second].push_back(&e);
+        ++edgeCount;
+    }
+
+    static const char* const edgeNames[] = {"reference", "root", "closure"};
+    std::string nodes, edges;
+    const auto addEdge = [&](const char* what, size_t to) {
+        edges += (edges.empty() ? "" : ",") + std::to_string(kInternalEdge) + "," + std::to_string(name(what)) + "," +
+                 std::to_string(to * kNodeFields);
+    };
+    for (size_t i = 0; i < heap.nodes.size(); ++i) {
+        if (heap.nodes[i].kind != 0) continue;
+        addEdge("root", i + 1);
+        ++rootCount;
+    }
+    nodes = std::to_string(Synthetic) + "," + std::to_string(name("")) + ",1,0," + std::to_string(rootCount) + ",0";
+    for (size_t i = 0; i < heap.nodes.size(); ++i) {
+        const auto& n = heap.nodes[i];
+        const std::string& label = n.label.empty() ? n.kindName : n.label;
+        nodes += "," + std::to_string(n.kind < std::size(types) ? types[n.kind] : Hidden) + "," +
+                 std::to_string(name(label)) + "," + std::to_string(uint64_t{n.id} * 2 + 3) + "," +
+                 std::to_string(n.selfBytes + n.externalBytes) + "," + std::to_string(from[i + 1].size()) + ",0";
+        for (const auto* e : from[i + 1])
+            addEdge(edgeNames[e->kind < std::size(edgeNames) ? e->kind : 0], place[e->dst]);
+    }
+
+    std::string out =
+        "{\"snapshot\":{\"meta\":{"
+        "\"node_fields\":[\"type\",\"name\",\"id\",\"self_size\",\"edge_count\",\"trace_node_id\"],"
+        "\"node_types\":[[\"hidden\",\"array\",\"string\",\"object\",\"code\",\"closure\",\"regexp\",\"number\","
+        "\"native\",\"synthetic\",\"concatenated string\",\"sliced string\",\"symbol\",\"bigint\",\"object shape\"],"
+        "\"string\",\"number\",\"number\",\"number\",\"number\"],"
+        "\"edge_fields\":[\"type\",\"name_or_index\",\"to_node\"],"
+        "\"edge_types\":[[\"context\",\"element\",\"property\",\"internal\",\"hidden\",\"shortcut\",\"weak\"],"
+        "\"string_or_number\",\"node\"],"
+        "\"trace_function_info_fields\":[\"function_id\",\"name\",\"script_name\",\"script_id\",\"line\",\"column\"],"
+        "\"trace_node_fields\":[\"id\",\"function_info_index\",\"count\",\"size\",\"children\"],"
+        "\"sample_fields\":[\"timestamp_us\",\"last_assigned_id\"],"
+        "\"location_fields\":[\"object_index\",\"script_id\",\"line\",\"column\"]},";
+    out += "\"node_count\":" + std::to_string(heap.nodes.size() + 1) + ",\"edge_count\":" +
+           std::to_string(edgeCount + rootCount) + ",\"trace_function_count\":0},";
+    out += "\"nodes\":[" + nodes + "],\"edges\":[" + edges + "],\"trace_function_infos\":[],\"trace_tree\":[],"
+           "\"samples\":[],\"locations\":[],\"strings\":[";
+    for (size_t i = 0; i < strings.size(); ++i) out += (i ? "," : "") + JsonOut::quoted(strings[i]);
+    return out + "]}";
+}
+
+void takeSnapshot(Host& h, const CallPtr& c) {
+    bronze_host::hostDomSweepNow();  // the DOM's unreachable wrappers are not live
+    bronze::embed::HeapSnapshot heap;
+    if (!bronze::embed::captureHeapSnapshot(heap, /*collectFirst=*/true))
+        return h.fail(c, kServerError, "The heap could not be read");
+    const std::string text = snapshotJson(heap);
+    const Session* s = h.sessionOf(c);
+    if (c->flag("reportProgress")) {
+        const std::string n = std::to_string(heap.nodes.size());
+        h.eventTo(*s, "HeapProfiler.reportHeapSnapshotProgress", "{\"done\":" + n + ",\"total\":" + n + ",\"finished\":true}");
+    }
+    for (size_t at = 0; at < text.size();) {
+        const std::string_view chunk = piece(text, at, kPiece);
+        h.eventTo(*s, "HeapProfiler.addHeapSnapshotChunk", "{\"chunk\":" + JsonOut::quoted(chunk) + "}");
+        at += chunk.size();
+    }
+    h.reply(c);
+}
+
+}  // namespace
+
+std::string openStream(std::string bytes, bool binary) {
+    const std::string handle = "stream" + std::to_string(g_nextStream++);
+    g_streams[handle] = {std::move(bytes), 0, binary};
+    return handle;
+}
+
+void tracingClosed(uint64_t conn) {
+    if (!g_tracing || g_tracer != conn) return;
+    g_tracing = false;
+    bronze_host::dropCapture();
+}
+
+void registerTracingMethods(Host& h) {
+    h.on("Tracing.start", startTracing);
+    h.on("Tracing.end", endTracing);
+    h.on("Tracing.getCategories", [](Host& h, const CallPtr& c) { h.reply(c, "{\"categories\":[]}"); });
+    h.on("IO.read", readStream);
+    h.on("IO.close", [](Host& h, const CallPtr& c) {
+        if (g_streams.erase(c->str("handle")) == 0) return h.fail(c, kInvalidParams, "Invalid stream handle");
+        h.reply(c);
+    });
+    h.on("HeapProfiler.takeHeapSnapshot", takeSnapshot);
+}
+
+}  // namespace bro::cdp

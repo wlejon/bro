@@ -34,12 +34,22 @@ WebGL2RenderingContext::WebGL2RenderingContext(int width, int height, render::Vu
     frameEndHook_ = device_.frames().addFrameEndHook([this] { client_.settle(); });
 }
 
-WebGL2RenderingContext::~WebGL2RenderingContext() {
+WebGL2RenderingContext::~WebGL2RenderingContext() { letGo(); }
+
+void WebGL2RenderingContext::letGo() {
     if (frameEndHook_ != 0) device_.frames().removeFrameEndHook(frameEndHook_);
     frameEndHook_ = 0;
-    for (auto& cb : teardownCallbacks_)
-        if (cb) cb(this);
+    const std::vector<TeardownCallback> callbacks = std::move(teardownCallbacks_);
     teardownCallbacks_.clear();
+    for (const auto& cb : callbacks)
+        if (cb) cb(this);
+}
+
+void WebGL2RenderingContext::retire() {
+    letGo();
+    loseContext();
+    restoreAllowed_ = false;
+    pendingEvent_ = ContextEvent::None;
 }
 
 void WebGL2RenderingContext::resize(int width, int height) {

@@ -28,6 +28,9 @@ struct IceServer {
     NetAddress address;
     bool turn = false;
     std::string user, password;  // of TURN
+    // For the owner, who then gives the agent a stand-in for the address.
+    ServerWay way = ServerWay::Udp;
+    std::string host;            // the name a certificate must be for
 };
 
 struct IceCredentials {
@@ -78,6 +81,8 @@ public:
     /// new one is found. Both ends restart; setRemote() then says with whom.
     /// `local` are the new credentials, when a description has told them.
     void restart(Micros now, const IceCredentials* local = nullptr);
+    /// The way there was led to somebody else: it serves no longer.
+    void forgetRoute(Micros now);
     void setControlling(bool controlling);
     /// False when there is no way to the peer now.
     bool send(ByteView data);
@@ -91,12 +96,21 @@ public:
         NetAddress remote;
         bool relayed = false;  // through our TURN server
         Micros rtt = 0;
+        // What the other end's address was told, or found, to be.
+        Candidate::Type type = Candidate::Type::PeerReflexive;
+        uint32_t priority = 0;
     };
     std::optional<Selected> selected() const;
 
     // --- The network's side ---
 
     void receive(const NetAddress& from, ByteView datagram, Micros now);
+    /// The connection to a TURN server that is not over UDP has ended.
+    void serverLost(const NetAddress& address, Micros now);
+    /// This machine has other addresses than before, or none. The new ones are
+    /// told and the servers asked again. The route is asked on at once: a peer
+    /// that hears it come from elsewhere follows, without any signalling.
+    void setHosts(std::vector<NetAddress> hosts, Micros now);
     void tick(Micros now);
     /// When tick() has something to do, if nothing arrives before.
     Micros wake() const;
@@ -114,6 +128,7 @@ private:
         std::unique_ptr<TurnClient> turn;
         bool done = false;
         bool relayTold = false;
+        bool again = false;  // it gave us an address once, so it is worth another try
     };
     struct Remote {
         NetAddress address;
@@ -139,6 +154,7 @@ private:
         ByteBuffer request;
         Resend resend{0};
         Micros lastSentAt = 0;
+        Micros answeredAt = 0;  // 0 when never
         Micros rtt = 0;
     };
     struct Route {
@@ -170,6 +186,9 @@ private:
     void tell(Candidate::Type type, const NetAddress& address, uint16_t preference, const NetAddress* related,
               const std::string& foundationOf);
     void checkGathered();
+    void tellHosts();
+    void gatherMore(Micros now);
+    void gatheringAgain();
     bool fromServer(const NetAddress& from, ByteView datagram, Micros now);
 
     // ice_agent.cpp
@@ -193,6 +212,10 @@ private:
     void heardFrom(Pair& pair, bool nominated, Micros now);
     void follow(Pair& pair, Micros now);
     void select(Pair& pair, Micros now);
+    bool onRoute(const Pair& pair) const;
+    const Pair* wayInstead() const;
+    Micros leaveAt() const;
+    void leaveRoute(Micros now);
     void keepConsent(Micros now);
     void lookForFailure(Micros now);
     void switchRole(bool controlling);
@@ -220,6 +243,9 @@ private:
     std::deque<Pair> pairs_;  // a deque, so that adding one moves none
     std::optional<Route> route_;
     bool settled_ = false;  // the route is of this generation, and good
+    // Until the route answers a question asked after them; 0 when there is none.
+    Micros doubtAt_ = 0;  // the peer was heard elsewhere
+    Micros movedAt_ = 0;  // this machine has other addresses
     Micros paceAt_ = 0;
     Micros firstValidAt_ = 0;
     Micros failBy_ = 0;

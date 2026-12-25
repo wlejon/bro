@@ -43,11 +43,10 @@ bool establishesFixedContainingBlock(const Element* elem) {
     };
     if (has("filter") || has("backdrop-filter") || has("perspective"))
         return true;
-    auto wc = s.find("will-change");
-    if (wc != s.end() && (wc->second.find("transform") != std::string::npos ||
-                          wc->second.find("filter") != std::string::npos ||
-                          wc->second.find("perspective") != std::string::npos))
-        return true;
+    // (The same list as htmlayout's box_rules.cpp, which places the box.)
+    if (auto wc = s.find("will-change"); wc != s.end() && !wc->second.empty() && wc->second != "auto")
+        for (const char* later : {"transform", "translate", "rotate", "scale", "offset-path", "filter", "perspective"})
+            if (wc->second.find(later) != std::string::npos) return true;
     auto ct = s.find("contain");
     if (ct != s.end() && (ct->second.find("paint") != std::string::npos ||
                           ct->second.find("layout") != std::string::npos ||
@@ -83,91 +82,7 @@ struct Frame {
     float bx, by, bw, bh; // absolute border-box top-left + size (pre-transform)
 };
 
-// A sticky threshold: unset for auto, else the length (percentages of the
-// scrollport's size on that axis).
-bool stickyInset(const Element* el, const char* prop, float basis, float& out) {
-    auto& s = el->computedStyle();
-    auto it = s.find(prop);
-    if (it == s.end() || it->second.empty() || it->second == "auto") return false;
-    float fontSize = 16.0f;
-    auto fs = s.find("font-size");
-    if (fs != s.end()) fontSize = htmlayout::layout::resolveLength(fs->second, 16.0f, 16.0f);
-    out = htmlayout::layout::resolveLength(it->second, basis, fontSize);
-    return true;
-}
-
-// One axis of the clamp: the box at [pos, pos + size) in a containing block
-// [cbStart, cbEnd), shown through [viewStart, viewEnd). The start threshold
-// pushes it on until the containing block's end stops it; the end threshold
-// pulls it back until the block's start does; the start one wins a conflict.
-float stickyAxis(float pos, float size, float cbStart, float cbEnd, float viewStart, float viewEnd,
-                 bool hasStart, float start, bool hasEnd, float end) {
-    float d = 0.0f;
-    if (hasStart && pos < viewStart + start)
-        d = std::max(0.0f, std::min(viewStart + start - pos, cbEnd - (pos + size)));
-    if (d == 0.0f && hasEnd && pos + size > viewEnd - end)
-        d = std::min(0.0f, std::max(viewEnd - end - (pos + size), cbStart - pos));
-    return d;
-}
-
 } // namespace
-
-bool isStickyPosition(const Element* el) {
-    if (!el) return false;
-    auto& s = el->computedStyle();
-    auto it = s.find("position");
-    return it != s.end() && it->second == "sticky";
-}
-
-AbsolutePoint stickyOffset(const Element* el) {
-    if (!isStickyPosition(el)) return {};
-    const Element* parent = el->layoutParent();
-    if (!parent) return {};
-    // The parent's content-area origin in the scroll container's content-area
-    // coordinates (the page's, for the viewport): each box between adds its
-    // content origin.
-    float ax = 0.0f, ay = 0.0f;
-    const Element* scroller = nullptr;
-    for (const Element* p = parent; p; p = p->layoutParent()) {
-        if (elementClipsOverflow(p) || elementClipsOverflowX(p)) {
-            scroller = p;
-            break;
-        }
-        ax += p->layoutBox().contentRect.x;
-        ay += p->layoutBox().contentRect.y;
-    }
-    float viewX, viewY, viewW, viewH;
-    if (scroller) {
-        auto& sb = scroller->layoutBox();
-        viewX = clampedScrollLeftOf(scroller) - sb.padding.left;
-        viewY = clampedScrollTopOf(scroller) - sb.padding.top;
-        viewW = sb.contentRect.width + sb.padding.left + sb.padding.right;
-        viewH = sb.contentRect.height + sb.padding.top + sb.padding.bottom;
-    } else {
-        const Document* doc = el->document();
-        if (!doc) return {};
-        viewX = doc->viewportScrollX();
-        viewY = doc->viewportScrollY();
-        viewW = doc->layoutViewportWidth();
-        viewH = doc->layoutViewportHeight();
-        if (viewW <= 0.0f || viewH <= 0.0f) return {};
-    }
-    auto& b = el->layoutBox();
-    auto& pb = parent->layoutBox();
-    const float bx = ax + b.contentRect.x - b.padding.left - b.border.left;
-    const float by = ay + b.contentRect.y - b.padding.top - b.border.top;
-    float top = 0, bottom = 0, left = 0, right = 0;
-    const bool hasTop = stickyInset(el, "top", viewH, top);
-    const bool hasBottom = stickyInset(el, "bottom", viewH, bottom);
-    const bool hasLeft = stickyInset(el, "left", viewW, left);
-    const bool hasRight = stickyInset(el, "right", viewW, right);
-    AbsolutePoint d;
-    d.y = stickyAxis(by, b.fullHeight(), ay, ay + pb.contentRect.height, viewY, viewY + viewH,
-                     hasTop, top, hasBottom, bottom);
-    d.x = stickyAxis(bx, b.fullWidth(), ax, ax + pb.contentRect.width, viewX, viewX + viewW,
-                     hasLeft, left, hasRight, right);
-    return d;
-}
 
 AbsoluteFrame computeAbsoluteFrame(const Element* el) {
     AbsoluteFrame result;
@@ -178,7 +93,7 @@ AbsoluteFrame computeAbsoluteFrame(const Element* el) {
     // absolute coords root-down.
     std::vector<Raw> raws;
     const Document* doc = el->document();
-    const bool anyTop = doc && !doc->topLayer().empty();
+    const bool anyTop = doc != nullptr;
     for (const Element* lp = el; lp; lp = lp->layoutParent()) {
         auto& lb = lp->layoutBox();
         const AbsolutePoint stick = stickyOffset(lp);
@@ -197,7 +112,7 @@ AbsoluteFrame computeAbsoluteFrame(const Element* el) {
                         clampedScrollLeftOf(lp), clampedScrollTopOf(lp),
                         isFixedPosition(lp),
                         establishesFixedContainingBlock(lp),
-                        anchorOffset(lb), anyTop && doc->isInTopLayer(lp)});
+                        anchorOffset(lb), anyTop && doc->paintsInTopLayer(lp)});
     }
 
     // Accumulate root-down: parent's content-area origin in absolute coords is

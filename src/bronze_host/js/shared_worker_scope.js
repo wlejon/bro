@@ -15,15 +15,15 @@
 
     g.addEventListener = function addEventListener(type, listener, options) {
         if (String(type) !== 'connect') {
-            loopAdd(type, listener);
+            loopAdd(type, listener, options);
             return;
         }
         if (!listener || listeners.some((l) => l.listener === listener)) return;
         listeners.push({ listener, once: Boolean(options && options.once) });
     };
 
-    g.removeEventListener = function removeEventListener(type, listener) {
-        if (String(type) !== 'connect') loopRemove(type, listener);
+    g.removeEventListener = function removeEventListener(type, listener, options) {
+        if (String(type) !== 'connect') loopRemove(type, listener, options);
         else listeners = listeners.filter((l) => l.listener !== listener);
     };
 

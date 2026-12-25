@@ -2,12 +2,15 @@
 // underline, number spinner) and the checkbox, radio, range and colour chrome.
 #include "layout/el_input.h"
 #include "layout/control_text.h"
+#include "layout/date_value.h"
 #include "layout/draw_traversal.h"
 #include "layout/pseudo_style.h"
+#include "dom/control_state.h"
 #include "dom/element.h"
 #include "render/renderer.h"
 
 #include <algorithm>
+#include <cmath>
 #include <span>
 
 namespace bro::layout {
@@ -72,12 +75,38 @@ float ElInput::textWidth_(float w) const {
     if (inputType(nullptr) == InputType::Number) {
         return std::max(0.0f, w - kSpinButtonWidth);
     }
+    if (elem_ && isDateKind(valueKindOf(elem_))) return std::max(0.0f, w - kPickerButtonWidth);
     return w;
 }
 
+// The calendar of a date input, or a time's clock, in the text's colour.
+void ElInput::drawPickerGlyph_(float x, float y, float w, float h, bool clock) {
+    Color ink = darkScheme_() ? cfromColor8({220, 220, 220, 255}) : cfromColor8({0, 0, 0, 255});
+    const auto& style = elem_->computedStyle();
+    const auto color = style.find("color");
+    Color parsed;
+    if (color != style.end() && !color->second.empty() && DrawTraversal::tryParseColor(color->second, parsed))
+        ink = parsed;
+    ink.a *= 0.75f;
+    const float size = std::min(12.0f, h);
+    const float left = std::round(x + w - (kPickerButtonWidth + size) / 2) + 0.5f;
+    const float top = std::round(y + (h - size) / 2) + 0.5f;
+    if (clock) {
+        const float r = size / 2, cx = left + r, cy = top + r;
+        renderer_->drawCircle(cx, cy, r, cfromColor8({0, 0, 0, 0}), ink, 1.0f);
+        renderer_->drawLine(cx, cy, cx, cy - r * 0.6f, ink, 1.0f);
+        renderer_->drawLine(cx, cy, cx + r * 0.5f, cy, ink, 1.0f);
+        return;
+    }
+    renderer_->drawRect(left, top + 1, size, size - 1, ink);
+    renderer_->fillRect(left, top + 1, size, size * 0.25f, ink);
+    renderer_->drawLine(left + size * 0.25f, top - 1, left + size * 0.25f, top + 1, ink, 1.0f);
+    renderer_->drawLine(left + size * 0.75f, top - 1, left + size * 0.75f, top + 1, ink, 1.0f);
+}
+
 void ElInput::drawText_(float x, float y, float w, float h) {
-    std::string val = getAttr("value");
-    std::string placeholder = getAttr("placeholder");
+    std::string val = isButtonType(nullptr) ? displayText_() : dom::editText(elem_);
+    std::string placeholder = dom::placeholderApplies(dom::inputKindOf(elem_)) ? getAttr("placeholder") : std::string();
     std::string text;
     bool isPlaceholder = false;
 
@@ -241,6 +270,9 @@ void ElInput::drawText_(float x, float y, float w, float h) {
     // The spin buttons sit outside the text's clip — they own the right edge.
     renderer_->restore();
 
+    if (const ValueKind kind = valueKindOf(elem_); isDateKind(kind))
+        drawPickerGlyph_(x, y, w, h, kind == ValueKind::Time);
+
     if (inputType(nullptr) == InputType::Number) {
         // Drawn in the field's own text colour (respects app themes and dark
         // color-scheme): the arrows a little dimmer than the text, the
@@ -312,7 +344,7 @@ void ElInput::drawCheckbox_(float x, float y, float w, float h) {
     float by = y + (h - sz) / 2;
 
     bool dark = darkScheme_();
-    bool checked = elem_ && elem_->hasAttribute("checked");
+    const bool checked = drawnAs_.value_or(dom::isChecked(elem_));
     Color accent = accentColor_();
     Color box = dark ? cfromColor8({43, 47, 56, 255}) : cfromColor8({255, 255, 255, 255});
     Color border = dark ? cfromColor8({110, 118, 130, 255}) : cfromColor8({118, 118, 118, 255});
@@ -345,7 +377,7 @@ void ElInput::drawRadio_(float x, float y, float w, float h) {
     float cx = x + w / 2, cy = y + h / 2;
 
     bool dark = darkScheme_();
-    bool checked = elem_ && elem_->hasAttribute("checked");
+    const bool checked = drawnAs_.value_or(dom::isChecked(elem_));
     Color accent = accentColor_();
     Color box = dark ? cfromColor8({43, 47, 56, 255}) : cfromColor8({255, 255, 255, 255});
     Color border = dark ? cfromColor8({110, 118, 130, 255}) : cfromColor8({118, 118, 118, 255});
@@ -436,11 +468,8 @@ void ElInput::drawRange_(float x, float y, float w, float h) {
 }
 
 void ElInput::drawColor_(float x, float y, float w, float h) {
-    std::string val = getAttr("value");
     bromath::Color swatch = cfromColor8({0, 0, 0, 255});
-    if (val.size() == 7 && val[0] == '#') {
-        swatch = bromath::cfromHex(val.c_str());
-    }
+    DrawTraversal::tryParseColor(dom::liveValue(elem_), swatch);
 
     float pad = 3.0f;
     renderer_->drawRect(x, y, w, h, cfromColor8({118, 118, 118, 255}));

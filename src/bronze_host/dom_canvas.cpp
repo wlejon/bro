@@ -4,8 +4,10 @@
 #include "bronze_host/webgl_internal.h"
 #include "bronze_host/webgpu_bindings.h"
 #include "bronze_host/host_canvas2d.h"
+#include "bronze_host/host_canvas_source.h"
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_class.h"
+#include "bronze_host/host_list_iteration.h"
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
@@ -115,7 +117,7 @@ bool contextAttributesOf(Value options, webgl::ContextAttributes& out) {
     if (!ev::isObject(options)) return true;
     ev::Persistent opts(options);
     auto flag = [&opts](const char* name, bool& member) {
-        Value v = ev::getProperty(opts.get(), name);
+        Value v = getOrThrow(opts.get(), name);
         if (!ev::isUndefined(v)) member = ev::toBool(v);
     };
     flag("alpha", out.alpha);
@@ -127,7 +129,7 @@ bool contextAttributesOf(Value options, webgl::ContextAttributes& out) {
     flag("failIfMajorPerformanceCaveat", out.failIfMajorPerformanceCaveat);
     flag("desynchronized", out.desynchronized);
     flag("xrCompatible", out.xrCompatible);
-    Value pp = ev::getProperty(opts.get(), "powerPreference");
+    Value pp = getOrThrow(opts.get(), "powerPreference");
     if (!ev::isUndefined(pp)) {
         const std::string name = ev::toUtf8(pp);
         using PP = webgl::ContextAttributes::PowerPreference;
@@ -179,6 +181,7 @@ bool readCanvasBitmap(CanvasState* cs, std::vector<uint8_t>& out, int& w, int& h
         return w > 0 && h > 0;
     }
     if (webgpuContextOf(cs->el)) return readWebGPUCanvas(cs->el, out, w, h);
+    if (cs->el->sceneGraph()) return readSceneCanvas(cs->el, out, w, h);
     auto* scene = static_cast<canvas::CanvasScene*>(cs->el->canvasScene());
     if (!scene) {
         // No context yet: its bitmap is transparent black at its size, which
@@ -516,13 +519,29 @@ void decorateCanvasProto(ObjectBuilder& b) {
         // context value built here live in Persistents, read back with get()
         // right where they are used.
         ev::Persistent thisRoot(thisVal);
-        CanvasState* cs = canvasStateFor(el);
-        if (!cs || !cs->el) return ev::null();
-        Value typeV = argAt(a, 0);
-        if (ev::isObject(typeV)) return ev::null();
-        std::string type = ev::toUtf8(typeV);
+        if (!canvasStateFor(el)) return ev::null();
+        std::string type = hostDomString(argAt(a, 0));
         // The legacy name of a WebGL 1 context, which browsers still answer.
         if (type == "experimental-webgl") type = "webgl";
+        // The options are read whether or not they come to anything. Their
+        // getters are script, which may give this very canvas a context: its
+        // mode is looked at after them.
+        Canvas2DSettings settings;
+        webgl::ContextAttributes attributes;
+        if (type == "2d") {
+            settings = readCanvas2DSettings(argAt(a, 1));
+        } else if (type == "bitmaprenderer") {
+            if (ev::isObject(argAt(a, 1))) getOrThrow(argAt(a, 1), "alpha");
+        } else if (type == "webgl" || type == "webgl2") {
+            if (!contextAttributesOf(argAt(a, 1), attributes))
+                return ev::throwTypeError("getContext: powerPreference is not a WebGLPowerPreference");
+        } else if (type != "kernel" && type != "webgpu" && type != "scene") {
+            return ev::null();
+        }
+        CanvasState* cs = canvasStateFor(el);
+        if (!cs || !cs->el) return ev::null();
+        if (cs->contextType == "offscreen")
+            return ev::throwValue(hostMakeDomError("InvalidStateError", "getContext: the canvas's control was transferred to an OffscreenCanvas"));
         if (!cs->contextType.empty() && cs->contextType != type) return ev::null();
         ev::Persistent canvasRoot(ev::isObject(thisRoot.get()) ? thisRoot.get() : ev::undefined());
         if (!ev::isObject(canvasRoot.get())) canvasRoot.set(hostElementValue(cs->el));
@@ -532,7 +551,7 @@ void decorateCanvasProto(ObjectBuilder& b) {
             if (auto* eng = hostEngine()) {
                 eng->createCanvasContext(cs->el);
             }
-            ev::Persistent ctxRoot(makeCanvas2DContextValue(canvasRoot.get(), cs->el));
+            ev::Persistent ctxRoot(makeCanvas2DContextValue(canvasRoot.get(), cs->el, nullptr, settings));
             ev::setProperty(canvasRoot.get(), "__bro_ctx2d__", ctxRoot.get());
             cs->contextType = type;
             return ctxRoot.get();
@@ -549,11 +568,8 @@ void decorateCanvasProto(ObjectBuilder& b) {
             return ctxRoot.get();
         }
         if (type == "kernel") {
-            if (inChildCompartment()) return ev::null();
             auto* eng = hostEngine();
-            if (!eng) return ev::null();
-            dom::Document* curDoc = currentHostDocument();
-            if (curDoc && (eng->windowHosts().isDocument(curDoc) || eng->iframes().isDocument(curDoc))) return ev::null();
+            if (!eng || !mayDrawWithGpu()) return ev::null();
             Value existing = ev::getProperty(canvasRoot.get(), "__bro_ctxkernel__");
             if (ev::isObject(existing)) return existing;
             if (!eng->gpuCanvases().createKernel(cs->el)) return ev::null();
@@ -563,11 +579,8 @@ void decorateCanvasProto(ObjectBuilder& b) {
             return ctxRoot.get();
         }
         if (type == "webgpu") {
-            if (inChildCompartment()) return ev::null();
             auto* eng = hostEngine();
-            if (!eng) return ev::null();
-            dom::Document* curDoc = currentHostDocument();
-            if (curDoc && (eng->windowHosts().isDocument(curDoc) || eng->iframes().isDocument(curDoc))) return ev::null();
+            if (!eng || !mayDrawWithGpu()) return ev::null();
             Value existing = ev::getProperty(canvasRoot.get(), "__bro_ctxwebgpu__");
             if (ev::isObject(existing)) return existing;
             const std::shared_ptr<webgpu::GPUCanvasContext> context = eng->gpuCanvases().createWebGPU(cs->el);
@@ -578,11 +591,8 @@ void decorateCanvasProto(ObjectBuilder& b) {
             return ctxRoot.get();
         }
         if (type == "scene") {
-            if (inChildCompartment()) return ev::null();
             auto* eng = hostEngine();
-            if (!eng) return ev::null();
-            dom::Document* curDoc = currentHostDocument();
-            if (curDoc && (eng->windowHosts().isDocument(curDoc) || eng->iframes().isDocument(curDoc))) return ev::null();
+            if (!eng || !mayDrawWithGpu()) return ev::null();
             Value existing = ev::getProperty(canvasRoot.get(), "__bro_scene__");
             if (cs->el->sceneGraph() != nullptr && ev::isObject(existing)) return existing;
             scene::SceneGraph* sg = eng->createSceneContext(cs->el);
@@ -592,17 +602,10 @@ void decorateCanvasProto(ObjectBuilder& b) {
             cs->contextType = type;
             return scnRoot.get();
         }
-        if (type != "webgl2" && type != "webgl") return ev::null();
-        if (inChildCompartment()) return ev::null();
         auto* eng = hostEngine();
-        if (!eng) return ev::null();
-        dom::Document* curDoc = currentHostDocument();
-        if (curDoc && (eng->windowHosts().isDocument(curDoc) || eng->iframes().isDocument(curDoc))) return ev::null();
+        if (!eng || !mayDrawWithGpu()) return ev::null();
         Value existing = ev::getProperty(canvasRoot.get(), "__bro_gl__");
         if (cs->hasGl && ev::isObject(existing)) return existing;
-        webgl::ContextAttributes attributes;
-        if (!contextAttributesOf(argAt(a, 1), attributes))
-            return ev::throwTypeError("getContext: powerPreference is not a WebGLPowerPreference");
         webgl::WebGL2RenderingContext* ctx = eng->gpuCanvases().createWebGL(cs->el, attributes, type == "webgl" ? 1 : 2);
         if (!ctx) return ev::null();
         cs->glCtx = ctx;

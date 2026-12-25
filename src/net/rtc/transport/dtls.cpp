@@ -132,9 +132,16 @@ std::optional<CertFingerprint> CertFingerprint::parse(std::string_view text) {
     return f;
 }
 
-std::shared_ptr<const Certificate> Certificate::make() {
+std::shared_ptr<const Certificate> Certificate::make() { return make(0); }
+
+std::shared_ptr<const Certificate> Certificate::make(int rsaBits) {
     std::shared_ptr<Certificate> c(new Certificate());
-    c->key_ = EVP_PKEY_Q_keygen(nullptr, nullptr, "EC", "P-256");
+    if (rsaBits > 0) {
+        c->key_ = EVP_PKEY_Q_keygen(nullptr, nullptr, "RSA", static_cast<size_t>(rsaBits));
+        if (!c->key_) return nullptr;
+    } else {
+        c->key_ = EVP_PKEY_Q_keygen(nullptr, nullptr, "EC", "P-256");
+    }
     c->x509_ = X509_new();
     must(c->key_ && c->x509_);
     uint64_t serial = 0;
@@ -388,6 +395,21 @@ void DtlsConnection::close() {
     setState(DtlsState::Closed);
 }
 
+void DtlsConnection::reset() {
+    SSL_free(ssl_);
+    SSL_CTX_free(ctx_);
+    ssl_ = nullptr;
+    ctx_ = nullptr;
+    state_ = DtlsState::New;
+    error_.clear();
+    peer_.clear();
+    in_.clear();
+    out_.clear();
+    patience_ = wait_ = resendAt_ = 0;
+    resent_ = swallowed_ = unripe_ = 0;
+    matched_ = resending_ = swallow_ = newFlight_ = false;
+}
+
 void DtlsConnection::flush() {
     while (!out_.empty()) {
         const ByteBuffer d = std::move(out_.front());
@@ -405,6 +427,17 @@ void DtlsConnection::setState(DtlsState state) {
     if (state_ == state) return;
     state_ = state;
     if (callbacks_.state) callbacks_.state(state);
+}
+
+ByteBuffer DtlsConnection::peerCertificate() const {
+    ByteBuffer der;
+    const X509* const x509 = ssl_ ? SSL_get0_peer_certificate(ssl_) : nullptr;
+    const int size = x509 ? i2d_X509(x509, nullptr) : 0;
+    if (size <= 0) return der;
+    der.resize(static_cast<size_t>(size));
+    unsigned char* to = der.data();
+    if (i2d_X509(x509, &to) != size) der.clear();
+    return der;
 }
 
 std::optional<SrtpProfile> DtlsConnection::srtpProfile() const {

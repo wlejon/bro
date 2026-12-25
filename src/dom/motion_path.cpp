@@ -519,7 +519,7 @@ bool placeBox(const Subject& s, Placement& out) {
             // (a leading fill rule says nothing about the outline)
             const std::string first = unquoted(args[0]);
             const size_t skip = first == "nonzero" || first == "evenodd" ? inner.find(',') + 1 : 0;
-            return gfx::parseSvgPath(unquoted(inner.substr(skip))).value_or(gfx::Path{});
+            return gfx::wholeSvgPath(unquoted(inner.substr(skip))).value_or(gfx::Path{});
         });
         if (track.measure->length() <= 0 && track.start == gfx::Point{} && !track.closed) return false;
         return placeOnTrack(track, distance, s.fontSize, out);

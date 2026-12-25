@@ -37,8 +37,10 @@
 #include "util/log.h"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace bro::bronze_host {
@@ -66,26 +68,22 @@ Value makeQueueMicrotask() {
             if (!ev::isFunction(fn))
                 return ev::throwTypeError("queueMicrotask: expected a function");
             ev::Persistent cb(fn);
-            Value promise = ev::createPromise();
-            ev::Persistent p(promise);
-            ev::resolvePromise(p.get(), ev::undefined());
-            Value then = ev::getProperty(p.get(), "then");
-            if (!ev::isFunction(then)) {
-                LOG_ERROR("[bronze] queueMicrotask: promise has no then");
-                return ev::undefined();
-            }
-            ev::Persistent thenFn(then);
-            ev::Persistent reaction(ev::makeFunction(
-                [cb](Value, std::span<const Value>) mutable {
-                    ev::CallResult r = ev::call(cb.get(), ev::undefined(), {});
-                    if (r.thrown) reportBronzeError("queueMicrotask", r.value);
-                    return ev::undefined();
-                },
-                1));
-            Value arg = reaction.get();
-            ev::CallResult r =
-                ev::call(thenFn.get(), p.get(), std::span<const Value>(&arg, 1));
-            if (r.thrown) reportBronzeError("queueMicrotask", r.value);
+            queueHostMicrotask([cb] {
+                ev::CallResult r = ev::call(cb.get(), ev::undefined(), {});
+                if (r.thrown) reportBronzeError("queueMicrotask", r.value);
+            });
+            return ev::undefined();
+        },
+        1);
+}
+
+// reportError(e): what an uncaught throw does, for an error the program has in
+// hand. React reports what no error boundary took through it.
+Value makeReportError() {
+    return ev::makeFunction(
+        [](Value, std::span<const Value> a) -> Value {
+            if (a.empty()) return ev::throwTypeError("reportError: 1 argument required");
+            reportBronzeError("reportError", a[0]);
             return ev::undefined();
         },
         1);
@@ -316,6 +314,25 @@ Value makeShowSaveFileDialogAsync() {
 
 }  // namespace
 
+void queueHostMicrotask(std::function<void()> task) {
+    const ev::Persistent promise(ev::createPromise());
+    ev::resolvePromise(promise.get(), ev::undefined());
+    const ev::Persistent then(ev::getProperty(promise.get(), "then"));
+    if (!ev::isFunction(then.get())) {
+        LOG_ERROR("[bronze] queueHostMicrotask: promise has no then");
+        return;
+    }
+    const ev::Persistent reaction(ev::makeFunction(
+        [task = std::move(task)](Value, std::span<const Value>) -> Value {
+            task();
+            return ev::undefined();
+        },
+        1));
+    const Value arg = reaction.get();
+    const ev::CallResult r = ev::call(then.get(), promise.get(), std::span<const Value>(&arg, 1));
+    if (r.thrown) reportBronzeError("queueMicrotask", r.value);
+}
+
 void installDialogPump(engine::Engine& engine) {
     engine.addFramePump([] {
         platform::Dialogs::pumpAsync();
@@ -327,6 +344,7 @@ void installPlatformGlobals() {
     struct Entry { const char* name; Value (*make)(); };
     const Entry entries[] = {
         {"queueMicrotask", makeQueueMicrotask},
+        {"reportError", makeReportError},
         {"screen", makeScreenValue},
         {"alert", makeAlert},
         {"confirm", makeConfirm},

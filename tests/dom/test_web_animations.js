@@ -18,7 +18,7 @@ const anim1 = div.animate([
 assert(anim1 !== null && typeof anim1 === 'object', 'animate returns Animation object');
 assert(anim1.playState === 'running', 'initial playState is running');
 assert(anim1.playbackRate === 1.0, 'default playbackRate is 1.0');
-assert(anim1.pending === false, 'pending is false');
+assert(anim1.pending === true, 'the play is pending until the next frame');
 
 // 2. Playback control methods
 anim1.pause();
@@ -83,7 +83,9 @@ anim3.oncancel = () => { cancelFired = true; };
 const finishPromise3 = anim3.finished;
 anim3.cancel();
 assert(anim3.playState === 'idle', 'playState is idle after cancel()');
-assert(cancelFired === true, 'oncancel event fired synchronously on cancel()');
+assert(cancelFired === false, 'oncancel is not dispatched inside cancel()');
+advanceTime(16);
+assert(cancelFired === true, 'oncancel fired with the next frame');
 
 let abortCaught = false;
 try {

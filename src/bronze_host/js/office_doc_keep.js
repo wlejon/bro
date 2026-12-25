@@ -1,0 +1,383 @@
+// Writes a document that was read into its own file again, for js/office_doc.js.
+// The file's parts are all taken over; what changed is written new, and the rest,
+// down to the properties of a paragraph whose text alone is new, goes back as the
+// XML it was. So what the blocks do not say (bookmarks, borders, the theme, changes
+// that were read as accepted) stays.
+
+(function () {
+    const office = globalThis.__bro_office;
+    const { el, kids, kid, tied, sig } = office;
+    const { styleKey, twips, filled, paragraphProperties, runProperties, TABLES, TYPE, GROUP, AFTER, BOX, lookOf, listLook, DocWriter, holds, inBox } = office.doc;
+
+    const NAMES = ['w', 'r', 'a', 'pic', 'wp'];
+    const MACRO = 'application/vnd.ms-word.';
+    const MAIN = {
+        docx: TYPE + 'document.main+xml', dotx: TYPE + 'template.main+xml',
+        docm: MACRO + 'document.macroEnabled.main+xml', dotm: MACRO + 'template.macroEnabledTemplate.main+xml',
+    };
+    const SECTION = ['w:footnotePr', 'w:endnotePr', 'w:type', 'w:pgSz', 'w:pgMar', 'w:paperSrc', 'w:pgBorders', 'w:lnNumType', 'w:pgNumType', 'w:cols', 'w:formProt', 'w:vAlign', 'w:noEndnote', 'w:titlePg',
+        'w:textDirection', 'w:bidi', 'w:rtlGutter', 'w:docGrid', 'w:printerSettings', 'w:sectPrChange'];
+    const RUN_LOOK = ['font', 'size', 'bold', 'italic', 'underline', 'strike', 'color', 'background', 'caps', 'smallCaps', 'script'];
+    // Of what, in the options, and `read`'s answer, a header or footer is.
+    const EDGES = [['header', 'header', 'default'], ['footer', 'footer', 'default'], ['firstHeader', 'header', 'first'], ['firstFooter', 'footer', 'first']];
+
+    const highest = (nodes, name) => nodes.reduce((m, n) => Math.max(m, Number(n.attrs[name]) || 0), 0);
+
+    // Markers come in pairs, whose halves can be in different paragraphs: without
+    // the one, the other goes too.
+    const balance = (xml) => {
+        const seen = new Map();
+        const marker = /<w:(bookmark|commentRange|perm)(Start|End)\b[^<>]*?(?:\/>|><\/w:\1\2>)/g;
+        const idOf = (m, kind) => kind + ' ' + (/\bw:id="([^"]*)"/.exec(m) || [])[1];
+        xml.replace(marker, (m, kind, half) => {
+            const id = idOf(m, kind);
+            seen.set(id, (seen.get(id) || 0) | (half === 'Start' ? 1 : 2));
+            return m;
+        });
+        const out = xml.replace(marker, (m, kind) => seen.get(idOf(m, kind)) === 3 ? m : '');
+        const field = /<w:fldChar\b[^<>]*?(?:\/>|>[\s\S]*?<\/w:fldChar>)/g;
+        const typeOf = (m) => (/\bw:fldCharType="(\w+)"/.exec(m) || [])[1];
+        const open = [], stray = new Set();
+        let n = 0;
+        out.replace(field, (m) => {
+            const type = typeOf(m), i = n++;
+            if (type === 'begin') open.push([i]);
+            else if (!open.length) stray.add(i);
+            else if (type === 'end') open.pop();
+            else open[open.length - 1].push(i);
+            return m;
+        });
+        for (const f of open) for (const i of f) stray.add(i);
+        if (!stray.size) return out;
+        n = 0;
+        return out.replace(field, (m) => stray.has(n++) ? '' : m);
+    };
+
+    class Keeper extends DocWriter {
+        constructor(options, file, trees, extension) {
+            super(options);
+            this.file = file;
+            this.trees = trees;
+            this.used = new Set();
+            this.boxed = new Set();
+            this.needed = new Map();  // styles the file does not have, by type and key
+            this.tables = new Set();
+            this.main = this.part = file.tree.part;
+            this.ids = 1000000;
+            this.intact = true;  // the sections are the file's own
+            if (trees.comments) this.commentBase = highest(kids(trees.comments.root, 'w:comment'), 'w:id') + 1;
+            this.pkg.copy(file.reader, this.part, /^do[ct]m$/.test(extension) ? undefined : (r) => /vbaProject$/i.test(r.type));
+            this.pkg.parts.get(this.part).type = MAIN[extension] || MAIN.docx;
+            if (trees.numbering) {
+                this.numBase = highest(kids(trees.numbering.root, 'w:num'), 'w:numId');
+                this.abstractBase = highest(kids(trees.numbering.root, 'w:abstractNum'), 'w:abstractNumId') + 1;
+            }
+            if (trees.footnotes) this.noteBase = highest(kids(trees.footnotes.root), 'w:id');
+            this.names = new Map();
+            for (const s of file.names) {
+                const key = s.type + ' ' + styleKey(s.name);
+                if (!this.names.has(key)) this.names.set(key, s.id);
+            }
+        }
+
+        // ---- what came from where ----
+
+        from(x) {
+            const o = tied(x);
+            return o && o.tree.part === this.part && o.tree.reader === this.file.reader ? o : null;
+        }
+        // The same, for what is put back once only.
+        once(x, key) {
+            const o = tied(x, key);
+            return o && o.tree.part === this.part && o.tree.reader === this.file.reader && !this.used.has(o) ? o : null;
+        }
+        listFrom(list) {
+            const o = tied(list);
+            if (!o || o.tree.reader !== this.file.reader || this.used.has(o) || o.look !== listLook(list)) return null;
+            this.used.add(o);
+            return o;
+        }
+        commentFrom(c) {
+            const o = tied(c);
+            return o && o.tree.reader === this.file.reader ? o : null;
+        }
+        // A move of the file's keeps its number, so that its halves stay together.
+        moveId(kind, name) {
+            if (!this.moves) {
+                this.moves = new Map();
+                for (const m of this.file.tree.cut(0, this.file.tree.bytes.length).matchAll(/<w:(moveFrom|moveTo)RangeStart\b[^<>]*>/g)) {
+                    const id = /\bw:id="([^"]*)"/.exec(m[0]), named = /\bw:name="([^"]*)"/.exec(m[0]);
+                    if (id && named) this.moves.set(m[1] + ' ' + named[1], id[1]);
+                }
+            }
+            return super.moveId(kind, name);
+        }
+        // list[i] and those after it that came from the same element.
+        keep(list, i, at) {
+            const k = { count: 1 }, b = list[i], group = this.once(b, GROUP);
+            if (this.boxed.has(b)) return { count: 1, xml: '' };
+            if (group) {
+                this.used.add(group);
+                k.lead = group.tree.raws(group.before);
+                const inside = list.slice(i, i + group.count);
+                if (sig(inside) === group.sig) {
+                    for (const x of inside) if (tied(x)) this.used.add(tied(x));
+                    return this.after(list, i, { ...k, xml: group.tree.raw(group.nodes[0]), count: group.count });
+                }
+            }
+            const o = this.once(b);
+            if (!o || !o.nodes) return this.after(list, i, k);
+            this.used.add(o);
+            k.lead = (k.lead || '') + o.tree.raws(o.before);
+            if (b.type === 'table') {
+                if (sig([b]) === o.sig) k.xml = o.tree.raw(o.nodes[0]);
+                else k.origin = o;
+                return this.after(list, i, k);
+            }
+            // A heading that a table of contents lists gets a bookmark for it.
+            const here = (at.where || 'body') === o.where, same = here && !this.contents.has(b) && !this.listed.has(b) && sig(list.slice(i, i + o.count)) === o.sig;
+            const edits = this.boxes(list, i, o);
+            if (same) {
+                k.count = o.count;
+                k.xml = o.nodes.map((n) => o.tree.raw(n, edits.filter((e) => e.from >= n.from && e.to <= n.to))).join('');
+            } else {
+                k.origin = o;
+                k.edits = edits;
+                k.sameLook = here && lookOf(b) === o.look;
+            }
+            return this.after(list, i, k);
+        }
+        after(list, i, k) {
+            k.tail = '';
+            for (let j = i; j < i + k.count && j < list.length; j++) {
+                const a = this.once(list[j], AFTER);
+                if (!a) continue;
+                this.used.add(a);
+                k.tail += a.tree.raws(a.nodes);
+            }
+            return k;
+        }
+        // The edits that make the text boxes of list[i] hold what now stands after it
+        // for them. That is written inside it, so not again after it.
+        boxes(list, i, o) {
+            const edits = [];
+            if (!o.boxes.length) return edits;
+            const held = new Map(o.boxes.map((b) => [b, []]));
+            let first = -1, last = -1, at = null;
+            for (let j = i + 1; j < list.length; j++) {
+                if (!held.has(tied(list[j], BOX))) continue;
+                if (first < 0) first = j;
+                last = j;
+            }
+            for (let j = first; j >= 0 && j <= last; j++) {
+                const box = tied(list[j], BOX);
+                if (held.has(box)) at = box;
+                held.get(at).push(list[j]);
+            }
+            const gone = new Set();
+            for (const [box, blocks] of held) {
+                const now = blocks.length === 1 && blocks[0].type === 'textbox' ? inBox(blocks[0]) : blocks;
+                if (sig(now) === box.sig) continue;
+                edits.push({ from: box.node.from, to: box.node.to, xml: el('w:txbxContent', {}, filled(this.blocks(now, { width: 300, para: {}, run: {}, boxed: true }))) });
+                const old = box.fallback;  // says the same another way, and would now be wrong
+                if (old && !gone.has(old)) edits.push({ from: old.from, to: old.to, xml: '' });
+                gone.add(old);
+            }
+            for (const now of held.values()) for (const b of now) this.boxed.add(b);
+            return edits;
+        }
+
+        // ---- styles ----
+
+        styleId(name, type = 'paragraph') {
+            const key = styleKey(name), have = this.names.get(type + ' ' + key);
+            if (have !== undefined) return have;
+            const own = this.styles.get(key);
+            if (!own) throw new TypeError("doc: there is no style '" + name + "'; give it in options.styles");
+            const taken = new Set(this.file.names.map((s) => s.id)), other = this.file.names.some((s) => styleKey(s.name) === key);
+            let id = own.id;
+            for (let i = 2; taken.has(id); i++) id = own.id + i;
+            this.names.set(type + ' ' + key, id);
+            this.needed.set(type + ' ' + key, { ...own, id, name: other ? own.name + ' 2' : own.name });
+            return id;
+        }
+        tableStyle(id) {
+            if (!this.file.names.some((s) => s.id === id)) this.tables.add(id);
+            return id;
+        }
+        // The styles that were changed get their new looks and keep the rest.
+        writeStyles() {
+            const tree = this.trees.styles, edits = [], given = this.options.styles || {};
+            if (!tree) {
+                this.relate('styles', this.pkg.add(this.pkg.free('word/styles', '.xml'), this.stylesPart(), TYPE + 'styles+xml'));
+                return;
+            }
+            const all = kids(tree.root, 'w:style');
+            for (const name in given) {
+                const look = given[name], was = this.file.styles[name];
+                if (was && sig(look) === sig(was)) continue;
+                const type = look.character ? 'character' : 'paragraph', key = type + ' ' + styleKey(name);
+                const node = this.names.has(key) && all.find((s) => s.attrs['w:styleId'] === this.names.get(key));
+                if (!node) {
+                    this.styleId(name, type);
+                    continue;
+                }
+                const differs = (k) => !was || sig(look[k]) !== sig(was[k]);
+                const pPr = kid(node, 'w:pPr'), rPr = kid(node, 'w:rPr'), at = kids(node).find((n) => /^w:(pPr|rPr|tblPr|trPr|tcPr|tblStylePr)$/.test(n.name));
+                const place = at ? at.from : kids(node)[kids(node).length - 1].to;
+                let xml = '';
+                if (type === 'paragraph') {
+                    const outline = kid(pPr, 'w:outlineLvl');
+                    xml = [...Object.keys(look), ...Object.keys(was || {})].some((k) => !RUN_LOOK.includes(k) && differs(k))
+                        ? paragraphProperties(look, { numbers: tree.raw(kid(pPr, 'w:numPr')), outline: outline ? outline.attrs['w:val'] : undefined }) : tree.raw(pPr);
+                }
+                xml += RUN_LOOK.some(differs) ? runProperties(look) : tree.raw(rPr);
+                edits.push({ from: place, to: place, xml });
+                for (const n of [pPr, rPr]) if (n) edits.push({ from: n.from, to: n.to, xml: '' });
+            }
+            let more = '';
+            for (const s of this.needed.values()) more += this.styleXml(s);
+            const normal = this.file.names.some((s) => s.id === 'TableNormal');
+            for (const id of this.tables) more += normal ? TABLES[id] : TABLES[id].replace('<w:basedOn w:val="TableNormal"/>', '');
+            if (more) {
+                const last = kids(tree.root)[kids(tree.root).length - 1].to;
+                edits.push({ from: last, to: last, xml: more });
+            }
+            if (edits.length) this.pkg.parts.get(tree.part).data = tree.whole(['w'], edits);
+        }
+
+        // ---- the other parts ----
+
+        writeNumbering() {
+            const tree = this.trees.numbering;
+            if (!this.nums.length) return;
+            if (!tree) {
+                this.relate('numbering', this.pkg.add(this.pkg.free('word/numbering', '.xml'), this.numberingPart(), TYPE + 'numbering+xml'));
+                return;
+            }
+            const all = kids(tree.root), last = all[all.length - 1].to, { abstracts, nums } = this.numbering();
+            const num = all.find((n) => n.name === 'w:num'), clean = all.find((n) => n.name === 'w:numIdMacAtCleanup');
+            const end = clean ? clean.from : last, first = num ? num.from : end;
+            this.pkg.parts.get(tree.part).data = tree.whole(['w'], first === end ? [{ from: end, to: end, xml: abstracts + nums }] : [{ from: first, to: first, xml: abstracts }, { from: end, to: end, xml: nums }]);
+        }
+        writeNotes() {
+            const tree = this.trees.footnotes;
+            if (!this.notes.length) return;
+            if (!tree) {
+                this.addNotes();
+                return;
+            }
+            const all = kids(tree.root), last = all[all.length - 1].to;
+            const xml = this.noteList(tree.part);
+            this.pkg.parts.get(tree.part).data = tree.whole([...NAMES, ...this.roots(xml)], [{ from: last, to: last, xml }]);
+        }
+
+        // ---- sections ----
+
+        body(blocks) {
+            const { file, options: o } = this, marks = [];
+            let from = 0;
+            blocks.forEach((b, i) => {
+                if (b.type !== 'section') return;
+                marks.push({ b, before: blocks.slice(from, i) });
+                from = i + 1;
+            });
+            const has = (v) => v !== undefined && v !== null, single = !file.sections.length && !marks.length;
+            this.intact = single || (marks.length === file.sections.length && sig([o.page, o.columns]) === file.page && EDGES.every(([key]) => has(o[key]) === !!file.edges[key]) && marks.every(({ b, before }, i) => {
+                const s = tied(b);
+                return s === file.sections[i] && s.sig === sig(b) && (s.own || (s.carrier && holds(before, s.carrier)));
+            }));
+            return super.body(blocks);
+        }
+        // Without the ends of sections in it, when they are written anew.
+        seal(xml) { return this.intact ? xml : xml.replace(/<w:sectPrChange\b[\s\S]*?<\/w:sectPrChange>/g, '').replace(/<w:sectPr\b(?:[^<>]*\/>|[\s\S]*?<\/w:sectPr>)/g, ''); }
+        sectionEnd(i) {
+            if (!this.intact) return super.sectionEnd(i);
+            const { own } = this.file.sections[i];
+            return own ? own.tree.raws(own.before) + own.tree.raws(own.nodes) : '';
+        }
+        sectionXml(i) {
+            const s = this.sections[i], { file } = this;
+            if (i === 0) {
+                const xml = this.section(s, s.page.w - s.page.left - s.page.right);
+                return this.sections.length > 1 && this.intact ? this.sectionXml(this.sections.length - 1) : xml;
+            }
+            const was = tied(s.block), mine = was && was.at && was.tree && was.tree.reader === file.reader;
+            if (mine && was.sig === sig(s.block)) return file.tree.raw(was.at);
+            const parts = this.sectionParts(s);
+            if (!mine) return el('w:sectPr', {}, [parts['w:type'], parts['w:pgSz'], parts['w:pgMar'], parts['w:cols']]);
+            return this.merged(kids(was.at).map((n) => [n.name, file.tree.raw(n)]), was.at, parts);
+        }
+        // A section's own parts, [name, xml], with new ones for what they say.
+        merged(list, was, parts) {
+            const old = kid(was, 'w:pgMar');
+            for (const name in parts) {
+                const i = list.findIndex((p) => p[0] === name);
+                let xml = parts[name];
+                if (name === 'w:pgMar' && old) xml = xml.replace(/ w:(header|footer|gutter)="[^"]*"/g, (m, side) => old.attrs['w:' + side] === undefined ? m : ' w:' + side + '="' + old.attrs['w:' + side] + '"');
+                if (i >= 0) list[i][1] = xml;
+                else if (xml) list.push([name, xml]);
+            }
+            const place = (name) => name === '' || name.endsWith('Reference') ? -1 : SECTION.includes(name) ? SECTION.indexOf(name) : SECTION.length;
+            return el('w:sectPr', {}, list.sort((a, b) => place(a[0]) - place(b[0])).map((p) => p[1]));
+        }
+        // The first section, or the only one, whose headers and footers the options have.
+        section(s, width) {
+            const { file, options: o } = this, was = file.section, tree = file.tree;
+            const has = (v) => v !== undefined && v !== null, turned = !was || sig([o.page, o.columns]) !== file.page;
+            const gone = new Set(), refs = [];
+            for (const [key, kind, type] of EDGES) {
+                const edge = file.edges[key], content = o[key];
+                if (edge && has(content)) {
+                    if (sig(content) === edge.sig) continue;
+                    if (edge.tree.fits(NAMES) && kids(edge.tree.root).length) {
+                        const all = kids(edge.tree.root), xml = balance(this.edgeBody(edge.tree.part, kind, content, width));
+                        this.pkg.parts.get(edge.tree.part).data = edge.tree.whole([...NAMES, ...this.roots(xml)], [{ from: all[0].from, to: all[all.length - 1].to, xml }]);
+                        continue;
+                    }
+                }
+                if (!edge && !has(content)) continue;
+                for (const n of kids(was, 'w:' + kind + 'Reference')) if ((n.attrs['w:type'] || 'default') === type) gone.add(n);
+                if (has(content)) refs.push(el('w:' + kind + 'Reference', { 'w:type': type, 'r:id': this.edge(kind, content, width) }));
+            }
+            if (!turned && !gone.size && !refs.length) return tree.raw(was);
+            const first = has(o.firstHeader) || has(o.firstFooter) ? '<w:titlePg/>' : file.edges.firstHeader || file.edges.firstFooter ? '' : undefined;
+            const { 'w:type': type, ...parts } = turned ? this.sectionParts(s) : {};
+            return this.merged([...refs.map((xml) => ['', xml]), ...kids(was).filter((n) => !gone.has(n)).map((n) => [n.name, tree.raw(n)])], was, { ...parts, ...(first !== undefined ? { 'w:titlePg': first } : {}) });
+        }
+        mark(name, inner) {
+            // A bookmark of the file's own may have the name already.
+            if (!this.bookmarks) this.bookmarks = new Set((this.file.tree.cut(0, this.file.tree.bytes.length).match(/<w:bookmarkStart\b[^<>]*/g) || []).map((m) => ((/\bw:name="([^"]*)"/.exec(m) || [])[1] || '').toLowerCase()));
+            return this.bookmarks.has(name.toLowerCase()) ? inner : super.mark(name, inner);
+        }
+        write(blocks) {
+            const { pkg, options: o, file } = this;
+            pkg.relate('', 'officeDocument', this.part);
+            const body = balance(this.body(blocks));
+            // With several sections as they were, the first is looked at for its headers.
+            const section = this.sections.length > 1 && this.intact ? this.sectionXml(0) : this.sectionXml(this.sections.length - 1);
+            pkg.parts.get(this.part).data = file.tree.whole([...NAMES, ...this.roots(body)], [{ from: file.body.from, to: file.body.to, xml: el('w:body', {}, body + section) }]);
+            this.writeNotes();
+            if (sig(o.comments || []) !== file.comments.sig) this.writeComments(this.trees.comments || null, file.comments.extended);
+            this.writeNumbering();
+            this.writeStyles();
+            pkg.properties(o.properties, 'Microsoft Office Word', file.reader);
+            return pkg.bytes();
+        }
+    }
+
+    // The writer for a document from `file`, or null when there is no file, or its
+    // XML is not of the kind new XML can be put into; then all is written new.
+    office.doc.keeper = (options, file, extension) => {
+        if (!file || !file.tree.fits([...NAMES, 'm', 'mc', 'w14', 'wps'])) return null;
+        const trees = {};
+        for (const [type, names] of [['styles', ['w']], ['numbering', ['w']], ['footnotes', NAMES], ['comments', NAMES]]) {
+            const part = file.reader.related(file.tree.part, type), tree = part && file.reader.tree(part);
+            if (!tree) continue;
+            if (!kids(tree.root).length) continue;
+            if (!tree.fits(names)) return null;
+            trees[type] = tree;
+        }
+        return new Keeper(options, file, trees, extension);
+    };
+})();

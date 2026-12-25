@@ -35,7 +35,7 @@ cases.forEach(function(argv) {
 assert(htmlClicks === 0, 'no clicks landed on <html> after range handles (got ' + htmlClicks + ')');
 
 // 2. Invalid CSS selectors passed to click fail with "bad selector" instead of matching <html>.
-['123bad', 'div >', '#123', '[unclosed', '..bad'].forEach(function(badSel) {
+['123bad', 'div >', '#123', '[=x]', '..bad'].forEach(function(badSel) {
     var r = runCtl('click', badSel);
     assert(!r.ok && r.payload.indexOf('bad selector') >= 0,
            'click ' + badSel + ' fails cleanly: ' + JSON.stringify(r));

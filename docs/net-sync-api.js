@@ -286,7 +286,8 @@ sync.rpc('emote', null, { mode: 'unreliable' });   // config-only: send-side
  * Without it, call() never runs locally (Godot's rpc() without call_local).
  *
  * Args may be anything structured-clonable (nested objects, typed arrays,
- * BigInt, ...); functions/Mesh/ImageBitmap reject with a TypeError.
+ * BigInt, ...); a function throws a DataCloneError, a Mesh or
+ * an ImageBitmap a TypeError.
  *
  * Unknown RPC names (nothing registered on the receiving side) log a console
  * warning and drop: a bad name never throws across the wire.

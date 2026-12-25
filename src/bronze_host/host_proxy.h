@@ -28,7 +28,7 @@ struct HostProxyTraps {
     // fixed method surface, which on the web would sit on a prototype. May be
     // undefined for a view that has none.
     Value methods = ev::undefined();
-    // The view's prototype (a list interface's, NodeList.prototype): the
+    // The view's prototype (an interface's, DOMTokenList.prototype): the
     // proxy's target is born on it, so `instanceof` and getPrototypeOf
     // answer it, and a key `methods` does not answer is looked up along it
     // before `get` is asked (`constructor`, `item`, `toString`), as the named
@@ -39,14 +39,6 @@ struct HostProxyTraps {
     std::function<bool(const std::string& key)> has;
     std::function<std::vector<std::string>()> ownKeys;
     std::function<void(const std::string& key)> remove;
-
-    // An indexed view's fast path (a live list): an array-index key reads
-    // item(i) (false: past the end, undefined), and "length" reads length(),
-    // before `methods` and the prototype are asked and without the key
-    // decoded. A page walking a list by index (childNodes[i]) pays one call a
-    // read, not two failed lookups and a string.
-    std::function<bool(uint32_t index, Value& out)> item;
-    std::function<uint32_t()> length;
 
     // A CALLABLE view. The four live views this file was written for are data,
     // and an empty object target is all they need; a view standing in for a

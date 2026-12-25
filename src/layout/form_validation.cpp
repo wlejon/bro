@@ -1,17 +1,18 @@
 #include "layout/form_validation.h"
 #include "dom/form_validity_hook.h"
 
+#include "dom/control_state.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/element_internals.h"
+#include "layout/control_value.h"
 #include "layout/date_value.h"
-#include "layout/el_select.h"
 #include "layout/form_control.h"
 
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <iterator>
+#include <utility>
 
 namespace bro::layout {
 
@@ -23,15 +24,8 @@ bool tagIs(const dom::Element* el, const char* lower, const char* upper) {
     return t == lower || t == upper;
 }
 
-std::string inputTypeOf(dom::Element* el) {
-    if (!tagIs(el, "input", "INPUT")) return std::string();
-    return el->getAttribute("type");
-}
-
 // utf-16 code-unit count, which is what `value.length` reports and therefore
-// what minlength / maxlength count. The byte length std::string reports is the
-// same only for ASCII, and every accented character made a field look longer
-// than the user typed.
+// what minlength / maxlength count.
 size_t utf16Units(const std::string& s) {
     size_t units = 0;
     for (size_t i = 0; i < s.size(); ) {
@@ -44,35 +38,34 @@ size_t utf16Units(const std::string& s) {
     return units;
 }
 
-bool parseInt(const std::string& s, int& out) {
-    try { size_t n = 0; int v = std::stoi(s, &n); if (n == 0) return false; out = v; return true; }
-    catch (...) { return false; }
+// A required select's first option, when that is a prompt and no answer: a
+// drop-down's, with an empty value, straight in the select.
+const dom::Element* placeholderOption(const dom::Element* select) {
+    if (select->hasAttribute("multiple") || dom::displaySizeOf(select) != 1) return nullptr;
+    const std::vector<dom::Element*> options = dom::optionsOf(select);
+    if (options.empty() || options.front()->parentNode() != select || !dom::optionValue(options.front()).empty())
+        return nullptr;
+    return options.front();
 }
 
-bool parseDouble(const std::string& s, double& out) {
-    try { size_t n = 0; double v = std::stod(s, &n); if (n != s.size() || !std::isfinite(v)) return false; out = v; return true; }
-    catch (...) { return false; }
-}
-
-// Any radio in this control's name group — scoped to the owning form, or the
-// document when there is none — currently checked.
-bool anyRadioCheckedInGroup(dom::Element* el) {
-    const std::string& name = el->getAttribute("name");
-    dom::Element* root = formOwnerOf(el);
-    if (!root && el->document()) root = el->document()->documentElement();
-    if (!root) return el->hasAttribute("checked");
-    bool found = false;
-    std::function<void(dom::Element*)> walk = [&](dom::Element* e) {
-        if (!e || found) return;
-        if (tagIs(e, "input", "INPUT") && e->getAttribute("type") == "radio" &&
-            e->getAttribute("name") == name && e->hasAttribute("checked")) {
-            found = true;
-            return;
-        }
-        for (auto* c : e->children()) walk(c);
-    };
-    walk(root);
-    return found;
+bool isMissing(const dom::Element* el) {
+    if (!el->hasAttribute("required")) return false;
+    if (dom::isHtmlTag(el, "SELECT")) {
+        const dom::Element* placeholder = placeholderOption(el);
+        for (const dom::Element* o : dom::optionsOf(el))
+            if (o != placeholder && dom::isSelected(o) && !dom::isOptionDisabled(o)) return false;
+        return true;
+    }
+    if (dom::isHtmlTag(el, "TEXTAREA")) return dom::liveValue(el).empty();
+    const dom::InputKind kind = dom::inputKindOf(el);
+    if (!dom::requiredApplies(kind)) return false;
+    if (kind == dom::InputKind::Checkbox) return !dom::isChecked(el);
+    if (kind == dom::InputKind::File) return el->selectedFiles().empty();
+    if (kind != dom::InputKind::Radio) return dom::liveValue(el).empty();
+    // Any member of the group checked satisfies every one.
+    for (const dom::Element* e : dom::radioGroupOf(el))
+        if (dom::isChecked(e)) return false;
+    return true;
 }
 
 PatternTester& defaultTester() {
@@ -88,26 +81,25 @@ void setDefaultPatternTester(PatternTester tester) {
 
 bool willValidate(const dom::Element* el) {
     if (!el) return false;
-    const bool isInput = tagIs(el, "input", "INPUT");
-    const bool isTextarea = tagIs(el, "textarea", "TEXTAREA");
-    const bool isSelect = tagIs(el, "select", "SELECT");
-    if (!isInput && !isTextarea && !isSelect && !dom::isFormAssociatedCustom(el)) return false;
-    if (el->hasAttribute("readonly") || dom::isDisabledControl(el)) return false;
-    if (isInput) {
-        const std::string& t = el->getAttribute("type");
-        if (t == "hidden" || t == "button" || t == "submit" ||
-            t == "reset"  || t == "image") return false;
+    if (dom::isHtmlTag(el, "INPUT")) {
+        const dom::InputKind kind = dom::inputKindOf(el);
+        if (kind == dom::InputKind::Hidden || kind == dom::InputKind::Button || kind == dom::InputKind::Reset ||
+            el->hasAttribute("readonly"))
+            return false;
+    } else if (dom::isHtmlTag(el, "BUTTON")) {
+        if (dom::buttonKindOf(el) != dom::ButtonKind::Submit) return false;
+    } else if (dom::isHtmlTag(el, "TEXTAREA") || dom::isFormAssociatedCustom(el)) {
+        if (el->hasAttribute("readonly")) return false;
+    } else if (!dom::isHtmlTag(el, "SELECT")) {
+        return false;
     }
+    if (dom::isDisabledControl(el)) return false;
+    for (const dom::Element* p = el->parentElement(); p; p = p->parentElement())
+        if (dom::isHtmlTag(p, "DATALIST")) return false;
     return true;
 }
 
-std::string controlValue(dom::Element* el) {
-    if (!el) return std::string();
-    // <textarea>'s live value is its text content until something edits it;
-    // formValue() already knows that rule, and the <select> rule, and the
-    // pre-layout fallbacks for both.
-    return formValue(el);
-}
+std::string controlValue(dom::Element* el) { return el ? formValue(el) : std::string(); }
 
 ValidityReport computeValidity(dom::Element* el, const PatternTester& testPattern) {
     ValidityReport r;
@@ -122,95 +114,65 @@ ValidityReport computeValidity(dom::Element* el, const PatternTester& testPatter
         return r;
     }
     if (!el->customValidity().empty()) r.customError = true;
-    if (!willValidate(el)) return r;
+    const bool input = dom::isHtmlTag(el, "INPUT"), area = dom::isHtmlTag(el, "TEXTAREA");
+    if (!input && !area && !dom::isHtmlTag(el, "SELECT")) return r;
 
-    const std::string type = inputTypeOf(el);
-    const std::string value = controlValue(el);
-    const bool empty = value.empty();
+    r.valueMissing = isMissing(el);
+    if (!input && !area) return r;
+    r.badInput = dom::hasBadInput(el);
 
-    // ---- valueMissing -----------------------------------------------------
-    if (el->hasAttribute("required")) {
-        if (type == "checkbox") {
-            if (!el->hasAttribute("checked")) r.valueMissing = true;
-        } else if (type == "radio") {
-            // A required radio is satisfied by ANY member of its group being
-            // checked, not by this one — which is why a group of three with
-            // the third picked used to report the first two invalid.
-            if (!anyRadioCheckedInGroup(el)) r.valueMissing = true;
-        } else if (empty) {
-            r.valueMissing = true;
-        }
+    const dom::InputKind type = dom::inputKindOf(el);
+    const std::string value = dom::liveValue(el);
+    if (value.empty()) return r;
+
+    const bool line = input && (type == dom::InputKind::Email || dom::selectionApplies(el));
+    if (input && type == dom::InputKind::Url) r.typeMismatch = !isAbsoluteUrl(value);
+    if (input && type == dom::InputKind::Email) {
+        for (const std::string& address : emailAddresses(el, value))
+            if (!isEmailAddress(address)) r.typeMismatch = true;
     }
 
-    // ---- typeMismatch / badInput (non-empty values only) ------------------
-    if (!empty) {
-        if (type == "email") {
-            // Minimal: one '@' with something on each side, and a '.' after it.
-            auto at = value.find('@');
-            if (at == std::string::npos || at == 0 || at == value.size() - 1 ||
-                value.find('.', at) == std::string::npos) {
-                r.typeMismatch = true;
-            }
-        } else if (type == "url") {
-            auto colon = value.find(':');
-            if (colon == std::string::npos || colon < 2) r.typeMismatch = true;
-        } else if (type == "number" || type == "range") {
-            double n = 0;
-            if (!parseDouble(value, n)) r.badInput = true;
-        }
-    }
-
-    // ---- patternMismatch --------------------------------------------------
     const PatternTester& tester = testPattern ? testPattern : defaultTester();
-    if (!empty && tester && el->hasAttribute("pattern")) {
+    if (line && tester && el->hasAttribute("pattern")) {
         const std::string& pattern = el->getAttribute("pattern");
-        if (!pattern.empty() && !tester(pattern, value)) r.patternMismatch = true;
+        const std::vector<std::string> parts =
+            type == dom::InputKind::Email ? emailAddresses(el, value) : std::vector<std::string>{value};
+        for (const std::string& part : parts)
+            if (!tester(pattern, part)) r.patternMismatch = true;
     }
 
-    // ---- minlength / maxlength -------------------------------------------
-    const size_t len = utf16Units(value);
-    if (!empty && el->hasAttribute("minlength")) {
-        int min = 0;
-        if (parseInt(el->getAttribute("minlength"), min) && min > 0 &&
-            len < static_cast<size_t>(min)) {
-            r.tooShort = true;
-        }
-    }
-    if (el->hasAttribute("maxlength")) {
-        int max = 0;
-        if (parseInt(el->getAttribute("maxlength"), max) && max >= 0 &&
-            len > static_cast<size_t>(max)) {
-            r.tooLong = true;
-        }
+    // A length counts only against what the user typed.
+    if ((line || area) && dom::wasTyped(el)) {
+        const auto length = static_cast<int64_t>(utf16Units(value));
+        const int least = lengthLimit(el, "minlength"), most = lengthLimit(el, "maxlength");
+        r.tooShort = least >= 0 && length < least;
+        r.tooLong = most >= 0 && length > most;
     }
 
-    // ---- range underflow / overflow / step --------------------------------
-    if (const ValueKind kind = valueKindOf(el); !r.badInput && !empty && kind != ValueKind::None) {
+    if (const ValueKind kind = valueKindOf(el); kind != ValueKind::None) {
         const double num = parseControlValue(kind, value);
-        if (std::isnan(num)) {
-            r.badInput = true;  // typed, and no date or time
+        if (std::isnan(num)) return r;
+        const ValueRange range = valueRangeOf(el, kind);
+        if (range.min > range.max && kind == ValueKind::Time) {
+            // From min past midnight to max.
+            r.rangeUnderflow = r.rangeOverflow = !range.contains(num);
         } else {
-            const ValueRange range = valueRangeOf(el, kind);
-            if (range.min > range.max && kind == ValueKind::Time) {
-                // From min past midnight to max.
-                r.rangeUnderflow = r.rangeOverflow = !range.contains(num);
-            } else {
-                r.rangeUnderflow = num < range.min;
-                r.rangeOverflow = num > range.max;
-            }
-            // A number is held to the default step of 1 only when it says so.
-            if (kind != ValueKind::Number || el->hasAttribute("step")) r.stepMismatch = !range.onStep(num);
+            r.rangeUnderflow = num < range.min;
+            r.rangeOverflow = num > range.max;
         }
+        r.stepMismatch = !range.onStep(num);
     }
-
     return r;
 }
 
 void installValidityForSelectors() {
+    dom::setValueSanitizer(&sanitizeValue);
     dom::setFormValidityHook([](dom::Element* el) -> dom::Element::Validity {
         if (!willValidate(el)) return {};
         const ValidityReport r = computeValidity(el);
-        const bool ranged = el->hasAttribute("min") || el->hasAttribute("max");
+        const bool ranged = valueKindOf(el) != ValueKind::None &&
+                            (el->hasAttribute("min") || el->hasAttribute("max") ||
+                             dom::inputKindOf(el) == dom::InputKind::Range);
         const uint8_t range = !ranged ? 0 : r.rangeUnderflow || r.rangeOverflow ? 2 : 1;
         return {static_cast<uint8_t>(r.valid() ? 1 : 2), range};
     });
@@ -232,10 +194,7 @@ std::string defaultValidationMessage(const ValidityReport& r, dom::Element* el) 
 }
 
 void collectFormElements(dom::Element* form, std::vector<dom::Element*>& out) {
-    if (!form || !form->document()) return;
-    if (!tagIs(form, "form", "FORM")) return;
-    const std::string formId = form->getAttribute("id");
-
+    if (!dom::isHtmlTag(form, "FORM")) return;
     auto isControl = [](const dom::Element* e) {
         return tagIs(e, "input", "INPUT") || tagIs(e, "select", "SELECT") ||
                tagIs(e, "textarea", "TEXTAREA") || tagIs(e, "button", "BUTTON") ||
@@ -243,26 +202,17 @@ void collectFormElements(dom::Element* form, std::vector<dom::Element*>& out) {
                tagIs(e, "output", "OUTPUT") || dom::isFormAssociatedCustom(e);
     };
 
-    // The walk starts at the document element rather than at the form, because
-    // `form="id"` associates a control that lives anywhere in the document.
-    std::function<void(dom::Element*)> walk = [&](dom::Element* e) {
-        if (!e) return;
-        if (isControl(e)) {
-            const std::string& ownerAttr = e->getAttribute("form");
-            bool owned = false;
-            if (!ownerAttr.empty()) {
-                owned = (ownerAttr == formId && !formId.empty());
-            } else {
-                for (auto* p = e->parentElement(); p; p = p->parentElement()) {
-                    if (p == form) { owned = true; break; }
-                    if (tagIs(p, "form", "FORM")) break;   // a nested form owns it
-                }
-            }
-            if (owned) out.push_back(e);
+    // The walk starts at the top of the form's tree rather than at the form,
+    // because `form="id"` associates a control that lives anywhere in it.
+    auto walk = [&](auto& self, const dom::Node* under) -> void {
+        for (dom::Node* n : under->childNodes()) {
+            if (n->nodeType() != dom::NodeType::Element) continue;
+            auto* e = static_cast<dom::Element*>(n);
+            if (isControl(e) && dom::formOwner(e) == form) out.push_back(e);
+            self(self, e);
         }
-        for (auto* c : e->children()) walk(c);
     };
-    if (auto* root = form->document()->documentElement()) walk(root);
+    walk(walk, dom::treeRootOf(form));
 }
 
 }  // namespace bro::layout

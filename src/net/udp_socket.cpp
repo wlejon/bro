@@ -1,5 +1,7 @@
 #include "net/udp_socket.h"
 
+#include "net/tcp_socket.h"
+
 #include <algorithm>
 #include <charconv>
 #include <cstring>
@@ -285,12 +287,22 @@ void NetWaiter::wait(int64_t micros) {
     EV_SET(&watched[0], pipe_[0], EVFILT_READ, EV_ADD, 0, 0, nullptr);
     for (size_t i = 0; i < sockets_.size(); ++i)
         EV_SET(&watched[1 + i], sockets_[i]->handle_, EVFILT_READ, EV_ADD, 0, 0, nullptr);
+    for (const TcpSocket* s : streams_) {
+        struct kevent k;
+        EV_SET(&k, s->handle(), EVFILT_READ, EV_ADD, 0, 0, nullptr);
+        watched.push_back(k);
+        if (!s->wantsWrite()) continue;
+        EV_SET(&k, s->handle(), EVFILT_WRITE, EV_ADD | EV_ONESHOT, 0, 0, nullptr);
+        watched.push_back(k);
+    }
     struct kevent first;
     kevent(queue_, watched.data(), static_cast<int>(watched.size()), &first, 1, most);
 #else
     std::vector<pollfd> fds;
     fds.push_back({pipe_[0], POLLIN, 0});
     for (const UdpSocket* s : sockets_) fds.push_back({static_cast<int>(s->handle_), POLLIN, 0});
+    for (const TcpSocket* s : streams_)
+        fds.push_back({static_cast<int>(s->handle()), static_cast<short>(s->wantsWrite() ? POLLIN | POLLOUT : POLLIN), 0});
     ppoll(fds.data(), fds.size(), most, nullptr);
 #endif
     char drained[64];

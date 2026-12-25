@@ -9,14 +9,18 @@
 // document_nodes.cpp (node ownership, cloning, adoption, deferred free).
 
 #include "dom/anchor_follow.h"
+#include "dom/control_state.h"
 #include "dom/css_problems.h"
+#include "dom/details_group.h"
 #include "dom/document.h"
 #include "dom/range.h"
 #include "dom/selection.h"
 #include "dom/event.h"
 #include "dom/event_dispatch.h"
 #include "dom/node_handle.h"
+#include "dom/node_iterator.h"
 #include "dom/css_transitions.h"
+#include "dom/svg_animation.h"
 #include "dom/element_ref_adapter.h"
 #include "dom/layout_node_adapter.h"
 #include "css/parser.h"
@@ -25,6 +29,7 @@
 #include <chrono>
 #include <functional>
 #include <mutex>
+#include <string_view>
 #include <thread>
 #include <unordered_set>
 #include <vector>
@@ -114,6 +119,7 @@ Document::~Document() {
     // entries here, while the keys are still valid to compare.
     if (transitionManager_) transitionManager_->forgetDocument(this);
     if (animationManager_) animationManager_->forgetDocument(this);
+    IteratorPosition::onDocumentGone(this);
     selection_.reset();
     auto ranges = std::move(liveRanges_);
     for (auto* r : ranges) {
@@ -145,6 +151,8 @@ void Document::unregisterRange(Range* r) {
 
 void Document::notifyNodeRemoved(Node* removed) {
     if (!removed) return;
+    controlRemoving(removed);
+    IteratorPosition::onNodeRemoving(removed);
     auto composedNext = [](const Node* n) -> const Node* {
         if (const auto* sr = dynamic_cast<const ShadowRoot*>(n)) return sr->host();
         return n->parentNode();
@@ -173,6 +181,8 @@ void Document::notifyNodeRemoved(Node* removed) {
     }
     Node* parent = removed->parentNode();
     if (!parent) return;
+    noteTrack(removed, parent);
+    noteImageNode(removed, parent);
     int idx = -1;
     const auto& kids = parent->childNodes();
     for (size_t i = 0; i < kids.size(); ++i)
@@ -209,13 +219,41 @@ void Document::notifyTextSplit(Node* node, int offset, Node* tail) {
         r->onTextSplit(node, offset, tail);
 }
 
+void Document::notifyTextMerged(Node* from, Node* into, int offset) {
+    if (liveRanges_.empty() || !from || !from->parentNode()) return;
+    const auto& kids = from->parentNode()->childNodes();
+    const int index = static_cast<int>(std::find(kids.begin(), kids.end(), from) - kids.begin());
+    for (auto* r : liveRanges_)
+        r->onTextMerged(from, index, into, offset);
+}
+
 void Document::notifyChildInserted(Node* parent, int index) {
     if (!parent) return;
     for (auto* r : liveRanges_)
         r->onChildInserted(parent, index);
+    const auto& kids = parent->childNodes();
+    if (index < 0 || static_cast<size_t>(index) >= kids.size()) return;
+    Node* const child = kids[static_cast<size_t>(index)];
+    controlInserted(child);
+    noteTrack(child, parent);
+    noteImageNode(child, parent);
+    noteDetailsInserted(child);
 }
 
 Document::TaskPoster Document::s_taskPoster = nullptr;
+Document::TrackNotice Document::s_trackNotice = nullptr;
+
+void Document::noteTrack(Node* track, Node* parent) {
+    if (!listed_ || !s_trackNotice || !track || track->nodeType() != NodeType::Element ||
+        parent->nodeType() != NodeType::Element)
+        return;
+    const auto named = [](const Node* n, std::string_view upper, std::string_view lower) {
+        const std::string& tag = static_cast<const Element*>(n)->tagName();
+        return tag == upper || tag == lower;
+    };
+    if (!named(track, "TRACK", "track")) return;
+    if (named(parent, "VIDEO", "video") || named(parent, "AUDIO", "audio")) s_trackNotice(static_cast<Element*>(parent));
+}
 
 // An element's event fired as a task (an <img>'s load / error), neither
 // bubbling nor cancelable. The element counts its queued tasks while they wait.
@@ -239,8 +277,8 @@ void Document::queueElementEvent(Element* target, const char* type) {
 // listener that reads the selection wants the settled result. At most one is
 // outstanding per document, so a drag that moves the focus every mousemove —
 // or a script that collapses and then extends — reports once per task, the
-// coalescing Chromium applies. Fired at the document (whose listeners live on
-// the document element here), neither bubbling nor cancelable.
+// coalescing Chromium applies. Fired at the document, neither bubbling nor
+// cancelable.
 void Document::fireSelectionChange() {
     // Whatever moved the selection, its highlight has to be repainted.
     markPaintDirty();
@@ -250,11 +288,9 @@ void Document::fireSelectionChange() {
     s_taskPoster([self] {
         if (!isLiveDocument(self)) return;
         self->selectionChangeQueued_ = false;
-        Element* root = self->documentElement();
-        if (!root) return;
         Event evt("selectionchange", /*bubbles=*/false, /*cancelable=*/false);
         evt.setIsTrusted(true);
-        dispatchDomEvent(root, evt);
+        dispatchDocumentEvent(self, evt);
     });
 }
 
@@ -294,6 +330,23 @@ void Document::setMediaColorScheme(const std::string& scheme) {
     if (hasMediaContext_ && mediaContext_.colorScheme == scheme) return;
     hasMediaContext_ = true;
     mediaContext_.colorScheme = scheme;
+    ++mediaGeneration_;
+    rebuildCascadeForMediaChange();
+}
+
+void Document::setMediaType(const std::string& type) {
+    if (hasMediaContext_ && mediaContext_.mediaType == type) return;
+    hasMediaContext_ = true;
+    mediaContext_.mediaType = type;
+    ++mediaGeneration_;
+    rebuildCascadeForMediaChange();
+}
+
+void Document::setPagedContent(PagedContent* paged) {
+    if (!pagedContent_ && !paged) return;   // (the same one again: what it says has changed)
+    if (!pagedContent_) statefulOnScreen_ = statefulGenContent_;
+    if (!paged) statefulGenContent_ = statefulOnScreen_;
+    pagedContent_ = paged;
     ++mediaGeneration_;
     rebuildCascadeForMediaChange();
 }
@@ -359,10 +412,10 @@ void Document::rebuildCascadeForMediaChange() {
 }
 
 void Document::replaceLinkedSheets(const std::vector<AuthorSheet>& sheets) {
-    // Each keeps the <link> element the old sheet in its place had.
-    std::vector<const Element*> owners;
+    // Each keeps the <link> element the old sheet of its file had.
+    std::vector<std::pair<std::string, const Element*>> owners;
     for (const auto& rs : retainedSheets_)
-        if (rs.linked) owners.push_back(rs.owner);
+        if (rs.linked) owners.emplace_back(rs.sheet.file, rs.owner);
     std::vector<RetainedSheet> fresh;
     for (const auto& as : sheets) {
         if (as.css.empty()) continue;
@@ -370,7 +423,12 @@ void Document::replaceLinkedSheets(const std::vector<AuthorSheet>& sheets) {
         rs.sheet.baseUrl = as.baseUrl;
         rs.sheet.file = as.file;
         rs.source = as.css;
-        if (fresh.size() < owners.size()) rs.owner = owners[fresh.size()];
+        for (auto it = owners.begin(); it != owners.end(); ++it) {
+            if (it->first.rfind(as.file, 0) != 0) continue;  // (setOwnedSheetText adds to it)
+            rs.owner = it->second;
+            owners.erase(it);
+            break;
+        }
         fresh.push_back(std::move(rs));
     }
     // The new linked sheets take the place of the old ones (where the first
@@ -456,7 +514,7 @@ void Document::performLayout(float viewportWidth, float viewportHeight, htmlayou
             ++layoutEpoch_;
     }
     auto t3 = clk::now();
-    layoutRoot_->syncBoxToElement();
+    perf_.boxesSynced += layoutRoot_->syncChangedBoxes();
     auto t4 = clk::now();
 
     perf_.buildMs += ms(t0, t1);
@@ -468,6 +526,8 @@ void Document::performLayout(float viewportWidth, float viewportHeight, htmlayou
     perf_.nodeVisits += ls.visits;
     perf_.nodeRevisitsSkipped += ls.revisitsSkipped;
     perf_.nodesReused += ls.reused;
+    perf_.flowSteps += ls.flowSteps;
+    perf_.flowBounds += ls.flowBounds;
     perf_.layoutTreeMs += ls.treeMs;
     perf_.layoutAbsMs += ls.absoluteMs;
     perf_.layoutHitMs += ls.hitBoundsMs;
@@ -483,14 +543,14 @@ void Document::performLayout(float viewportWidth, float viewportHeight, htmlayou
         // container query actually changed; nothing else has to relayout.
         applyLayoutInvalidation();
         htmlayout::layout::layoutTree(layoutRoot_.get(), vp, metrics);
-        layoutRoot_->syncBoxToElement();
+        perf_.boxesSynced += layoutRoot_->syncChangedBoxes();
     });
 
     // The scroll clamps read the elements' boxes, which were the last layout's
     // until the sync: a box held by an anchor may turn out to fit another way.
     if (takeAnchoredBoxes(*this)) {
         htmlayout::layout::layoutTree(layoutRoot_.get(), vp, metrics);
-        layoutRoot_->syncBoxToElement();
+        perf_.boxesSynced += layoutRoot_->syncChangedBoxes();
         takeAnchoredBoxes(*this);
     }
 }
@@ -598,46 +658,103 @@ std::vector<Element*> Document::querySelectorAll(const std::string& selector) {
 }
 
 // ---------------------------------------------------------------------------
-// Title
+// body, head and title
 // ---------------------------------------------------------------------------
 
+namespace {
+
+bool isElementOf(const Node* n, Element::Namespace ns, std::string_view tag) {
+    if (n->nodeType() != NodeType::Element) return false;
+    const auto* el = static_cast<const Element*>(n);
+    return el->ns() == ns && el->tagName() == tag;
+}
+
+bool isHtmlElement(const Node* n, std::string_view tag) { return isElementOf(n, Element::Namespace::HTML, tag); }
+
+Element* firstElement(Node* n, bool (*wanted)(const Node*)) {
+    if (wanted(n)) return static_cast<Element*>(n);
+    for (Node* child : n->childNodes())
+        if (Element* found = firstElement(child, wanted)) return found;
+    return nullptr;
+}
+
+// Its name is case-sensitive: the engine's key is not.
+bool isSvgRoot(const Element* root) {
+    return root->ns() == Element::Namespace::SVG && root->localName() == "svg";
+}
+
+}  // namespace
+
+Element* Document::body() const {
+    if (!documentElement_ || !isHtmlElement(documentElement_, "HTML")) return nullptr;
+    for (Node* child : documentElement_->childNodes())
+        if (isHtmlElement(child, "BODY") || isHtmlElement(child, "FRAMESET")) return static_cast<Element*>(child);
+    return nullptr;
+}
+
+Element* Document::head() const {
+    if (!documentElement_ || !isHtmlElement(documentElement_, "HTML")) return nullptr;
+    for (Node* child : documentElement_->childNodes())
+        if (isHtmlElement(child, "HEAD")) return static_cast<Element*>(child);
+    return nullptr;
+}
+
+Element* Document::titleElement() const {
+    if (!documentElement_) return nullptr;
+    if (!isSvgRoot(documentElement_))
+        return firstElement(documentElement_, [](const Node* n) { return isHtmlElement(n, "TITLE"); });
+    for (Node* child : documentElement_->childNodes())
+        if (isElementOf(child, Element::Namespace::SVG, "TITLE")) return static_cast<Element*>(child);
+    return nullptr;
+}
+
 std::string Document::title() const {
-    if (!documentElement_) return {};
-    std::vector<Element*> allElems;
-    const_cast<Document*>(this)->collectElements(root_, allElems);
-    for (auto* elem : allElems) {
-        if (elem->tagName() == "TITLE") {
-            return elem->textContent();
+    const Element* el = titleElement();
+    std::string out;
+    if (!el) return out;
+    bool space = false;
+    for (const Node* child : el->childNodes()) {
+        const auto* text = dynamic_cast<const TextNode*>(child);
+        if (!text) continue;
+        for (const char c : text->data()) {
+            if (c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r') {
+                space = !out.empty();
+                continue;
+            }
+            if (space) out += ' ';
+            space = false;
+            out += c;
         }
     }
-    return {};
+    return out;
 }
 
 void Document::setTitle(const std::string& title) {
     if (!documentElement_) return;
-    std::vector<Element*> allElems;
-    collectElements(root_, allElems);
-    bool set = false;
-    for (auto* elem : allElems) {
-        if (elem->tagName() == "TITLE") {
-            elem->setTextContent(title);
-            set = true;
-            break;
+    Element* el = titleElement();
+    if (isSvgRoot(documentElement_)) {
+        if (!el) {
+            el = createElement("title");
+            el->setNamespaceURI(Element::kSvgNamespace);
+            el->setQualifiedName("title");
+            const auto& kids = documentElement_->childNodes();
+            documentElement_->insertBefore(el, kids.empty() ? nullptr : kids.front());
         }
-    }
-    for (auto* elem : allElems) {
-        if (set) break;
-        if (elem->tagName() == "HEAD") {
-            auto* titleElem = createElement("title");
-            titleElem->setTextContent(title);
-            elem->appendChild(titleElem);
-            set = true;
+    } else if (documentElement_->ns() == Element::Namespace::HTML) {
+        if (!el) {
+            Element* in = head();
+            if (!in) return;
+            el = createElement("title");
+            in->appendChild(el);
         }
+    } else {
+        return;
     }
-    if (set && titleListener_) {
+    el->setTextContent(title);
+    if (titleListener_) {
         // A copy: the listener may replace itself.
         auto fn = titleListener_;
-        fn(title);
+        fn(this->title());
     }
 }
 
@@ -646,7 +763,9 @@ void Document::registerElementId(const std::string& id, Element* elem) {
     auto& candidates = idMap_[id];
     for (Element* known : candidates)
         if (known == elem) return;
+    const bool isNew = candidates.empty();
     candidates.push_back(elem);
+    if (isNew && newIdHook_) newIdHook_(id);
 }
 
 /// Drop one element's claim on an id. Only that element's: an element leaving
@@ -682,15 +801,7 @@ void Document::setDocumentElement(Element* el) {
     Element* old = documentElement_;
     root_ = el;
     documentElement_ = el;
-    body_ = nullptr;
-    if (el) {
-        for (Node* child : el->childNodes()) {
-            if (child->nodeType() == NodeType::Element && static_cast<Element*>(child)->tagName() == "BODY") {
-                body_ = static_cast<Element*>(child);
-                break;
-            }
-        }
-    }
+    swapTopLevel(old, el, /*atFront=*/false);
     if (old) noteDetachCandidate(old);
     layoutRoot_.reset();
     markStructureDirty();

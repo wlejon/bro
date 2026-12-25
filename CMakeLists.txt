@@ -1,5 +1,12 @@
 cmake_minimum_required(VERSION 3.24)
 
+# Visual Studio runs a target's custom commands at the same time (CMake 3.27):
+# bro_bronze_host compiles more than a hundred scripts, each by one command.
+if(POLICY CMP0147)
+    cmake_policy(SET CMP0147 NEW)
+    set(CMAKE_POLICY_DEFAULT_CMP0147 NEW)
+endif()
+
 # On Apple Silicon, derive triplet / target arch from the *hardware* rather
 # than the process arch, so an Intel (Rosetta) cmake invocation doesn't
 # silently pick x64-osx / x86_64 and fail to link against arm64 vcpkg

@@ -13,6 +13,7 @@
 #include "platform/keys.h"
 #include "platform/window.h"
 #include "a11y/a11y_bridge.h"
+#include "dom/control_state.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/range.h"
@@ -90,7 +91,7 @@ void Engine::handleProgrammaticFocus(dom::Document* doc, dom::Element* oldEl,
         newInput->setFocused(true);
         if (newInput->isTextType(newEl)) {
             if (newInput->selectionStart() == 0 && newInput->selectionEnd() == 0) {
-                std::string v = newEl->getAttribute("value");
+                std::string v = dom::editText(newEl);
                 newInput->setCursorPos(static_cast<int>(v.size()));
             }
             safeStartTextInput(impl_->window_.get());
@@ -100,9 +101,7 @@ void Engine::handleProgrammaticFocus(dom::Document* doc, dom::Element* oldEl,
     } else if (newTa) {
         newTa->setFocused(true);
         if (newTa->selectionStart() == 0 && newTa->selectionEnd() == 0) {
-            std::string v = newEl->hasAttribute("value")
-                                ? newEl->getAttribute("value")
-                                : newEl->textContent();
+            std::string v = dom::editText(newEl);
             newTa->setCursorPos(static_cast<int>(v.size()));
         }
         safeStartTextInput(impl_->window_.get());
@@ -135,10 +134,15 @@ bool Engine::Impl::isPreferencesChord(int keycode, int mod) {
     return keycode == platform::kc::Comma && (mod & want) && !(mod & others);
 }
 
+std::string Engine::Impl::globalHotkeyAction(int keycode, int mod, bool repeat) const {
+    if (repeat || !settings_) return {};
+    std::string action = settings_->getActionForKey(keycodeToWebKey(keycode, mod));
+    const bool own = action == "system_toggle_perf" || action == "system_toggle_settings" || action == "system_reload_app";
+    return own ? action : std::string();
+}
+
 bool Engine::Impl::handleGlobalHotkey(int keycode, int mod, bool repeat) {
-    if (repeat || !settings_) return false;
-    const std::string webKey = keycodeToWebKey(keycode, mod);
-    const std::string action = settings_->getActionForKey(webKey);
+    const std::string action = globalHotkeyAction(keycode, mod, repeat);
     if (action == "system_toggle_perf") {
         systemPanels_->togglePerf();
         uiDirty_ = true;
@@ -168,10 +172,7 @@ bool stepClosedSelect(dom::Element* el, int keycode) {
     const bool home = keycode == platform::kc::Home, end = keycode == platform::kc::End;
     if (!down && !up && !home && !end) return false;
     std::vector<bool> enabled;
-    for (auto* child : el->children()) {
-        if (child->tagName() == "option" || child->tagName() == "OPTION")
-            enabled.push_back(!child->hasAttribute("disabled"));
-    }
+    for (const dom::Element* o : dom::optionsOf(el)) enabled.push_back(!dom::isOptionDisabled(o));
     const int count = static_cast<int>(enabled.size());
     const int current = layout::selectedIndex(el);
     int next = -1;
@@ -250,7 +251,16 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
     // and the engine's hotkeys (input_terminal.cpp).
     if (impl_->terminalKeyDown(keycode, scancode, mod, repeat)) return;
 
-    if (impl_->handleGlobalHotkey(keycode, mod, repeat)) return;
+    if (!impl_->globalHotkeyAction(keycode, mod, repeat).empty()) {
+        auto evt = makeKeyboardEvent("keydown", keycode, scancode, mod, repeat);
+        if (impl_->document_) {
+            dom::Element* target = impl_->document_->activeElement();
+            if (!target) target = impl_->document_->body();
+            if (target) impl_->dispatchEvent(target, evt);
+        }
+        if (!evt.defaultPrevented()) impl_->handleGlobalHotkey(keycode, mod, repeat);
+        return;
+    }
 
     if (!impl_->document_) {
         if (!repeat && impl_->settings_ && impl_->isPreferencesChord(keycode, mod)) {
@@ -437,8 +447,7 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
             clipEvt.setIsTrusted(true);
             impl_->dispatchEvent(target, clipEvt);
 
-            if (!clipEvt.defaultPrevented() && !text.empty() &&
-                platform::setClipboardText(text)) {
+            if (storeCopied(clipEvt, text) && !clipEvt.defaultPrevented()) {
                 if (keycode == platform::kc::X && fromFormField && activeEl) {
                     bool cut = false;
                     if (auto* input = getElInput(activeEl)) {
@@ -717,7 +726,7 @@ void Engine::Impl::focusByKey(dom::Element* nextEl) {
     if (newInput) {
         newInput->setFocused(true);
         if (newInput->isTextType(nextEl)) {
-            std::string v = nextEl->getAttribute("value");
+            std::string v = dom::editText(nextEl);
             newInput->setCursorPos(static_cast<int>(v.size()));
             safeStartTextInput(window_.get());
         } else {
@@ -725,7 +734,7 @@ void Engine::Impl::focusByKey(dom::Element* nextEl) {
         }
     } else if (newTa) {
         newTa->setFocused(true);
-        std::string v = nextEl->getAttribute("value");
+        std::string v = dom::editText(nextEl);
         newTa->setCursorPos(static_cast<int>(v.size()));
         safeStartTextInput(window_.get());
     } else if (nextEl->controlKind() == dom::ControlKind::Terminal) {

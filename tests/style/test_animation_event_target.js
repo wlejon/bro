@@ -1,6 +1,7 @@
 // An Animation is an EventTarget (Web Animations; Chromium): finish, cancel
 // and remove reach addEventListener listeners as well as the on<type>
-// handler (first), with `once` honoured and currentTime on the event.
+// handler (in the order they were set), with `once` honoured and currentTime
+// on the event.
 // Shoelace's animateTo resolves on animation.addEventListener('finish');
 // bro's Animation had no addEventListener and every open/close threw.
 
@@ -32,10 +33,12 @@ let cancelled = 0;
 const onCancel = () => { cancelled++; };
 b.addEventListener('cancel', onCancel);
 b.cancel();
+advanceTime(16);
 assert(cancelled === 1, 'cancel reaches a listener');
 b.removeEventListener('cancel', onCancel);
 b.play();
 b.cancel();
+advanceTime(16);
 assert(cancelled === 1, 'a removed listener does not');
 
 // The promise form Shoelace uses.

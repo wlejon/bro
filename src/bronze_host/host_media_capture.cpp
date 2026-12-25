@@ -7,6 +7,7 @@
 //                                    was taken back), closeMicrophone(id)
 //   onFrame(fn)                      called once a frame, after the page has drawn; null: no more
 
+#include "bronze_host/host_canvas_source.h"
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_media_hooks.h"
@@ -19,6 +20,7 @@
 #include "dom/element.h"
 #include "engine/engine.h"
 #include "layout/el_video.h"
+#include "scene/scene_graph.h"
 #include "util/media_file.h"
 #include "video/codec_works.h"
 #include "video/video_pipeline.h"
@@ -136,8 +138,14 @@ Value canvasFrame(dom::Element* el, double seen, double time) {
         if (!readWebGPUCanvas(el, p->bytes, p->width, p->height)) return ev::null();
         return frameAndSeen(std::move(p), time, 0);
     }
-    if (el->sceneGraph())
-        return ev::throwValue(hostMakeDomError("NotSupportedError", "captureStream: a 3D scene's canvas is not read"));
+    if (auto* graph = static_cast<scene::SceneGraph*>(el->sceneGraph())) {
+        // The number of the frame drawn of it last (0: none yet, and reading draws one).
+        const auto drawn = [graph] { return static_cast<double>(graph->renderer().renderSerial()); };
+        if (drawn() != 0 && drawn() == seen) return ev::null();
+        auto p = std::make_shared<Picture>();
+        if (!readSceneCanvas(el, p->bytes, p->width, p->height)) return ev::null();
+        return frameAndSeen(std::move(p), time, drawn());
+    }
     if (auto* scene = static_cast<canvas::CanvasScene*>(el->canvasScene())) {
         const gfx::ImageRef shown = scene->snapshotImage();
         if (!shown) return ev::null();

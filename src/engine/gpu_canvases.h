@@ -90,6 +90,10 @@ public:
     bool framesMayLag() const { return framesMayLag_; }
     void setFramesMayLag(bool mayLag) { framesMayLag_ = mayLag; }
 
+    // The contexts and displays of `doc`'s canvases go: the document is about
+    // to (a frame's, a secondary window's).
+    void release(const dom::Document* doc);
+
     // Every context and display goes (a reload).
     void clear();
     // And the WebGL thread with them, joined (shutdown, before the device).
@@ -101,6 +105,9 @@ private:
 
     Engine& engine_;
     std::vector<WebGL> webgl_;
+    // Lost with their documents (release), without a backend: another page's
+    // script may hold their objects, which name them, until a reload.
+    std::vector<std::unique_ptr<webgl::WebGL2RenderingContext>> retired_;
     std::vector<Kernel> kernels_;
     std::vector<WebGPU> webgpu_;
     WebGPUHooks webgpuHooks_;

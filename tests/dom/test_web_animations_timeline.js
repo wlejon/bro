@@ -24,16 +24,20 @@ const anim = div.animate([{ opacity: 0 }, { opacity: 1, offset: 1 }],
                          { duration: 1000, delay: 100, endDelay: 50, iterations: 2,
                            direction: 'alternate', fill: 'both', easing: 'ease-in' });
 assert(anim.timeline === document.timeline, 'animation.timeline is document.timeline');
-assert(typeof anim.startTime === 'number', 'a running animation has a startTime');
+assert(anim.pending && anim.startTime === null, 'waiting to play, it has no startTime');
 advanceTime(250);
+assert(!anim.pending && typeof anim.startTime === 'number', 'a running animation has a startTime');
 {
     const expect = (document.timeline.currentTime - anim.startTime) * anim.playbackRate;
     assert(Math.abs(anim.currentTime - expect) < 1e-6,
            'currentTime = (timeline - startTime) * rate: ' + anim.currentTime + ' vs ' + expect);
 }
 anim.pause();
+assert(anim.pending && anim.playState === 'paused', 'the pause is pending');
+advanceTime(16);
 assert(anim.startTime === null, 'a paused animation has no startTime');
 anim.play();
+advanceTime(16);
 assert(typeof anim.startTime === 'number', 'playing again resolves it');
 
 // Setting startTime seeks.
@@ -102,8 +106,8 @@ assert(plain.effect !== effect, 'each animation has its own effect');
 const moved = div.animate({ backgroundColor: ['red', 'blue'], opacity: [0, 1] }, 500);
 const kfs = moved.effect.getKeyframes();
 assert(Array.isArray(kfs) && kfs.length === 2, 'two keyframes, got ' + kfs.length);
-assert(kfs[0].offset === 0 && kfs[1].offset === 1, 'offsets 0 and 1');
-assert(kfs[0].computedOffset === 0, 'computedOffset');
+assert(kfs[0].offset === null && kfs[1].offset === null, 'no offset was given');
+assert(kfs[0].computedOffset === 0 && kfs[1].computedOffset === 1, 'computed offsets 0 and 1');
 assert(kfs[0].easing === 'linear', 'default keyframe easing is linear');
 assert(kfs[0].backgroundColor === 'red' && kfs[1].backgroundColor === 'blue',
        'camelCase property names');

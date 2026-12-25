@@ -25,7 +25,7 @@ assert(o instanceof HTMLOptionElement, 'new Option() is an HTMLOptionElement');
 assert(o.tagName === 'OPTION', 'tagName OPTION, got ' + o.tagName);
 assert(o.textContent === 'Label', 'text, got ' + o.textContent);
 assert(o.getAttribute('value') === 'val', 'value attribute, got ' + o.getAttribute('value'));
-assert(o.selected === true, 'defaultSelected selects');
+assert(o.defaultSelected === true && o.selected === false, 'the default, and not selected now');
 const sel = document.createElement('select');
 sel.appendChild(new Option('A', 'a'));
 sel.appendChild(new Option('B', 'b', false, true));

@@ -129,6 +129,20 @@ void RecordingRenderer::drawTextEx(std::string_view text, float x, float y,
     buffer_->append(cmd);
 }
 
+// Glyphs with no text of their own (MathML's stretched operators).
+bool RecordingRenderer::drawTextBlob(const TextBlob* blob, float x, float y, Color color, float blur) {
+    if (!buffer_) return measureRenderer_->drawTextBlob(blob, x, y, color, blur);
+    if (!blob) return false;
+    Cmd_DrawText cmd{};
+    cmd.blobIndex = buffer_->pushTextBlob(std::make_shared<const TextBlob>(*blob));
+    cmd.x = x;
+    cmd.y = y;
+    cmd.color = color;
+    cmd.blur = blur;
+    buffer_->append(cmd);
+    return true;
+}
+
 TextMetrics RecordingRenderer::measureText(std::string_view text, FontRef font,
                                            TextDirection direction) {
     return measureRenderer_->measureText(text, font, direction);

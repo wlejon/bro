@@ -13,6 +13,7 @@
 
 #include "platform/displays.h"
 #include "platform/keyboard.h"
+#include "platform/pointer_sample.h"
 #include "platform/window.h"
 
 #include <cstdint>
@@ -42,6 +43,7 @@ struct Event {
         KeyDown, KeyUp, Text, Editing, DropFiles, DropText,
         OwnDragMotion, OwnDragLeave, OwnDragDrop, OwnDragEnd,
         FocusGained, FocusLost, Minimized, Maximized, Restored, Occluded, Exposed, ScaleChanged, ThemeChanged,
+        PointerSamples,
     } kind;
     uint32_t window = 0;
     float x = 0, y = 0;    // points in the window (Resize: the new size)
@@ -51,6 +53,7 @@ struct Event {
     bool repeat = false;
     std::string text;      // Text, Editing, DropText; OwnDragEnd: the action
     std::vector<std::string> paths;
+    std::vector<PointerSample> samples;  // PointerSamples: the mouse's or pen's
 };
 
 /// Queue an event for the next pollEvents; ends a wait under way.

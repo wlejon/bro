@@ -8,7 +8,7 @@
 //
 // These encoders take pixels directly — a typed array, a 2D canvas, or the
 // composited viewport — and own the copy. WebCodecs' VideoEncoder, which takes
-// VideoFrames and gives chunks, is js/webcodecs.js: a config with an `output`
+// VideoFrames and gives chunks, is js/codecs.js: a config with an `output`
 // callback instead of a `path` makes that one.
 //
 // WHY A COMPILED APP WANTS THIS AT ALL: capture is the one thing an app cannot
@@ -529,7 +529,7 @@ Value videoEncoderCtor(Value, std::span<const Value> a) {
 
     const std::string path = r.getStr("path");
     if (path.empty()) {
-        // With an `output` callback it is WebCodecs' (js/webcodecs.js).
+        // With an `output` callback it is WebCodecs' (js/codecs.js).
         if (const Value codec = makeWebCodecsVideoEncoder(r.cfg.get()); ev::isObject(codec)) return codec;
         return ev::throwTypeError("VideoEncoder: `path`, or an `output` callback, is required");
     }

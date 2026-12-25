@@ -3,10 +3,14 @@
 #include "dom/css_problems.h"
 #include "dom/document.h"
 #include "css/properties.h"
+#include "css/text_values.h"
+#include "css/value_functions.h"
 #include <algorithm>
 #include <cctype>
-#include <sstream>
+#include <optional>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace bro::dom {
 
@@ -15,18 +19,28 @@ namespace {
 struct StyleAttrNoticeGuard {
     Document* doc = nullptr;
     Element* owner = nullptr;
+    const StyleProxy& style;
+    bool custom = false;  // a custom element, told of the write (Element::tellAttributeHook)
+    bool had = false;
     std::string oldValue;
 
-    explicit StyleAttrNoticeGuard(Element* el, const StyleProxy& proxy) : owner(el) {
+    explicit StyleAttrNoticeGuard(Element* el, const StyleProxy& proxy) : owner(el), style(proxy) {
         if (!el) return;
+        custom = el->customDefined();
         Document* d = el->document();
-        if (!d || !d->hasMutationObservers()) return;
-        doc = d;
+        if (d && d->hasMutationObservers()) doc = d;
+        if (!doc && !custom) return;
+        had = el->hasAttribute("style");
         oldValue = proxy.cssText();
     }
     ~StyleAttrNoticeGuard() {
-        if (!doc || !owner) return;
+        if (!owner || (!doc && !custom)) return;
         static const std::string kStyleAttr("style");
+        if (custom) {
+            const std::string now = style.cssText();
+            owner->tellAttributeHook(kStyleAttr, had ? &oldValue : nullptr, &now);
+        }
+        if (!doc) return;
         Document::MutationNotice notice;
         notice.kind = Document::MutationNotice::Kind::Attributes;
         notice.target = owner;
@@ -36,6 +50,51 @@ struct StyleAttrNoticeGuard {
     }
 };
 
+constexpr std::string_view kImportant = " !important";
+constexpr const char* kTextShorthands[] = {"white-space", "text-wrap", "text-spacing", "text-box"};
+
+// The name a text property is kept under: `word-wrap` is overflow-wrap.
+std::string keptName(const std::string& name) {
+    const std::string_view now = htmlayout::css::aliasedProperty(name);
+    return !now.empty() && htmlayout::css::isTextProperty(now) ? std::string(now) : name;
+}
+
+// Takes the `!important` off a value; whether there was one.
+bool takeImportant(std::string& value) {
+    const size_t bang = value.rfind('!');
+    if (bang == std::string::npos || value.find_first_of("\"')", bang) != std::string::npos) return false;
+    value.resize(bang);
+    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back()))) value.pop_back();
+    return true;
+}
+
+// A text property's value as CSS writes it; another property's as it is.
+std::string keptValue(const std::string& name, const std::string& value) {
+    if (!htmlayout::css::isTextProperty(name) || htmlayout::css::hasValueFunctions(value)) return value;
+    std::string bare = value;
+    const bool important = takeImportant(bare);
+    std::optional<std::string> written = htmlayout::css::textValue(name, bare);
+    if (!written) return value;
+    if (important) *written += kImportant;
+    return std::move(*written);
+}
+
+// A text shorthand put together of what `properties` has of it, empty when
+// that is not all of it or no value says it.
+std::string shorthandOf(const StringFlatMap& properties, std::string_view shorthand) {
+    size_t important = 0;
+    std::string out = htmlayout::css::textShorthandValue(shorthand, [&](std::string_view longhand) {
+        const auto it = properties.findView(longhand);
+        if (it == properties.end() || htmlayout::css::hasValueFunctions(it->second)) return std::string();
+        std::string value = it->second;
+        important += takeImportant(value) ? 1 : 0;
+        return value;
+    });
+    if (out.empty() || important == 0) return out;
+    if (important != htmlayout::css::textShorthandLonghands(shorthand).size()) return {};
+    return out + std::string(kImportant);
+}
+
 }  // namespace
 
 StyleProxy::StyleProxy(Element* owner)
@@ -44,11 +103,41 @@ StyleProxy::StyleProxy(Element* owner)
 }
 
 std::string StyleProxy::getProperty(const std::string& name) const {
-    auto it = properties_.find(name);
+    const std::string kept = keptName(name);
+    auto it = properties_.find(kept);
     if (it != properties_.end()) {
         return it->second;
     }
-    return {};
+    return shorthandOf(properties_, kept);
+}
+
+// The text shorthands are kept as their longhands, but for one with a var():
+// what its longhands are is known only once that is.
+void StyleProxy::put(const std::string& name, const std::string& value) {
+    if (!htmlayout::css::isTextShorthand(name)) {
+        properties_[name] = value;
+        return;
+    }
+    if (htmlayout::css::hasValueFunctions(value)) {
+        erase(name);
+        properties_[name] = value;
+        return;
+    }
+    properties_.erase(name);
+    std::string bare = value;
+    const bool important = takeImportant(bare);
+    for (auto& e : htmlayout::css::expandTextShorthand(name, bare)) {
+        // Behind a shorthand kept whole, which it is to win over.
+        properties_.erase(e.property);
+        properties_[e.property] = important ? e.value + std::string(kImportant) : e.value;
+    }
+}
+
+bool StyleProxy::erase(const std::string& name) {
+    size_t gone = properties_.erase(name);
+    for (const std::string_view longhand : htmlayout::css::textShorthandLonghands(name))
+        gone += properties_.erase(std::string(longhand));
+    return gone != 0;
 }
 
 // `inherit` on a property that does not normally inherit defeats the scoped
@@ -64,7 +153,8 @@ void StyleProxy::noteIfForcedInherit(const std::string& name) {
     }
 }
 
-void StyleProxy::setProperty(const std::string& name, const std::string& value) {
+void StyleProxy::setProperty(const std::string& given, const std::string& text) {
+    const std::string name = keptName(given), value = keptValue(name, text);
     // CSSOM: setting a property to the empty string removes it (so the cascade
     // falls back to author stylesheets). This is what `el.style.display = ''`
     // and setProperty(name, '') both mean — without it the empty declaration
@@ -74,11 +164,10 @@ void StyleProxy::setProperty(const std::string& name, const std::string& value) 
         if (b == std::string::npos) { removeProperty(name); return; }
     }
     // Skip if value unchanged — avoids expensive style sync + layout
-    auto it = properties_.find(name);
-    if (it != properties_.end() && it->second == value) return;
+    if (getProperty(name) == value) return;
     if (!checkInlineDeclaration(owner_, name, value)) return;
     StyleAttrNoticeGuard notice(owner_, *this);
-    properties_[name] = value;
+    put(name, value);
     invalidateCssText();
     // `el.style.border = 'inherit'` ties this element to a parent property that
     // does not inherit, which is the one thing the scoped restyle cannot see.
@@ -90,10 +179,15 @@ void StyleProxy::setProperty(const std::string& name, const std::string& value) 
     }
 }
 
-void StyleProxy::removeProperty(const std::string& name) {
-    if (properties_.find(name) == properties_.end()) return;
+void StyleProxy::removeProperty(const std::string& given) {
+    const std::string name = keptName(given);
+    const auto& longhands = htmlayout::css::textShorthandLonghands(name);
+    if (properties_.find(name) == properties_.end() &&
+        std::none_of(longhands.begin(), longhands.end(),
+                     [&](std::string_view l) { return properties_.findView(l) != std::as_const(properties_).end(); }))
+        return;
     StyleAttrNoticeGuard notice(owner_, *this);
-    properties_.erase(name);
+    erase(name);
     invalidateCssText();
     if (owner_) {
         if (auto* doc = owner_->document()) doc->invalidateHasAround(owner_, /*includeSelf=*/false);
@@ -104,11 +198,31 @@ void StyleProxy::removeProperty(const std::string& name) {
 const std::string& StyleProxy::cssText() const {
     if (!cssTextDirty_) return cssTextCache_;
     cssTextCache_.clear();
-    for (const auto& [key, val] : properties_) {
+    const auto write = [this](std::string_view key, const std::string& val) {
         cssTextCache_ += key;
         cssTextCache_ += ": ";
         cssTextCache_ += val;
         cssTextCache_ += "; ";
+    };
+    std::vector<std::string_view> written;  // the longhands a shorthand has said
+    const auto said = [&written](std::string_view l) { return std::find(written.begin(), written.end(), l) != written.end(); };
+    for (const auto& [key, val] : properties_) {
+        if (!key.starts_with("text-") && !key.starts_with("white-space-")) {
+            write(key, val);
+            continue;
+        }
+        for (const char* shorthand : kTextShorthands) {
+            const auto& longhands = htmlayout::css::textShorthandLonghands(shorthand);
+            if (said(key)) break;
+            if (std::find(longhands.begin(), longhands.end(), key) == longhands.end() ||
+                std::any_of(longhands.begin(), longhands.end(), said))
+                continue;
+            const std::string whole = shorthandOf(properties_, shorthand);
+            if (whole.empty()) continue;
+            write(shorthand, whole);
+            written.insert(written.end(), longhands.begin(), longhands.end());
+        }
+        if (!said(key)) write(key, val);
     }
     // Remove trailing space if present
     if (!cssTextCache_.empty() && cssTextCache_.back() == ' ') {
@@ -159,7 +273,8 @@ void StyleProxy::setCssText(const std::string& text) {
             for (char& ch : key) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
         }
         if (!key.empty() && !val.empty() && checkInlineDeclaration(owner_, key, val)) {
-            properties_[key] = val;
+            const std::string kept = keptName(key);
+            put(kept, keptValue(kept, val));
             if (val == "inherit") noteIfForcedInherit(key);   // see setProperty
         }
     }
@@ -169,6 +284,8 @@ void StyleProxy::setCssText(const std::string& text) {
         owner_->markInlineStyleDirty();   // see setProperty
     }
 }
+
+bool StyleProxy::splitImportant(std::string& value) { return takeImportant(value); }
 
 std::string StyleProxy::camelToKebab(const std::string& camel) {
     std::string result;

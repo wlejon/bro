@@ -41,6 +41,7 @@ add_library(bro_engine STATIC
     engine_init.cpp
     engine_page_load.cpp
     page_scripts.cpp
+    classic_scripts.cpp
     engine_init_subsystems.cpp
     page_fonts.cpp
     engine_init_drm.cpp
@@ -121,6 +122,7 @@ add_library(bro_engine STATIC
     iframe.cpp
     page_navigation.cpp
     sub_document.cpp
+    sub_doc_layers.cpp
     view_transitions.cpp
     view_transition_stills.cpp
     scroll_layers.cpp
@@ -134,6 +136,8 @@ add_library(bro_engine STATIC
     title_tooltip.cpp
     input_title_tooltip.cpp
     color_picker_overlay.cpp
+    date_picker_overlay.cpp
+    control_picker.cpp
     menu_bar.cpp
     inspector_highlight.cpp
     inspector.cpp

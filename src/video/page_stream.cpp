@@ -4,6 +4,7 @@
 #include <cmath>
 #include <iterator>
 #include <limits>
+#include <utility>
 
 namespace bro::video {
 
@@ -40,23 +41,27 @@ std::vector<StreamRange> common(const std::vector<StreamRange>& a, const std::ve
 
 // ── Names ───────────────────────────────────────────────────────────────────
 
-PageStream::PageStream(std::string url) : url_(std::move(url)), duration_(std::numeric_limits<double>::quiet_NaN()) {}
+PageStream::PageStream() : duration_(std::numeric_limits<double>::quiet_NaN()) {}
 
 std::shared_ptr<PageStream> PageStream::create(std::string url) {
-    std::shared_ptr<PageStream> s(new PageStream(std::move(url)));
+    std::shared_ptr<PageStream> s(new PageStream());
     Registry& r = registry();
     std::lock_guard<std::mutex> lock(r.mutex);
     s->key_ = "bro-page-stream:" + std::to_string(r.next++);
     r.byName[s->key_] = s;
-    r.byName[s->url_] = s;
+    r.byName[std::move(url)] = s;
     return s;
 }
 
 std::shared_ptr<PageStream> PageStream::find(const std::string& name) {
-    Registry& r = registry();
-    std::lock_guard<std::mutex> lock(r.mutex);
-    const auto it = r.byName.find(name);
-    return it == r.byName.end() ? nullptr : it->second.lock();
+    std::shared_ptr<PageStream> s;
+    {
+        Registry& r = registry();
+        std::lock_guard<std::mutex> lock(r.mutex);
+        if (const auto it = r.byName.find(name); it != r.byName.end()) s = it->second.lock();
+    }
+    // (Outside of the registry's lock: the last reference to it may end here.)
+    return s && s->key_ != name && s->attached() ? nullptr : s;
 }
 
 void PageStream::revoke(const std::string& url) {
@@ -65,19 +70,17 @@ void PageStream::revoke(const std::string& url) {
     r.byName.erase(url);
 }
 
-void PageStream::rename(const std::shared_ptr<PageStream>& stream, const std::string& url) {
+void PageStream::name(const std::shared_ptr<PageStream>& stream, const std::string& url) {
     Registry& r = registry();
     std::lock_guard<std::mutex> lock(r.mutex);
-    r.byName.erase(stream->url_);
-    stream->url_ = url;
     r.byName[url] = stream;
 }
 
 PageStream::~PageStream() {
     Registry& r = registry();
     std::lock_guard<std::mutex> lock(r.mutex);
-    r.byName.erase(key_);
-    r.byName.erase(url_);
+    // Its own names, and any others that name nothing by now.
+    std::erase_if(r.byName, [](const auto& entry) { return entry.second.expired(); });
 }
 
 // ── Buffers ─────────────────────────────────────────────────────────────────
@@ -120,6 +123,7 @@ void PageStream::resetParser(int id) {
     Buffer* b = bufferOf(id);
     if (!b) return;
     b->parser->reset();
+    b->offered = {};
     for (Track& t : b->tracks) t.running = false, t.needsKey = true;
     if (b->rules.sequence) b->rules.place = b->groupEnd;
 }
@@ -161,30 +165,43 @@ private:
     Buffer& buffer_;
 };
 
-Appended PageStream::append(int id, const uint8_t* data, size_t size, std::string& why) {
+bool PageStream::offer(int id, const uint8_t* data, size_t size) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    Buffer* b = bufferOf(id);
+    if (!b) return true;   // (append() says so)
+    const bool pictures = b->tracks.empty() || std::any_of(b->tracks.begin(), b->tracks.end(), [](const Track& t) { return t.info->kind == TrackKind::Video; });
+    const size_t most = pictures ? kMostPictures : kMostSound;
+    if (b->bytes + size > most) makeRoom(*b, size);
+    if (b->bytes > 0 && b->bytes + size > most) return false;
+    b->offered.assign(data, data + size);
+    return true;
+}
+
+bool PageStream::append(int id, std::string& why) {
     std::lock_guard<std::mutex> lock(mutex_);
     Buffer* b = bufferOf(id);
     if (!b) {
         why = "the buffer was removed";
-        return Appended::Damaged;
+        return false;
     }
-    const bool pictures = b->tracks.empty() || std::any_of(b->tracks.begin(), b->tracks.end(), [](const Track& t) { return t.info->kind == TrackKind::Video; });
-    const size_t most = pictures ? kMostPictures : kMostSound;
-    if (b->bytes + size > most) makeRoom(*b, size);
-    if (b->bytes > 0 && b->bytes + size > most) {
-        why = "the buffer is full";
-        return Appended::Full;
-    }
+    const std::vector<uint8_t> bytes = std::exchange(b->offered, {});
+    if (bytes.empty()) return true;
     Taker taker(*this, *b);
-    if (!b->parser->feed(data, size, taker)) {
+    if (!b->parser->feed(bytes.data(), bytes.size(), taker)) {
         why = b->parser->error();
         b->parser->reset();
-        return Appended::Damaged;
+        return false;
     }
     // It is at least as long as what is in it.
     const double end = static_cast<double>(b->groupEnd) / 1e9;
     if (end > duration_) duration_ = end;
-    return Appended::Yes;
+    return true;
+}
+
+bool PageStream::midway(int id) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const Buffer* b = bufferOf(id);
+    return b && b->parser->midway();
 }
 
 bool PageStream::takeTracks(Buffer& b, const std::vector<TrackInfo>& infos, TimeNs length, std::string& why) {
@@ -497,11 +514,49 @@ void PageStream::failWith(int code) {
     std::lock_guard<std::mutex> lock(mutex_);
     ended_ = true;
     failure_ = code;
+    failureTold_ = false;
+}
+void PageStream::setLiveRange(StreamRange range) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    live_ = range;
+}
+StreamRange PageStream::liveRange() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return live_;
+}
+int PageStream::attachments() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return attachments_;
+}
+int PageStream::looks() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return looks_;
+}
+bool PageStream::failureTold() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return failureTold_;
+}
+double PageStream::ahead() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const std::vector<StreamRange> all = allRanges();
+    for (size_t i = 0; i < all.size(); ++i) {
+        if (played_ < all[i].start - kNear || played_ >= all[i].end) continue;
+        if (ended_ && i + 1 == all.size()) return std::numeric_limits<double>::infinity();
+        return static_cast<double>(all[i].end - played_) / 1e9;
+    }
+    return ended_ && (all.empty() || played_ >= all.back().end) ? std::numeric_limits<double>::infinity() : 0.0;
 }
 void PageStream::attach(bool on) {
     std::lock_guard<std::mutex> lock(mutex_);
     attached_ = on;
     played_ = 0;
+    if (!on) return;
+    ++attachments_;
+    buffers_.clear();
+    duration_ = std::numeric_limits<double>::quiet_NaN();
+    live_ = {};
+    failure_ = 0;
+    failureTold_ = ended_ = false;
 }
 bool PageStream::attached() const {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -524,6 +579,8 @@ bool PageStream::ended() const {
 }
 int PageStream::failure() const {
     std::lock_guard<std::mutex> lock(mutex_);
+    ++looks_;
+    if (failure_) failureTold_ = true;
     return failure_;
 }
 int PageStream::reopened() const {

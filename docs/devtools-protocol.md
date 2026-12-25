@@ -1,0 +1,104 @@
+# The Chrome DevTools Protocol
+
+`bro --remote-debugging-port=N <app>` serves the Chrome DevTools Protocol (CDP), so Puppeteer, Playwright and other CDP clients can drive a bro app: find elements, click, type, take screenshots, read the console, watch and answer requests, and evaluate code.
+
+```bash
+bro --remote-debugging-port=9222 ../broworkshop/demos/dom-lab
+bro-headless ../broworkshop/demos/dom-lab --remote-debugging-port=0
+```
+
+bro prints `DevTools listening on ws://127.0.0.1:<port>/devtools/browser/<id>` to stderr. Port 0 picks a free port. `bro-headless` given a port and no script runs the page in real time until it is closed.
+
+```js
+const browser = await puppeteer.connect({ browserURL: 'http://127.0.0.1:9222', defaultViewport: null });
+const [page] = await browser.pages();
+
+const browser = await chromium.connectOverCDP('http://127.0.0.1:9222');
+const page = browser.contexts()[0].pages()[0];
+```
+
+## Who may connect
+
+The endpoint is off unless the option is given. It listens on 127.0.0.1 only, refuses a request whose `Host` is not `localhost`, `127.0.0.1` or `[::1]`, and refuses any with a web `Origin` (Chrome's own `devtools://devtools` is let in). There is no password: a program running on this machine can connect, and what it evaluates runs with the app's permissions.
+
+| Path | What it is |
+|---|---|
+| `/json/version` | The version and the browser's WebSocket |
+| `/json/list`, `/json` | The page and its WebSocket |
+| `/devtools/browser/<id>` | The browser, whose sessions are flattened |
+| `/devtools/page/<id>` | The page |
+
+## How it runs
+
+Sockets have a thread of their own. Every method runs on the page thread between frames, one after another. While a page loads, messages wait until its document is complete.
+
+There is one browser, one tab and one page. The page's `<iframe>`s and `<appview>`s are its frames, each with its own execution context.
+
+## What is there
+
+| Domain | Methods and events |
+|---|---|
+| Browser, Target | Version, window bounds, close; targets, attaching, auto-attach, discovery |
+| Page | Frame tree, lifecycle events, navigate, reload, setting the document's content, new-document scripts, isolated worlds, layout metrics, screenshots (png, jpeg; clips; the whole page), screencasts, PDFs, file contents, `alert`, `confirm` and `prompt`, file choosers |
+| Runtime | `evaluate` (with top-level `await`), `callFunctionOn`, `getProperties`, previews, object groups, bindings, console calls and exceptions, the last 200 of them replayed on `enable` |
+| DOM | Tree, queries, attributes, editing, focus, boxes and quads, search, file inputs, mutation events |
+| CSS | Computed, matched, inherited and inline styles; style sheets' text |
+| Accessibility | Full and partial trees, queries by name and role |
+| Input | Mouse, wheel, keys, touch, inserted text, composition |
+| Network | Requests of `fetch()` and `XMLHttpRequest` with bodies; the page's documents, scripts, sheets, images, fonts and media once each has loaded; WebSockets and their frames; extra headers; offline; cookies |
+| Fetch | Pausing, continuing, changing, fulfilling and failing `fetch()` and `XMLHttpRequest`, at the request and the response, and the page's documents, scripts, sheets, images, fonts and media, at the request |
+| Emulation | Viewport, device scale (headless), media type, `prefers-*` and `forced-colors`, `navigator.userAgent` and `navigator.platform` |
+| Debugger | Scripts and their text; breakpoints by URL, pattern and place, with conditions; stepping; pausing on exceptions; the stack, its scopes and `this`; evaluating in a frame and setting its variables |
+| Log | Loads that failed, breakpoint conditions that could not be evaluated |
+| Performance, Profiler, HeapProfiler | Metrics; a CPU profile; function coverage; garbage collection, heap snapshots |
+| Tracing, IO | A trace, as events or as a stream |
+| Overlay | Highlighting a node |
+
+A method bro does not have answers CDP's `-32601`, "wasn't found". `enable` and `disable` of a domain Chrome has and bro does not answer `{}`, since clients send them when they connect.
+
+## Debugging
+
+A script can be stopped when it was compiled while a client had `Debugger` enabled, so enable it and then reload the page. Such a page runs slower, and without its code cache and ahead-of-time modules, until it is loaded again with no debugger. Only the page's thread stops; workers run on.
+
+A page's classic scripts are compiled as one. Each is listed as its own script, with its file's text, and so is the whole.
+
+While the page is paused:
+
+- Reading goes on: `Debugger`, `Runtime`, `CSS` and the `get` and `query` methods answer. Input, screenshots, emulation and editing the DOM wait until it resumes.
+- `Runtime.evaluate` sees the names of the outermost paused frame.
+- `Page.reload` and `Page.navigate` resume it first.
+- A client that disconnects lets it go.
+
+## Dialogs
+
+While a client has `Page` enabled, `alert()`, `confirm()` and `prompt()` open no window: the page waits for `Page.handleJavaScriptDialog`. If every such client disconnects, the dialog is dismissed.
+
+## Where it differs from Chrome
+
+- **Isolated worlds share the page's globals.** Each has its own context id, but a page can see and change what a client puts on `globalThis` there.
+- **Navigation stays in the app.** `Page.navigate` takes `bro://app/...` URLs and `file:` URLs in the app's folder, which show as `bro://app/...`. An `http:` URL, or a file outside the folder, answers with `errorText`.
+- **`Page.setDocumentContent` keeps the page's globals and timers**, as `document.open()` does. The listeners on the window and the document go.
+- **`nodeId` and `backendNodeId` are the same number**, and a node keeps it until its document goes.
+- **What the engine loads for the page is intercepted at the request alone.** It can go on, go to another `url` (http, or a file of the app), be fulfilled or fail; other changes to the request are ignored, and a redirect is refused. While a document, script or sheet waits, only `Fetch` methods are answered. A module's own `import`s are not intercepted, nor is a page whose file does not exist. An image or media load goes on unasked when the page thread has been busy for five seconds.
+- **A WebSocket has events when it was opened while a client had `Network` enabled.** Their handshake headers name the subprotocols alone.
+- **Exceptions carry no stack or position**: a description is the error's name and message.
+- **A CPU profile's samples are grouped by function**, not in the order they were taken. Its tree and times are right; its timeline is not.
+- **A screenshot of the whole page scrolls it** a view at a time, so a fixed element appears in each part.
+- **A changed user agent is what the page reads**, not what its requests send.
+- **CPU throttling, time zone, locale, vision deficiency and disabling scripts** answer an error unless what is asked for changes nothing. There is no geolocation.
+- **Touch emulation changes nothing the page can read**: `navigator.maxTouchPoints` stays 0. Touches are delivered either way.
+- **Modifiers come from key events.** A mouse event's `modifiers` are not read; hold the key with `Input.dispatchKeyEvent`.
+- **The product is `Chrome/140.0.0.0`**, since clients read a Chrome version from it. The user agent also says `bro`.
+- **Columns count UTF-8 bytes** in the debugger, which differs from Chrome after a character outside ASCII.
+- **An expression with `throwOnSideEffect` answers an error**, since bro cannot tell. DevTools' console shows no preview while one types.
+- **Precise coverage says whether a function ran**, not how often, and never by block. It covers what was compiled while a client had it on or had `Debugger` enabled, so start it and then reload. A page's classic scripts are counted as the one script they are compiled as.
+- **A trace is bro's own profile** as Chrome trace events (sampled calls and the parts of the frame), whatever categories were asked for.
+- **A heap snapshot's references have no names**, only what kind they are: bronze's heap does not say which property holds one.
+- **Cookies are the app page's own**, of the domain `app`. One for another site, or an HttpOnly one, is refused, and requests carry none.
+- **`Page.printToPDF` prints every page at scale 1, backgrounds included.** Page ranges, another scale, and header and footer templates answer an error; `@page` margin boxes make headers and footers.
+- **A screencast sends a frame when the picture has changed**, 20 a second at most, and waits once two are unacknowledged.
+- **There are no downloads**, and no second page: `Target.createTarget` answers an error.
+
+## The code
+
+`src/cdp/`: `cdp_server` is the sockets, `cdp_host` the sessions and method table, `cdp_*` a file for each group of domains, and `cdp_agent` with `agent_*_js.cpp` the script in each document's realm that answers for values and nodes. The agent is installed with the realm's globals, only when the option is given. Tests are in `tests/cdp/`.

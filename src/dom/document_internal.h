@@ -8,6 +8,7 @@
 // it; this header is private to src/dom.
 
 #include "css/cascade.h"
+#include "css/properties.h"
 
 #include <cstdint>
 #include <string>
@@ -18,6 +19,8 @@ namespace bro::dom {
 class Element;
 // A <link> whose rel names a stylesheet that applies (not an alternate one).
 bool isStylesheetLink(const Element* el);
+// A <style> (HTML's or SVG's) whose type is CSS: none, empty or text/css.
+bool isCssStyleElement(const Element* el);
 
 // Per-property flags the restyle diff needs. Both questions the diff asks are
 // answered from one lookup instead of two separate hash-set probes per property:
@@ -74,6 +77,11 @@ inline uint8_t propFlags(const std::string& p) {
             "z-index", "user-select", "-webkit-user-select",
             "caret-color", "accent-color", "fill", "stroke", "stroke-width",
             "clip-path", "mask", "mask-image", "mask-size", "mask-position", "mask-repeat",
+            "mask-origin", "mask-clip", "mask-composite", "mask-mode",
+            "mask-border-source", "mask-border-slice", "mask-border-width", "mask-border-outset", "mask-border-repeat",
+            "mask-border-mode",
+            "corner-top-left-shape", "corner-top-right-shape", "corner-bottom-right-shape", "corner-bottom-left-shape",
+            "overscroll-behavior-x", "overscroll-behavior-y",
             "scroll-behavior", "scroll-snap-type", "scroll-snap-align", "scroll-snap-stop",
             "scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left",
             "scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left",
@@ -101,10 +109,14 @@ inline uint8_t propFlags(const std::string& p) {
             "caret-color", "accent-color", "color-scheme", "scrollbar-color",
             "user-select", "-webkit-user-select", "image-rendering",
             "fill", "stroke", "stroke-width", "text-anchor", "paint-order",
+            "math-style", "math-shift", "math-depth",
+            "-hl-zoom",  // css/zoom.h: what an element hands down of its zoom
         };
         std::unordered_map<std::string, uint8_t> m;
         for (const char* k : kPaintOnly) m[k] |= PROP_PAINT_ONLY;
         for (const char* k : kInherited) m[k] |= PROP_INHERITED;
+        for (const auto& def : htmlayout::css::knownProperties())
+            if (def.inherited) m[def.name] |= PROP_INHERITED;
         return m;
     }();
     auto it = kFlags.find(p);
@@ -142,6 +154,15 @@ inline bool hitTransformChanged(const htmlayout::css::ComputedStyle& a,
         const bool ha = ia != a.end(), hb = ib != b.end();
         if (ha != hb || (ha && ia->second != ib->second)) return true;
     }
+    // These, set or not, say whether the fixed boxes inside are placed against
+    // it (establishesFixedContainingBlock): what they are set to does not matter.
+    const auto isSet = [](const htmlayout::css::ComputedStyle& s, const char* k, const char* none) {
+        auto it = s.find(k);
+        return it != s.end() && !it->second.empty() && it->second != none;
+    };
+    for (const char* k : {"filter", "backdrop-filter", "perspective"})
+        if (isSet(a, k, "none") != isSet(b, k, "none")) return true;
+    if (isSet(a, "will-change", "auto") != isSet(b, "will-change", "auto")) return true;
     // Where on its offset-path it is: read only for a box that has one.
     auto path = b.find("offset-path");
     if (path == b.end() || path->second.empty() || path->second == "none") return false;

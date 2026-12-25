@@ -195,6 +195,29 @@ struct Runner {
         return out;
     }
 
+    Picture convolve(const Filter& f, const Picture& in) const {
+        const Convolution v(f, space);
+        if (!v.valid) return in;
+        Picture out(f.tile == Tile::None ? v.reach(in.at) : all);
+        each(out, [&](int x, int y, Px& c) {
+            const Px own = in.get(x, y);
+            float sum[4] = {0, 0, 0, 0};
+            for (int j = 0; j < v.high; ++j) {
+                for (int i = 0; i < v.wide; ++i) {
+                    const float k = f.values[size_t((v.high - 1 - j) * v.wide + v.wide - 1 - i)];
+                    const Px q = in.get(v.place(x + (i - v.atX) * v.stepX, v.edge.left, v.edge.right),
+                                        v.place(y + (j - v.atY) * v.stepY, v.edge.top, v.edge.bottom));
+                    const float a = f.only ? (q.a > 0 ? 1 / q.a : 0) : 1;
+                    sum[0] += q.r * a * k, sum[1] += q.g * a * k, sum[2] += q.b * a * k, sum[3] += q.a * k;
+                }
+            }
+            for (float& s : sum) s = std::clamp(s * f.p[4] + f.p[5] * own.a, 0.0f, 1.0f);
+            if (f.only) c = {sum[0] * own.a, sum[1] * own.a, sum[2] * own.a, own.a};
+            else c = {std::min(sum[0], sum[3]), std::min(sum[1], sum[3]), std::min(sum[2], sum[3]), sum[3]};
+        });
+        return out;
+    }
+
     Picture light(const Filter& f, const Picture& in) const {
         Picture out(all.join(in.at));
         const float scale = std::sqrt(sx * sy);
@@ -381,6 +404,7 @@ struct Runner {
                 return out;
             }
             case K::Diffuse: case K::Specular: return light(f, *in);
+            case K::Convolve: return convolve(f, *in);
             case K::Crop: return *in;
         }
         return *in;

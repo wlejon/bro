@@ -6,7 +6,6 @@
 
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_global_kinds.h"
-#include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_web_globals.h"
@@ -170,7 +169,7 @@ void installNavigatorGlobal() {
     }
     // The identity fields libraries sniff (brokit's navigator polyfill used to
     // supply them; bro installs its own navigator, so they live here). An
-    // embedded runtime has no cookies and no network-status source: a
+    // embedded runtime has no network-status source: a
     // constant `onLine: true` matches what a desktop app expects, and the
     // Gecko-shaped product/productSub/vendor triple is what every browser
     // reports for compatibility.
@@ -187,7 +186,7 @@ void installNavigatorGlobal() {
             return hostArrayOf(loc->languages.size(), [&loc](size_t i) { return ev::fromUtf8(loc->languages[i]); });
         });
         nav.set("onLine", ev::fromBool(true));
-        nav.set("cookieEnabled", ev::fromBool(false));
+        nav.set("cookieEnabled", ev::fromBool(true));  // host_cookies.h
         nav.set("product", ev::fromUtf8("Gecko"));
         nav.set("productSub", ev::fromUtf8("20030107"));
         nav.set("vendor", ev::fromUtf8(""));
@@ -200,50 +199,7 @@ void installNavigatorGlobal() {
         nav.set("doNotTrack", ev::null());
         nav.set("pdfViewerEnabled", ev::fromBool(false));
         nav.set("webdriver", ev::fromBool(false));
-        // No capture devices are exposed through the web API (bro.mic /
-        // bro.listen own audio input); `mediaDevices` is present so a feature
-        // probe reads an object, and its enumerators answer empty/rejected.
-        ObjectBuilder md;
-        md.def("enumerateDevices", 0, [](Value, std::span<const Value>) {
-            ev::Persistent p(ev::createPromise());
-            ev::Persistent list(hostArrayOf(0, [](size_t) { return ev::undefined(); }));
-            ev::resolvePromise(p.get(), list.get());
-            return p.get();
-        });
-        // broaudio's installAudio installs the real getUserMedia as the
-        // global `__nativeGetUserMedia`, and also over this one when the
-        // navigator already exists. Looking the global up per call makes
-        // the result the same whichever of the two installs ran first.
-        md.def("getUserMedia", 1, [](Value, std::span<const Value> a) {
-            ensureAudioApi();
-            ev::GlobalValue native = ev::globalValue("__nativeGetUserMedia");
-            if (native.found && ev::isFunction(native.value)) {
-                ev::Persistent fn(native.value);
-                ev::Persistent constraints(a.empty() ? ev::undefined() : a[0]);
-                Value arg = constraints.get();
-                ev::CallResult r = ev::call(fn.get(), ev::undefined(),
-                                            std::span<const Value>(&arg, 1));
-                if (!r.thrown) return r.value;
-                ev::Persistent reason(r.value);
-                ev::Persistent p(ev::createPromise());
-                ev::rejectPromise(p.get(), reason.get());
-                return p.get();
-            }
-            ev::Persistent p(ev::createPromise());
-            ev::Persistent msg(ev::fromUtf8("NotSupportedError: getUserMedia is not available; use bro.mic"));
-            ev::Persistent ctor(ev::globalValue("Error").value);
-            Value m = msg.get();
-            ev::CallResult err = ev::construct(ctor.get(), std::span<const Value>(&m, 1));
-            ev::Persistent errP(err.value);
-            ev::rejectPromise(p.get(), errP.get());
-            return p.get();
-        });
-        md.def("getSupportedConstraints", 0, [](Value, std::span<const Value>) {
-            return ev::createObject();
-        });
-        md.def("addEventListener", 2, [](Value, std::span<const Value>) { return ev::undefined(); });
-        md.def("removeEventListener", 2, [](Value, std::span<const Value>) { return ev::undefined(); });
-        nav.set("mediaDevices", md.get());
+        // (`mediaDevices` is js/media_devices.js's.)
     }
     nav.def("getBattery", 0, [](Value, std::span<const Value>) {
         ev::Persistent snapshot(batterySnapshot());

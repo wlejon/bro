@@ -12,10 +12,15 @@
 #include "bronze_host/host_worker_msg_format.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_file_system.h"
+#include "bronze_host/host_js_modules.h"
+#include "bronze_host/host_media_hooks.h"
+#include "bronze_host/host_video_frame.h"
 #include "bronze_host/host_values.h"
+#include <api/crypto_subtle_key.h>
 #include <brotable/api.h>
 #include "abi/bronze_abi.h"
 #include "embed/embed_clone.h"
+#include "embed/embed_wasm.h"
 #include "runtime/heap.h"
 #include <bromesh/api.h>
 #include <brotensor/api.h>
@@ -71,6 +76,12 @@ SharedBufferSlot::~SharedBufferSlot() {
 namespace {
 
 using TransferRoots = std::vector<ev::Persistent>;
+
+// A value the structured clone does not take. (bro's own limits, and what
+// cannot leave the machine, are TypeErrors.)
+[[noreturn]] void refuseClone(const std::string& why) {
+    ev::throwValue(hostMakeDomError("DataCloneError", "postMessage: " + why));
+}
 
 // The transfer list is compared by the roots' current values: a raw Value
 // copied at entry would name a pre-collection address after the first
@@ -193,6 +204,7 @@ private:
         uint32_t id = 0;
         bool generic = false;          // an enumerable accessor: the entries path
         const char* refusal = nullptr;  // a DOM Node
+        bool media = false;             // an AudioData or an encoded chunk
         std::vector<clone::PropSlot> props;
     };
 
@@ -203,6 +215,7 @@ private:
     bool array(uint32_t m, int depth);
     bool collection(uint32_t m, bool isMap, int depth);
     bool handle(uint32_t m);
+    bool media(uint32_t m, int depth);
     bool port(Value val);
     bool buffer(Value buf);
     void string(Value s);
@@ -301,8 +314,7 @@ bool Writer::value(Value val, int depth) {
         return true;
     }
     if (ev::isObject(val)) return object(val, depth);
-    ev::throwTypeError("postMessage: value is not cloneable");
-    return false;
+    refuseClone("value is not cloneable");
 }
 
 bool Writer::object(Value val, int depth) {
@@ -316,18 +328,9 @@ bool Writer::object(Value val, int depth) {
         return true;
     }
     const clone::Kind kind = clone::classify(val);
-    if (kind == clone::Kind::Function) {
-        ev::throwTypeError("postMessage: function is not cloneable");
-        return false;
-    }
-    if (kind == clone::Kind::Promise) {
-        ev::throwTypeError("postMessage: Promise is not cloneable");
-        return false;
-    }
-    if (kind == clone::Kind::Weak) {
-        ev::throwTypeError("postMessage: weak collections are not cloneable");
-        return false;
-    }
+    if (kind == clone::Kind::Function) refuseClone("function is not cloneable");
+    if (kind == clone::Kind::Promise) refuseClone("Promise is not cloneable");
+    if (kind == clone::Kind::Weak) refuseClone("weak collections are not cloneable");
     const uint32_t m = mem_.add(val);
 
     switch (kind) {
@@ -415,10 +418,7 @@ bool Writer::handle(uint32_t m) {
         return true;
     }
     if (auto* bmp = hostImageBitmapOfMut(val)) {
-        if (bmp->closed) {
-            ev::throwTypeError("postMessage: ImageBitmap is closed");
-            return false;
-        }
+        if (bmp->closed) refuseClone("ImageBitmap is closed");
         const uint32_t idx = static_cast<uint32_t>(msg_.transferredImages.size());
         // The pixels cross by reference, never by copy: a transfer moves the
         // sender's reference into the message (and detaches the sender), a
@@ -436,14 +436,24 @@ bool Writer::handle(uint32_t m) {
         out_.u32(idx);
         return true;
     }
+    if (HostVideoFrame* frame = hostVideoFrameOfMut(val)) {
+        if (!frame->picture || target_ == CloneTarget::Wire) {
+            ev::throwValue(hostMakeDomError("DataCloneError", frame->picture ? "postMessage: VideoFrame cannot cross the network"
+                                                                             : "postMessage: VideoFrame is closed"));
+            return false;
+        }
+        const uint32_t idx = static_cast<uint32_t>(msg_.videoFrames.size());
+        msg_.videoFrames.push_back(copyVideoFrame(*frame));
+        if (isTransferred(val, transfers_)) frame->close();
+        out_.u8(kVideoFrame);
+        out_.u32(idx);
+        return true;
+    }
     if (offscreenCanvasOf(val)) {
         std::string why = "OffscreenCanvas must be listed in the transferList";
         OffscreenTransfer moved;
         if (isTransferred(val, transfers_)) why = takeOffscreenCanvas(val, moved);
-        if (!why.empty()) {
-            ev::throwTypeError("postMessage: " + why);
-            return false;
-        }
+        if (!why.empty()) refuseClone(why);
         const uint32_t idx = static_cast<uint32_t>(msg_.offscreens.size());
         msg_.offscreens.push_back(std::move(moved));
         out_.u8(kTransferOffscreen);
@@ -502,15 +512,59 @@ bool Writer::handle(uint32_t m) {
         out_.str(*named);
         return true;
     }
-    if (isInstanceOf(mem_, m, "Node")) {
-        ev::throwTypeError("postMessage: DOM Nodes are not cloneable");
-        return false;
+    // A CryptoKey's material, of a key that is not extractable too: another
+    // machine is never sent it.
+    if (std::string key; brokit::api::cryptoKeyToBytes(mem_.at(m), key)) {
+        if (target_ == CloneTarget::Wire) {
+            ev::throwTypeError("postMessage: CryptoKey cannot cross the network");
+            return false;
+        }
+        out_.u8(kCryptoKey);
+        out_.str(key);
+        return true;
     }
+    // A WebAssembly.Module crosses as the same compiled code, a shared
+    // Memory as the same bytes.
+    if (ev::isWasmObject(mem_.at(m))) {
+        if (target_ == CloneTarget::Wire) {
+            ev::throwTypeError("postMessage: WebAssembly objects cannot cross the network");
+            return false;
+        }
+        auto shared = ev::shareWasm(mem_.at(m));
+        if (!shared) {
+            ev::throwValue(hostMakeDomError("DataCloneError", "postMessage: WebAssembly object cannot be cloned"));
+            return false;
+        }
+        const uint32_t idx = static_cast<uint32_t>(msg_.sharedWasm.size());
+        msg_.sharedWasm.push_back(std::move(shared));
+        out_.u8(kSharedWasm);
+        out_.u32(idx);
+        return true;
+    }
+    if (isInstanceOf(mem_, m, "Node")) refuseClone("DOM Nodes are not cloneable");
     // A pointer into this realm's engine state (SceneNode, GpuTensor, ...):
     // its properties all live on the prototype, so cloning it would hand the
     // receiver an empty object where it expected the resource.
-    ev::throwTypeError("postMessage: native objects are not cloneable");
-    return false;
+    refuseClone("native objects are not cloneable");
+}
+
+// The classes of js/webcodecs_data.js keep what they hold beside themselves:
+// it is asked for, and sent as the plain object it comes in.
+bool Writer::media(uint32_t m, int depth) {
+    const ev::CallResult packed = callMediaHook("packMedia", mem_.at(m));
+    if (packed.thrown) {
+        ev::throwValue(packed.value);
+        return false;
+    }
+    out_.u8(kMediaData);
+    if (!value(packed.value, depth + 1)) return false;
+    if (isTransferred(mem_.at(m), transfers_)) {
+        if (const ev::CallResult closed = callMediaHook("closeMedia", mem_.at(m)); closed.thrown) {
+            ev::throwValue(closed.value);
+            return false;
+        }
+    }
+    return true;
 }
 
 bool Writer::plain(uint32_t m, int depth) {
@@ -519,10 +573,7 @@ bool Writer::plain(uint32_t m, int depth) {
         // A dictionary-mode object: its layout is its own, read each time.
         std::vector<clone::PropSlot> own;
         if (!clone::ownDataLayout(mem_.at(m), own)) return generic(m, depth);
-        if (isInstanceOf(mem_, m, "Node")) {
-            ev::throwTypeError("postMessage: DOM Nodes are not cloneable");
-            return false;
-        }
+        if (isInstanceOf(mem_, m, "Node")) refuseClone("DOM Nodes are not cloneable");
         out_.u8(kObject);
         out_.u32(static_cast<uint32_t>(own.size()));
         for (const clone::PropSlot& p : own) {
@@ -538,13 +589,16 @@ bool Writer::plain(uint32_t m, int depth) {
     if (fresh) {
         layout.generic = !clone::ownDataLayout(mem_.at(m), layout.props);
         // Once per shape: a shape's prototype is fixed, so the answer is too.
-        if (isInstanceOf(mem_, m, "Node")) layout.refusal = "postMessage: DOM Nodes are not cloneable";
-        if (!layout.generic && !layout.refusal) layout.id = nextLayout_++;
+        if (isInstanceOf(mem_, m, "Node")) layout.refusal = "DOM Nodes are not cloneable";
+        if (layout.props.empty() && !layout.refusal)
+            // (There is none of a class that nobody has touched.)
+            for (const char* name : {"AudioData", "EncodedVideoChunk", "EncodedAudioChunk", "RTCEncodedVideoFrame",
+                                     "RTCEncodedAudioFrame"})
+                layout.media = layout.media || (!isDeferredName(name) && isInstanceOf(mem_, m, name));
+        if (!layout.generic && !layout.refusal && !layout.media) layout.id = nextLayout_++;
     }
-    if (layout.refusal) {
-        ev::throwTypeError(layout.refusal);
-        return false;
-    }
+    if (layout.media) return media(m, depth);
+    if (layout.refusal) refuseClone(layout.refusal);
     if (layout.generic) return generic(m, depth);
 
     out_.u8(kObjectLayout);
@@ -658,8 +712,10 @@ bool serializeMessage(Value val, std::span<const Value> transfers, Message& out,
     out.buffers.clear();
     out.sharedBuffers.clear();
     out.transferredImages.clear();
+    out.videoFrames.clear();
     out.offscreens.clear();
     out.sharedSnapshots.clear();
+    out.sharedWasm.clear();
     out.transferredMeshes.clear();
     out.transferredTensors.clear();
     out.ports.clear();
@@ -668,8 +724,10 @@ bool serializeMessage(Value val, std::span<const Value> transfers, Message& out,
         return false;
     }
     for (const ev::Persistent& t : transferRoots) {
-        if (ev::isSharedArrayBuffer(t.get())) {
-            ev::throwTypeError("postMessage: SharedArrayBuffer cannot be transferred");
+        if (ev::isSharedArrayBuffer(t.get())) refuseClone("SharedArrayBuffer cannot be transferred");
+        if (ev::isWasmMemoryBuffer(t.get())) {
+            ev::throwValue(hostMakeDomError(
+                "DataCloneError", "postMessage: the buffer of a WebAssembly.Memory cannot be transferred"));
             return false;
         }
         if (!isMessagePort(t.get())) continue;

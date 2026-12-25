@@ -8,6 +8,7 @@
 #include "layout/value_change.h"
 #include "css/cascade.h"
 #include "render/renderer.h"
+#include <optional>
 #include <string>
 
 namespace bro::dom { class Element; }
@@ -29,7 +30,7 @@ public:
     enum class InputType {
         Text, Password, Button, Submit, Reset,
         Checkbox, Radio, Range, Number, Color, Hidden,
-        Email, Tel, Url, Search
+        Email, Tel, Url, Search, Image
     };
 
     InputType inputType(dom::Element* elem) const;
@@ -48,6 +49,10 @@ public:
               float offsetX, float offsetY,
               float docOffsetX = 0, float docOffsetY = 0);
 
+    // A checkbox or radio drawn as if it were checked or not, whatever it is
+    // (a printed form has a picture of both); nothing: as it is.
+    void drawAs(std::optional<bool> checked) { drawnAs_ = checked; }
+
     // Focus/cursor state. The cursor is the moving end of the selection, so
     // setting it collapses any selection onto that point.
     int cursorPos() const { return sel_.caret; }
@@ -62,7 +67,10 @@ public:
     // multi-byte character is snapped onto a character boundary: a range grows
     // outward to whole characters, a caret settles on the boundary at or
     // before it.
-    void setSelectionRange(int start, int end);
+    // `backward`: the cursor is at the start.
+    void setSelectionRange(int start, int end, bool backward = false);
+    bool selectionBackward() const { return sel_.caret < sel_.anchor; }
+    void resetTextSelection() override { sel_.set(0, 0); }
     void selectAll();
     // The selected substring of the value — what a copy/cut takes.
     std::string selectedText() const;
@@ -139,7 +147,10 @@ public:
     void selectWordAtPoint(float px, float py);
 
     // Owning element (set during attachment)
-    void setElement(dom::Element* el) { elem_ = el; }
+    void setElement(dom::Element* el) {
+        elem_ = el;
+        if (const int at = dom::initialCaretOf(el)) sel_.collapseTo(at);
+    }
     dom::Element* element() const { return elem_; }
 
     // Range slider state
@@ -190,6 +201,8 @@ public:
 
     // Width of the spin buttons a number input draws over its right edge.
     static constexpr float kSpinButtonWidth = 16.0f;
+    // And of the calendar or clock of a date or time input, which opens its picker.
+    static constexpr float kPickerButtonWidth = 20.0f;
 
     // Key/text input handling — returns result for engine to dispatch events
     KeyHandleResult handleKeyDown(dom::Element* el, int keycode, int mod);
@@ -220,6 +233,7 @@ private:
     DrawPos contentBox_() const;
 
     void drawText_(float x, float y, float w, float h);
+    void drawPickerGlyph_(float x, float y, float w, float h, bool clock);
     void drawCheckbox_(float x, float y, float w, float h);
     void drawRadio_(float x, float y, float w, float h);
     void drawRange_(float x, float y, float w, float h);
@@ -254,6 +268,7 @@ private:
     bool focused_ = false;
     bool pendingCaretScroll_ = false;
     bool dragging_ = false;
+    std::optional<bool> drawnAs_;
     mutable DrawPos lastDrawPos_ = {0, 0, 0, 0};
     // The draw pass's document→surface translation, captured in draw(). Zero
     // before the first frame, which is also the correct answer then (nothing

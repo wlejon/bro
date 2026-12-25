@@ -8,7 +8,7 @@
 // And the web half — `fetch` with `Headers`/`Request`/`Response`, `URL`,
 // `Blob`/`File`/`FileReader`, `TextEncoder`/`TextDecoder`, `btoa`/`atob`,
 // `AbortController`, `WebSocket`, `EventSource`, `FormData`, `structuredClone`,
-// the streams, `crypto`, `indexedDB`, `TreeWalker`, `EventTarget`,
+// the streams, `crypto`, `indexedDB`, `EventTarget`,
 // `MessageChannel` — which brokit already ships as bronze-compiled JS and C++
 // (../brokit/src/api).
 //
@@ -51,6 +51,7 @@
 #include "bronze_host/eval_jit.h"
 #include "bronze_host/host_solve.h"
 #include "bronze_host/host_js_modules.h"
+#include "bronze_host/host_realm_link.h"
 #include "bronze_host/host_web_globals.h"
 #include "bronze_host/host_html_interfaces.h"
 
@@ -93,36 +94,6 @@ Value globalProperty(const char* name) {
     return ev::getProperty(gt.value, name);
 }
 
-// `URL.createObjectURL(x)` for an x that is not a Blob is a TypeError on the
-// web; brokit's url_object.js registers whatever it is handed and mints a URL
-// that every later resolve then fails on. The registry stays brokit's — this
-// wraps the function it installed with the type check in front, deciding
-// Blob-ness the way brokit's own fetch does (blobBytes answers false for
-// anything that is not a Blob or File).
-void guardCreateObjectURL() {
-    // Off globalThis: `URL` is bronze's builtin, which globalValue (the host
-    // globals) does not name.
-    ev::Persistent urlRoot(globalProperty("URL"));
-    if (!ev::isFunction(urlRoot.get())) return;
-    Value original = ev::getProperty(urlRoot.get(), "createObjectURL");
-    if (!ev::isFunction(original)) return;
-    auto held = makeDeferredPersistent(original);
-    Value guarded = ev::makeFunction(
-        [held](Value thisValue, std::span<const Value> a) -> Value {
-            const uint8_t* data = nullptr;
-            size_t len = 0;
-            if (a.empty() || !brokit::api::blobBytes(a[0], &data, &len)) {
-                return ev::throwTypeError(
-                    "URL.createObjectURL: the argument must be a Blob or a File");
-            }
-            ev::CallResult r = ev::call(held->get(), thisValue, a);
-            if (r.thrown) return ev::throwValue(r.value);
-            return r.value;
-        },
-        1, "createObjectURL");
-    ev::setProperty(urlRoot.get(), "createObjectURL", guarded);
-}
-
 void callTick(const ev::Persistent& slot, const char* name) {
     Value fn = slot.get();
     if (!ev::isFunction(fn)) return;
@@ -140,12 +111,13 @@ bool askPending(const ev::Persistent& slot) {
 }  // namespace
 
 void installBrokitIndexedDbJsApi() {
+    wakeNextIndexedDB();
     brokit::api::installIndexedDB();
     brokit::api::installIndexedDBJS();
     adoptGlobalProperty("indexedDB", ev::GlobalKind::Readonly);
     for (const char* name : {"IDBRequest", "IDBOpenDBRequest", "IDBDatabase", "IDBTransaction",
                              "IDBObjectStore", "IDBIndex", "IDBCursor", "IDBCursorWithValue",
-                             "IDBKeyRange"}) {
+                             "IDBFactory", "IDBKeyRange", "IDBRecord", "IDBVersionChangeEvent", "DOMStringList"}) {
         adoptGlobalProperty(name);
     }
 }
@@ -154,6 +126,10 @@ void installBrokitCompressionJsApi() {
     brokit::api::installCompression();
     adoptGlobalProperty("CompressionStream");
     adoptGlobalProperty("DecompressionStream");
+}
+
+void installBrokitZlibJsApi() {
+    brokit::api::installZlib();
 }
 
 void installBrokitSqliteJsApi() {
@@ -211,12 +187,10 @@ void installBrokitGlobals(engine::Engine& engine) {
     bk::installCrypto();
     bk::installSubtleCrypto();
     bk::installEncoding();
-    bk::installTreeWalker();
     bk::installAbortController();
     bk::installStructuredClone();
     bk::installBlob();
     bk::installURLObject();
-    guardCreateObjectURL();
     bk::installProcess();
     markProcessBrowser();
     bk::installOS();
@@ -280,20 +254,6 @@ void installBrokitGlobals(engine::Engine& engine) {
         const std::string& app = engine.appDir();
         bk::setRequireBasePath(std::filesystem::path(std::u8string(app.begin(), app.end())));
         bk::setIndexedDBPath(hostStorageFolder(engine.appDir()));
-    }
-
-    // `document.createTreeWalker`: brokit's treewalker.js hands out an
-    // installer that puts the method on whatever object it is given. Putting
-    // it on Document's prototype rather than the `document` instance is what
-    // makes a DOMParser result (a second Document; host_parser.cpp) answer
-    // too.
-    {
-        Value hook = globalProperty("__brokit_install_createTreeWalker");
-        if (ev::isFunction(hook)) {
-            Value proto = documentHostClass().prototype();
-            ev::CallResult r = ev::call(hook, ev::undefined(), std::span<const Value>(&proto, 1));
-            if (r.thrown) reportBronzeError("brokit createTreeWalker install", r.value);
-        }
     }
 
     if (currentCompartmentId() == 0) {

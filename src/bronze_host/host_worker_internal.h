@@ -4,6 +4,7 @@
 #include "bronze_host/host_class.h"
 #include "bronze_host/host_event_classes.h"
 #include "bronze_host/host_realm_link.h"
+#include "bronze_host/host_worker_listeners.h"
 #include "bronze_host/host_worker_msg.h"
 #include "bronze_host/host_worker_role.h"
 #include "eval/eval.h"
@@ -15,24 +16,46 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
 namespace bro::bronze_host {
 
-inline Value makeWorkerErrorEvent(const std::string& message, const std::string& filename, int lineno) {
-    ObjectBuilder init;
-    init.set("message", ev::fromUtf8(message));
-    init.set("filename", ev::fromUtf8(filename));
-    init.set("lineno", ev::fromDouble(lineno));
-    return makeHostEvent("ErrorEvent", "error", init.get());
+inline Value trustedEvent(Value event) {
+    if (ev::isEvent(event)) ev::setEventFlags(event, ev::EventFlag::Trusted, true);
+    return event;
+}
+
+// A cancelable `error` event; `error` is what was thrown, which only the
+// worker's own side has. A realm without the ErrorEvent class gets an Event
+// with its members.
+inline Value makeWorkerErrorEvent(const std::string& message, const std::string& filename, int lineno,
+                                  Value error = ev::null()) {
+    const ev::Persistent thrown(error);
+    const bool hasClass = ev::isFunction(ev::globalValue("ErrorEvent").value);
+    ObjectBuilder b(hasClass ? ev::createObject()
+                             : ev::makeEvent(ev::undefined(), "error", ev::EventFlag::Cancelable));
+    b.set("message", ev::fromUtf8(message));
+    b.set("filename", ev::fromUtf8(filename));
+    b.set("lineno", ev::fromDouble(lineno));
+    b.set("colno", ev::fromDouble(0));
+    b.set("error", thrown.get());
+    if (!hasClass) return trustedEvent(b.get());
+    b.set("cancelable", ev::fromBool(true));
+    return trustedEvent(makeHostEvent("ErrorEvent", "error", b.get()));
 }
 
 inline Value makeWorkerMessageEvent(const ev::Persistent& data, const std::vector<ev::Persistent>& ports) {
     ObjectBuilder init;
     init.set("data", data.get());
     if (!ports.empty()) init.set("ports", hostArrayOf(ports.size(), [&](size_t i) -> Value { return ports[i].get(); }));
-    return makeHostEvent("MessageEvent", "message", init.get());
+    return trustedEvent(makeHostEvent("MessageEvent", "message", init.get()));
+}
+
+// For a message that does not read back in the realm it was sent to.
+inline Value makeWorkerMessageErrorEvent() {
+    return trustedEvent(makeHostEvent("MessageEvent", "messageerror", ev::createObject()));
 }
 
 // `bro-headless --aot-build` builds a worker unit's module in a worker realm
@@ -141,7 +164,8 @@ public:
         }
         page().onmessage.set(ev::undefined());
         page().onerror.set(ev::undefined());
-        page().listeners.clear();
+        page().onmessageerror.set(ev::undefined());
+        page().events.clear();
         unpinWrapper();
     }
 
@@ -164,54 +188,29 @@ public:
     void unpinWrapper() { page().self.set(ev::undefined()); }
     Value pinnedWrapper() { return page().self.get(); }
 
-    void setOnMessage(Value cb) { page().onmessage.set(cb); }
-    Value getOnMessage() { return page().onmessage.get(); }
-    void setOnError(Value cb) { page().onerror.set(cb); }
-    Value getOnError() { return page().onerror.get(); }
-
-    void addEventListener(const std::string& type, Value fn) {
-        if (!ev::isFunction(fn)) return;
-        ev::Persistent fnP(fn);
-        for (const auto& entry : page().listeners) {
-            if (entry.type == type && ev::toBits(entry.fn.get()) == ev::toBits(fnP.get())) {
-                return;
-            }
-        }
-        page().listeners.push_back({type, std::move(fnP)});
+    // The on* attribute's slot for an event the Worker object is sent.
+    ev::Persistent* handler(std::string_view type) {
+        if (type == "message") return &page().onmessage;
+        if (type == "messageerror") return &page().onmessageerror;
+        return type == "error" ? &page().onerror : nullptr;
     }
 
-    void removeEventListener(const std::string& type, Value fn) {
-        if (!ev::isFunction(fn)) return;
-        ev::Persistent fnP(fn);
-        auto& listeners = page().listeners;
-        for (auto it = listeners.begin(); it != listeners.end(); ++it) {
-            if (it->type == type && ev::toBits(it->fn.get()) == ev::toBits(fnP.get())) {
-                listeners.erase(it);
-                return;
-            }
-        }
-    }
-
-    struct Listener {
-        std::string type;
-        ev::Persistent fn;
-    };
-
-private:
     // The `Worker` object's side, in the realm of the page that made it. Made
     // on first use, there: a role's worker, which no page has an object of,
     // is made and freed on any thread and must hold no root.
     struct PageSide {
         ev::Persistent onmessage;
         ev::Persistent onerror;
+        ev::Persistent onmessageerror;
         ev::Persistent self;
-        std::vector<Listener> listeners;
+        WorkerListeners events;
     };
     PageSide& page() {
         if (!page_) page_ = std::make_unique<PageSide>();
         return *page_;
     }
 
+private:
     void threadFunc();
     static void wakeFromAtomics(void* arg);
 

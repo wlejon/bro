@@ -242,6 +242,7 @@ Win32Window::~Win32Window() {
         applyRelative();
     }
     if (m_fullscreen) SetThreadExecutionState(ES_CONTINUOUS);
+    setKeepAwake(false);
     g_windows.erase(std::remove(g_windows.begin(), g_windows.end(), this), g_windows.end());
     if (m_hwnd) {
         RevokeDragDrop(m_hwnd);
@@ -510,6 +511,31 @@ void Win32Window::setFullscreen(bool fullscreen) {
     SetWindowPlacement(m_hwnd, &m_beforeFullscreen);
     SetWindowPos(m_hwnd, nullptr, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+}
+
+// A power request of its own: fullscreen's thread state neither gives nor
+// takes it.
+bool Win32Window::setKeepAwake(bool on) {
+    if (on == (m_awake != nullptr)) return true;
+    if (!on) {
+        PowerClearRequest(m_awake, PowerRequestDisplayRequired);
+        CloseHandle(m_awake);
+        m_awake = nullptr;
+        return true;
+    }
+    wchar_t why[] = L"The app keeps the display on";
+    REASON_CONTEXT reason{};
+    reason.Version = POWER_REQUEST_CONTEXT_VERSION;
+    reason.Flags = POWER_REQUEST_CONTEXT_SIMPLE_STRING;
+    reason.Reason.SimpleReasonString = why;
+    HANDLE request = PowerCreateRequest(&reason);
+    if (!request || request == INVALID_HANDLE_VALUE) return false;
+    if (!PowerSetRequest(request, PowerRequestDisplayRequired)) {
+        CloseHandle(request);
+        return false;
+    }
+    m_awake = request;
+    return true;
 }
 
 void Win32Window::minimize() {

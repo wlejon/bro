@@ -14,6 +14,8 @@
 #include "dom/animation_timeline.h"
 #include "dom/document.h"
 #include "dom/element.h"
+#include "dom/length_sum.h"
+#include "dom/motion_path.h"
 #include "dom/web_animations.h"
 #include "engine/engine.h"
 
@@ -60,13 +62,16 @@ dom::ProgressTimeline* timelineOf(Value self) {
     return st ? st->timeline.get() : nullptr;
 }
 
-// The timeline's place now, with the layout it is measured in brought up to
-// date.
+// Before the timeline is asked for its place, or for what it finds in the tree.
+void bringLayoutUpToDate(const dom::ProgressTimeline& t) {
+    engine::Engine* eng = hostEngine();
+    if (dom::Element* el = eng ? t.node.get() : nullptr) eng->flushLayoutForRead(el->document());
+}
+
 const dom::ProgressTimeline::Sample* sampleNow(Value self) {
     dom::ProgressTimeline* t = timelineOf(self);
-    engine::Engine* eng = hostEngine();
-    if (!t || !eng) return nullptr;
-    if (dom::Element* el = t->node.get()) eng->flushLayoutForRead(el->document());
+    if (!t || !hostEngine()) return nullptr;
+    bringLayoutUpToDate(*t);
     const dom::ProgressTimeline::Sample& s = t->sample();
     return s.active ? &s : nullptr;
 }
@@ -100,8 +105,54 @@ bool readLength(Value v, std::string& out) {
     return true;
 }
 
-// "25%" as a CSSUnitValue; what is not one number and a unit, as its text.
-Value lengthValue(const std::string& text) {
+// One value of a ViewTimeline's inset: `auto`, or a length or percentage whose
+// unit needs no element to know its size.
+bool isInsetWord(const std::string& word) {
+    if (word == "auto") return true;
+    for (const char* fn : {"calc(", "min(", "max(", "clamp("})
+        if (word.starts_with(fn)) return true;
+    char* end = nullptr;
+    const double v = std::strtod(word.c_str(), &end);
+    if (end == word.c_str() || !std::isfinite(v)) return false;
+    const std::string unit(end);
+    if (unit.empty()) return v == 0;
+    for (const char* known : {"%", "px", "cm", "mm", "q", "Q", "in", "pt", "pc"})
+        if (unit == known) return true;
+    return false;
+}
+
+// The inset a ViewTimeline is made with, one or two values as text or in an
+// array; false for anything else.
+bool readInset(Value inset, std::string& out) {
+    std::vector<std::string> words;
+    if (hostIsArray(inset)) {
+        const Rooted items(inset);
+        const double count = ev::toDouble(ev::getProperty(items.get(), "length"));
+        if (!(count >= 1 && count <= 2)) return false;
+        for (uint32_t i = 0; i < static_cast<uint32_t>(count); ++i) {
+            std::string one;
+            if (!readLength(ev::getElement(items.get(), i), one)) return false;
+            words.push_back(std::move(one));
+        }
+    } else {
+        std::string text;
+        if (!readLength(inset, text)) return false;
+        words = dom::splitValueWords(text);
+        if (words.empty() || words.size() > 2) return false;
+    }
+    for (const std::string& w : words) {
+        if (!isInsetWord(w)) return false;
+        out += (out.empty() ? "" : " ") + w;
+    }
+    return true;
+}
+
+// "25%" as a CSSUnitValue, a calc() that comes to one such too; what is not one
+// number and a unit, as its text.
+Value lengthValue(const std::string& given) {
+    std::string text = given;
+    if (text.ends_with(')'))
+        if (const auto sum = dom::parseLengthSum(text)) text = sum->text();
     char* end = nullptr;
     const double v = std::strtod(text.c_str(), &end);
     if (end == text.c_str()) return ev::fromUtf8(text);
@@ -148,17 +199,8 @@ Value viewTimelineConstructor(Value, std::span<const Value> a) {
             t->node = dom::ElementRef(st->el);
         }
         const Value inset = ev::getProperty(a[0], "inset");
-        if (hostIsArray(inset)) {
-            for (uint32_t i = 0; i < 2; ++i) {
-                const Value item = ev::getElement(inset, i);
-                if (i == 1 && ev::isUndefined(item)) break;
-                std::string one;
-                if (!readLength(item, one)) return ev::throwTypeError("ViewTimeline: inset must be lengths or 'auto'");
-                t->inset += (i ? " " : "") + one;
-            }
-        } else if (!ev::isUndefined(inset) && !readLength(inset, t->inset)) {
-            return ev::throwTypeError("ViewTimeline: inset must be a string or an array of lengths");
-        }
+        if (!ev::isUndefined(inset) && !readInset(inset, t->inset))
+            return ev::throwTypeError("ViewTimeline: inset must be one or two of 'auto', a length or a percentage");
     }
     return makeTimelineValue(std::move(t), true);
 }
@@ -176,6 +218,7 @@ void decorateScrollTimeline(ObjectBuilder& b) {
         // A source that does not scroll now is still the source.
         if (t->kind == dom::ProgressTimeline::Kind::Scroll && t->scroller == dom::ProgressTimeline::Scroller::Self)
             return elementOrNull(t->node.get());
+        bringLayoutUpToDate(*t);
         return elementOrNull(t->sourceElement());
     }, nullptr);
     b.accessor("axis", [](Value self, std::span<const Value>) -> Value {
@@ -187,6 +230,15 @@ void decorateScrollTimeline(ObjectBuilder& b) {
         return s ? makeUnitValue(s->percent, "percent") : ev::null();
     }, nullptr);
     b.accessor("duration", [](Value, std::span<const Value>) -> Value { return makeUnitValue(100, "percent"); }, nullptr);
+    b.def("getCurrentTime", 0, [](Value self, std::span<const Value> a) -> Value {
+        // (The name first: its text may be script's to make.)
+        const std::string range = hasArg(a, 0) ? ev::toUtf8(a[0]) : std::string();
+        const auto* s = sampleNow(self);
+        if (!s) return ev::null();
+        double percent = s->percent;
+        if (!range.empty() && !timelineOf(self)->percentWithin(range, percent)) return ev::null();
+        return makeUnitValue(percent, "percent");
+    });
 }
 
 void decorateViewTimeline(ObjectBuilder& b) {
@@ -275,7 +327,7 @@ Value makeUnitValue(double value, const char* unit) {
 }
 
 Value animationTimeValue(const dom::WebAnimation& rec, double time) {
-    return rec.timeline ? makeUnitValue(time, "percent") : ev::fromDouble(time);
+    return rec.timeline ? makeUnitValue(time, "percent") : ev::fromDouble(roundedTime(time));
 }
 
 bool readAnimationTime(Value v, const dom::WebAnimation& rec, double& out) {
@@ -356,12 +408,7 @@ Value keyframeRangeValue(const dom::WebAnimKeyframe& kf) {
 
 bool parseTimelineValue(Value v, std::shared_ptr<dom::ProgressTimeline>& out) {
     out.reset();
-    if (ev::isUndefined(v)) return true;
-    if (ev::isNull(v)) {
-        // No timeline: one that is never active.
-        out = std::make_shared<dom::ProgressTimeline>();
-        return true;
-    }
+    if (ev::isUndefined(v) || ev::isNull(v)) return true;
     if (auto* st = static_cast<TimelineState*>(g_scrollTimelineClass.unwrap(v))) {
         out = st->timeline;
         return true;
@@ -372,19 +419,30 @@ bool parseTimelineValue(Value v, std::shared_ptr<dom::ProgressTimeline>& out) {
 void attachTimeline(Value animation, Value timelineValue, std::shared_ptr<dom::ProgressTimeline> timeline) {
     const Held h = heldBy(animation);
     if (!h.rec) return;
+    const double now = h.eng->clock().now();
     h.st->timelineOf = timeline;
-    h.st->timeline.set(timeline && ev::isObject(timelineValue) ? timelineValue : ev::undefined());
-    h.mgr->setTimeline(*h.rec, std::move(timeline), h.eng->clock().now());
+    h.st->timeline.set(ev::isObject(timelineValue) ? timelineValue : ev::undefined());
+    h.rec->timelineOrigin = originOfTimeline(timelineValue);
+    const bool none = ev::isNull(timelineValue);
+    if (!none) h.mgr->setNoTimeline(*h.rec, false, now);
+    h.mgr->setTimeline(*h.rec, std::move(timeline), now);
+    if (none) h.mgr->setNoTimeline(*h.rec, true, now);
     h.st->finishDelivered = false;
     if (h.rec->state == dom::WebAnimState::Running) pinAnimation(h.st);
     moved(h);
+    settleAnimationState(h.st->id);
 }
 
 void decorateAnimationTimeline(ObjectBuilder& b) {
     b.accessor("timeline",
                [](Value self, std::span<const Value>) -> Value {
                    const Held h = heldBy(self);
-                   if (!h.rec || !h.rec->timeline) return documentTimelineValue();
+                   if (h.rec && h.rec->noTimeline) return ev::null();
+                   if (!h.rec || !h.rec->timeline) {
+                       // A DocumentTimeline script gave it, or the document's.
+                       if (h.st && !h.st->timelineOf && !ev::isUndefined(h.st->timeline.get())) return h.st->timeline.get();
+                       return documentTimelineValue();
+                   }
                    const std::shared_ptr<dom::ProgressTimeline> t = h.rec->timeline;
                    if (h.st->timelineOf == t && !ev::isUndefined(h.st->timeline.get())) return h.st->timeline.get();
                    if (t->kind == dom::ProgressTimeline::Kind::None) return ev::null();

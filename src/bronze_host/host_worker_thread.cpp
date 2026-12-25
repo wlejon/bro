@@ -37,6 +37,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -55,6 +56,23 @@ struct LoopWake {
     std::function<void()> wake;
 };
 thread_local std::shared_ptr<LoopWake> t_loopWake;
+
+// The calling worker's `error` event, for what throws where only the runtime
+// is there to catch it (an EventTarget's listener, a microtask).
+thread_local std::function<void(Value)> t_uncaught;
+
+void setUncaughtSink(std::function<void(Value)> sink) {
+    t_uncaught = std::move(sink);
+    ev::EventHostHooks hooks;
+    if (t_uncaught) {
+        hooks.report = [](Value thrown) {
+            if (!t_uncaught) return false;
+            t_uncaught(thrown);
+            return true;
+        };
+    }
+    ev::setEventHostHooks(hooks);
+}
 
 // brokit's web and Node APIs, on a worker's thread.
 void installWorkerWebApis() {
@@ -76,6 +94,7 @@ void installWorkerWebApis() {
     markProcessBrowser();
     bk::installOS();
     bk::installPath();
+    wakeNextIndexedDB();
     bk::installIndexedDB();
     bk::installIndexedDBJS();
     bk::installReadableStream();
@@ -114,6 +133,7 @@ void installWorkerWebApis() {
             if (!ev::isUndefined(sc)) ev::registerGlobal("structuredClone", sc);
         }
     }
+    bk::installZlib();
     bk::installNet();
     bk::installNetJS();
     bk::installWebSocketServerJS();
@@ -189,35 +209,17 @@ void WorkerInstance::threadFunc() {
     serverControl.stop = [this] { terminated_.store(true, std::memory_order_release); };
     setWorkerServerControl(&serverControl);
 
-    struct WorkerListener {
-        std::string type;
-        ev::Persistent fn;
-    };
-    std::vector<WorkerListener> workerListeners;
-
-    auto addWorkerListener = [&workerListeners](const std::string& type, Value fn) {
-        if (!ev::isFunction(fn)) return;
-        ev::Persistent fnP(fn);
-        for (const auto& entry : workerListeners) {
-            if (entry.type == type && ev::toBits(entry.fn.get()) == ev::toBits(fnP.get())) {
-                return;
-            }
-        }
-        workerListeners.push_back({type, std::move(fnP)});
+    // What the script gave addEventListener. The on* attributes are read off the
+    // global object at each dispatch.
+    WorkerListeners listeners;
+    const auto scopeHandler = [](const std::string& type) -> Value {
+        if (type != "error" && type != "message" && type != "messageerror" && type != "rtctransform") return ev::undefined();
+        const Value global = ev::globalValue("globalThis").value;
+        return ev::isObject(global) ? ev::getProperty(global, "on" + type) : ev::undefined();
     };
 
-    auto removeWorkerListener = [&workerListeners](const std::string& type, Value fn) {
-        if (!ev::isFunction(fn)) return;
-        ev::Persistent fnP(fn);
-        for (auto it = workerListeners.begin(); it != workerListeners.end(); ++it) {
-            if (it->type == type && ev::toBits(it->fn.get()) == ev::toBits(fnP.get())) {
-                workerListeners.erase(it);
-                return;
-            }
-        }
-    };
-
-    auto dispatchWorkerError = [&](const std::string& msg, const std::string& fn, int line) {
+    // To the page's Worker object, or whoever keeps this shared or service one.
+    auto tellOwner = [this](const std::string& msg, const std::string& fn, int line) {
         if (role_) {
             role_->reportError(msg, fn, line);
         } else {
@@ -228,36 +230,29 @@ void WorkerInstance::threadFunc() {
             errMsg->errorLineno = line;
             postToMain(std::move(errMsg));
         }
-
-        // The handler is rooted the moment it is read: building the event
-        // below allocates, and a raw function Value held across that would be
-        // called at its pre-collection address.
-        // Read at each dispatch, as an event handler attribute is.
-        ev::Persistent cb(ev::undefined());
-        if (Value gt = ev::globalValue("globalThis").value; ev::isObject(gt)) cb.set(ev::getProperty(gt, "onerror"));
-
-        ev::Persistent errEvt(makeWorkerErrorEvent(msg, fn, line));
-
-        if (ev::isFunction(cb.get())) {
-            Value arg = errEvt.get();
-            ev::call(cb.get(), ev::undefined(), std::span<const Value>(&arg, 1));
-        }
-
-        std::vector<ev::Persistent> errorListeners;
-        for (const auto& l : workerListeners) {
-            if (l.type == "error" && ev::isFunction(l.fn.get())) {
-                errorListeners.emplace_back(l.fn.get());
-            }
-        }
-        for (auto& lfn : errorListeners) {
-            Value arg = errEvt.get();
-            ev::call(lfn.get(), ev::undefined(), std::span<const Value>(&arg, 1));
-        }
     };
+
+    // An error nothing caught: `error` at this global, then to the owner,
+    // unless a handler here cancelled it.
+    auto dispatchWorkerError = [&](const std::string& msg, const std::string& fn, int line,
+                                   Value error = ev::null()) {
+        const bool handled = listeners.dispatch(
+            ev::globalValue("globalThis").value, makeWorkerErrorEvent(msg, fn, line, error), "error",
+            scopeHandler("error"), /*scopeError=*/true, [](Value thrown) {
+                LOG_ERROR("[bronze:worker error handler] uncaught %s", thrownValueText(thrown).c_str());
+            });
+        if (!handled) tellOwner(msg, fn, line);
+    };
+    // Out of a handler or a listener.
+    auto reportThrown = [&](Value thrown) { dispatchWorkerError(thrownValueText(thrown), scriptPath_, 0, thrown); };
+    setUncaughtSink(reportThrown);
 
     // WorkerGlobalScope's self is a readonly attribute (the window's is
     // [Replaceable]; host_global_kinds.h).
     registerHostGlobal("self", ev::globalValue("globalThis").value, ev::GlobalKind::Readonly);
+
+    ev::setGlobalValue("isSecureContext", ev::fromBool(true));
+    ev::setGlobalValue("crossOriginIsolated", ev::fromBool(false));
 
     auto jsPostMessage = [this](Value, std::span<const Value> args) -> Value {
         if (args.empty()) return ev::undefined();
@@ -280,6 +275,8 @@ void WorkerInstance::threadFunc() {
     ev::setGlobalValue("onerror", ev::null());
     if (!role_) {
         ev::setGlobalValue("onmessage", ev::null());
+        ev::setGlobalValue("onmessageerror", ev::null());
+        ev::setGlobalValue("onrtctransform", ev::null());
         ev::setGlobalFunction("postMessage", 2, jsPostMessage);
     }
     ev::setGlobalFunction("close", 0, [this](Value, std::span<const Value>) -> Value {
@@ -287,20 +284,23 @@ void WorkerInstance::threadFunc() {
         return ev::undefined();
     });
 
-    auto jsAddEventListener = [&addWorkerListener](Value, std::span<const Value> args) -> Value {
-        if (args.size() >= 2 && ev::isString(args[0]) && ev::isFunction(args[1])) {
-            addWorkerListener(ev::toUtf8(args[0]), args[1]);
-        }
+    ev::setGlobalFunction("addEventListener", 2, [&listeners](Value, std::span<const Value> args) -> Value {
+        listeners.add(args);
         return ev::undefined();
-    };
-    auto jsRemoveEventListener = [&removeWorkerListener](Value, std::span<const Value> args) -> Value {
-        if (args.size() >= 2 && ev::isString(args[0]) && ev::isFunction(args[1])) {
-            removeWorkerListener(ev::toUtf8(args[0]), args[1]);
-        }
+    });
+    ev::setGlobalFunction("removeEventListener", 2, [&listeners](Value, std::span<const Value> args) -> Value {
+        listeners.remove(args);
         return ev::undefined();
-    };
-    ev::setGlobalFunction("addEventListener", 2, jsAddEventListener);
-    ev::setGlobalFunction("removeEventListener", 2, jsRemoveEventListener);
+    });
+    ev::setGlobalFunction("reportError", 1, [&](Value, std::span<const Value> args) -> Value {
+        if (args.empty()) return ev::throwTypeError("reportError: 1 argument required");
+        reportThrown(args[0]);
+        return ev::undefined();
+    });
+    ev::setGlobalFunction("dispatchEvent", 1, [&](Value, std::span<const Value> args) -> Value {
+        return listeners.dispatchEvent(ev::globalValue("globalThis").value, args, /*scope=*/true, scopeHandler,
+                                       reportThrown);
+    });
 
     bootMarks[0] = BootClock::now();
     if (!confined_) {
@@ -364,22 +364,10 @@ void WorkerInstance::threadFunc() {
             ev::GlobalValue gt = ev::globalValue("globalThis");
             return (gt.found && ev::isObject(gt.value)) ? gt.value : ev::undefined();
         };
-        sink.dispatch = [&workerListeners](Value evtV) {
-            ev::Persistent evt(evtV);
-            ev::Persistent typeV(ev::getProperty(evt.get(), "type"));
-            const std::string type = ev::toUtf8(typeV.get());
-            std::vector<ev::Persistent> fns;
-            for (const auto& l : workerListeners) {
-                if (l.type == type && ev::isFunction(l.fn.get())) fns.emplace_back(l.fn.get());
-            }
-            for (auto& fn : fns) {
-                Value arg = evt.get();
-                ev::CallResult r = ev::call(fn.get(), ev::undefined(), std::span<const Value>(&arg, 1));
-                if (r.thrown) {
-                    LOG_ERROR("[bronze:worker %s listener] uncaught %s", type.c_str(),
-                              thrownValueText(r.value).c_str());
-                }
-            }
+        // (Its on* attribute has run: host_rejection_events.cpp.)
+        sink.dispatch = [&listeners, &reportThrown](Value evt) {
+            listeners.dispatch(ev::globalValue("globalThis").value, evt, ev::toUtf8(ev::getProperty(evt, "type")),
+                               ev::undefined(), /*scopeError=*/false, reportThrown);
         };
         sink.onReported = [] { setTestFailure(true); };
         installRejectionTracking(std::move(sink));
@@ -510,6 +498,14 @@ void WorkerInstance::threadFunc() {
     opts.moduleRegistry = true;
     applyCodeCacheOptions(opts);
 
+    // new Function in a worker of the app's own; a confined one compiles nothing
+    // from a string.
+    if (!confined_) {
+        ev::setDynamicFunctionHook([](ev::DynamicFunctionKind kind, std::span<const Value> args) {
+            return bronze::eval::evalFunction(kind, args);
+        });
+    }
+
     // import() of a path made up as it runs, answered as the page's is (eval.cpp)
     // with this worker's own mounts and globals. (The hook is this thread's.)
     ev::setDynamicImportHook([this](Value specifier, const std::string& referrer) {
@@ -543,7 +539,7 @@ void WorkerInstance::threadFunc() {
             if (!terminated_.load(std::memory_order_acquire)) {
                 LOG_ERROR("worker '%s' aborted: %s%s%s", scriptPath_.c_str(), s.terminationReason.c_str(),
                           s.terminationSite.empty() ? "" : "\n    at ", s.terminationSite.c_str());
-                dispatchWorkerError(s.terminationReason, scriptPath_, 0);
+                tellOwner(s.terminationReason, scriptPath_, 0);  // nothing of the script's runs any more
             }
             terminated_.store(true, std::memory_order_release);
             return false;
@@ -638,7 +634,7 @@ void WorkerInstance::threadFunc() {
                     errStr = thrownValueText(thrown.get());
                 }
                 LOG_ERROR("worker script execution failed for %s: %s", resolvedPath.string().c_str(), errStr.c_str());
-                dispatchWorkerError(errStr, resolvedPath.string(), lineno);
+                dispatchWorkerError(errStr, resolvedPath.string(), lineno, thrown.get());
                 if (role_) role_->scriptRan(false, errStr);
             } else if (role_) {
                 role_->scriptRan(true, std::string());
@@ -689,39 +685,17 @@ void WorkerInstance::threadFunc() {
                     if (data.thrown) {
                         LOG_ERROR("[bronze:worker] dropping a message that does not deserialize: %s",
                                   thrownValueText(data.value).c_str());
-                        continue;
                     }
-                    ev::Persistent dataRoot(data.value);
-                    ev::Persistent evObjRoot(makeWorkerMessageEvent(dataRoot, ports));
-
+                    const bool transform = msg->rtcTransform && !data.thrown;
+                    const char* type = data.thrown ? "messageerror" : transform ? "rtctransform" : "message";
+                    ev::Persistent event(data.thrown ? makeWorkerMessageErrorEvent()
+                                         : transform ? beginRtcTransform(std::move(msg->rtcTransform), data.value)
+                                                     : makeWorkerMessageEvent(ev::Persistent(data.value), ports));
+                    if (transform && !ev::isObject(event.get())) continue;
                     // The handler as it is now: an earlier message's handler may
                     // have replaced it (Monaco's worker swaps onmessage on its first).
-                    Value gtVal = ev::globalValue("globalThis").value;
-                    Value cb = ev::isObject(gtVal) ? ev::getProperty(gtVal, "onmessage") : ev::undefined();
-                    if (ev::isFunction(cb)) {
-                        ev::Persistent cbRoot(cb);
-                        Value event = evObjRoot.get();
-                        ev::CallResult r = ev::call(cbRoot.get(), ev::undefined(), std::span<const Value>(&event, 1));
-                        if (r.thrown) {
-                            std::string errStr = thrownValueText(r.value);
-                            dispatchWorkerError(errStr, scriptPath_, 0);
-                        }
-                    }
-
-                    std::vector<ev::Persistent> msgListeners;
-                    for (const auto& l : workerListeners) {
-                        if (l.type == "message" && ev::isFunction(l.fn.get())) {
-                            msgListeners.emplace_back(l.fn.get());
-                        }
-                    }
-                    for (auto& lfn : msgListeners) {
-                        Value event = evObjRoot.get();
-                        ev::CallResult r = ev::call(lfn.get(), ev::undefined(), std::span<const Value>(&event, 1));
-                        if (r.thrown) {
-                            std::string errStr = thrownValueText(r.value);
-                            dispatchWorkerError(errStr, scriptPath_, 0);
-                        }
-                    }
+                    listeners.dispatch(ev::globalValue("globalThis").value, event.get(), type, scopeHandler(type),
+                                       /*scopeError=*/false, reportThrown);
                     if (ev::microtasksPending()) ev::drainMicrotasks();
                 }
 
@@ -874,6 +848,7 @@ void WorkerInstance::threadFunc() {
         t_loopWake->wake = nullptr;
     }
     setWorkerServerControl(nullptr);
+    setUncaughtSink(nullptr);
     bronze::eval::endThreadPrograms();
     alive_.store(false, std::memory_order_release);
 }

@@ -2,6 +2,7 @@
 // file filter may say, and the `<input accept>` mapping. The native dialogs
 // themselves are the active WindowSystem's DialogBackend.
 #include "platform/dialogs.h"
+#include "platform/printing.h"
 #include "platform/window_system.h"
 #include "util/log.h"
 #include "util/page_pump.h"
@@ -24,6 +25,7 @@ bool s_autoAnswerChosen = false;
 std::vector<std::string> s_queuedPicks;
 std::string s_lastFileFilter;
 Dialogs::PickHook s_pickHook;
+Dialogs::ScriptDialogHook s_scriptDialogHook;
 // The answer an agent gave for the next file, folder or save dialog of a
 // window (bro-ctl pick): empty paths are a cancel. Consumed by that dialog.
 std::optional<std::vector<std::string>> s_agentAnswer;
@@ -177,7 +179,11 @@ std::string patternFromAccept(const std::string& accept) {
             if (tok[0] == '.') {
                 add(tok.substr(1));
             } else if (tok == "image/*") {
-                add("png"); add("jpg"); add("jpeg"); add("gif"); add("webp"); add("bmp");
+                // What bro decodes (bro.image.canDecode); HEIC where the system does.
+                for (const char* ext : {"png", "jpg", "jpeg", "gif", "webp", "bmp", "apng", "avif", "heic", "heif", "jxl", "svg",
+                                        "ico", "tif", "tiff", "exr", "hdr", "psd", "psb", "dng", "cr3", "dds", "qoi", "tga",
+                                        "pbm", "pgm", "ppm", "pnm", "pam", "pfm"})
+                    add(ext);
             } else if (tok == "audio/*") {
                 // What bro decodes (bro.media.canDecode): M4A/M4B too, which
                 // the platform's AAC decoder plays where there is one.
@@ -216,6 +222,11 @@ void Dialogs::answerNextFileDialog(std::vector<std::string> paths) {
 
 bool Dialogs::hasAgentAnswer() { return s_agentAnswer.has_value(); }
 
+bool Dialogs::openPrintDialog(PrintJob job) {
+    if (!s_interactive || s_agentAnswer) return false;
+    return platform::openPrintDialog(s_window, std::move(job));
+}
+
 void Dialogs::setAutoDialogAnswer(bool accept) {
     s_autoAccept = accept;
     s_autoAnswerChosen = true;
@@ -223,6 +234,10 @@ void Dialogs::setAutoDialogAnswer(bool accept) {
 
 void Dialogs::setPickHook(PickHook hook) {
     s_pickHook = std::move(hook);
+}
+
+void Dialogs::setScriptDialogHook(ScriptDialogHook hook) {
+    s_scriptDialogHook = std::move(hook);
 }
 
 std::optional<bool> Dialogs::askPermission(const std::string& message) {
@@ -249,6 +264,7 @@ bool Dialogs::cancelBlocking() {
 bool Dialogs::blockingCancelRequested() { return s_cancelBlocking.load(std::memory_order_acquire); }
 
 void Dialogs::showAlert(const std::string& message) {
+    if (s_scriptDialogHook && s_scriptDialogHook("alert", message, {})) return;
     if (!s_interactive) {
         LOG_INFO("[alert] %s", message.c_str());
         return;
@@ -257,6 +273,8 @@ void Dialogs::showAlert(const std::string& message) {
 }
 
 bool Dialogs::showConfirm(const std::string& message) {
+    if (s_scriptDialogHook)
+        if (const auto answer = s_scriptDialogHook("confirm", message, {})) return answer->accepted;
     if (!s_interactive) {
         LOG_INFO("[confirm] %s -> %s", message.c_str(), s_autoAccept ? "OK" : "Cancel");
         return s_autoAccept;
@@ -266,6 +284,9 @@ bool Dialogs::showConfirm(const std::string& message) {
 
 std::optional<std::string> Dialogs::showPrompt(const std::string& message,
                                                const std::string& defaultText) {
+    if (s_scriptDialogHook)
+        if (const auto answer = s_scriptDialogHook("prompt", message, defaultText))
+            return answer->accepted ? std::optional<std::string>(answer->text) : std::nullopt;
     if (!s_interactive) {
         LOG_INFO("[prompt] %s -> %s", message.c_str(),
                  s_autoAccept ? defaultText.c_str() : "(cancelled)");

@@ -207,16 +207,19 @@ assert(!finishNow, 'finish() queues onfinish rather than firing it inside the ca
 advanceTime(16);
 assert(finishNow, 'onfinish fired on the next task');
 {
-    // Cancelled before its finish event ran: none fires, the promise had
-    // resolved first.
+    // Cancelled before its finish event went out: both do, in the order they
+    // happened, and the promise had resolved first.
     const a6c = b6b.animate([{ opacity: 0 }, { opacity: 1 }], 5000);
     const order = [];
-    a6c.onfinish = () => order.push('finish');
+    a6c.onfinish = (e) => order.push(e.type + (e.target === a6c));
+    a6c.oncancel = (e) => order.push(e.type + e.currentTime + (e instanceof AnimationPlaybackEvent));
     a6c.finished.then(() => order.push('promise'));
     a6c.finish();
     a6c.cancel();
+    requestAnimationFrame(() => order.push('frame'));
     advanceTime(16);
-    assert(order.join() === 'promise', 'a cancelled animation fires no queued finish, got ' + order.join());
+    assert(order.join() === 'promise,finishtrue,cancelnulltrue,frame',
+           'finish, then cancel, before the frame callbacks, got ' + order.join());
 }
 near(a6b.currentTime, 5000, 1, 'finish() seeks to end');
 flush();
@@ -238,7 +241,7 @@ a7.finished.catch((e) => { rejectedWithAbort = (e && e.name === 'AbortError'); }
 a7.oncancel = () => { oncancelFired = true; };
 advanceTime(300);
 a7.cancel();
-assert(oncancelFired, 'oncancel fired synchronously');
+assert(!oncancelFired, 'cancel() queues oncancel rather than firing it inside the call');
 assert(a7.playState === 'idle', 'canceled → idle');
 assert(a7.currentTime === null, 'canceled → currentTime null');
 flush();
@@ -253,6 +256,7 @@ a7.play();
 assert(a7.playState === 'running', 'play() after cancel restarts');
 near(a7.currentTime, 0, 20, 'restart begins at 0');
 advanceTime(1500);
+assert(oncancelFired, 'oncancel fired with the next frame');
 assert(a7.playState === 'finished', 'restarted animation finishes');
 
 // ---------------------------------------------------------------------------

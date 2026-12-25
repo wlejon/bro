@@ -306,7 +306,7 @@
     }
 
     async function throughWorker(input, init, direct) {
-        const given = input instanceof g.Request ? input.url : String(input);
+        const given = input instanceof g.Request ? input._given : String(input);  // as the page wrote it
         const url = new g.URL(given, here());
         if (!/^(https?|bro):$/.test(url.protocol)) return direct(input, init);
         let request = new g.Request(input, init);

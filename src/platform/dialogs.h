@@ -9,6 +9,7 @@
 namespace bro::platform {
 
 class Window;
+struct PrintJob;
 
 /// The native half of a dialog, which the active WindowSystem provides.
 /// Dialogs (below) owns the policy — who answers, filter validation — and
@@ -107,6 +108,17 @@ public:
     /// Headless exposes this as `setDialogAnswer()`.
     static void setAutoDialogAnswer(bool accept);
 
+    /// Asked before alert, confirm and prompt are shown or answered: a DevTools
+    /// client's answer (src/cdp), or nullopt when there is none and they go on
+    /// as above. `type` is "alert", "confirm" or "prompt".
+    struct ScriptAnswer {
+        bool accepted = false;
+        std::string text;  // prompt's
+    };
+    using ScriptDialogHook = std::function<std::optional<ScriptAnswer>(const char* type, const std::string& message,
+                                                                       const std::string& defaultText)>;
+    static void setScriptDialogHook(ScriptDialogHook hook);
+
     /// Called on the main thread with the paths every file, folder and save
     /// dialog (sync, async, `<input type=file>`) answered with, before the
     /// caller sees them: the engine grants them to the app (the powerbox,
@@ -153,6 +165,11 @@ public:
     static void openFileDialogAsync(const std::string& filter, bool allowMultiple, FileDialogDone done);
     static void openFolderDialogAsync(const std::string& defaultLocation, bool allowMultiple, FileDialogDone done);
     static void saveFileDialogAsync(const std::string& filter, const std::string& defaultName, FileDialogDone done);
+    /// The system's print dialog for `job` (platform/printing.h), without
+    /// blocking. False, and nothing opened, when there is no user to ask, an
+    /// agent's answer waits for the next file dialog, or the system has none:
+    /// the caller asks where to save instead.
+    static bool openPrintDialog(PrintJob job);
     /// Settle the async dialogs answered since the last call; once a frame.
     static void pumpAsync();
 

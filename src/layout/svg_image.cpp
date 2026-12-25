@@ -3,6 +3,8 @@
 #include "layout/svg_paint.h"
 #include "dom/document.h"
 #include "dom/element.h"
+#include "dom/svg_animation.h"
+#include "render/animated_image.h"
 #include "render/command_buffer.h"
 #include "render/font_generation.h"
 #include "render/image_store.h"
@@ -33,6 +35,9 @@ struct SvgImageDoc {
 std::shared_ptr<SvgImageDoc> parseSvgImage(const char* data, size_t len) {
     auto out = std::make_shared<SvgImageDoc>();
     out->doc = std::make_unique<dom::Document>(dom::Document::Unlisted{});
+    // (engine/default_styles.h says the same to a page's SVG.)
+    out->doc->addUserAgentSheet("svg, marker, symbol, pattern { overflow: hidden }"
+                                "svg *, svg { transform-origin: 0 0 }");
     if (!out->doc->parseXml(std::string(data, len))) return nullptr;
     dom::Element* root = out->doc->documentElement();
     if (!root || svgcommon::lower(root->tagName()) != "svg") return nullptr;
@@ -113,8 +118,8 @@ bool painter(render::Renderer* r, const char* data, size_t len, float w, float h
 
 } // namespace
 
-void paintSvgImage(render::Renderer* r, const render::DecodedImage& img, float x, float y, float w, float h) {
-    if (!r || img.svgMarkup.empty()) return;
+bool paintSvgImage(render::Renderer* r, const render::DecodedImage& img, float x, float y, float w, float h) {
+    if (!r || img.svgMarkup.empty()) return false;
     // Parsed once per image (the page thread's), bounded: an evicted image
     // reparses if it paints again. Recorded once per image and size too: a
     // recording renderer gets the commands it recorded the first time, at
@@ -125,6 +130,7 @@ void paintSvgImage(render::Renderer* r, const render::DecodedImage& img, float x
         std::shared_ptr<SvgImageDoc> doc;
         float recW = 0, recH = 0;
         uint64_t fontGen = 0;
+        double start = -1, time = 0;   // its animations' clock
         std::shared_ptr<const render::CommandBuffer> recorded;
     };
     thread_local std::unordered_map<uint64_t, Entry> cache;
@@ -134,11 +140,27 @@ void paintSvgImage(render::Renderer* r, const render::DecodedImage& img, float x
         it = cache.emplace(img.id, Entry{parseSvgImage(img.svgMarkup.data(), img.svgMarkup.size())}).first;
     }
     Entry& e = it->second;
-    if (!e.doc) return;
+    if (!e.doc) return false;
+    // Its own animations run on the clock animated images do, from when it is
+    // first painted, and only while it is painted.
+    dom::SvgAnimations* svg = e.doc->doc->svgAnimations();
+    const bool animated = svg && svg->any();
+    if (animated) {
+        const double now = render::imageAnimationClock();
+        if (e.start < 0) e.start = now;
+        if (now - e.start != e.time) {
+            e.time = now - e.start;
+            e.doc->doc->setAnimationClock([t = e.time] { return t; });
+            e.doc->doc->resolveStyles();
+            svg->takeEvents();
+            if (svg->takeChanged()) e.recorded.reset();
+        }
+        if (svg->animating()) render::scheduleImageRepaint(e.doc.get(), now + 1.0);
+    }
     auto* rec = dynamic_cast<render::RecordingRenderer*>(r);
     if (!rec) {
         paintDoc(r, *e.doc, x, y, w, h);
-        return;
+        return animated;
     }
     const uint64_t curFontGen = render::fontGeneration();
     if (!e.recorded || e.recW != w || e.recH != h || e.fontGen != curFontGen) {
@@ -156,6 +178,7 @@ void paintSvgImage(render::Renderer* r, const render::DecodedImage& img, float x
     rec->translate(x, y);
     rec->recordSpan(e.recorded);
     rec->restore();
+    return animated;
 }
 
 void installSvgImagePainter() { render::setSvgPainter(&painter); }

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" id="root" viewBox="0 0 100 100" preserveAspectRatio="none">
+  <style>#styled { fill: rgb(0, 128, 0) }</style>
+  <rect id="styled" x="10" y="20" width="50" height="40"/>
+  <rect id="moved" width="10" height="10">
+    <animate attributeName="x" from="0" to="80" dur="1s" fill="freeze"/>
+  </rect>
+  <script><![CDATA[
+    window.ran = document.documentElement.id + (1 < 2 ? ' ran' : '');
+    document.addEventListener('keydown', (e) => { window.key = e.key; });
+  ]]></script>
+</svg>

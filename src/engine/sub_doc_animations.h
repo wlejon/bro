@@ -4,7 +4,7 @@
 // <iframe>'s, a bro.window.open() window's, a system panel's, laid out in
 // SystemPanels::layout and ticked as a record does). The app document's are the
 // engine's own, ticked by the frame's layout pass; a sub-document is styled
-// and laid out on the main thread (recordSubDoc), which ticks these the same
+// and laid out on the main thread (recordHostedDoc), which ticks these the same
 // way: the resolve starts and samples them at the scaled clock (attach), the
 // tick after it advances them and queues their events, and what is animating
 // or just finished is marked for the next pass once the pass has cleared the

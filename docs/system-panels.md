@@ -22,7 +22,7 @@ Both scans match panels by relative path (`menu.html`, `settings/video.html`, et
 | Panel | File | Visibility flag | Shown via |
 |---|---|---|---|
 | Menu bar | `system/menu.html` | `MenuBar::visible` | `bro.menu.show()` (app-facing, opt-in; hidden by default) |
-| Perf HUD | `system/perf.html` | overlay toggle | `system_toggle_perf` action (default `F8`): frame/phase timings plus a "Secondary windows" section (one row per live `bro.window.open` window, hidden when there are none) |
+| Perf HUD | `system/perf.html` | overlay toggle | `system_toggle_perf` action (default `F8`; the page's `keydown` comes first and may cancel it): frame/phase timings plus a "Secondary windows" section (one row per live `bro.window.open` window, hidden when there are none) |
 | Preferences modal | `system/nav.html` + `system/settings/{graphics,audio,input}.html` | `SystemPanels::settingsVisible()` | Ctrl+, (Cmd+, on macOS), the `system_toggle_settings` action, or the `__system.preferences` menu item |
 | Splash screen | `system/splash.html` | `Engine::splash().splashVisible()` | shown automatically at startup if `splash().splashEnabled()`; dismisses itself (see "Background work" below) |
 | Captions | `system/captions.html` | `Engine::captionsShown()` | while `captions.show` or `captions.indicators` is on: the app's captions and the sound indicators, polled from `__bro.captions.state()` every 50 ms. It never takes the pointer: hit testing skips it |

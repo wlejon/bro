@@ -4,9 +4,12 @@
 #include "dom/element_scroll.h"
 #include "dom/shadow_root.h"
 
+#include <algorithm>
 #include <atomic>
+#include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace bro::dom {
 
@@ -89,20 +92,65 @@ void Element::setScrollLeftValue(float v) {
 void Element::notePathDirty(bool style, bool layout) {
     notePaintChanged();
     if (layout && document_) document_->promoteLayoutDirty();
+    const Node* child = this;
     for (Node* p = parent_; p; ) {
         if (p->nodeType() == NodeType::Element) {
             auto* e = static_cast<Element*>(p);
+            e->noteMarkedChild(child, style, layout);
             if (style) e->styleDescDirty_ = true;
             if (layout) e->layoutDescDirty_ = true;
+            child = p;
             p = p->parentNode();
         } else if (p->nodeType() == NodeType::DocumentFragment) {
             // A shadow root: the walk reaches its children from the host.
             auto* sr = dynamic_cast<ShadowRoot*>(p);
+            child = nullptr;
             p = sr ? static_cast<Node*>(sr->host()) : nullptr;
         } else {
+            child = p;
             p = p->parentNode();
         }
     }
+}
+
+namespace {
+constexpr size_t kLongList = 64;   // children
+constexpr size_t kFewMarked = 32;
+}
+
+void Element::noteMarkedChild(const Node* child, bool style, bool layout) {
+    if (!marked_) {
+        if (childNodes().size() < kLongList) return;
+        marked_ = std::make_unique<MarkedChildren>();
+    }
+    const auto add = [child](std::vector<const Node*>& list, bool& all, bool flagged) {
+        if (all) return;
+        if (child && std::find(list.begin(), list.end(), child) != list.end()) return;
+        // Flagged with nothing on record: marked while the list was short.
+        if (!child || (flagged && list.empty()) || list.size() >= kFewMarked) {
+            all = true;
+            list.clear();
+            return;
+        }
+        list.push_back(child);
+    };
+    if (style) add(marked_->style, marked_->allStyle, styleDescDirty_);
+    if (layout) add(marked_->layout, marked_->allLayout, layoutDescDirty_);
+}
+
+bool Element::takeMarkedChildren(bool style, std::vector<const Node*>& out) {
+    out.clear();
+    if (!marked_) return false;
+    auto& list = style ? marked_->style : marked_->layout;
+    bool& all = style ? marked_->allStyle : marked_->allLayout;
+    // In a shadow tree, or over one, the children a walk goes through are not
+    // the ones the marks came through.
+    const bool known = (style ? styleDescDirty_ : layoutDescDirty_) && !all && !list.empty() && !hasShadow() &&
+                       !containingShadowRoot();
+    if (known) out.swap(list);
+    list.clear();
+    all = false;
+    return known;
 }
 
 void Element::markDirty() {
@@ -179,7 +227,7 @@ void Element::markInlineStyleDirty() {
 // control, so redirect there.
 static bool layoutOwnsChildren(const Element* e) {
     std::string_view tag = e->tagName();
-    return tag != "SELECT" && tag != "TEXTAREA" && tag != "SVG" && !Element::isFrameHostTag(tag);
+    return tag != "SELECT" && tag != "TEXTAREA" && tag != "SVG" && !e->isFrameHost();
 }
 
 void Element::markStructureDirty() {

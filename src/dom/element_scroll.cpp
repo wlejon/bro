@@ -126,11 +126,7 @@ void setElementScrollTop(Element* el, double v) {
         if (clamped != prev && !el->scrollAbsorbed()) doc->markPaintDirty();
     }
 
-    if (requested != prev) {
-        Event evt("scroll", false, false);
-        evt.setIsTrusted(true);
-        dispatchDomEvent(el, evt);
-    }
+    if (requested != prev) dispatchScroll(el, "scroll");
 }
 
 void setElementScrollLeft(Element* el, double v) {
@@ -146,11 +142,7 @@ void setElementScrollLeft(Element* el, double v) {
         if (Document* doc = el->document()) doc->markPaintDirty();
     }
 
-    if (clamped != prev) {
-        Event evt("scroll", false, false);
-        evt.setIsTrusted(true);
-        dispatchDomEvent(el, evt);
-    }
+    if (clamped != prev) dispatchScroll(el, "scroll");
 }
 
 void scrollElementBy(Element* el, double delta) {

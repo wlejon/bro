@@ -2,6 +2,8 @@
 #include "bronze_host/host_dom_lists.h"
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_compartment.h"
+#include "bronze_host/host_custom_elements.h"
+#include "bronze_host/host_node.h"
 #include "bronze_host/host_html_interfaces.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_values.h"
@@ -9,6 +11,8 @@
 #include "bronze_host/host_node_sweep.h"
 #include "bronze_host/host_events.h"
 #include "bronze_host/host_runtime.h"
+#include "bronze_host/host_trusted_types.h"
+#include "dom/custom_registry.h"
 #include "dom/declarative_shadow.h"
 #include "dom/event.h"
 #include "dom/node_handle.h"
@@ -19,8 +23,11 @@
 #include "dom/document.h"
 #include "dom/text_node.h"
 
+#include <memory>
+#include <optional>
 #include <span>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace bro::bronze_host {
@@ -51,11 +58,21 @@ dom::HtmlShadowOptions htmlShadowOptions(Value options) {
     return out;
 }
 
-void decorateShadowRootProto(ObjectBuilder& b) {
-    // An EventTarget on the composed path: listeners here hear events from
-    // inside the shadow tree (and slotchange), dispatchEvent targets the root.
-    installElementEventTarget(b, nullptr, "ShadowRoot");
+dom::Document* documentOfRoot(dom::ShadowRoot* root) {
+    if (dom::Document* doc = root->document()) return doc;
+    if (root->host() && root->host()->document()) return root->host()->document();
+    return currentHostDocument();
+}
 
+// Whether the element's custom element class has turned shadow roots off
+// (disabledFeatures).
+bool shadowDisabledFor(dom::Element* el) {
+    if (!customElementsInUse()) return false;
+    const CustomElementDefRef def = customDefinitionFor(el);
+    return def && def->shadowDisabled;
+}
+
+void decorateShadowRootProto(ObjectBuilder& b) {
     b.accessor("nodeType", [](Value, std::span<const Value>) -> Value {
         return ev::fromDouble(11);
     }, nullptr);
@@ -86,18 +103,17 @@ void decorateShadowRootProto(ObjectBuilder& b) {
         [](Value self_, std::span<const Value>) -> Value {
             HostNodeState* st = hostNodeStateOfValue(self_);
             if (!st || !st->shadowRoot) return ev::undefined();
-            return ev::fromUtf8(st->shadowRoot->innerHTML());
+            return ev::fromUtf8(dom::serializeHtmlWithShadow(st->shadowRoot, dom::HtmlShadowOptions{}));
         },
         [](Value self_, std::span<const Value> a) -> Value {
             HostNodeState* st = hostNodeStateOfValue(self_);
             if (!st || !st->shadowRoot) return ev::undefined();
-            Value v = argAt(a, 0);
-            std::string html = (ev::isUndefined(v) || ev::isNull(v)) ? "" : ev::toUtf8(v);
-            dom::Document* doc = st->shadowRoot->document();
-            if (!doc && st->shadowRoot->host()) doc = st->shadowRoot->host()->document();
-            if (!doc) doc = currentHostDocument();
-            st->shadowRoot->setInnerHTML(html, doc);
-            upgradeCustomElementsInSubtree(st->shadowRoot);
+            const ev::Persistent receiver(self_);
+            const std::string html = trustedSinkTextOrEmpty(argAt(a, 0), TrustedKind::Html, "ShadowRoot innerHTML");
+            if (!st->shadowRoot) return ev::undefined();
+            CustomChildrenReplaced replaced(st->shadowRoot);
+            st->shadowRoot->setInnerHTML(html, documentOfRoot(st->shadowRoot));
+            replaced.finish();
             return ev::undefined();
         });
 
@@ -115,12 +131,12 @@ void decorateShadowRootProto(ObjectBuilder& b) {
     b.def("setHTMLUnsafe", 1, [](Value self_, std::span<const Value> a) -> Value {
         HostNodeState* st = hostNodeStateOfValue(self_);
         if (!st || !st->shadowRoot) return ev::undefined();
-        const std::string html = hostDomString(argAt(a, 0));
-        dom::Document* doc = st->shadowRoot->document();
-        if (!doc && st->shadowRoot->host()) doc = st->shadowRoot->host()->document();
-        if (!doc) doc = currentHostDocument();
-        dom::setHtmlUnsafe(st->shadowRoot, html, doc);
-        upgradeCustomElementsInSubtree(st->shadowRoot);
+        const ev::Persistent receiver(self_);
+        const std::string html = trustedSinkText(argAt(a, 0), TrustedKind::Html, "ShadowRoot setHTMLUnsafe");
+        if (!st->shadowRoot) return ev::undefined();
+        CustomChildrenReplaced replaced(st->shadowRoot);
+        dom::setHtmlUnsafe(st->shadowRoot, html, documentOfRoot(st->shadowRoot));
+        replaced.finish();
         return ev::undefined();
     });
 
@@ -218,56 +234,96 @@ void decorateShadowRootProto(ObjectBuilder& b) {
         [](Value self_, std::span<const Value> a) -> Value {
             HostNodeState* st = hostNodeStateOfValue(self_);
             if (!st || !st->shadowRoot) return ev::undefined();
-            dom::Document* doc = st->shadowRoot->document();
-            if (!doc && st->shadowRoot->host()) doc = st->shadowRoot->host()->document();
-            if (!doc) doc = currentHostDocument();
-            // (Marked as ShadowRoot::setInnerHTML marks it: the layout tree
-            // holds the children until it is built again.)
-            const bool hadChildren = !st->shadowRoot->childNodes().empty();
-            for (auto* child : st->shadowRoot->childNodes()) {
-                child->setParent(nullptr);
-                if (doc) doc->freeNode(child);
-            }
-            st->shadowRoot->takeChildren();
-            st->shadowRoot->invalidateSlots();
-            if (hadChildren && st->shadowRoot->host()) st->shadowRoot->host()->markStructureDirty();
-            Value v = argAt(a, 0);
-            if (!ev::isUndefined(v) && !ev::isNull(v) && doc) {
-                std::string text = ev::toUtf8(v);
-                if (!text.empty()) {
-                    st->shadowRoot->appendChild(doc->createTextNode(text));
-                }
-            }
+            const ev::Persistent receiver(self_);
+            const Value v = argAt(a, 0);
+            const std::string text = ev::isUndefined(v) || ev::isNull(v) ? std::string() : hostDomString(v);
+            dom::ShadowRoot* root = st->shadowRoot;
+            if (!root) return ev::undefined();
+            dom::Document* doc = documentOfRoot(root);
+            hostReplaceChildren(root, text.empty() || !doc ? nullptr : doc->createTextNode(text));
             return ev::undefined();
         });
 
-    b.def("append", 1, [](Value self_, std::span<const Value> a) -> Value {
+    b.accessor("slotAssignment", [](Value self_, std::span<const Value>) -> Value {
         HostNodeState* st = hostNodeStateOfValue(self_);
         if (!st || !st->shadowRoot) return ev::undefined();
-        for (const Value& v : a) {
-            if (dom::Node* child = hostNodeOf(v)) {
-                hostInsertNode(st->shadowRoot, child, nullptr);
-            } else if (!ev::isObject(v) && !ev::isUndefined(v)) {
-                dom::Document* doc = st->shadowRoot->document();
-                if (!doc && st->shadowRoot->host()) doc = st->shadowRoot->host()->document();
-                if (!doc) doc = currentHostDocument();
-                if (doc) {
-                    st->shadowRoot->appendChild(doc->createTextNode(ev::toUtf8(v)));
-                }
-            }
-        }
-        return ev::undefined();
+        return ev::fromUtf8(st->shadowRoot->options().manualSlots ? "manual" : "named");
+    }, nullptr);
+
+    b.accessor("customElementRegistry", [](Value self_, std::span<const Value>) -> Value {
+        HostNodeState* st = hostNodeStateOfValue(self_);
+        if (!st || !st->shadowRoot) return ev::undefined();
+        const dom::RegistryId id = dom::registryOf(st->shadowRoot);
+        if (id == dom::kWindowRegistry && dom::inTemplateContent(st->shadowRoot)) return ev::null();
+        return customRegistryValue(id, documentOfRoot(st->shadowRoot));
+    }, nullptr);
+    b.accessor("activeElement", [](Value self_, std::span<const Value>) -> Value {
+        HostNodeState* st = hostNodeStateOfValue(self_);
+        if (!st || !st->shadowRoot) return ev::null();
+        return activeElementIn(documentOfRoot(st->shadowRoot), st->shadowRoot);
+    }, nullptr);
+    b.def("elementFromPoint", 2, [](Value self_, std::span<const Value> a) -> Value {
+        HostNodeState* st = hostNodeStateOfValue(self_);
+        if (!st || !st->shadowRoot) return ev::null();
+        return elementFromPointIn(documentOfRoot(st->shadowRoot), st->shadowRoot, a);
     });
+    b.def("elementsFromPoint", 2, [](Value self_, std::span<const Value> a) -> Value {
+        HostNodeState* st = hostNodeStateOfValue(self_);
+        if (!st || !st->shadowRoot) return makeEmptyArray();
+        return elementsFromPointIn(documentOfRoot(st->shadowRoot), st->shadowRoot, a);
+    });
+
+    b.accessor("onslotchange",
+        [](Value self_, std::span<const Value>) -> Value {
+            HostNodeState* st = hostNodeStateOfValue(self_);
+            if (!st) return ev::null();
+            const auto it = st->inlineFns.find("slotchange");
+            return it == st->inlineFns.end() ? ev::null() : it->second->fn.get();
+        },
+        [](Value self_, std::span<const Value> a) -> Value {
+            HostNodeState* st = hostNodeStateOfValue(self_);
+            if (!st || !st->shadowRoot) return ev::undefined();
+            const Value fn = argAt(a, 0);
+            const bool holds = ev::isObject(fn) || ev::isFunction(fn);
+            const auto had = st->inlineFns.find("slotchange");
+            if (had != st->inlineFns.end()) {
+                // One set over another takes its place among the listeners.
+                if (holds) {
+                    had->second->fn.set(fn);
+                    had->second->realm = currentHostDocument();
+                    return ev::undefined();
+                }
+                st->shadowRoot->removeEventListener(dom::ListenerHandle{st->inlineHandles["slotchange"]});
+                st->inlineHandles.erase("slotchange");
+                st->inlineFns.erase(had);
+                return ev::undefined();
+            }
+            if (!holds) return ev::undefined();
+            auto ref = std::make_shared<ListenerRef>();
+            ref->fn.set(fn);
+            ref->self.set(self_);
+            ref->realm = currentHostDocument();
+            const dom::ListenerHandle handle =
+                st->shadowRoot->addEventListener("slotchange", [ref](dom::Event& evt) {
+                    callBronzeListener(ref->fn, ref->self, evt, "ShadowRoot onslotchange listener",
+                                       listenerRealm(*ref), ListenerCall::Handler);
+                });
+            if (handle) {
+                st->inlineHandles["slotchange"] = handle.id;
+                st->inlineFns.insert_or_assign("slotchange", ref);
+            }
+            return ev::undefined();
+        });
 }
 
 // ---- slotchange --------------------------------------------------------
 // DOM "signal a slot change": a slot whose assigned nodes changed gets a
 // `slotchange` (bubbling, not composed) at the next microtask checkpoint.
-// The tree tells us which shadow roots' assignments went stale
-// (ShadowRoot::setSlotChangeHook); the hosts are held by handle until then,
-// and each root compares its slots with what it last reported.
+// The tree names the slots (ShadowRoot::setSlotSignalHook), once each here
+// until then.
 struct PendingSlotChanges {
-    std::vector<dom::NodeHandle<dom::Element>> hosts;
+    std::vector<dom::ElementHandle> slots;
+    std::unordered_set<uint32_t> ids;
     bool scheduled = false;
 };
 
@@ -279,31 +335,27 @@ PendingSlotChanges& pendingSlotChanges() {
 void flushSlotChanges() {
     PendingSlotChanges& p = pendingSlotChanges();
     p.scheduled = false;
-    std::vector<dom::NodeHandle<dom::Element>> hosts;
-    hosts.swap(p.hosts);
+    std::vector<dom::ElementHandle> slots;
+    slots.swap(p.slots);
+    p.ids.clear();
     engine::Engine* engine = hostEngine();
-    for (const auto& h : hosts) {
-        dom::Element* host = h.get();
-        dom::ShadowRoot* sr = host ? host->shadowRoot() : nullptr;
-        if (!sr) continue;
-        std::vector<dom::NodeHandle<dom::Element>> slots;
-        for (dom::Element* slot : sr->takeSlotChanges()) slots.emplace_back(slot->document(), slot);
-        for (const auto& handle : slots) {
-            dom::Element* slot = handle.get();
-            if (!slot || !engine) continue;
-            dom::Event evt("slotchange", /*bubbles=*/true, /*cancelable=*/false);
-            evt.setIsTrusted(true);
-            evt.setComposed(false);
-            engine->dispatchElementEvent(slot, evt);
-        }
+    for (const dom::ElementHandle& handle : slots) {
+        dom::Element* slot = handle.get();
+        if (!slot || !engine) continue;
+        // Worked out now: what the next change is compared with.
+        if (dom::ShadowRoot* root = slot->containingShadowRoot()) root->distributeSlots();
+        dom::Event evt("slotchange", /*bubbles=*/true, /*cancelable=*/false);
+        evt.setIsTrusted(true);
+        evt.setComposed(false);
+        engine->dispatchElementEvent(slot, evt);
     }
 }
 
-void onSlotsInvalidated(dom::ShadowRoot* sr) {
-    dom::Element* host = sr->host();
-    if (!host || !host->document()) return;
+void onSlotSignalled(dom::Element* slot) {
+    if (!slot->document()) return;
     PendingSlotChanges& p = pendingSlotChanges();
-    p.hosts.emplace_back(host->document(), host);
+    if (!p.ids.insert(slot->nodeId()).second) return;
+    p.slots.emplace_back(slot->document(), slot);
     if (p.scheduled) return;
     p.scheduled = true;
     // A microtask (a resolved promise's reaction) where script can run; a
@@ -339,9 +391,10 @@ const HostClass& shadowRootHostClass() {
 void installShadowRootClass() {
     if (!firstInRealm(&g_shadowRootClass)) return;
 
-    dom::ShadowRoot::setSlotChangeHook(&onSlotsInvalidated);
+    dom::ShadowRoot::setSlotSignalHook(&onSlotSignalled);
+    dom::setShadowHostQuery([](dom::Element* el) { return !shadowDisabledFor(el); });
     g_shadowRootClass.install("ShadowRoot", 0, illegalConstructor, decorateShadowRootProto);
-    g_shadowRootClass.inherit(nodeHostClass());
+    g_shadowRootClass.inherit(documentFragmentHostClass());
 
     ev::registerGlobal("ShadowRoot", g_shadowRootClass.constructor());
 }
@@ -364,15 +417,13 @@ void decorateElementShadow(ObjectBuilder& b) {
         if (!el) {
             return ev::throwTypeError("attachShadow: receiver is not an Element");
         }
-        Value options = argAt(a, 0);
-        if (!ev::isObject(options)) {
+        const ev::Persistent receiver(self_);
+        const ev::Persistent init(argAt(a, 0));
+        if (!ev::isObject(init.get())) {
             return ev::throwTypeError("attachShadow: options must be an object");
         }
-        Value modeVal = ev::getProperty(options, "mode");
-        if (!ev::isString(modeVal)) {
-            return ev::throwTypeError("attachShadow: mode must be 'open' or 'closed'");
-        }
-        std::string mode = ev::toUtf8(modeVal);
+        const auto option = [&init](const char* name) { return ev::getProperty(init.get(), name); };
+        const std::string mode = hostDomString(option("mode"));
         if (mode != "open" && mode != "closed") {
             return ev::throwTypeError("attachShadow: mode must be 'open' or 'closed'");
         }
@@ -380,31 +431,56 @@ void decorateElementShadow(ObjectBuilder& b) {
             ? dom::ShadowRoot::Mode::Closed
             : dom::ShadowRoot::Mode::Open;
         dom::ShadowRoot::Options wanted;
-        wanted.delegatesFocus = ev::toBool(ev::getProperty(options, "delegatesFocus"));
-        wanted.clonable = ev::toBool(ev::getProperty(options, "clonable"));
-        wanted.serializable = ev::toBool(ev::getProperty(options, "serializable"));
+        wanted.delegatesFocus = ev::toBool(option("delegatesFocus"));
+        wanted.clonable = ev::toBool(option("clonable"));
+        wanted.serializable = ev::toBool(option("serializable"));
+        if (const ev::Persistent slots(option("slotAssignment")); !ev::isUndefined(slots.get())) {
+            const std::string how = hostDomString(slots.get());
+            if (how != "named" && how != "manual") {
+                return ev::throwTypeError("attachShadow: slotAssignment must be 'named' or 'manual'");
+            }
+            wanted.manualSlots = how == "manual";
+        }
+        el = hostElementOf(receiver.get());
+        if (!el) return ev::undefined();
+        const std::optional<dom::RegistryId> given = customRegistryOption(init.get(), el->document());
+        el = hostElementOf(receiver.get());
+        if (!el) return ev::undefined();
+        wanted.registry = given ? *given : dom::documentRegistry(el->document());
+        if (!dom::isValidShadowHost(el) || shadowDisabledFor(el)) {
+            return ev::throwValue(hostMakeDomError("NotSupportedError", "attachShadow: this element may not have a shadow root"));
+        }
         if (dom::ShadowRoot* had = el->shadowRoot()) {
             // A root its markup declared is handed over once, emptied.
             if (!had->options().declarative || had->mode() != srMode) {
-                return ev::throwError("Shadow root already exists");
+                return ev::throwValue(hostMakeDomError("NotSupportedError", "attachShadow: the element has a shadow root already"));
             }
-            had->setInnerHTML("", el->document() ? el->document() : currentHostDocument());
             had->options().declarative = false;
+            CustomChildrenReplaced replaced(had);
+            had->setInnerHTML("", documentOfRoot(had));
+            replaced.finish();
+            el = hostElementOf(receiver.get());
+            had = el ? el->shadowRoot() : nullptr;
             return hostShadowRootValue(had);
         }
         dom::ShadowRoot* sr = el->attachShadow(srMode);
         if (!sr) {
-            return ev::throwError("Failed to attach shadow root");
+            return ev::throwValue(hostMakeDomError("NotSupportedError", "attachShadow: this element may not have a shadow root"));
         }
         sr->options() = wanted;
+        if (wanted.registry != dom::kWindowRegistry) dom::setRegistry(sr, wanted.registry);
         return hostShadowRootValue(sr);
     });
 
     b.def("setHTMLUnsafe", 1, [](Value self_, std::span<const Value> a) -> Value {
-        dom::Element* el = hostElementOf(self_);
-        if (!el) return ev::throwTypeError("setHTMLUnsafe: receiver is not an Element");
-        dom::setHtmlUnsafe(el, hostDomString(argAt(a, 0)));
-        upgradeCustomElementsInSubtree(el);
+        const ev::Persistent receiver(self_);
+        if (!hostElementOf(self_)) return ev::throwTypeError("setHTMLUnsafe: receiver is not an Element");
+        const std::string html = trustedSinkText(argAt(a, 0), TrustedKind::Html, "Element setHTMLUnsafe");
+        dom::Element* el = hostElementOf(receiver.get());
+        if (!el) return ev::undefined();
+        CustomChildrenReplaced replaced(el);
+        dom::setHtmlUnsafe(el, html);
+        replaced.finish();
         return ev::undefined();
     });
 
@@ -426,60 +502,60 @@ void decorateElementShadow(ObjectBuilder& b) {
                },
                nullptr);
 
-    // ---- the slot API ------------------------------------------------------
-    // `slot` is the plain reflection of the content attribute — the thing a
-    // component's own markup writes to choose which <slot> it lands in.
-    b.accessor("slot",
+    b.accessor("customElementRegistry",
                [](Value self_, std::span<const Value>) -> Value {
-                   dom::Element* el = hostElementOf(self_);
-                   if (!el) return ev::fromUtf8("");
-                   return ev::fromUtf8(el->getAttribute("slot"));
-               },
-               [](Value self_, std::span<const Value> a) -> Value {
-                   dom::Element* el = hostElementOf(self_);
-                   Value v = argAt(a, 0);
-                   if (el && !ev::isObject(v)) el->setAttribute("slot", ev::toUtf8(v));
-                   return ev::undefined();
-               });
-
-    // The other direction: which <slot> in the PARENT's shadow tree this light
-    // DOM child was distributed into. Null for anything not slotted.
-    b.accessor("assignedSlot",
-               [](Value self_, std::span<const Value>) -> Value {
-                   dom::Element* el = hostElementOf(self_);
-                   if (!el) return ev::null();
-                   dom::Element* parent = el->parentElement();
-                   if (!parent || !parent->hasShadow()) return ev::null();
-                   dom::ShadowRoot* sr = parent->shadowRoot();
-                   if (!sr) return ev::null();
-                   return hostElementValue(sr->assignedSlot(el));
+                   const dom::Element* el = hostElementOf(self_);
+                   return el ? elementRegistryValue(el) : ev::undefined();
                },
                nullptr);
 
-    // And what a <slot> received. `assignedNodes` includes text, which is what
-    // a component checks to find out whether it was given anything at all;
-    // `assignedElements` is the element-only view.
-    auto defAssigned = [&b](const char* name, bool elementsOnly) {
-        b.def(name, 1, [elementsOnly](Value self_, std::span<const Value>) -> Value {
-            dom::Element* el = hostElementOf(self_);
-            auto empty = [] { return hostArrayOf(0, [](size_t) { return ev::undefined(); }); };
-            if (!el) return empty();
-            const std::string& tag = el->tagName();
-            if (tag != "SLOT" && tag != "slot") return empty();
-            dom::ShadowRoot* sr = el->containingShadowRoot();
-            if (!sr) return empty();
-            std::vector<dom::Node*> nodes = sr->assignedNodes(el);
-            if (elementsOnly) {
-                std::vector<dom::Element*> els;
-                for (dom::Node* n : nodes) {
-                    if (n->nodeType() == dom::NodeType::Element)
-                        els.push_back(static_cast<dom::Element*>(n));
-                }
-                return hostArrayOf(els.size(),
-                                   [&els](size_t i) { return hostElementValue(els[i]); });
+    // (`slot` is a reflected attribute: host_reflect.cpp.)
+    b.accessor("assignedSlot", assignedSlotOf, nullptr);
+}
+
+// The <slot> a child of a shadow host was assigned to; null where the shadow
+// tree is closed.
+Value assignedSlotOf(Value self, std::span<const Value>) {
+    dom::Node* n = hostNodeOf(self);
+    if (!n) return ev::throwTypeError("Illegal invocation");
+    const dom::Element* parent = n->parentElement();
+    const dom::ShadowRoot* root = parent ? parent->shadowRoot() : nullptr;
+    if (!root || root->mode() == dom::ShadowRoot::Mode::Closed) return ev::null();
+    return hostElementValue(root->assignedSlot(n));
+}
+
+void decorateSlotProto(ObjectBuilder& b) {
+    b.def("assign", 0, [](Value self, std::span<const Value> a) -> Value {
+        dom::Element* slot = hostElementOf(self);
+        if (!slot) return ev::throwTypeError("Illegal invocation");
+        std::vector<dom::Node*> nodes;
+        for (const Value& v : a) {
+            dom::Node* n = hostNodeOf(v);
+            const bool element = n && n->nodeType() == dom::NodeType::Element &&
+                                 !static_cast<dom::Element*>(n)->isTemplateContent();
+            if (!element && !(n && n->nodeType() == dom::NodeType::Text)) {
+                return ev::throwTypeError("Failed to execute 'assign' on 'HTMLSlotElement': the value is neither "
+                                          "an Element nor a Text.");
             }
-            return hostArrayOf(nodes.size(),
-                               [&nodes](size_t i) { return hostNodeValue(nodes[i]); });
+            nodes.push_back(n);
+        }
+        dom::ShadowRoot::assignManually(slot, nodes);
+        return ev::undefined();
+    });
+    // What it was assigned, or with { flatten } what it shows.
+    const auto defAssigned = [&b](const char* name, bool elementsOnly) {
+        b.def(name, 0, [elementsOnly](Value self, std::span<const Value> a) -> Value {
+            dom::Element* slot = hostElementOf(self);
+            if (!slot) return ev::throwTypeError("Illegal invocation");
+            const Value options = argAt(a, 0);
+            const bool flatten = ev::isObject(options) && ev::toBool(ev::getProperty(options, "flatten"));
+            const dom::ShadowRoot* root = slot->containingShadowRoot();
+            std::vector<dom::Node*> nodes;
+            if (flatten) nodes = dom::ShadowRoot::flattenedNodes(slot);
+            else if (root) nodes = root->assignedNodes(slot);
+            if (elementsOnly)
+                std::erase_if(nodes, [](const dom::Node* n) { return n->nodeType() != dom::NodeType::Element; });
+            return hostArrayOf(nodes.size(), [&nodes](size_t i) { return hostNodeValue(nodes[i]); });
         });
     };
     defAssigned("assignedNodes", false);

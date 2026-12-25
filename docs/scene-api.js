@@ -411,8 +411,9 @@ class SceneGraph {
   // usual, and `newCanvas.getContext('scene')` answers this scene.
 
   /**
-   * Show this scene on `canvas` (a <canvas> of the main document with no
-   * other context, or none yet). The canvas it was on stops showing it and
+   * Show this scene on `canvas` (a <canvas> of the page, or of a frame or a
+   * window of it, with no other context, or none yet). A scene goes with the
+   * document it was made in, wherever it is shown. The canvas it was on stops showing it and
    * may take a new scene of its own. Returns the scene. TypeError for a
    * non-canvas, a canvas with a 2d/webgl context, or one already showing
    * another scene.

@@ -67,7 +67,7 @@ struct PageScriptUnit {
     std::string code;
     std::string name;
     bool moduleFile = false;
-    // The classic unit's scripts, each as written (combineClassicScripts
+    // The classic unit's scripts, each as written (ClassicScripts
     // made `code` of them); empty for a module script's unit.
     std::vector<std::string> classicScripts;
 };
@@ -253,18 +253,13 @@ public:
                                  dom::Element* newEl);
 
     // Clipboard simulation (for headless testing — these do not touch the
-    // system clipboard themselves; `execCommand` is what pairs them with it)
+    // system clipboard themselves, unless given `stored`: then what the copy
+    // or cut leaves goes there, `*stored` answering whether it did, and a cut
+    // the clipboard refused deletes nothing.) Both answer the text copied: a
+    // listener's own, when it cancelled the event and set one.
     void simulatePaste(const std::string& text);
-    std::string simulateCopy();
-    // `commit` is handed the text as soon as it is known and BEFORE
-    // anything is deleted; returning false abandons the cut and answers
-    // with an empty string. That is the ordering a clipboard cut needs:
-    // the system clipboard can refuse a write (see
-    // platform::setClipboardText), and a cut that deleted anyway would be
-    // the text gone with nowhere to paste it back from. Headless `cut()`
-    // passes nothing and keeps the old behaviour.
-    std::string simulateCut(
-        const std::function<bool(const std::string&)>& commit = {});
+    std::string simulateCopy(bool* stored = nullptr);
+    std::string simulateCut(bool* stored = nullptr);
 
     bool execCommand(const std::string& name, bool showUI,
                      const std::string& value);
@@ -273,6 +268,8 @@ public:
     // Selection.modify: "move" or "extend", a direction, and a granularity.
     void modifySelection(dom::Document* doc, const std::string& alter, const std::string& direction, const std::string& granularity);
     bool queryCommandState(const std::string& name);
+    // Whether the selection has the command's format in part.
+    bool queryCommandIndeterm(const std::string& name);
     std::string queryCommandValue(const std::string& name);
 
     float getLastMouseX() const;
@@ -309,7 +306,6 @@ public:
     // Page visibility (document.hidden) and window focus tracking.
     void setPageVisibility(bool visible);
     bool pageVisible() const;
-    void setFullscreenState(bool fullscreen);
     bool isWindowFocused() const;
     // The main window gained or lost focus: the page told (blur / focus,
     // document.hidden), and the viewer's attention.* applied.
@@ -534,6 +530,10 @@ public:
     const SystemPanels& systemPanels() const;
     Settings* settings() const;
     OverlayManager& overlays();
+    /// `control.showPicker()`: the calendar of a date field, a colour field's
+    /// colours, a select's list, a file field's dialog. Nothing for a control
+    /// without one (control_picker.cpp).
+    void showControlPicker(dom::Element* el);
 
     void flush();
     /// Draw the 3D scenes a flush left to draw. An advanceTime step's flush
@@ -859,6 +859,14 @@ public:
     dom::WebAnimationManager* webAnimationManagerOf(uint64_t id);
     // Each of them: the app document's, then every sub-document's.
     void forEachWebAnimationManager(const std::function<void(dom::WebAnimationManager&)>& fn);
+    // Before a frame's callbacks: every document's animations brought to the
+    // clock's time (ready, finished and removed ones told to their managers,
+    // the CSS events queued). A document with none costs a look. `cssOnly`:
+    // only the CSS events of what script has changed since.
+    void updateAnimations(bool cssOnly = false);
+    // Each queued CSS animation and transition event, taken: the caller
+    // dispatches it (`ofTransition`: a transition's).
+    void takeCssEvents(const std::function<void(dom::PendingCSSEvent&& ev, bool ofTransition)>& fn);
 
     void requestServerStop();
     double serverTickRate() const;

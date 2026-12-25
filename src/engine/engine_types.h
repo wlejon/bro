@@ -50,6 +50,9 @@ struct SceneGraphEntry {
     dom::Element* element = nullptr;
     dom::Document* document = nullptr;
     uint32_t elementId = 0;
+    // The document of the canvas it was made for, whose script's it is: a
+    // frame's graph goes with the frame, parked or shown elsewhere.
+    dom::Document* home = nullptr;
 };
 
 /// In-progress IME composition inside a contenteditable host of the app document.

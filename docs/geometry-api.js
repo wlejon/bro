@@ -1,9 +1,9 @@
 /**
- * Geometry interfaces: DOMRect, DOMPoint, DOMMatrix, DOMQuad, and the legacy
- * SVG geometry types (src/bronze_host/js/geometry.js; the SVG geometry is the
- * layout's, layout/svg_geometry.h). Values match Chromium's, rounding
- * included: rotations reduce to within 45 degrees of a multiple of 90, so
- * `rotate(90)` is exact and `rotate(60)`'s cosine is sin(30).
+ * Geometry interfaces: DOMRect, DOMPoint, DOMMatrix and DOMQuad
+ * (src/bronze_host/js/geometry.js). SVG's own (SVGMatrix, getBBox, getCTM) are
+ * in docs/svg-api.js. Values match Chromium's, rounding included: rotations
+ * reduce to within 45 degrees of a multiple of 90, so `rotate(90)` is exact and
+ * `rotate(60)`'s cosine is sin(30).
  *
  * - `DOMRectReadOnly` / `DOMRect(x, y, width, height)`: `left`/`top`/`right`/
  *   `bottom` derived (a negative size flips them), `fromRect(dict)`, `toJSON()`.
@@ -29,24 +29,9 @@
  * - Canvas: `ctx.getTransform()` is a DOMMatrix; `ctx.setTransform(matrix)`,
  *   `path.addPath(other, matrix)` and `pattern.setTransform(matrix)` take a
  *   DOMMatrix or a DOMMatrix2DInit dictionary.
- * - SVG (on SVGGraphicsElement): `getBBox()` (an SVGRect in the element's user
- *   space, without its own transform, no stroke), `getCTM()` (an SVGMatrix to
- *   the outermost <svg>'s viewport, viewBox included), `getScreenCTM()` (to
- *   client coordinates), `transform.baseVal` (an SVGTransformList live over the
- *   `transform` attribute: `numberOfItems`, `getItem`, `appendItem`,
- *   `consolidate`, ...). On <svg>: `createSVGPoint`, `createSVGMatrix`,
- *   `createSVGRect`, `createSVGTransform`, `createSVGTransformFromMatrix`.
- *   SVGMatrix (`a`..`f`, `multiply`, `inverse`, `translate`, `scale`,
- *   `scaleNonUniform`, `rotate`, `rotateFromVector`, `flipX`, `flipY`, `skewX`,
- *   `skewY`), SVGPoint (`x`, `y`, `matrixTransform`) and SVGRect are their own
- *   interfaces, as in Chromium: `el.getCTM() instanceof DOMMatrix` is false.
- *   `ownerSVGElement` / `viewportElement` name the nearest <svg> ancestor.
  *
  * @example
  * const m = new DOMMatrix('translate(10px, 20px) rotate(90deg)');
  * m.toString();                                   // 'matrix(0, 1, -1, 0, 10, 20)'
  * new DOMPoint(1, 0).matrixTransform(m);          // {x: 10, y: 21, z: 0, w: 1}
- * const p = svg.createSVGPoint();
- * p.x = ev.clientX; p.y = ev.clientY;
- * const local = p.matrixTransform(shape.getScreenCTM().inverse());
  */

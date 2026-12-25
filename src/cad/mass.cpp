@@ -1,0 +1,218 @@
+// Volume, area, centre and inertia by integrals over the exact faces, and the box.
+
+#include "cad/check.h"
+
+#include <unordered_map>
+
+namespace bro::cad {
+
+namespace {
+
+uint64_t pairKey(uint32_t a, uint32_t b) { return a < b ? static_cast<uint64_t>(a) << 32 | b : static_cast<uint64_t>(b) << 32 | a; }
+
+struct Sum {
+    double v = 0, a = 0;
+    V3 first;
+    double xx = 0, yy = 0, zz = 0, xy = 0, yz = 0, zx = 0;
+    V3 middle;  // places times area
+    void plus(const Sum& s) {
+        v += s.v, a += s.a, first += s.first, middle += s.middle;
+        xx += s.xx, yy += s.yy, zz += s.zz, xy += s.xy, yz += s.yz, zx += s.zx;
+    }
+    // A piece of surface at p with way out and area n.
+    void add(V3 p, V3 n) {
+        v += dot(p, n) / 3;
+        a += len(n);
+        first += V3{p.x * p.x * n.x, p.y * p.y * n.y, p.z * p.z * n.z} * 0.5;
+        xx += p.x * p.x * p.x * n.x / 3;
+        yy += p.y * p.y * p.y * n.y / 3;
+        zz += p.z * p.z * p.z * n.z / 3;
+        xy += p.x * p.x * p.y * n.x / 2;
+        yz += p.y * p.y * p.z * n.y / 2;
+        zx += p.z * p.z * p.x * n.z / 2;
+    }
+};
+
+// Radon's points, exact to the fifth degree; the weights add up to one half.
+struct Point {
+    double u, v, w;
+};
+const std::array<Point, 7>& points() {
+    static const std::array<Point, 7> p = [] {
+        const double s = std::sqrt(15.0), a = (6 - s) / 21, b = (6 + s) / 21, wa = (155 - s) / 2400, wb = (155 + s) / 2400;
+        return std::array<Point, 7>{Point{1.0 / 3, 1.0 / 3, 9.0 / 80}, Point{a, a, wa}, Point{1 - 2 * a, a, wa}, Point{a, 1 - 2 * a, wa},
+                                    Point{b, b, wb},                   Point{1 - 2 * b, b, wb}, Point{b, 1 - 2 * b, wb}};
+    }();
+    return p;
+}
+
+struct Along {
+    const Curve* c = nullptr;
+    uint32_t from = 0;
+    double t0 = 0, t1 = 0;
+};
+
+}  // namespace
+
+Mass massOf(const Body& b) {
+    Mass m;
+    m.faceArea.assign(b.faces.size(), 0);
+    m.faceCentre.assign(b.faces.size(), {});
+    const Bounds box = b.box();
+    const V3 o = (box.lo + box.hi) * 0.5;
+    std::unordered_map<uint64_t, Along> along;
+    if (b.exact)
+        for (const Edge& e : b.edges) {
+            if (e.c.kind == CurveKind::Line || e.c.kind == CurveKind::Broken) continue;
+            for (size_t i = 0; i + 1 < e.verts.size(); ++i) along[pairKey(e.verts[i], e.verts[i + 1])] = {&e.c, e.verts[i], e.ts[i], e.ts[i + 1]};
+        }
+    Sum all;
+    for (size_t t = 0; t < b.tri.size(); ++t) {
+        const auto& v = b.tri[t];
+        const uint32_t f = b.of[t];
+        const Surface& s = *b.faces[f].s;
+        const V3 q[3] = {b.x[v[0]], b.x[v[1]], b.x[v[2]]};
+        const Along* side[3];
+        bool curved = b.exact && !s.flat();
+        for (size_t i = 0; i < 3; ++i) {
+            const auto it = along.find(pairKey(v[i], v[(i + 1) % 3]));
+            side[i] = it == along.end() ? nullptr : &it->second;
+            curved = curved || side[i];
+        }
+        // On a spline the places of one triangle are looked for from its middle.
+        const bool spline = curved && s.kind == SurfaceKind::Nurbs;
+        const V2 mid = spline ? s.uv((q[0] + q[1] + q[2]) * (1.0 / 3)) : V2{};
+        const auto place = [&](double u, double w) {
+            const double l[3] = {1 - u - w, u, w};
+            V3 p = q[0] * l[0] + q[1] * l[1] + q[2] * l[2];
+            if (!curved) return p;
+            for (size_t i = 0; i < 3; ++i) {
+                if (!side[i]) continue;
+                // The bow of this side, less and less toward the others.
+                const size_t j = (i + 1) % 3;
+                const double at = (1 + l[j] - l[i]) / 2, k = l[i] * l[j] / std::max(at * (1 - at), 1e-12);
+                const double r = side[i]->from == v[i] ? at : 1 - at;
+                p += (side[i]->c->at(side[i]->t0 + (side[i]->t1 - side[i]->t0) * r) - lerp(q[i], q[j], at)) * k;
+            }
+            if (spline) {
+                const V2 at = s.n->nearest(p, mid);
+                return s.n->at(at.x, at.y);
+            }
+            return s.flat() ? p : s.nearest(p);
+        };
+        const V3 flat = cross(q[1] - q[0], q[2] - q[0]);
+        if (len(flat) < 1e-16) continue;
+        // Over a part of the triangle, `a` one of its corners and `e` and `g` from there to the others.
+        const auto over = [&](V2 a, V2 e, V2 g) {
+            Sum part;
+            const double share = std::abs(cross(e, g));
+            for (const Point& k : points()) {
+                const V2 at = a + e * k.u + g * k.v;
+                V3 n = flat;
+                const V3 p = place(at.x, at.y);
+                if (curved) {
+                    const double h = 1e-4;
+                    n = cross((place(at.x + h, at.y) - place(at.x - h, at.y)) * (0.5 / h), (place(at.x, at.y + h) - place(at.x, at.y - h)) * (0.5 / h));
+                    if (!finite(n)) n = flat;
+                }
+                part.add(p - o, n * (k.w * share));
+                part.middle += p * (len(n) * k.w * share);
+            }
+            return part;
+        };
+        Sum one = over({0, 0}, {1, 0}, {0, 1});
+        // A cone bends more and more toward its tip, where one look at a triangle is
+        // not enough: in four, and those again, until they add up to the same.
+        const auto finer = [&](auto&& self, V2 a, V2 e, V2 g, const Sum& whole, int deep) -> Sum {
+            const V2 he = e * 0.5, hg = g * 0.5;
+            const std::array<std::array<V2, 3>, 4> four{{{a, he, hg}, {a + he, he, hg}, {a + hg, he, hg}, {a + he + hg, he * -1, hg * -1}}};
+            std::array<Sum, 4> part;
+            Sum all4;
+            for (size_t i = 0; i < 4; ++i) part[i] = over(four[i][0], four[i][1], four[i][2]), all4.plus(part[i]);
+            if (deep >= 6 || std::abs(all4.v - whole.v) < 1e-13 * b.scale() * b.scale() * b.scale()) return all4;
+            Sum r;
+            for (size_t i = 0; i < 4; ++i) r.plus(self(self, four[i][0], four[i][1], four[i][2], part[i], deep + 1));
+            return r;
+        };
+        if (curved && s.kind == SurfaceKind::Cone) one = finer(finer, {0, 0}, {1, 0}, {0, 1}, one, 0);
+        m.faceCentre[f] += one.middle;
+        m.faceArea[f] += one.a;
+        all.v += one.v, all.a += one.a, all.first += one.first;
+        all.xx += one.xx, all.yy += one.yy, all.zz += one.zz, all.xy += one.xy, all.yz += one.yz, all.zx += one.zx;
+    }
+    for (size_t f = 0; f < b.faces.size(); ++f)
+        if (m.faceArea[f] > 0) m.faceCentre[f] = m.faceCentre[f] * (1 / m.faceArea[f]);
+    m.volume = all.v;
+    m.area = all.a;
+    const V3 c = all.v > 0 ? all.first * (1 / all.v) : V3{};
+    m.centre = o + c;
+    const double xx = all.xx - all.v * c.x * c.x, yy = all.yy - all.v * c.y * c.y, zz = all.zz - all.v * c.z * c.z;
+    m.inertia = {yy + zz, xx + zz, xx + yy, -(all.xy - all.v * c.x * c.y), -(all.yz - all.v * c.y * c.z), -(all.zx - all.v * c.z * c.x)};
+    return m;
+}
+
+Bounds boxOf(const Body& b) {
+    Bounds r;
+    if (!b.exact) return b.box();
+    for (const auto& t : b.tri)
+        for (const uint32_t v : t) r.add(b.x[v]);
+    const V3 ways[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    for (const Edge& e : b.edges) {
+        if (!e.c.turns()) {
+            if (e.c.kind != CurveKind::Line)
+                for (int i = 1; i < 64; ++i) r.add(e.at(i / 64.0));
+            continue;
+        }
+        for (const V3& w : ways) {
+            const double t = std::atan2(e.c.r2 * dot(e.c.f.y, w), e.c.r * dot(e.c.f.x, w));
+            for (const double k : {t, t + kPi}) {
+                const double u = turnFrom(k, e.t0);
+                if (u <= e.t1) r.add(e.c.at(u));
+            }
+        }
+    }
+    // Where a ball, a tube or a spline is furthest out within a face.
+    std::vector<std::vector<uint32_t>> of(b.faces.size());
+    for (uint32_t t = 0; t < b.tri.size(); ++t) of[b.of[t]].push_back(t);
+    const auto within = [&](uint32_t f, V3 p) {
+        const V3 n = b.faces[f].s->normal(p);
+        for (const uint32_t t : of[f]) {
+            const V3 a = b.x[b.tri[t][0]], e = b.x[b.tri[t][1]] - a, g = b.x[b.tri[t][2]] - a, d = p - a, m = cross(e, g);
+            if (std::abs(dot(m, n)) < 0.3 * len(m) || std::abs(dot(d, norm(m))) > 0.02 * b.faces[f].s->bend()) continue;
+            const double k = dot(m, n), u = dot(cross(d, g), n) / k, v = dot(cross(e, d), n) / k;
+            if (u > -1e-6 && v > -1e-6 && u + v < 1 + 1e-6) return true;
+        }
+        return false;
+    };
+    bool splined = false;
+    for (uint32_t f = 0; f < b.faces.size(); ++f) {
+        const Surface& s = *b.faces[f].s;
+        splined = splined || s.kind == SurfaceKind::Nurbs;
+        if (s.kind != SurfaceKind::Sphere && s.kind != SurfaceKind::Torus) continue;
+        for (const V3& w : ways)
+            for (const double sign : {1.0, -1.0}) {
+                const V3 e = w * sign, side = e - s.f.z * dot(e, s.f.z);
+                if (s.kind == SurfaceKind::Sphere) {
+                    if (within(f, s.f.o + e * s.r)) r.add(s.f.o + e * s.r);
+                } else if (len(side) > 1e-6) {
+                    const V3 p = s.f.o + norm(side) * s.r + e * s.r2;
+                    if (within(f, p)) r.add(p);
+                } else {
+                    for (const uint32_t t : of[f]) {
+                        const V3 l = s.f.local(b.x[b.tri[t][0]]), p = s.f.o + norm(s.f.dir(l.x, l.y)) * s.r + e * s.r2;
+                        if (!within(f, p)) continue;
+                        r.add(p + w * 0);
+                        // All round at this height, but only this height is new.
+                        break;
+                    }
+                }
+            }
+    }
+    if (splined) {
+        const Skin s = skin(b, 1e-4 * b.scale());
+        for (const V3& p : s.p) r.add(p);
+    }
+    return r;
+}
+
+}  // namespace bro::cad

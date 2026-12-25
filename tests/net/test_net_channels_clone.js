@@ -129,7 +129,11 @@ function expectTypeError(fn, what) {
     try { fn(); } catch (e) { threw = e; }
     assert(threw instanceof TypeError, what + ' rejected with TypeError (got ' + threw + ')');
 }
-expectTypeError(() => bro.net.sendClone(connA, { fn: () => 1 }), 'function');
+{
+    let name = '';
+    try { bro.net.sendClone(connA, { fn: () => 1 }); } catch (e) { name = e.name; }
+    assert(name === 'DataCloneError', 'function rejected with DataCloneError (got ' + name + ')');
+}
 expectTypeError(() => bro.net.sendClone(connA, { m: Mesh.box() }), 'Mesh');
 const bmp = await createImageBitmap({
     width: 2, height: 2, data: new Uint8ClampedArray(16),

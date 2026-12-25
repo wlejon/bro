@@ -1,4 +1,8 @@
 // DOM Selection implementation for bronze_host.
+//
+// What a script may ask of the selection is checked here (Selection API §3):
+// a node outside the document is passed over in silence, a point that is none
+// throws. dom::Selection takes what it is given, from the engine too.
 
 #include "bronze_host/host_selection.h"
 #include "bronze_host/host_range.h"
@@ -12,7 +16,9 @@
 #include "dom/selection.h"
 #include "dom/range.h"
 #include "dom/document.h"
+#include "dom/document_type.h"
 #include "dom/node.h"
+#include "dom/shadow_root.h"
 #include "dom/text_offsets.h"
 
 #include <string>
@@ -62,6 +68,67 @@ Value liveRangeWrapper(bro::dom::Selection* s, std::shared_ptr<bro::dom::Range> 
     return v;
 }
 
+[[noreturn]] void refuse(const char* name, const char* member, const std::string& why) {
+    ev::throwValue(hostMakeDomError(name, std::string("Failed to execute '") + member + "' on 'Selection': " + why));
+}
+
+[[noreturn]] void refuseType(const char* member, const std::string& why) {
+    ev::throwTypeError(std::string("Failed to execute '") + member + "' on 'Selection': " + why);
+}
+
+dom::Node* nodeArg(std::span<const Value> a, size_t i, const char* member) {
+    dom::Node* n = hostAnyNodeOf(argAt(a, i));
+    if (!n) refuseType(member, "parameter " + std::to_string(i + 1) + " is not of type 'Node'.");
+    return n;
+}
+
+// Whether `n` is in the selection's document, its shadow trees included.
+bool inDocument(const dom::Selection* s, dom::Node* n) {
+    if (!s->document()) return false;
+    const dom::Node* root = s->document()->documentNode();
+    while (n && n != root) {
+        dom::Node* up = dom::treeParent(n);
+        if (!up)
+            if (auto* sr = dynamic_cast<dom::ShadowRoot*>(n)) up = sr->host();
+        n = up;
+    }
+    return n != nullptr;
+}
+
+// The offset in argument `i` on `n`, in bytes for character data.
+int offsetArg(std::span<const Value> a, size_t i, dom::Node* n, const char* member) {
+    const uint32_t offset = hasArg(a, i) ? u32At(a, i) : 0;
+    const std::string* data = dom::characterDataOf(n);
+    const uint32_t length = data ? static_cast<uint32_t>(dom::utf16Length(*data))
+                                 : static_cast<uint32_t>(n->childNodes().size());
+    if (offset > length) {
+        refuse("IndexSizeError", member, "the offset " + std::to_string(offset) + " is larger than the node's length (" +
+                                             std::to_string(length) + ").");
+    }
+    return dom::nodeOffsetToBytes(n, static_cast<int>(offset));
+}
+
+void refuseDoctype(const dom::Node* n, const char* member) {
+    if (n->nodeType() == dom::NodeType::DocumentType)
+        refuse("InvalidNodeTypeError", member, "a doctype holds no boundary.");
+}
+
+void defineCollapse(ObjectBuilder& b, const char* name) {
+    b.def(name, 1, [name](Value self_, std::span<const Value> a) {
+        auto* s = hostSelectionOf(self_);
+        if (!s) return ev::undefined();
+        if (a.empty() || ev::isUndefined(a[0]) || ev::isNull(a[0])) {
+            s->removeAllRanges();
+            return ev::undefined();
+        }
+        dom::Node* n = nodeArg(a, 0, name);
+        refuseDoctype(n, name);
+        const int offset = offsetArg(a, 1, n, name);
+        if (inDocument(s, n)) s->collapse(n, offset);
+        return ev::undefined();
+    });
+}
+
 void decorateSelectionProto(ObjectBuilder& b) {
     b.accessor("anchorNode", [](Value self_, std::span<const Value>) {
         auto* s = hostSelectionOf(self_);
@@ -102,36 +169,46 @@ void decorateSelectionProto(ObjectBuilder& b) {
         return ev::fromUtf8(s ? s->type() : "None");
     }, nullptr);
 
+    b.accessor("direction", [](Value self_, std::span<const Value>) {
+        auto* s = hostSelectionOf(self_);
+        const auto dir = s ? s->direction() : dom::Selection::None;
+        return ev::fromUtf8(dir == dom::Selection::Forward    ? "forward"
+                            : dir == dom::Selection::Backward ? "backward"
+                                                              : "none");
+    }, nullptr);
+
     b.def("getRangeAt", 1, [](Value self_, std::span<const Value> a) {
         auto* s = hostSelectionOf(self_);
         if (!s) return ev::null();
-        int idx = a.empty() ? 0 : satCast<int>(ev::toDouble(a[0]));
+        if (!hasArg(a, 0)) refuseType("getRangeAt", "1 argument required.");
+        const uint32_t idx = u32At(a, 0);
         // The live range, not a copy: moving its boundaries (or running
         // surroundContents on it) moves the selection, as on the web.
-        auto src = s->sharedRangeAt(idx);
-        if (!src) {
-            return ev::throwValue(hostMakeDomError("IndexSizeError",
-                "getRangeAt: index " + std::to_string(idx) + " is out of range"));
-        }
+        auto src = idx == 0 ? s->sharedRangeAt(0) : nullptr;
+        if (!src) refuse("IndexSizeError", "getRangeAt", std::to_string(idx) + " is not a valid index.");
         return liveRangeWrapper(s, std::move(src));
     });
 
     b.def("addRange", 1, [](Value self_, std::span<const Value> a) {
         auto* s = hostSelectionOf(self_);
-        if (!s || a.empty()) return ev::undefined();
+        if (!s) return ev::undefined();
+        auto r = hostSharedRangeOf(argAt(a, 0));
+        if (!r) refuseType("addRange", "parameter 1 is not of type 'Range'.");
+        // One range at most: with one there, another is passed over.
+        if (s->rangeCount() != 0 || !r->startContainer() || !inDocument(s, r->startContainer())) return ev::undefined();
         // By reference: later changes to `r` are changes to the selection.
-        if (auto r = hostSharedRangeOf(a[0])) {
-            s->addSharedRange(r);
-            if (s->sharedRangeAt(0) == r) rangeWrappers()[s].set(a[0]);
-        }
+        s->addSharedRange(r);
+        if (s->sharedRangeAt(0) == r) rangeWrappers()[s].set(a[0]);
         return ev::undefined();
     });
 
     b.def("removeRange", 1, [](Value self_, std::span<const Value> a) {
         auto* s = hostSelectionOf(self_);
-        if (!s || a.empty()) return ev::undefined();
-        auto* r = hostRangeOf(a[0]);
-        if (r) s->removeRange(*r);
+        if (!s) return ev::undefined();
+        auto r = hostSharedRangeOf(argAt(a, 0));
+        if (!r) refuseType("removeRange", "parameter 1 is not of type 'Range'.");
+        if (s->sharedRangeAt(0) != r) refuse("NotFoundError", "removeRange", "the range is not the selection's.");
+        s->removeAllRanges();
         return ev::undefined();
     });
 
@@ -145,40 +222,36 @@ void decorateSelectionProto(ObjectBuilder& b) {
         return ev::undefined();
     });
 
-    b.def("collapse", 2, [](Value self_, std::span<const Value> a) {
-        auto* s = hostSelectionOf(self_);
-        if (!s || a.empty()) return ev::undefined();
-        auto* n = hostNodeOf(a[0]);
-        int off = a.size() > 1 ? satCast<int>(ev::toDouble(a[1])) : 0;
-        s->collapse(n, bro::dom::nodeOffsetToBytes(n, off));
-        return ev::undefined();
-    });
-
-    b.def("setPosition", 2, [](Value self_, std::span<const Value> a) {
-        auto* s = hostSelectionOf(self_);
-        if (!s || a.empty()) return ev::undefined();
-        auto* n = hostNodeOf(a[0]);
-        int off = a.size() > 1 ? satCast<int>(ev::toDouble(a[1])) : 0;
-        s->collapse(n, bro::dom::nodeOffsetToBytes(n, off));
-        return ev::undefined();
-    });
+    defineCollapse(b, "collapse");
+    defineCollapse(b, "setPosition");
 
     b.def("collapseToStart", 0, [](Value self_, std::span<const Value>) {
-        if (auto* s = hostSelectionOf(self_)) s->collapseToStart();
+        auto* s = hostSelectionOf(self_);
+        if (!s) return ev::undefined();
+        if (s->rangeCount() == 0) refuse("InvalidStateError", "collapseToStart", "there is no selection.");
+        s->collapseToStart();
         return ev::undefined();
     });
 
     b.def("collapseToEnd", 0, [](Value self_, std::span<const Value>) {
-        if (auto* s = hostSelectionOf(self_)) s->collapseToEnd();
+        auto* s = hostSelectionOf(self_);
+        if (!s) return ev::undefined();
+        if (s->rangeCount() == 0) refuse("InvalidStateError", "collapseToEnd", "there is no selection.");
+        s->collapseToEnd();
         return ev::undefined();
     });
 
-    b.def("extend", 2, [](Value self_, std::span<const Value> a) {
+    b.def("extend", 1, [](Value self_, std::span<const Value> a) {
         auto* s = hostSelectionOf(self_);
-        if (!s || a.empty()) return ev::undefined();
-        auto* n = hostNodeOf(a[0]);
-        int off = a.size() > 1 ? satCast<int>(ev::toDouble(a[1])) : 0;
-        s->extend(n, bro::dom::nodeOffsetToBytes(n, off));
+        if (!s) return ev::undefined();
+        dom::Node* n = nodeArg(a, 0, "extend");
+        if (!inDocument(s, n)) return ev::undefined();
+        if (s->rangeCount() == 0) refuse("InvalidStateError", "extend", "there is no selection to extend.");
+        refuseDoctype(n, "extend");
+        const int offset = offsetArg(a, 1, n, "extend");
+        // From one tree into another (a shadow tree's) there is no range.
+        if (s->getRangeAt(0)->sameTree(n)) s->extend(n, offset);
+        else s->collapse(n, offset);
         return ev::undefined();
     });
 
@@ -192,23 +265,25 @@ void decorateSelectionProto(ObjectBuilder& b) {
 
     b.def("selectAllChildren", 1, [](Value self_, std::span<const Value> a) {
         auto* s = hostSelectionOf(self_);
-        if (!s || a.empty()) return ev::undefined();
-        auto* n = hostNodeOf(a[0]);
-        if (n) s->selectAllChildren(n);
+        if (!s) return ev::undefined();
+        dom::Node* n = nodeArg(a, 0, "selectAllChildren");
+        refuseDoctype(n, "selectAllChildren");
+        // (Of a text node, which has none, nothing.)
+        if (inDocument(s, n)) s->setRange(n, 0, n, static_cast<int>(n->childNodes().size()));
         return ev::undefined();
     });
 
     b.def("setBaseAndExtent", 4, [](Value self_, std::span<const Value> a) {
         auto* s = hostSelectionOf(self_);
-        if (!s || a.size() < 4) return ev::undefined();
-        auto* anchor = hostNodeOf(a[0]);
-        int anchorOff = satCast<int>(ev::toDouble(a[1]));
-        auto* focus = hostNodeOf(a[2]);
-        int focusOff = satCast<int>(ev::toDouble(a[3]));
-        if (!anchor || !focus) return ev::undefined();
-
-        anchorOff = bro::dom::nodeOffsetToBytes(anchor, anchorOff);
-        focusOff  = bro::dom::nodeOffsetToBytes(focus,  focusOff);
+        if (!s) return ev::undefined();
+        if (!hasArg(a, 1) || !hasArg(a, 3)) refuseType("setBaseAndExtent", "4 arguments required.");
+        dom::Node* anchor = nodeArg(a, 0, "setBaseAndExtent");
+        dom::Node* focus = nodeArg(a, 2, "setBaseAndExtent");
+        refuseDoctype(anchor, "setBaseAndExtent");
+        refuseDoctype(focus, "setBaseAndExtent");
+        const int anchorOff = offsetArg(a, 1, anchor, "setBaseAndExtent");
+        const int focusOff = offsetArg(a, 3, focus, "setBaseAndExtent");
+        if (!inDocument(s, anchor) || !inDocument(s, focus)) return ev::undefined();
 
         bro::dom::Range probe;
         probe.setStart(anchor, anchorOff);
@@ -222,12 +297,25 @@ void decorateSelectionProto(ObjectBuilder& b) {
         return ev::undefined();
     });
 
-    b.def("containsNode", 2, [](Value self_, std::span<const Value> a) {
+    // The range's own deleteContents, which tells custom elements and the
+    // selection.
+    b.def("deleteFromDocument", 0, [](Value self_, std::span<const Value>) {
         auto* s = hostSelectionOf(self_);
-        if (!s || a.empty()) return ev::fromBool(false);
-        auto* n = hostNodeOf(a[0]);
-        bool partial = a.size() > 1 && ev::toBool(a[1]);
-        return ev::fromBool(n ? s->containsNode(n, partial) : false);
+        if (!s || s->rangeCount() == 0) return ev::undefined();
+        const ev::Persistent range(liveRangeWrapper(s, s->sharedRangeAt(0)));
+        const ev::Persistent del(ev::getProperty(range.get(), "deleteContents"));
+        if (!ev::isFunction(del.get())) return ev::undefined();
+        ev::CallResult r = ev::call(del.get(), range.get(), {});
+        if (r.thrown) ev::throwValue(r.value);
+        return ev::undefined();
+    });
+
+    b.def("containsNode", 1, [](Value self_, std::span<const Value> a) {
+        auto* s = hostSelectionOf(self_);
+        if (!s) return ev::fromBool(false);
+        dom::Node* n = nodeArg(a, 0, "containsNode");
+        const bool partial = a.size() > 1 && ev::toBool(a[1]);
+        return ev::fromBool(inDocument(s, n) && s->containsNode(n, partial));
     });
 
     b.def("toString", 0, [](Value self_, std::span<const Value>) {

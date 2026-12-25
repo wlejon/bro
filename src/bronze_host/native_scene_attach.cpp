@@ -38,10 +38,10 @@ Value sgAttachTo(Value self, std::span<const Value> a) {
 
     auto* eng = hostEngine();
     dom::Document* doc = el->document();
-    if (!eng || inChildCompartment() || !doc ||
-        eng->windowHosts().isDocument(doc) || eng->iframes().isDocument(doc)) {
-        return ev::throwTypeError("attachTo: a scene can only be shown by a canvas of the main document");
-    }
+    const bool shown = eng && doc && (doc == eng->document() || eng->windowHosts().isDocument(doc) ||
+                                      eng->iframes().isDocument(doc));
+    if (!shown || !mayDrawWithGpu())
+        return ev::throwTypeError("attachTo: a scene is shown by a canvas of the page, a frame or a window of it");
 
     if (el->sceneGraph() == g && !g->parked()) return sceneVal.get();  // already there
     if (el->sceneGraph() != nullptr) {

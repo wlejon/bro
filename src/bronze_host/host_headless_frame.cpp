@@ -435,6 +435,9 @@ void installHeadlessFrame(engine::Engine& engine) {
             num("nodeVisits", static_cast<double>(p.nodeVisits));
             num("nodeRevisitsSkipped", static_cast<double>(p.nodeRevisitsSkipped));
             num("nodesReused", static_cast<double>(p.nodesReused));
+            num("flowSteps", static_cast<double>(p.flowSteps));
+            num("flowBounds", static_cast<double>(p.flowBounds));
+            num("boxesSynced", static_cast<double>(p.boxesSynced));
             num("measureCalls", static_cast<double>(p.measureCalls));
             num("styleLookups", static_cast<double>(p.styleLookups));
             num("reuseFailDirty", static_cast<double>(p.reuseFailDirty));

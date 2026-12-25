@@ -15,9 +15,6 @@ namespace bro::net::rtc {
 namespace {
 
 constexpr Micros kNoWake = std::numeric_limits<Micros>::max();
-constexpr size_t kMostPayload = 1120;         // of video; with every header it fits 1200
-constexpr size_t kMostPacedBytes = 600'000;   // then a frame is not worth sending
-constexpr Micros kPaceBurst = 5'000;
 
 }  // namespace
 
@@ -94,13 +91,10 @@ PeerTransport::Callbacks Link::callbacks(std::function<void(const std::string&)>
         settleCounts();
     };
     c.rtp = [this](ByteView d) {
-        if (rtp_) rtp_->receiveRtp(d, TransportHost::now());
+        if (media_) media_->receiveRtp(d, TransportHost::now());
     };
     c.rtcp = [this](ByteView d) {
-        if (!rtp_) return;
-        const Micros now = TransportHost::now();
-        rtp_->receiveRtcp(d, now);
-        heardReport(d, now);
+        if (media_) media_->receiveRtcp(d, TransportHost::now());
     };
     c.candidate = [this](const Candidate& found) { tell(found); };
     c.gathering = [this](IceGathering g) {
@@ -111,14 +105,41 @@ PeerTransport::Callbacks Link::callbacks(std::function<void(const std::string&)>
         events_->push(std::move(e));
     };
     c.iceState = [this](IceState s) {
-        RtcEvent e;
-        e.kind = RtcEvent::Kind::Ice;
-        e.id = id_;
-        e.state = static_cast<int>(s);
-        events_->push(std::move(e));
+        iceState_ = s;
+        tellIce();
     };
     c.resolve = std::move(resolve);
     return c;
+}
+
+void Link::tellIce() {
+    if (!transport_) return;
+    const IceAgent& ice = transport_->ice();
+    RtcEvent e;
+    e.kind = RtcEvent::Kind::Ice;
+    e.id = id_;
+    e.state = static_cast<int>(iceState_);
+    e.flag = ice.controlling();
+    toldRemote_.reset();
+    if (const auto way = ice.selected()) {
+        e.route = IceRoute{way->remote, way->type, way->priority, way->relayed};
+        toldRemote_ = way->remote;
+        toldRelayed_ = way->relayed;
+    }
+    events_->push(std::move(e));
+}
+
+void Link::tellAssociation() {
+    RtcEvent e;
+    e.kind = RtcEvent::Kind::Association;
+    e.id = id_;
+    e.flag = client_;
+    e.state = data_->association().outgoingStreams();
+    for (const auto& [id, channel] : channels_) {
+        const ChannelInit* const init = data_->channelInit(channel.handle);
+        if (init && init->id) e.streams.emplace_back(id, *init->id);
+    }
+    events_->push(std::move(e));
 }
 
 void Link::tell(Candidate c) {
@@ -146,27 +167,44 @@ void Link::stateChanged(TransportState state) {
     e.id = id_;
     e.state = static_cast<int>(state);
     if (state == TransportState::Failed && transport_) e.text = transport_->error();
+    if (state == TransportState::Connected && transport_) e.data = transport_->peerCertificate();
     events_->push(std::move(e));
     if (state == TransportState::Connected) {
         wasConnected_ = true;
         startData(TransportHost::now());
     }
-    const bool on = state == TransportState::Connected || (wasConnected_ && state == TransportState::Disconnected);
-    for (auto& [id, s] : streams_) {
-        if (!s.media.advice) continue;
-        s.media.advice->ready = on && sends(s.media.direction) && !s.media.sendCodecs.empty();
-        s.needKey = s.needKey || !on;
-    }
+    if (media_) media_->setConnected(usable(), TransportHost::now());
     if (state == TransportState::Closed && data_) data_->abort(toMs(TransportHost::now()));
+}
+
+void Link::renew(DtlsRole ours, std::vector<CertFingerprint> peer, Micros now) {
+    wasConnected_ = false;
+    if (!transport_->renew(ours, std::move(peer), now)) return;
+    setDtlsRole(ours);
+    for (auto it = channels_.begin(); data_ && it != channels_.end();) {
+        const ChannelInit* const init = data_->channelInit(it->second.handle);
+        if (!init || data_->channelState(it->second.handle) != ChannelState::Connecting) {
+            ++it;
+            continue;
+        }
+        LinkChannel kept{it->first, *init, it->second.count};
+        if (!kept.init.negotiated) kept.init.id.reset();  // it goes by which end we are
+        early_.push_back(std::move(kept));
+        it = channels_.erase(it);
+    }
+    if (data_) data_->abort(toMs(now));
+    while (!channels_.empty()) channelGone(channels_.begin()->first, "the other end is another");
+    data_.reset();
+    plan_.reset();
+    dataStarted_ = false;
+    if (media_) media_->close(now);
+    media_.reset();
+    route_.reset();
 }
 
 void Link::close(Micros now) {
     if (data_) data_->abort(toMs(now));
-    for (auto& [id, s] : streams_) {
-        if (s.media.advice) s.media.advice->ready = false;
-        if (rtp_ && s.ssrc) rtp_->removeStream(s.ssrc, now);
-    }
-    streams_.clear();
+    if (media_) media_->close(now);
 }
 
 // --- Data channels ---
@@ -179,6 +217,7 @@ void Link::setData(const SctpPlan& plan, size_t mostReceived, Micros now) {
     }
     DataTransportCallbacks c;
     c.sendPacket = [this](ByteSpan packet) { transport_->sendData(packet); };
+    c.onConnected = [this] { tellAssociation(); };
     c.onChannel = [this](ChannelHandle handle, const ChannelInit& init) {
         Channel channel;
         channel.handle = handle;
@@ -360,228 +399,65 @@ void Link::settleCounts() {
 
 // --- Sound and pictures ---
 
-void Link::makeRtp(const std::string& cname) {
-    if (rtp_) return;
-    using namespace std::chrono;
-    RtpSessionConfig config;
-    config.cname = cname;
-    config.unixMicrosAtZero =
-        duration_cast<microseconds>(system_clock::now().time_since_epoch()).count() - TransportHost::now();
-    RtpSession::Callbacks c;
-    c.sendRtp = [this](ByteView p) { return transport_->sendRtp(p, TransportHost::now()); };
-    c.sendRtcp = [this](ByteView p) { return transport_->sendRtcp(p); };
-    c.resend = [this](uint32_t ssrc, uint16_t sequence) {
-        return transport_->resendRtp(ssrc, sequence, TransportHost::now());
-    };
-    c.packet = [this](const RtpPacket& p, Micros now) { received(p, now); };
-    c.keyFrame = [this](uint32_t ssrc) {
-        for (auto& [id, s] : streams_)
-            if (s.ssrc == ssrc && s.media.advice) s.media.advice->keyFrame = true;
-    };
-    c.goodbye = [this](uint32_t ssrc) { bySource_.erase(ssrc); };
-    rtp_ = std::make_unique<RtpSession>(std::move(config), std::move(c));
-}
-
 void Link::setMedia(std::vector<LinkMedia> media, Micros now) {
-    if (!media.empty()) makeRtp(media.front().cname);
-    for (auto it = streams_.begin(); it != streams_.end();) {
-        const bool stays = std::any_of(media.begin(), media.end(),
-                                       [&](const LinkMedia& m) { return m.transceiver == it->first; });
-        if (stays) {
-            ++it;
-            continue;
-        }
-        if (it->second.ssrc) rtp_->removeStream(it->second.ssrc, now);
-        std::erase_if(bySource_, [&](const auto& s) { return s.second == it->first; });
-        it = streams_.erase(it);
+    if (!media_) {
+        if (media.empty()) return;
+        using namespace std::chrono;
+        CallMediaConfig config;
+        config.cname = media.front().cname;
+        config.unixMicrosAtZero =
+            duration_cast<microseconds>(system_clock::now().time_since_epoch()).count() - TransportHost::now();
+        CallMedia::Callbacks c;
+        c.sendRtp = [this](ByteView p) { return transport_->sendRtp(p, TransportHost::now()); };
+        c.sendRtcp = [this](ByteView p) { return transport_->sendRtcp(p); };
+        c.resend = [this](uint32_t ssrc, uint16_t sequence) {
+            return transport_->resendRtp(ssrc, sequence, TransportHost::now());
+        };
+        c.now = [] { return TransportHost::now(); };
+        media_ = std::make_unique<CallMedia>(std::move(config), std::move(c));
+        media_->setConnected(usable(), now);
     }
-    for (LinkMedia& m : media) {
-        for (const RtpCodec& codec : m.receiveCodecs) {
-            const bool nack = std::find(codec.feedback.begin(), codec.feedback.end(), "nack") != codec.feedback.end();
-            rtp_->expect(codec.payloadType, codec.clockRate, nack);
-        }
-        Stream& s = streams_[m.transceiver];
-        s.media = std::move(m);
-        const bool sending = sends(s.media.direction) && !s.media.sendCodecs.empty();
-        if (sending && !s.ssrc) {
-            s.ssrc = rtp_->addStream(s.media.sendCodecs.front().clockRate, s.media.ssrc);
-            s.base = randomId();
-        }
-        s.needKey = true;
-        if (s.media.advice) s.media.advice->ready = sending && state_ == TransportState::Connected;
-    }
-    shareRate();
-}
-
-Link::Stream* Link::streamOf(const RtpPacket& p) {
-    // Its name says it best, then its source; last, that only one would take it.
-    for (auto& [id, s] : streams_) {
-        if (!s.media.midExtension) continue;
-        const auto mid = p.extension(s.media.midExtension);
-        if (!mid || !std::equal(mid->begin(), mid->end(), s.media.mid.begin(), s.media.mid.end(),
-                                [](uint8_t a, char b) { return a == static_cast<uint8_t>(b); }))
-            continue;
-        bySource_[p.ssrc] = id;
-        return &s;
-    }
-    if (const auto it = bySource_.find(p.ssrc); it != bySource_.end()) {
-        const auto s = streams_.find(it->second);
-        return s == streams_.end() ? nullptr : &s->second;
-    }
-    for (auto& [id, s] : streams_) {
-        const std::vector<uint32_t>& known = s.media.remoteSsrcs;
-        if (std::find(known.begin(), known.end(), p.ssrc) == known.end()) continue;
-        bySource_[p.ssrc] = id;
-        return &s;
-    }
-    Stream* only = nullptr;
-    for (auto& [id, s] : streams_) {
-        const bool takes = receives(s.media.direction) &&
-                           std::any_of(s.media.receiveCodecs.begin(), s.media.receiveCodecs.end(),
-                                       [&](const RtpCodec& c) { return c.payloadType == p.payloadType; });
-        if (!takes) continue;
-        if (only) return nullptr;
-        only = &s;
-    }
-    return only;
-}
-
-void Link::received(const RtpPacket& p, Micros now) {
-    Stream* const s = streamOf(p);
-    if (!s || !s->media.sink || !receives(s->media.direction)) return;
-    for (const RtpCodec& codec : s->media.receiveCodecs) {
-        if (codec.payloadType != p.payloadType) continue;
-        s->from = p.ssrc;
-        s->received = codec.name;
-        s->media.sink->packet(codec, p, now);
-        return;
-    }
-}
-
-std::vector<RtpExtension> Link::extensionsOf(const Stream& s) const {
-    if (!s.media.midExtension) return {};
-    return {{s.media.midExtension, wire::view(s.media.mid)}};
+    media_->setMedia(std::move(media), now);
 }
 
 void Link::sendFrame(uint32_t transceiver, EncodedFrame frame, Micros now) {
-    const auto it = streams_.find(transceiver);
-    if (it == streams_.end() || !rtp_ || !it->second.ssrc || state_ != TransportState::Connected) return;
-    Stream& s = it->second;
-    if (!sends(s.media.direction)) return;
-    const auto codec = std::find_if(s.media.sendCodecs.begin(), s.media.sendCodecs.end(),
-                                    [&](const RtpCodec& c) { return c.isNamed(frame.codec); });
-    if (codec == s.media.sendCodecs.end()) return;
-    const int64_t us = frame.timestampUs, rate = codec->clockRate;
-    const auto timestamp = s.base + static_cast<uint32_t>(us / 1'000'000 * rate + us % 1'000'000 * rate / 1'000'000);
-    if (s.media.kind == MediaKind::Audio) {
-        ++s.frames;
-        rtp_->send(s.ssrc, codec->payloadType, timestamp, false, frame.bytes, now, extensionsOf(s));
-        return;
-    }
-    if ((s.needKey && !frame.key) || pacedBytes_ > kMostPacedBytes) {
-        s.needKey = true;
-        if (s.media.advice) s.media.advice->keyFrame = true;
-        return;
-    }
-    s.needKey = false;
-    ++s.frames;
-    if (frame.key) ++s.keyFrames;
-    const VideoPayload kind = codec->isNamed("VP9") ? VideoPayload::Vp9 : VideoPayload::Vp8;
-    std::vector<ByteBuffer> pieces = packetizeFrame(kind, frame.bytes, frame.key, s.picture++, kMostPayload);
-    for (size_t i = 0; i < pieces.size(); ++i) {
-        pacedBytes_ += pieces[i].size();
-        paced_.push_back({transceiver, s.ssrc, timestamp, codec->payloadType, i + 1 == pieces.size(), std::move(pieces[i])});
-    }
-    pace(now);
+    if (media_) media_->sendFrame(transceiver, std::move(frame), now);
 }
 
-// A picture's packets go out spread over part of the time until the next one:
-// a burst of them would be lost where a queue is short.
-void Link::pace(Micros now) {
-    const double kbps = std::max(rate_.kbps() * 2.5, 1500.0);
-    while (!paced_.empty() && now >= paceAt_) {
-        const Paced p = std::move(paced_.front());
-        paced_.pop_front();
-        pacedBytes_ -= p.payload.size();
-        paceAt_ = std::max(paceAt_, now - kPaceBurst) + static_cast<Micros>(static_cast<double>(p.payload.size()) * 8000.0 / kbps);
-        const auto it = streams_.find(p.transceiver);
-        if (it != streams_.end())
-            rtp_->send(p.ssrc, p.payloadType, p.timestamp, p.marker, p.payload, now, extensionsOf(it->second));
-    }
+void Link::playTone(uint32_t transceiver, uint8_t key, Micros lasts, Micros now) {
+    if (media_) media_->playTone(transceiver, key, lasts, now);
 }
 
-void Link::heardReport(ByteView packet, Micros now) {
-    const auto items = parseRtcp(packet);
-    if (!items) return;
-    double lost = -1;
-    Micros rtt = 0;
-    const auto look = [&](const std::vector<ReportBlock>& blocks) {
-        for (const ReportBlock& b : blocks)
-            for (const auto& [id, s] : streams_) {
-                if (s.ssrc != b.ssrc || s.media.kind != MediaKind::Video) continue;
-                lost = std::max(lost, b.fractionLost / 256.0);
-                if (const auto stats = rtp_->sendStats(b.ssrc)) rtt = std::max(rtt, stats->rtt);
-            }
-    };
-    for (const RtcpItem& item : *items) {
-        if (const auto* const sr = std::get_if<SenderReport>(&item)) look(sr->blocks);
-        else if (const auto* const rr = std::get_if<ReceiverReport>(&item)) look(rr->blocks);
-    }
-    if (lost < 0) return;
-    uint64_t bytes = 0;
-    double most = 0;
-    for (const auto& [id, s] : streams_) {
-        if (s.media.kind != MediaKind::Video || !s.ssrc) continue;
-        if (const auto stats = rtp_->sendStats(s.ssrc)) bytes += stats->bytes;
-        if (s.media.advice) most += s.media.advice->mostKbps;
-    }
-    const Micros time = now - reportedAt_;
-    if (reportedAt_ != 0 && time > 100'000) {
-        const double sent = bytes > bytesThen_ ? static_cast<double>(bytes - bytesThen_) * 8000.0 / static_cast<double>(time) : 0;
-        rate_.report(lost, rtt, sent, most);
-        shareRate();
-    }
-    if (reportedAt_ == 0 || time > 100'000) {
-        reportedAt_ = now;
-        bytesThen_ = bytes;
-    }
-}
-
-void Link::shareRate() {
-    int many = 0;
-    const auto takes = [](const Stream& s) { return s.media.kind == MediaKind::Video && s.media.advice && sends(s.media.direction); };
-    for (const auto& [id, s] : streams_) many += takes(s) ? 1 : 0;
-    for (const auto& [id, s] : streams_)
-        if (takes(s)) s.media.advice->kbps = std::min(static_cast<int>(rate_.kbps() / many), s.media.advice->mostKbps.load());
+// Another way to the peer carries more or less than the one before.
+void Link::lookAtRoute(Micros now) {
+    const auto way = transport_->ice().selected();
+    if (!way || route_ == way->remote) return;
+    if (route_) media_->routeChanged(now);
+    route_ = way->remote;
 }
 
 // --- Time ---
 
 void Link::tick(Micros now) {
+    if (transport_) {
+        // The pair may change while the state stays.
+        const auto way = transport_->ice().selected();
+        if (way && (toldRemote_ != way->remote || toldRelayed_ != way->relayed)) tellIce();
+    }
     if (data_) {
         data_->tick(toMs(now));
         sendWaiting(now);
         settleCounts();
     }
-    if (!rtp_) return;
-    rtp_->tick(now);
-    pace(now);
-    for (auto& [id, s] : streams_) {
-        if (!s.media.sink) continue;
-        s.media.sink->tick(now);
-        if (s.media.sink->wantsKeyFrame(now) && s.from && receives(s.media.direction)) rtp_->requestKeyFrame(*s.from);
-    }
+    if (!media_) return;
+    lookAtRoute(now);
+    media_->tick(now);
 }
 
 Micros Link::wake() const {
     Micros at = kNoWake;
     if (data_) at = std::min(at, fromMs(data_->nextTimeout()));
-    if (!rtp_) return at;
-    at = std::min(at, rtp_->wake());
-    if (!paced_.empty()) at = std::min(at, paceAt_);
-    for (const auto& [id, s] : streams_)
-        if (s.media.sink) at = std::min(at, s.media.sink->wake());
-    return at;
+    return media_ ? std::min(at, media_->wake()) : at;
 }
 
 // --- Statistics ---
@@ -603,7 +479,7 @@ void Link::stats(std::vector<StatRow>& rows, Micros) const {
         pair.addFlag("nominated", true);
         pair.addText("remoteCandidateId", name + "R");
         pair.add("currentRoundTripTime", static_cast<double>(way->rtt) / 1e6);
-        pair.add("availableOutgoingBitrate", rate_.kbps() * 1000);
+        if (media_) pair.add("availableOutgoingBitrate", media_->bandwidth().kbps() * 1000);
         rows.push_back(std::move(pair));
         StatRow remote{"remote-candidate", name + "R", {}};
         remote.addText("transportId", name);
@@ -623,71 +499,10 @@ void Link::stats(std::vector<StatRow>& rows, Micros) const {
         if (!hideHosts_) row.addText("address", c.host);
         rows.push_back(std::move(row));
     }
-    for (const auto& [id, s] : streams_) {
-        const char* const kind = mediaKindName(s.media.kind);
-        const double clock = s.media.kind == MediaKind::Audio ? 48000 : 90000;
-        if (const auto out = s.ssrc ? rtp_->sendStats(s.ssrc) : std::nullopt) {
-            const std::string key = "O" + std::to_string(s.ssrc);
-            StatRow row{"outbound-rtp", key, {}};
-            row.add("ssrc", s.ssrc);
-            row.addText("kind", kind);
-            row.addText("mid", s.media.mid);
-            row.addText("transportId", name);
-            if (!s.media.sendCodecs.empty()) row.addText("codecId", name + "C" + std::to_string(s.media.sendCodecs.front().payloadType));
-            row.add("packetsSent", static_cast<double>(out->packets));
-            row.add("bytesSent", static_cast<double>(out->bytes));
-            row.add("retransmittedPacketsSent", static_cast<double>(out->resent));
-            if (s.media.kind == MediaKind::Video) {
-                row.add("framesSent", static_cast<double>(s.frames));
-                row.add("framesEncoded", static_cast<double>(s.frames));
-                row.add("keyFramesEncoded", static_cast<double>(s.keyFrames));
-                if (s.media.advice) row.add("targetBitrate", s.media.advice->kbps * 1000.0);
-            }
-            row.addText("remoteId", "Q" + std::to_string(s.ssrc));
-            sent += out->bytes;
-            rows.push_back(std::move(row));
-            StatRow there{"remote-inbound-rtp", "Q" + std::to_string(s.ssrc), {}};
-            there.add("ssrc", s.ssrc);
-            there.addText("kind", kind);
-            there.addText("localId", key);
-            there.addText("transportId", name);
-            there.add("packetsLost", static_cast<double>(out->lost));
-            there.add("fractionLost", out->fractionLost);
-            there.add("jitter", static_cast<double>(out->jitter) / 1e6);
-            if (out->rtt > 0) there.add("roundTripTime", static_cast<double>(out->rtt) / 1e6);
-            rows.push_back(std::move(there));
-        }
-        if (const auto in = s.from ? rtp_->receiveStats(*s.from) : std::nullopt) {
-            StatRow row{"inbound-rtp", "I" + std::to_string(*s.from), {}};
-            row.add("ssrc", *s.from);
-            row.addText("kind", kind);
-            row.addText("mid", s.media.mid);
-            row.addText("transportId", name);
-            row.add("packetsReceived", static_cast<double>(in->packets));
-            row.add("bytesReceived", static_cast<double>(in->bytes));
-            row.add("packetsLost", static_cast<double>(in->lost));
-            row.add("jitter", static_cast<double>(in->jitter) / 1e6);
-            row.add("nackCount", static_cast<double>(in->nacked));
-            for (const RtpCodec& c : s.media.receiveCodecs)
-                if (c.name == s.received) row.addText("codecId", name + "C" + std::to_string(c.payloadType));
-            if (s.media.sink) s.media.sink->stats(row);
-            got += in->bytes;
-            rows.push_back(std::move(row));
-        }
-        std::vector<RtpCodec> codecs = s.media.sendCodecs;
-        codecs.insert(codecs.end(), s.media.receiveCodecs.begin(), s.media.receiveCodecs.end());
-        for (const RtpCodec& c : codecs) {
-            const std::string key = name + "C" + std::to_string(c.payloadType);
-            if (std::any_of(rows.begin(), rows.end(), [&](const StatRow& r) { return r.id == key; })) continue;
-            StatRow row{"codec", key, {}};
-            row.add("payloadType", c.payloadType);
-            row.addText("transportId", name);
-            row.addText("mimeType", std::string(kind) + "/" + c.name);
-            row.add("clockRate", c.clockRate ? static_cast<double>(c.clockRate) : clock);
-            if (s.media.kind == MediaKind::Audio) row.add("channels", c.channels);
-            if (!c.fmtp.empty()) row.addText("sdpFmtpLine", c.fmtp);
-            rows.push_back(std::move(row));
-        }
+    if (media_) {
+        media_->stats(rows, name);
+        sent += media_->bytesSent();
+        got += media_->bytesReceived();
     }
     for (const auto& [id, c] : channels_) {
         static constexpr const char* kChannelStates[] = {"connecting", "open", "closing", "closed"};

@@ -104,7 +104,8 @@ bool buildGradient(const SvgPaintCtx& ctx, const dom::Element* grad, const gfx::
     gfx::Matrix m;
     if (obb) m = gfx::Matrix{bbox.width(), 0, 0, bbox.height(), bbox.left, bbox.top};
     const std::string& gt = attr("gradientTransform");
-    if (!gt.empty()) m = m * parseTransformList(gt);
+    if (const std::string css = styleOr(grad, "transform", "none"); css != "none") m = m * parseTransformList(css);
+    else if (!gt.empty()) m = m * parseTransformList(gt);
 
     // A coordinate: in objectBoundingBox units a fraction ("50%" = 0.5); in
     // userSpaceOnUse a percentage is of the viewport's width, height or
@@ -113,14 +114,8 @@ bool buildGradient(const SvgPaintCtx& ctx, const dom::Element* grad, const gfx::
     auto len = [&](const char* n, const char* def) {
         std::string v = attr(n);
         if (v.empty()) v = def;
-        char* end = nullptr;
-        float f = std::strtof(v.c_str(), &end);
-        if (end == v.c_str()) return 0.0f;
-        if (*end != '%') return f;
-        f /= 100.0f;
-        if (obb) return f;
         const char axis = (n[0] == 'x' || n[0] == 'y') ? n[0] : n[std::strlen(n) - 1];
-        return f * (axis == 'x' ? ctx.vpW : axis == 'y' ? ctx.vpH : diag);
+        return lengthOf(v, grad, obb ? 1.0f : axis == 'x' ? ctx.vpW : axis == 'y' ? ctx.vpH : diag, 0.0f);
     };
 
     if (!radial) {
@@ -140,6 +135,20 @@ bool buildGradient(const SvgPaintCtx& ctx, const dom::Element* grad, const gfx::
             out.paint.hasFocal = true;
             out.paint.focal[0] = attr("fx").empty() ? cx : len("fx", "50%");
             out.paint.focal[1] = attr("fy").empty() ? cy : len("fy", "50%");
+        }
+        if (!(out.paint.radius > 0)) {   // the last stop's colour, everywhere
+            out.kind = SvgPaint::Kind::Solid;
+            out.paint.kind = GradientPaint::Kind::Solid;
+            out.paint.color = out.stops.back().color;
+            out.stops.clear();
+            return true;
+        }
+        // `fr` leaves the first stop's colour within the focal circle. With the
+        // two circles about one point the stops themselves start there.
+        const float fr = len("fr", "0%");
+        if (fr > 0 && fr < out.paint.radius) {
+            const float k = fr / out.paint.radius;
+            for (ColorStop& s : out.stops) s.offset = k + s.offset * (1 - k);
         }
     }
     out.paint.transform[0] = m.a; out.paint.transform[1] = m.b;
@@ -170,6 +179,24 @@ SvgPaint resolveSvgPaint(const SvgPaintCtx& ctx, const std::string& value, float
     const std::string v = trim(value);
     const float op = std::clamp(opacity, 0.0f, 1.0f);
     if (v.empty() || v == "none") return res;
+
+    if (v.rfind("context-fill", 0) == 0 || v.rfind("context-stroke", 0) == 0) {
+        if (!ctx.contextEl) return res;
+        const bool fills = v.rfind("context-fill", 0) == 0;
+        SvgPaintCtx own = ctx;   // (a context's own value names no further one)
+        own.contextEl = nullptr;
+        const std::string named = styleOr(ctx.contextEl, fills ? "fill" : "stroke", fills ? "black" : "none");
+        const gfx::Rect box = named.find("url(") != std::string::npos ? svgObjectBounds(own, ctx.contextEl) : gfx::Rect{};
+        res = resolveSvgPaint(own, named,
+                              op * styleFloat(ctx.contextEl, fills ? "fill-opacity" : "stroke-opacity", 1.0f), box,
+                              currentColorOf(ctx.contextEl));
+        if (res.kind == SvgPaint::Kind::Gradient) {   // which stays in the context's space
+            float (&t)[6] = res.paint.transform;
+            const gfx::Matrix m = ctx.ctm.inverse() * ctx.contextCtm * gfx::Matrix{t[0], t[1], t[2], t[3], t[4], t[5]};
+            t[0] = m.a; t[1] = m.b; t[2] = m.c; t[3] = m.d; t[4] = m.e; t[5] = m.f;
+        }
+        return res;
+    }
 
     auto solid = [&](const std::string& s) {
         bromath::Color c{0, 0, 0, 1};
@@ -215,18 +242,12 @@ void paintPatternArea(SvgPaintCtx& ctx, const dom::Element* pattern, const gfx::
     if (!pattern || area.empty() || opacity <= 0.0f || ctx.depth >= SvgPaintCtx::kMaxDepth) return;
     const dom::Element* root = ctx.root;
     auto attr = [&](const char* n) -> const std::string& { return inheritedAttr(pattern, root, n); };
-    auto num = [&](const char* n, float def) {
-        const std::string& s = attr(n);
-        if (s.empty()) return def;
-        char* end = nullptr;
-        float f = std::strtof(s.c_str(), &end);
-        if (end == s.c_str()) return def;
-        return *end == '%' ? f / 100.0f : f;
-    };
-
     const std::string& units = attr("patternUnits");
     const bool obb = units.empty() || units == "objectBoundingBox";
-    float px = num("x", 0), py = num("y", 0), pw = num("width", 0), ph = num("height", 0);
+    auto num = [&](const char* n, float viewport) {
+        return lengthOf(attr(n), pattern, obb ? 1.0f : viewport, 0.0f);
+    };
+    float px = num("x", ctx.vpW), py = num("y", ctx.vpH), pw = num("width", ctx.vpW), ph = num("height", ctx.vpH);
     if (obb) {
         px = bbox.left + px * bbox.width();
         py = bbox.top + py * bbox.height();
@@ -244,7 +265,8 @@ void paintPatternArea(SvgPaintCtx& ctx, const dom::Element* pattern, const gfx::
         contentM = gfx::Matrix{bbox.width(), 0, 0, bbox.height(), 0, 0};
     }
     const std::string& ptStr = attr("patternTransform");
-    gfx::Matrix pt = ptStr.empty() ? gfx::Matrix{} : parseTransformList(ptStr);
+    const std::string css = styleOr(pattern, "transform", "none");
+    const gfx::Matrix pt = parseTransformList(css != "none" ? css : ptStr);
 
     // The tiles that can reach the area: its bounds in pattern space.
     bool invertible = false;
@@ -325,22 +347,26 @@ void paintSvgGeometry(SvgPaintCtx& ctx, const gfx::Path& path, render::PathFillR
     }
     if (hasStroke && stroke.kind == SvgPaint::Kind::Pattern) {
         // The stroke's outline as an area.
-        gfx::Stroke s;
-        s.width = ss.width;
-        s.miterLimit = ss.miterLimit;
-        s.cap = ss.cap == render::StrokeStyle::Cap::Round    ? gfx::Stroke::Cap::Round
-                : ss.cap == render::StrokeStyle::Cap::Square ? gfx::Stroke::Cap::Square
-                                                             : gfx::Stroke::Cap::Butt;
-        s.join = ss.join == render::StrokeStyle::Join::Round   ? gfx::Stroke::Join::Round
-                 : ss.join == render::StrokeStyle::Join::Bevel ? gfx::Stroke::Join::Bevel
-                                                               : gfx::Stroke::Join::Miter;
-        if (dash.size() >= 2) {
-            s.dash = dash;
-            s.dashOffset = ss.dashOffset;
-        }
-        const gfx::Path outline = gfx::strokeOutline(path, s);
+        const gfx::Path outline = gfx::strokeOutline(path, gfxStroke(ss, dash));
         paintPatternArea(ctx, stroke.pattern, outline, bbox, stroke.opacity);
     }
+}
+
+gfx::Stroke gfxStroke(const render::StrokeStyle& ss, const std::vector<float>& dash) {
+    gfx::Stroke s;
+    s.width = ss.width;
+    s.miterLimit = ss.miterLimit;
+    s.cap = ss.cap == render::StrokeStyle::Cap::Round    ? gfx::Stroke::Cap::Round
+            : ss.cap == render::StrokeStyle::Cap::Square ? gfx::Stroke::Cap::Square
+                                                         : gfx::Stroke::Cap::Butt;
+    s.join = ss.join == render::StrokeStyle::Join::Round   ? gfx::Stroke::Join::Round
+             : ss.join == render::StrokeStyle::Join::Bevel ? gfx::Stroke::Join::Bevel
+                                                           : gfx::Stroke::Join::Miter;
+    if (dash.size() >= 2) {
+        s.dash = dash;
+        s.dashOffset = ss.dashOffset;
+    }
+    return s;
 }
 
 } // namespace bro::layout

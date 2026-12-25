@@ -10,11 +10,15 @@
 #include "dom/document.h"
 #include "dom/document_internal.h"
 #include "dom/css_transitions.h"
+#include "dom/paged_content.h"
 #include "dom/web_animations.h"
+#include "dom/svg_animation.h"
 #include "dom/element_ref_adapter.h"
 #include "css/parser.h"
 #include "css/color.h"
 #include "css/length.h"
+#include "css/mathml.h"
+#include "css/zoom.h"
 #include "layout/formatting_context.h"
 #include <algorithm>
 #include <cctype>
@@ -57,7 +61,15 @@ void Document::setActiveElement(Element* el) {
     for (Element* e : {focusedElement_, el}) {
         if (!e) continue;
         mark(e);
-        if (cascade_.usesFocusWithin())
+        // The hosts of the shadow trees it is in match :focus with it.
+        const bool within = cascade_.usesFocusWithin();
+        for (const ShadowRoot* root = e->containingShadowRoot(); root && root->host();
+             root = root->host()->containingShadowRoot()) {
+            mark(root->host());
+            if (within)
+                for (Element* a = root->host()->parentElement(); a; a = a->parentElement()) mark(a);
+        }
+        if (within)
             for (Element* a = e->parentElement(); a; a = a->parentElement()) mark(a);
         invalidateHasAround(e, /*includeSelf=*/false);  // :has(:focus)
     }
@@ -313,6 +325,23 @@ std::vector<std::string> classTokens(const std::string& s) {
     return out;
 }
 
+// The elements whose width and height attributes are style (finishComputedStyle).
+bool sizedByAttributes(const Element* el) {
+    if (isImageButton(el)) return true;
+    const std::string_view tag = el->tagName();
+    for (std::string_view t : {"svg", "SVG", "foreignobject", "FOREIGNOBJECT", "img", "IMG", "video", "VIDEO",
+                               "iframe", "IFRAME", "embed", "EMBED", "object", "OBJECT"})
+        if (tag == t) return true;
+    return false;
+}
+
+// The units, px aside, an <svg>'s width or height may be written in.
+bool isLengthUnit(std::string_view unit) {
+    for (std::string_view u : {"em", "ex", "ch", "rem", "vw", "vh", "vmin", "vmax", "cm", "mm", "in", "pt", "pc", "Q"})
+        if (unit == u) return true;
+    return false;
+}
+
 bool isDisplayNone(const htmlayout::css::ComputedStyle& s) {
     auto it = s.find("display");
     return it != s.end() && it->second == "none";
@@ -328,28 +357,41 @@ void Document::resolveColorSchemeValues(htmlayout::css::ComputedStyle& style) co
 // its starting style, so a transition compares values of one form.
 void Document::finishComputedStyle(Element* elem, htmlayout::css::ComputedStyle& computed,
                                    const htmlayout::css::ComputedStyle* parentStyle) {
-    // <svg> width/height attributes are presentational hints: they map to
-    // the CSS width/height properties below author-stylesheet priority
-    // (SVG 2). When the cascade produced no value, the attribute applies
-    // directly — this is what makes `svg { width: 100% }` plus
-    // height="180" lay out 180px tall in browsers, rather than deriving
-    // the height from an intrinsic aspect ratio.
+    // The width and height attributes of <svg> (SVG 2), <img>, <video>, <iframe>,
+    // <embed> and <object> (HTML §15.4.3) are presentational hints: they map to the CSS
+    // width and height below author-stylesheet priority. When the cascade
+    // produced no value, the attribute applies directly — this is what makes
+    // `svg { width: 100% }` plus height="180" lay out 180px tall in browsers,
+    // rather than deriving the height from an intrinsic aspect ratio.
     {
         const std::string& tag = elem->tagName();
-        if (tag == "svg" || tag == "SVG" || tag == "foreignobject" || tag == "FOREIGNOBJECT") {
+        if (sizedByAttributes(elem)) {
+            const double zoom = htmlayout::css::totalZoom(&computed);
             if ((tag == "foreignobject" || tag == "FOREIGNOBJECT") && computed.find("display") == computed.end())
                 computed["display"] = "block";
+            // The <svg> that is a document fills the viewport where it says no
+            // size, and is a block as every root element is.
+            const bool svg = tag == "svg" || tag == "SVG";
+            const bool svgRoot = svg && elem == documentElement_;
+            if (svgRoot) {
+                const auto d = computed.find("display");
+                if (d == computed.end() || d->second == "inline" || d->second == "inline-block") computed["display"] = "block";
+            }
             for (const char* prop : {"width", "height"}) {
                 if (computed.find(prop) != computed.end()) continue;
                 const std::string& v = elem->getAttribute(prop);
+                if (svgRoot && (v.empty() || v == "auto")) computed[prop] = "100%";
                 if (v.empty() || v == "auto") continue;
                 char* end = nullptr;
                 float num = std::strtof(v.c_str(), &end);
                 if (end == v.c_str() || num < 0) continue;
                 std::string rest(end);
-                if (rest.empty())
-                    computed[prop] = v + "px";
-                else if (rest == "px" || rest == "%")
+                if (rest == "%")
+                    computed[prop] = v;
+                else if (rest.empty() || rest == "px")
+                    computed[prop] = zoom == 1.0 ? v.substr(0, static_cast<size_t>(end - v.c_str())) + "px"
+                                                 : std::to_string(num * zoom) + "px";
+                else if (svg && isLengthUnit(rest))
                     computed[prop] = v;
             }
         }
@@ -381,6 +423,17 @@ void Document::finishComputedStyle(Element* elem, htmlayout::css::ComputedStyle&
                                           hasMediaContext_ ? mediaContext_.viewportHeight : layoutViewportH_);
         htmlayout::css::setLengthRootFontSize(rootFontSize_);
     };
+    // math-depth computes to a number, which `font-size: math` scales by.
+    int parentDepth = 0, depth = 0;
+    if (auto it = computed.find("math-depth"); it != computed.end()) {
+        bool compact = false;
+        if (parentStyle) {
+            if (auto p = parentStyle->find("math-depth"); p != parentStyle->end()) parentDepth = std::atoi(p->second.c_str());
+            if (auto p = parentStyle->find("math-style"); p != parentStyle->end()) compact = p->second == "compact";
+        }
+        depth = htmlayout::css::resolveMathDepth(it->second, parentDepth, compact);
+        it->second = std::to_string(depth);
+    }
     if (auto fsIt = computed.find("font-size"); fsIt != computed.end() && !fsIt->second.empty()) {
         const std::string& val = fsIt->second;
         const float parentSize = parentStyle ? pxOf(*parentStyle, 16.0f) : 16.0f;
@@ -393,6 +446,7 @@ void Document::finishComputedStyle(Element* elem, htmlayout::css::ComputedStyle&
                 if (named.name == val) size = named.px;
             if (val == "smaller") size = parentSize / 1.2f;
             if (val == "larger") size = parentSize * 1.2f;
+            if (val == "math") size = parentSize * htmlayout::css::mathDepthScale(parentDepth, depth);
         } else {
             if (!isPx(val)) useLengthBases();
             size = htmlayout::layout::resolveLength(val, parentSize, parentSize);
@@ -401,7 +455,9 @@ void Document::finishComputedStyle(Element* elem, htmlayout::css::ComputedStyle&
             // The document element (<html>) defines the rem reference for
             // every descendant. It is resolved first (parentStyle==nullptr),
             // so its size is known before children consume rem.
-            if (!parentStyle && size > 0) rootFontSize_ = size;
+            // (Before its zoom: a rem length is scaled by the element's own
+            // whole zoom, which the root's is part of.)
+            if (!parentStyle && size > 0) rootFontSize_ = size / static_cast<float>(htmlayout::css::totalZoom(&computed));
             fsIt->second = inPx(size);
         }
     }
@@ -415,6 +471,8 @@ void Document::finishComputedStyle(Element* elem, htmlayout::css::ComputedStyle&
         const float v = htmlayout::layout::resolveLength(it->second, size, size);
         if (std::isfinite(v)) it->second = inPx(v);
     }
+
+    computePagedRole(computed, pagedContent_ != nullptr);
 
     // light-dark() and the system colours: the element's used colour
     // scheme (its color-scheme, weighed against the prefers-color-scheme
@@ -454,9 +512,18 @@ bool Document::classChangeAffectsSiblings(const std::string& oldCls,
 
 bool Document::siblingQualifiers() const { return cascade_.usesSiblingQualifiers(); }
 
+bool Document::hasStyleOverlay(const Element* el) const {
+    return (webAnimationManager_ && webAnimationManager_->hasAny(el)) ||
+           (svgAnimations_ && svgAnimations_->animatesStyle(el));
+}
+
 void Document::resolveStyles() {
     if (!documentElement_) return;
     if (animationClock_) transitionTime_ = animationClock_();
+    if (svgAnimations_) {
+        svgAnimations_->sample(transitionTime_);
+        if (webAnimationManager_) webAnimationManager_->attachSvg(this);
+    }
     // A top-layer entry whose element left the tree or lost its required
     // attribute (a dialog's `open` removed by hand) leaves before :modal is
     // matched again.
@@ -659,8 +726,8 @@ void Document::resolveStylesRecursive(Element* elem,
         const bool keyable = !forcedInherit_;
         StyleShareKey& key = keyScratch_;
         if (keyable) {
-            cascade_.styleAttributes(*adapter, key.attributes);
-            if (tag == "svg" || tag == "SVG" || tag == "foreignobject" || tag == "FOREIGNOBJECT") {
+            cascade_.styleAttributes(*adapter, key.attributes, inlineText);
+            if (sizedByAttributes(elem)) {
                 for (const char* attr : {"width", "height"}) {
                     key.attributes += attr;
                     key.attributes += '=';
@@ -672,7 +739,8 @@ void Document::resolveStylesRecursive(Element* elem,
             key.mediaGeneration = mediaGeneration_;
             static_assert(sizeof(float) == sizeof(uint32_t));
             std::memcpy(&key.rootFontSizeBits, &rootFontSize_, sizeof(uint32_t));
-            key.parentToken = parentEl ? inheritTokenOf(parentEl) : 0;            key.tag = tag;
+            key.parentToken = parentEl ? inheritTokenOf(parentEl) : 0;
+            key.tag = tag;
             key.inlineStyle = inlineText;
             key.rules.assign(matchScratch_.begin(), matchScratch_.end());
             key.computeHash();
@@ -684,8 +752,9 @@ void Document::resolveStylesRecursive(Element* elem,
         // rendering — that resolve wants a starting style — and not with a
         // CSS animation named, which re-insertion has to restart.)
         const auto& oldKey = elem->styleShareKey();
-        if (keyable && oldKey && *oldKey == key && enteringRendering_ == 0 && !animatingSelf &&
-            !(webAnimationManager_ && webAnimationManager_->hasAny(elem))) {
+        const bool topLayerMoved = (!topLayer_.empty() || !leavingTopLayer_.empty()) &&
+                                   isInTopLayer(elem) != (elem->computedStyle().find("overlay") != elem->computedStyle().end());
+        if (keyable && oldKey && *oldKey == key && enteringRendering_ == 0 && !animatingSelf && !topLayerMoved && !hasStyleOverlay(elem)) {
             auto an = elem->computedStyle().find("animation-name");
             if (an == elem->computedStyle().end() || an->second == "none") {
                 perf_.cascadeMs += std::chrono::duration<double, std::milli>(
@@ -736,12 +805,14 @@ void Document::resolveStylesRecursive(Element* elem,
         }
         // A donor's style is already finished.
         if (!donor) finishComputedStyle(elem, computed, parentStyle);
+        setOverlay(elem, computed);
 
         auto mgrT0 = std::chrono::steady_clock::now();
         // CSS transitions: detect property changes and start transitions
         if (transitionManager_ && startingStyle) {
             transitionManager_->onStyleChange(elem, *startingStyle, computed, transitionTime_);
-        } else if (transitionManager_ && !elem->computedStyle().empty()) {
+        } else if (transitionManager_ && !elem->computedStyle().empty() &&
+                   !(svgAnimations_ && svgAnimations_->animatesStyle(elem))) {   // (its value is no style change)
             transitionManager_->onStyleChange(elem, elem->computedStyle(), computed, transitionTime_);
         }
 
@@ -756,8 +827,22 @@ void Document::resolveStylesRecursive(Element* elem,
         // Applied before the diff below, so an animated width relays out and
         // an animated colour reaches the children: the diff compares the
         // values this frame shows with the ones the last frame showed.
+        // SVG's animations come under them all.
+        if (svgAnimations_) svgAnimations_->applyStyle(elem, computed);
         if (webAnimationManager_) {
             webAnimationManager_->applyOverrides(elem, computed, transitionTime_);
+            // A custom property on the move: what reads it is resolved with the
+            // value it has now.
+            if (const auto vars = webAnimationManager_->customValues(elem, computed); !vars.empty()) {
+                std::string with;
+                for (const auto& [name, value] : vars) with += name + ":" + value + " !important;";
+                computed = cascade_.resolveMatched(*adapter, matchScratch_, inlineText + ";" + with, parentStyle);
+                finishComputedStyle(elem, computed, parentStyle);
+                setOverlay(elem, computed);
+                if (svgAnimations_) svgAnimations_->applyStyle(elem, computed);
+                webAnimationManager_->applyOverrides(elem, computed, transitionTime_);
+                for (const auto& [name, value] : vars) computed[name] = value;
+            }
         }
 
         // Did this re-resolve move any geometry? A hover that only repainted a
@@ -814,7 +899,7 @@ void Document::resolveStylesRecursive(Element* elem,
         // The style is its key's exactly unless an animation or transition
         // laid a value over it (or holds one back): then it carries no key, so
         // it is neither kept next time nor copied into another element.
-        if (sharedKey && !(webAnimationManager_ && webAnimationManager_->hasAny(elem))) {
+        if (sharedKey && !hasStyleOverlay(elem)) {
             if (!donor) styleDonors_[sharedKey->hash].push_back(elem);
             elem->setStyleShareKey(std::move(sharedKey));
         }
@@ -863,6 +948,8 @@ children:
 
     // Nothing below this element is marked (Element::notePathDirty) and
     // nothing here reaches down: its subtree keeps its styles unvisited.
+    std::vector<const Node*> marked;
+    const bool fewMarked = elem->takeMarkedChildren(/*style=*/true, marked);
     const bool markedBelow = elem->takeStyleDescendantDirty();
     if (!markedBelow && !childForce && !selDirtyDown && !childHoverForce && !childFocusForce && !childListChanged)
         return;
@@ -870,6 +957,20 @@ children:
     ShadowRoot* sr = elem->hasShadow() ? elem->shadowRoot() : nullptr;
     if (!sr) {
         if (!childListChanged) {
+            // A few children of a long list, and nothing from here: those, in order.
+            if (fewMarked && !childForce && !selDirtyDown && !childHoverForce && !childFocusForce) {
+                const auto& kids = elem->childNodes();
+                std::vector<size_t> at;
+                for (const Node* n : marked) {
+                    auto it = std::find(kids.begin(), kids.end(), n);
+                    if (it != kids.end()) at.push_back(static_cast<size_t>(it - kids.begin()));
+                }
+                std::sort(at.begin(), at.end());
+                for (size_t i : at)
+                    if (i < kids.size() && kids[i]->nodeType() == NodeType::Element)
+                        resolveStylesRecursive(static_cast<Element*>(kids[i]), elem, false, false, false, false);
+                return;
+            }
             for (auto* child : elem->childNodes()) {
                 if (child->nodeType() == NodeType::Element) {
                     resolveStylesRecursive(static_cast<Element*>(child), elem,

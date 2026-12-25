@@ -132,6 +132,11 @@ static gfx::FaceRef installedFace(std::string_view cssFamily, gfx::FontStyle sty
         if (const char* resolved = resolveGenericFamily(name)) {
             if (auto face = installed(resolved, style)) return face;
         }
+        // Faces with an OpenType MATH table, on every platform.
+        if (name == "math")
+            for (const char* known : {"Cambria Math", "STIX Two Math", "Latin Modern Math", "Noto Sans Math",
+                                      "TeX Gyre DejaVu Math", "Asana Math"})
+                if (auto face = installed(known, style)) return face;
         if (auto face = installed(name, style)) return face;
 #if !defined(_WIN32) && !defined(__APPLE__)
         if (name == "monospace") {

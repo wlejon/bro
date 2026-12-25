@@ -27,6 +27,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #if !defined(_WIN32)
@@ -562,6 +563,19 @@ bronze::Value invokeVisionProbe(bronze::Value self, std::span<const bronze::Valu
         return fn(self, args);
     }
     return ev::throwError("__host.visionProbe: 'vision' runtime pack is not available");
+}
+
+namespace {
+std::atomic<RtcTransformFn> g_rtcTransformFn{nullptr};
+}  // namespace
+
+void setRtcTransformHook(RtcTransformFn fn) { g_rtcTransformFn.store(fn, std::memory_order_release); }
+
+bronze::Value beginRtcTransform(std::shared_ptr<void> pipe, bronze::Value data) {
+    const ev::Persistent root(data);
+    ensureNetApi();
+    const auto fn = g_rtcTransformFn.load(std::memory_order_acquire);
+    return fn ? fn(std::move(pipe), root.get()) : ev::undefined();
 }
 
 }  // namespace bro::bronze_host

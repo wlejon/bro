@@ -44,12 +44,12 @@ function ask(url, opts, message) {
 // turns up here is a decision: what does it let a stranger's code reach?
 // (requestAnimationFrame there is setTimeout and performance.now, no more.)
 const FUNCTIONS = ['addEventListener', 'atob', 'btoa', 'cancelAnimationFrame', 'cancelIdleCallback', 'clearInterval', 'clearTimeout', 'close',
-    'createImageBitmap', 'decodeURI', 'decodeURIComponent', 'encodeURI', 'encodeURIComponent', 'escape', 'eval', 'importScripts',
-    'isFinite', 'isNaN', 'parseFloat', 'parseInt', 'postMessage', 'queueMicrotask', 'removeEventListener', 'requestAnimationFrame', 'requestIdleCallback',
+    'createImageBitmap', 'decodeURI', 'decodeURIComponent', 'dispatchEvent', 'encodeURI', 'encodeURIComponent', 'escape', 'eval', 'importScripts',
+    'isFinite', 'isNaN', 'parseFloat', 'parseInt', 'postMessage', 'queueMicrotask', 'removeEventListener', 'reportError', 'requestAnimationFrame', 'requestIdleCallback',
     'setInterval', 'setTimeout', 'structuredClone', 'unescape'];
-const OBJECTS = ['bro', 'console', 'crypto', 'globalThis', 'navigator', 'onerror', 'onmessage', 'performance', 'self', 'undefined'];
-const INNER = ['__bro_geometry', '__brokitPlatformObjects', '__brokit_modules', '__brokit_next_timer', '__brokit_now', '__brokit_textdecoder_decode',
-    '__brokit_textencoder_encode', '__brokit_tick_timers'];
+const OBJECTS = ['bro', 'console', 'crossOriginIsolated', 'crypto', 'globalThis', 'isSecureContext', 'navigator', 'onerror', 'onmessage', 'onmessageerror', 'performance', 'self', 'undefined'];
+const INNER = ['__bro_geometry', '__brokitPlatformObjects', '__brokit_modules', '__brokit_next_timer', '__brokit_now',
+    '__brokit_tick_timers', '__brokit_web'];
 
 try {
     const open = ask('worker_confined/main.js', {}, { outside, inside });

@@ -1,5 +1,6 @@
 #include "layout/control_text.h"
 
+#include "dom/element.h"
 #include "render/shaped_run.h"
 
 // The caret geometry that needs the shaper lives here rather than in the
@@ -25,6 +26,12 @@ const render::ShapedRun* shapedRunFor(const std::string& text,
 }
 
 } // namespace
+
+bool fitsContent(const dom::Element* el) {
+    if (!el) return false;
+    const auto it = el->computedStyle().find("field-sizing");
+    return it != el->computedStyle().end() && it->second == "content";
+}
 
 // Caret offset (byte index into `text`) nearest to `x` within the run
 // text[start, end). `x` is measured from the run's left edge, so callers must

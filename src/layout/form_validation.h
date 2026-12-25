@@ -53,9 +53,10 @@ using PatternTester =
 /// engine of its own.
 void setDefaultPatternTester(PatternTester tester);
 
-/// HTML's "candidate for constraint validation": a form-associated control
-/// that is not disabled, not readonly, and not one of the input types that
-/// carries no value (hidden/button/submit/reset/image).
+/// HTML's "candidate for constraint validation": an input, textarea, select,
+/// submit button or form-associated custom element that is not disabled, not
+/// readonly, not in a <datalist>, and not a hidden or button-only input. The
+/// others are never invalid, whatever computeValidity() finds.
 bool willValidate(const dom::Element* el);
 
 /// The value constraint validation reads: textarea content, the selected
@@ -66,7 +67,9 @@ std::string controlValue(dom::Element* el);
 /// one installed by setDefaultPatternTester() is used.
 ValidityReport computeValidity(dom::Element* el, const PatternTester& testPattern = {});
 
-/// :valid, :invalid and :in-range as selectors read them (dom/form_validity_hook.h).
+/// Gives the DOM what it asks of layout about form controls: :valid, :invalid
+/// and :in-range (dom/form_validity_hook.h), and each input type's value
+/// sanitization (dom/control_state.h).
 void installValidityForSelectors();
 
 /// The browser-visible message for a failing report; "" for a valid one.

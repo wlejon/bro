@@ -29,6 +29,10 @@ struct ObjectURLData {
 // for consumers deciding whether a lookup is worth doing.
 bool isObjectURL(const std::string& url);
 
+// True for a URL that carries or names its own bytes (blob: or data:), which
+// is never a path: what inlineURLBytes reads.
+bool isInlineURL(const std::string& url);
+
 // Take ownership of `bytes` under `url`, replacing any previous entry.
 void registerObjectURL(const std::string& url, std::vector<uint8_t> bytes,
                        std::string type);

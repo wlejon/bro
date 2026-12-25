@@ -49,8 +49,13 @@ if("net" IN_LIST BRO_ENABLED_PACKS)
     add_subdirectory(steam)
 endif()
 add_subdirectory(video)
+add_subdirectory(pdf)
 add_subdirectory(engine)
 add_subdirectory(eye)
+add_subdirectory(geo)
+add_subdirectory(linalg)
+add_subdirectory(cad)
+add_subdirectory(lottie)
 
 # bronze JavaScript runtime host layer.
 add_subdirectory(bronze_host)

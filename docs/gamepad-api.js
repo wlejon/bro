@@ -55,6 +55,7 @@
  * Parameters for playing vibration haptic effects on a Gamepad.
  * @typedef {Object} GamepadEffectParameters
  * @property {number} [duration=0] -  Duration of effect in milliseconds
+ * @property {number} [startDelay=0] -  Milliseconds before it starts (at most 5000 with the duration)
  * @property {number} [strongMagnitude=0] -  Strong motor magnitude [0.0 - 1.0]
  * @property {number} [weakMagnitude=0] -  Weak motor magnitude [0.0 - 1.0]
  * @property {number} [leftTrigger=0] -  Left trigger motor magnitude [0.0 - 1.0] (trigger-rumble only)
@@ -87,7 +88,10 @@ class GamepadHapticActuator {
    *
    * @param {string} type - Effect type ("dual-rumble" or "trigger-rumble")
    * @param {GamepadEffectParameters} [params] - Vibration parameters
-   * @returns {Promise<string>} Promise resolving to "complete" or "preempted"
+   * @returns {Promise<string>} "complete" once it has played, "preempted" when
+   *   another effect or reset() ended it. Rejects with a TypeError for an
+   *   unknown type, a magnitude outside 0..1 or more than 5000 ms, and with a
+   *   NotSupportedError when the pad cannot play it or is gone.
    */
   playEffect(type, params) {}
 
@@ -177,6 +181,13 @@ class Gamepad {
   axes;
 
   /**
+   *  Always empty: a pad's touch surface is not read
+   * @readonly
+   * @type {Array<Object>}
+   */
+  touches;
+
+  /**
    *  bro's own: the face-button labels to show, "xbox" (A B X Y),
    *  "playstation" (shapes) or "nintendo" (B A Y X): the viewer's choice
    *  (input.gamepad.labels), or what the pad's name suggests.
@@ -204,7 +215,7 @@ class Gamepad {
 /**
  * Event fired when a Gamepad is connected or disconnected.
  */
-class GamepadEvent {
+class GamepadEvent extends Event {
 
   /**
    *  The gamepad snapshot associated with this event

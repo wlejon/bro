@@ -15,6 +15,7 @@
 #include "bronze_host/host_runtime.h"
 #include "dom/document.h"
 #include "dom/element.h"
+#include "engine/app_runtime.h"
 #include "engine/engine.h"
 #include "layout/el_video.h"
 #include "platform/desktop_now_playing.h"
@@ -281,6 +282,8 @@ void installMediaSessionPump(engine::Engine& engine) {
         const double t = secondsNow();
         if (!changed(desktop::nowPlaying(), now, t - g_session.shownAt)) return;
         g_session.shownAt = t;
+        const engine::AppRuntimeInfo& app = engine::currentApp();
+        desktop::nameNowPlaying(app.id, app.manifest.name.empty() ? app.id : app.manifest.name);
         desktop::setNowPlaying(now);
     });
     engine.addShutdownHook([] {

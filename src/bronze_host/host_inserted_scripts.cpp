@@ -8,47 +8,43 @@
 // A script runs once: dom::Element::scriptStarted is HTML's "already started",
 // set by the parser for the page's own scripts and for those innerHTML makes
 // (which never run), and cleared by createContextualFragment, whose scripts
-// do. Module scripts and data blocks are left alone.
+// do. A module script runs on a later task, inline or not. Data blocks are left
+// alone.
 
 #include "bronze_host/host_inserted_scripts.h"
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/eval_jit.h"
+#include "bronze_host/host_compartment.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_events.h"
+#include "bronze_host/host_selected_content.h"
 #include "bronze_host/host_url_reflect.h"
+#include "dom/control_state.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/event.h"
 #include "dom/node_handle.h"
-#include "dom/shadow_root.h"
+#include "dom/selected_content.h"
 #include "engine/app_loader.h"
 #include "engine/engine.h"
+#include "engine/iframe.h"
+#include "util/log.h"
+#include "util/object_url.h"
+#include "util/remote_asset.h"
+#include "util/string_utils.h"
+#include "util/subresource_access.h"
 
 #include <cctype>
+#include <functional>
+#include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
 namespace bro::bronze_host {
 
 namespace {
-
-// In its document's tree, through shadow roots to their hosts.
-bool isConnected(dom::Node* node) {
-    dom::Document* doc = node ? node->document() : nullptr;
-    dom::Node* root = doc ? doc->documentElement() : nullptr;
-    for (dom::Node* n = node; n && root;) {
-        if (n == root) return true;
-        dom::Node* parent = n->parentNode();
-        if (!parent) {
-            auto* sr = dynamic_cast<dom::ShadowRoot*>(n);
-            if (!sr) return false;
-            parent = sr->host();
-        }
-        n = parent;
-    }
-    return false;
-}
 
 std::string trimmedLowerType(const dom::Element* el) {
     std::string type = el->getAttribute("type");
@@ -82,9 +78,40 @@ std::string scriptSourcePath(const std::string& url) {
     return eng ? eng->pathForAppUrl(url) : std::string();
 }
 
+void runModuleText(const std::string& code, const std::string& name, bool file) {
+    auto* eng = hostEngine();
+    if (!eng) return;
+    Compartment& c = *currentCompartment();
+    if (c.id == 0) evalAppScript(*eng, code, name, file, ScriptGoal::Module);
+    else evalSubDocScript(*eng, c, code, name, file, ScriptGoal::Module);
+}
+
+// A document runs the module at a URL once, however many of its scripts name it.
+bool firstOfModule(dom::Document* doc, const std::string& url) {
+    using Ran = std::set<std::string>;
+    auto& slot = doc->hostSlots()["insertedModules"];
+    if (!slot) slot = std::make_shared<Ran>();
+    return std::static_pointer_cast<Ran>(slot)->insert(url).second;
+}
+
+// `body` on a later task, if the element is still there: an entry of the
+// element's document, so what it reads is asked of that document's grants (an
+// appview's, not the page's) and what it runs runs in that realm.
+void postDocumentTask(const dom::ElementHandle& handle, std::function<void(dom::Element*)> body) {
+    postHostTask([handle, body = std::move(body)] {
+        const dom::Element* el = handle.get();
+        if (!el) return;
+        runEntry(el->document(), EntryKind::Async, [handle, body] {
+            if (dom::Element* target = handle.get()) body(target);
+        });
+    });
+}
+
 void prepareScript(dom::Element* el) {
     if (el->scriptStarted() || el->ns() != dom::Element::Namespace::HTML) return;
-    if (!engine::AppLoader::isClassicScriptType(trimmedLowerType(el))) return;
+    const std::string type = trimmedLowerType(el);
+    const bool module = type == "module";
+    if (!module && !engine::AppLoader::isClassicScriptType(type)) return;
     const bool external = el->hasAttribute("src");
     std::string text;
     if (!external) {
@@ -93,44 +120,122 @@ void prepareScript(dom::Element* el) {
     }
     el->setScriptStarted(true);
     dom::Document* doc = el->document();
+    const dom::ElementHandle handle(doc, el);
     if (!external) {
-        runScriptText(text, documentUrl(doc));
+        if (!module) {
+            // In its document's realm, whichever page's script inserted it.
+            runEntry(doc, EntryKind::Sync, [text, url = documentUrl(doc)] { runScriptText(text, url); });
+            return;
+        }
+        postDocumentTask(handle, [text](dom::Element* target) {
+            runModuleText(text, target->document()->basePath() + "/<inline>", /*file=*/false);
+        });
         return;
     }
     const std::string url = reflectedUrl(el, "src");
-    dom::ElementHandle handle(doc, el);
-    postHostTask([handle, url]() mutable {
-        dom::Element* target = handle.get();
-        if (!target) return;
-        const std::string path = scriptSourcePath(url);
-        std::optional<std::string> body;
-        if (!path.empty()) body = engine::AppLoader::readFile(path);
+    // A blob: URL may be revoked as soon as this returns, so its bytes are
+    // taken now; the script still runs on the later task.
+    std::optional<std::string> held;
+    if (util::isInlineURL(url)) held = engine::AppLoader::readFile(url);
+    postDocumentTask(handle, [handle, url, module, held = std::move(held)](dom::Element* target) {
+        const std::string path = held ? std::string() : scriptSourcePath(url);
+        const std::optional<std::string> body =
+            held ? held : path.empty() ? std::nullopt : engine::AppLoader::readFile(path);
         if (!body) {
             fireScriptEvent(target, "error");
             return;
         }
-        runScriptText(*body, url);
+        if (!module) runScriptText(*body, url);
+        else if (firstOfModule(target->document(), url)) runModuleText(*body, held ? url : path, /*file=*/!held);
         if (dom::Element* again = handle.get()) fireScriptEvent(again, "load");
     });
 }
 
+// Document::SheetLoader: called from a style resolve, so nothing here runs
+// script or touches the sheets. A <style> has its sheet already and is owed
+// its `load`. The sheet is found as a page's own links are
+// (Engine::Impl::initAppRealm), from the document's base folder.
+void loadLinkedSheet(dom::Element* link) {
+    dom::Document* doc = link->document();
+    auto* eng = hostEngine();
+    if (!doc || !eng) return;
+    if (link->tagName() == "STYLE") {
+        postDocumentTask(dom::ElementHandle(doc, link), [](dom::Element* el) { fireScriptEvent(el, "load"); });
+        return;
+    }
+    const std::string href = link->getAttribute("href");
+    const std::string url = util::trim(href);
+    std::optional<std::string> held;
+    // (A data: URL that says it is something other than CSS is no sheet.)
+    const bool notCss = util::toLower(url.substr(0, 5)) == "data:" && util::toLower(url.substr(5, 8)) != "text/css";
+    if (util::isInlineURL(url) && !notCss) held = engine::AppLoader::readFile(url);
+    dom::ElementHandle handle(doc, link);
+    postDocumentTask(handle, [href, url, held = std::move(held)](dom::Element* el) {
+        auto* engine = hostEngine();
+        dom::Document* d = el->document();
+        // Out of the tree, or asked for another since.
+        if (!d || !engine || d->linkHref(el) != href) return;
+        const bool remote = util::isHttpUrl(url);
+        const std::string path = engine::AppLoader::resolvePath(
+            d->basePath(), remote || util::isInlineURL(url) ? url : url.substr(0, url.find_first_of("?#")),
+            &engine->assetMounts());
+        std::optional<std::string> css = held;
+        if (!css && !util::isInlineURL(url)) {
+            const std::string refused = util::subresourceRefusal(path);
+            if (refused.empty()) css = engine::AppLoader::readFile(path);
+            else LOG_WARN("<link rel=stylesheet>: %s", refused.c_str());
+        }
+        if (css) {
+            const dom::Document::AuthorSheet sheet{std::move(*css), engine::AppLoader::folderOf(path), path};
+            d->setLinkedSheet(el, &sheet);
+        } else {
+            d->setLinkedSheet(el, nullptr);
+        }
+        fireScriptEvent(el, css ? "load" : "error");
+    });
+    eng->requestPresent();
+}
+
 }  // namespace
 
+void installSheetLoader() { dom::Document::setSheetLoader(&loadLinkedSheet); }
+
 void runInsertedScripts(dom::Element* root) {
-    if (!root || !isConnected(root)) return;
-    std::vector<dom::ElementHandle> scripts;
+    if (!root || !dom::isConnected(root)) return;
+    std::vector<dom::ElementHandle> steps;
     dom::Document* doc = root->document();
-    if (root->tagName() == "script" || root->tagName() == "SCRIPT") {
-        if (!root->scriptStarted()) scripts.emplace_back(doc, root);
-    } else if (!root->childNodes().empty()) {
-        for (dom::Element* el : root->querySelectorAll("script")) {
-            if (!el->scriptStarted()) scripts.emplace_back(doc, el);
+    // An option or a <selectedcontent> brings its select's copies up to date.
+    const bool copies = dom::selectedContentInUse();
+    auto isCopyPart = [copies](const dom::Element* el) {
+        return copies && (dom::isHtmlTag(el, "OPTION") || dom::isHtmlTag(el, "SELECTEDCONTENT"));
+    };
+    // Frames load later (Iframes::sync), and a blob: one is held for it now.
+    auto* eng = hostEngine();
+    auto visit = [&](dom::Element* el) {
+        if (el->isFrameHost()) {
+            if (eng) eng->iframes().holdSource(el);
+        } else if (isCopyPart(el) || !el->scriptStarted()) {
+            steps.emplace_back(doc, el);
+        }
+    };
+    if (root->tagName() == "script" || root->tagName() == "SCRIPT" || root->isFrameHost()) {
+        visit(root);
+    } else {
+        if (isCopyPart(root)) visit(root);
+        if (!root->childNodes().empty()) {
+            for (dom::Element* el : root->querySelectorAll(copies ? "script, iframe, embed, object, option, selectedcontent"
+                                                                  : "script, iframe, embed, object")) {
+                if (el->isFrameHost() || isCopyPart(el) || el->tagName() == "script" || el->tagName() == "SCRIPT")
+                    visit(el);
+            }
         }
     }
     // Each in tree order; one may remove or insert the others.
-    for (auto& h : scripts) {
+    for (auto& h : steps) {
         dom::Element* el = h.get();
-        if (el && isConnected(el)) prepareScript(el);
+        if (!el || !dom::isConnected(el)) continue;
+        if (isCopyPart(el)) selectedContentConnected(el);
+        else prepareScript(el);
     }
 }
 

@@ -18,8 +18,8 @@ void installObserverHooks();
 void installCssomHooks();
 void installCssomModule();
 // `__bro_dom_extras` (host_dom_extras.cpp), js/dom_extras.js over it
-// (highlights, StaticRange, the caret from a point, EyeDropper), and
-// js/xpath.js. Runs after the Range, CSSOM and Attr modules.
+// (highlights, StaticRange, the caret from a point, EyeDropper),
+// js/xpath.js and js/traversal.js (TreeWalker, NodeIterator). Runs after the Range, CSSOM and Attr modules.
 void installDomExtrasHooks();
 void installDomExtrasModule();
 // document.startViewTransition: `__bro_view_transition` and
@@ -30,8 +30,8 @@ void installInterfaceTags();
 void installAttrModule();
 void installIntlLocaleModule();
 // `__bro_geometry` (host_geometry_hooks.cpp) and js/geometry.js over it:
-// DOMRect, DOMPoint, DOMMatrix, DOMQuad, the legacy SVG geometry types and
-// the SVG elements' getBBox / getCTM / getScreenCTM.
+// DOMRect, DOMPoint, DOMMatrix and DOMQuad; then the SVG DOM, js/svg_dom.js and
+// js/svg_dom_elements.js (host_svg_dom_hooks.h).
 void installGeometryHooks();
 void installGeometryModule();
 
@@ -51,12 +51,17 @@ void dropObserverState(uint64_t compartmentId);
 // lacks. `kind` is what a page's write to it does (host_global_kinds.h).
 void adoptGlobalProperty(const char* name, ev::GlobalKind kind = ev::GlobalKind::Replaceable);
 
-// What js/rtc.js puts on a page's globalThis (the net pack, host_rtc.cpp).
+// What js/rtc_*.js put on a page's globalThis (the net pack, host_rtc.cpp).
 inline constexpr const char* kRtcGlobals[] = {
     "RTCPeerConnection", "RTCSessionDescription", "RTCIceCandidate", "RTCDataChannel", "RTCRtpSender",
     "RTCRtpReceiver", "RTCRtpTransceiver", "RTCDtlsTransport", "RTCSctpTransport", "RTCCertificate",
     "RTCStatsReport", "RTCError", "RTCErrorEvent", "RTCTrackEvent", "RTCDataChannelEvent",
-    "RTCPeerConnectionIceEvent",
+    "RTCPeerConnectionIceEvent", "RTCIceTransport", "RTCDTMFSender", "RTCDTMFToneChangeEvent",
+    "RTCRtpScriptTransform", "RTCEncodedVideoFrame", "RTCEncodedAudioFrame",
+};
+// And js/rtc_transform.js on a worker's.
+inline constexpr const char* kRtcWorkerGlobals[] = {
+    "RTCRtpScriptTransformer", "RTCTransformEvent", "RTCEncodedVideoFrame", "RTCEncodedAudioFrame",
 };
 
 void mountOnNamespace(const char* ns, const char* member, const char* global);
@@ -87,6 +92,8 @@ void installFontFaceModule();
 // page realm, "DedicatedWorkerGlobalScope" for a Worker's.
 void installGlobalPrototype(const char* ctorName);
 void installImageGpuModule();
+// js/latex.js: bro.math.fromLatex.
+void installMathLatexModule();
 // The 3D family (terrain, tile_world, lighting,
 // gizmo, animation, scene):
 // each enters its module after installBroRoots and lifts the classes it defined.
@@ -121,6 +128,7 @@ void ensureWebGLGlobals();
 void ensureWebGPUGlobals();
 void ensureMeshApi();
 void ensureAudioApi();
+void ensureNetApi();
 void deferVisionWildlifeMember();
 void deferEarLoadClapMember();
 

@@ -1,7 +1,9 @@
-// CSS border-image (Backgrounds-3 §6): the nine-slice of a raster image over
-// the border area, with slice / width / outset / repeat.
+// CSS border-image (Backgrounds-3 §6): the nine-slice of a picture, an SVG or a
+// gradient over the border area, with slice / width / outset / repeat.
 
 #include "layout/draw_traversal_internal.h"
+#include "layout/css_gradient.h"
+#include "layout/svg_image.h"
 #include "render/image_store.h"
 
 #include <algorithm>
@@ -17,26 +19,24 @@ bool DrawTraversal::drawBorderImage(const PaintBox& pb, float x, float y, float 
     if (srcIt == style.end() || srcIt->second.empty() || srcIt->second == "none")
         return false;
     const std::string& src = srcIt->second;
-    // Only url() sources are supported; gradients fall back to normal borders.
-    if (src.compare(0, 4, "url(") != 0) return false;
-    size_t uStart = src.find('(') + 1;
-    size_t uEnd = src.rfind(')');
-    if (uEnd == std::string::npos || uEnd <= uStart) return false;
-    std::string url = src.substr(uStart, uEnd - uStart);
-    if (!url.empty() && (url.front() == '"' || url.front() == '\''))
-        url = url.substr(1, url.size() - 2);
-    if (url.empty()) return false;
+    CssGradient gradient;
+    std::shared_ptr<const render::DecodedImage> pic;
+    if (src.compare(0, 4, "url(") == 0) {
+        size_t uStart = 4;
+        size_t uEnd = src.rfind(')');
+        if (uEnd == std::string::npos || uEnd <= uStart) return false;
+        std::string url = src.substr(uStart, uEnd - uStart);
+        if (url.size() > 1 && (url.front() == '"' || url.front() == '\''))
+            url = url.substr(1, url.size() - 2);
+        if (url.empty()) return false;
 
-    // Missing/broken source, one still decoding (it repaints when it lands),
-    // or an SVG without an intrinsic raster: normal border painting takes
-    // over. An SVG with one slices its raster.
-    auto pic = paintImage(url, styleImageOriented(style), pb.elem);
-    if (!pic || pic->rgba.empty()) return false;
-    const float imgW = static_cast<float>(pic->width);
-    const float imgH = static_cast<float>(pic->height);
-    if (imgW <= 0 || imgH <= 0) return false;
-    const gfx::ImageRef pixels = render::pictureOf(pic);
-    const render::ImageSampling sampling = styleImageSampling(style);
+        // Missing/broken source, or one still decoding (it repaints when it
+        // lands): normal border painting takes over.
+        pic = paintImage(url, styleImageOriented(style), pb.elem);
+        if (!pic || (pic->isSvg ? pic->svgMarkup.empty() : pic->rgba.empty())) return false;
+    } else if (!CssGradient::parse(withCurrentColor(src, style), gradient)) {
+        return false;
+    }
 
     auto& box = pb.box;
     // Computed border widths — the reference for number-valued
@@ -69,6 +69,34 @@ bool DrawTraversal::drawBorderImage(const PaintBox& pb, float x, float y, float 
         return o;
     };
 
+    // ---- border-image-outset: number = multiples of the computed
+    // border-width, length = px. Expands the paint area outside the border
+    // box (paint-only: layout and hit-testing are unaffected). -------------
+    float outset[4] = {0, 0, 0, 0};
+    if (auto it = style.find("border-image-outset"); it != style.end()) {
+        auto o = boxOrder(tokenize(it->second));
+        for (int i = 0; i < 4; ++i) {
+            char* end = nullptr;
+            const float v = std::strtof(o[i].c_str(), &end);
+            const bool number = end != o[i].c_str() && *end == '\0';
+            outset[i] = std::max(0.0f, number ? v * cbw[i] : parseLengthPx(o[i]));
+        }
+    }
+
+    // Border image area: the border box expanded by the outsets.
+    const float ax = x - outset[3];
+    const float ay = y - outset[0];
+    const float aw = w + outset[3] + outset[1];
+    const float ah = h + outset[0] + outset[2];
+    if (aw <= 0 || ah <= 0) return true;  // nothing to paint, but bi is active
+
+    // An image without a size of its own, as a gradient, is as large as the area.
+    const float imgW = pic && pic->width > 0 ? static_cast<float>(pic->width) : aw;
+    const float imgH = pic && pic->height > 0 ? static_cast<float>(pic->height) : ah;
+    const bool raster = pic && !pic->isSvg;
+    const gfx::ImageRef pixels = raster ? render::pictureOf(pic) : gfx::ImageRef{};
+    const render::ImageSampling sampling = styleImageSampling(style);
+
     // ---- border-image-slice: number = px in the SOURCE image, % of the
     // image dimension; optional `fill`. Clamped to the image bounds. --------
     bool fill = false;
@@ -93,31 +121,6 @@ bool DrawTraversal::drawBorderImage(const PaintBox& pb, float x, float y, float 
         }
     }
 
-    // ---- border-image-outset: number = multiples of the computed
-    // border-width, length = px. Expands the paint area outside the border
-    // box (paint-only: layout and hit-testing are unaffected). -------------
-    float outset[4] = {0, 0, 0, 0};
-    {
-        if (auto it = style.find("border-image-outset"); it != style.end()) {
-            auto o = boxOrder(tokenize(it->second));
-            for (int i = 0; i < 4; ++i) {
-                if (o[i].empty()) continue;
-                char* end = nullptr;
-                float v = std::strtof(o[i].c_str(), &end);
-                if (end == o[i].c_str()) continue;
-                bool bare = (end == nullptr || *end == '\0');
-                outset[i] = std::max(0.0f, bare ? v * cbw[i] : v);
-            }
-        }
-    }
-
-    // Border image area: the border box expanded by the outsets.
-    const float ax = x - outset[3];
-    const float ay = y - outset[0];
-    const float aw = w + outset[3] + outset[1];
-    const float ah = h + outset[0] + outset[2];
-    if (aw <= 0 || ah <= 0) return true;  // nothing to paint, but bi is active
-
     // ---- border-image-width: number = multiples of the computed
     // border-width, length = px, % of the border image area (horizontal
     // sides against its width, vertical against its height), auto = the
@@ -134,11 +137,8 @@ bool DrawTraversal::drawBorderImage(const PaintBox& pb, float x, float y, float 
             if (o[i] == "auto") { bw4[i] = slice[i]; continue; }
             char* end = nullptr;
             float v = std::strtof(o[i].c_str(), &end);
-            if (end == o[i].c_str()) { bw4[i] = cbw[i]; continue; }
-            if (end && *end == '%') bw4[i] = v * areaRef / 100.0f;
-            else if (end == nullptr || *end == '\0') bw4[i] = v * cbw[i];  // number
-            else bw4[i] = v;  // length (px)
-            bw4[i] = std::max(0.0f, bw4[i]);
+            const bool number = end != o[i].c_str() && *end == '\0';
+            bw4[i] = std::max(0.0f, number ? v * cbw[i] : parseLengthPx(o[i], areaRef));
         }
         // Proportional reduction when opposite widths together exceed the
         // border image area (CSS Backgrounds-3 §6.3).
@@ -180,7 +180,19 @@ bool DrawTraversal::drawBorderImage(const PaintBox& pb, float x, float y, float 
     auto drawRegion = [&](float sx, float sy, float sw, float sh,
                           float dx, float dy, float dw, float dh) {
         if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
-        renderer_->drawPicture(pixels, sx, sy, sw, sh, dx, dy, dw, dh, sampling);
+        if (raster) {
+            renderer_->drawPicture(pixels, sx, sy, sw, sh, dx, dy, dw, dh, sampling);
+            return;
+        }
+        // The whole image at the slice's scale, only the slice showing.
+        const float kx = dw / sw, ky = dh / sh;
+        renderer_->save();
+        renderer_->setClip(dx, dy, dw, dh);
+        renderer_->translate(dx - sx * kx, dy - sy * ky);
+        renderer_->scale(kx, ky);
+        if (!pic) gradient.fill(*renderer_, 0, 0, imgW, imgH);
+        else if (paintSvgImage(renderer_, *pic, 0, 0, imgW, imgH)) noteVolatile(SpanMiss::AnimatedImage);
+        renderer_->restore();
     };
 
     // Tile positions along one axis for a repeat mode. `ideal` is the tile

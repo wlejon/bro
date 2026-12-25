@@ -104,7 +104,7 @@ const htmlayout::css::PositionTryRule* LayoutNodeAdapter::positionTryRule(std::s
 
 bool LayoutNodeAdapter::paintsInTopLayer() const {
     const Document* doc = elem_ ? elem_->document() : nullptr;
-    return doc && !doc->topLayer().empty() && doc->isInTopLayer(elem_);
+    return doc && doc->paintsInTopLayer(elem_);
 }
 
 void LayoutNodeAdapter::viewportScrollPx(float& x, float& y) const {

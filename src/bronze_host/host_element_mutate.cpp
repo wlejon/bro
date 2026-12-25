@@ -1,20 +1,23 @@
 // Element node insertion, mutation, HTML injection, and scrolling.
 //
-// before, after, prepend, append, replaceWith, replaceChildren,
-// insertAdjacentHTML, insertAdjacentElement, insertAdjacentText,
-// and scrollIntoView.
+// insertAdjacentHTML, insertAdjacentElement, insertAdjacentText and
+// scrollIntoView; append, before and theirs are host_node_insert.cpp's.
 
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_node.h"
 #include "bronze_host/host_element.h"
+#include "bronze_host/host_trusted_types.h"
+#include "bronze_host/host_values.h"
 
+#include "dom/insertion.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/element_geometry.h"
 #include "dom/element_scroll.h"
 #include "dom/scroll_motion.h"
+#include "dom/custom_registry.h"
 #include "dom/event.h"
 #include "dom/node.h"
 #include "engine/engine.h"
@@ -26,230 +29,96 @@
 
 namespace bro::bronze_host {
 
+namespace {
+
+// Where an insertAdjacent* call puts things: before `ref` under `parent`,
+// which is null beside an element that has no parent.
+struct Adjacent {
+    dom::Node* parent;
+    dom::Node* ref;
+};
+
+Adjacent adjacentPlace(dom::Element* el, std::string where, const char* member) {
+    for (char& c : where)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
+    if (where == "beforebegin") return {dom::treeParent(el), el};
+    if (where == "afterbegin") return {el, el->childNodes().empty() ? nullptr : el->childNodes().front()};
+    if (where == "beforeend") return {el, nullptr};
+    if (where == "afterend") return {dom::treeParent(el), dom::siblingAfter(el)};
+    ev::throwValue(hostMakeDomError("SyntaxError", std::string("Failed to execute '") + member +
+                                                       "' on 'Element': The value provided ('" + where +
+                                                       "') is not one of 'beforebegin', 'afterbegin', 'beforeend', "
+                                                       "or 'afterend'."));
+}
+
+void insertAdjacent(const Adjacent& at, dom::Node* node, const char* member) {
+    if (dom::checkInsertion(at.parent, node, at.ref, false) != dom::InsertError::None) {
+        ev::throwValue(hostMakeDomError("HierarchyRequestError", std::string("Failed to execute '") + member +
+                                                                     "' on 'Element': the node may not go there."));
+    }
+    hostInsertNode(at.parent, node, at.ref);
+}
+
+}  // namespace
+
 void decorateElementMutate(ObjectBuilder& b) {
-    b.def("append", 1, [](Value self_, std::span<const Value> a) {
-        HostNodeState* st = hostNodeStateOfValue(self_);
-        if (!st || !st->el) return ev::undefined();
-        for (const Value& v : a) {
-            if (dom::Node* child = hostNodeOf(v)) {
-                hostInsertNode(st->el, child, nullptr);
-            } else if (!ev::isObject(v) && !ev::isUndefined(v)) {
-                if (dom::Document* doc = st->el->document())
-                    st->el->appendChild(doc->createTextNode(ev::toUtf8(v)));
-            }
-        }
-        return ev::undefined();
-    });
-
-    b.def("prepend", 1, [](Value self_, std::span<const Value> a) {
-        HostNodeState* st = hostNodeStateOfValue(self_);
-        if (!st || !st->el) return ev::undefined();
-        dom::Node* ref = st->el->childNodes().empty() ? nullptr : st->el->childNodes().front();
-        for (const Value& v : a) {
-            if (dom::Node* child = hostNodeOf(v)) {
-                hostInsertNode(st->el, child, ref);
-            } else if (!ev::isObject(v) && !ev::isUndefined(v)) {
-                if (dom::Document* doc = st->el->document()) {
-                    hostInsertNode(st->el, doc->createTextNode(ev::toUtf8(v)), ref);
-                }
-            }
-        }
-        return ev::undefined();
-    });
-
-    b.def("before", 1, [](Value self_, std::span<const Value> a) {
-        HostNodeState* st = hostNodeStateOfValue(self_);
-        if (!st || !st->el) return ev::undefined();
-        dom::Node* parent = st->el->parentNode();
-        if (!parent) return ev::undefined();
-        for (const Value& v : a) {
-            if (dom::Node* child = hostNodeOf(v)) {
-                hostInsertNode(parent, child, st->el);
-            } else if (!ev::isObject(v) && !ev::isUndefined(v)) {
-                if (dom::Document* doc = st->el->document()) {
-                    hostInsertNode(parent, doc->createTextNode(ev::toUtf8(v)), st->el);
-                }
-            }
-        }
-        return ev::undefined();
-    });
-
-    b.def("after", 1, [](Value self_, std::span<const Value> a) {
-        HostNodeState* st = hostNodeStateOfValue(self_);
-        if (!st || !st->el) return ev::undefined();
-        dom::Node* parent = st->el->parentNode();
-        if (!parent) return ev::undefined();
-        dom::Node* ref = nullptr;
-        const auto& kids = parent->childNodes();
-        for (size_t i = 0; i < kids.size(); ++i) {
-            if (kids[i] == st->el && i + 1 < kids.size()) {
-                ref = kids[i + 1];
-                break;
-            }
-        }
-        for (const Value& v : a) {
-            if (dom::Node* child = hostNodeOf(v)) {
-                hostInsertNode(parent, child, ref);
-            } else if (!ev::isObject(v) && !ev::isUndefined(v)) {
-                if (dom::Document* doc = st->el->document()) {
-                    hostInsertNode(parent, doc->createTextNode(ev::toUtf8(v)), ref);
-                }
-            }
-        }
-        return ev::undefined();
-    });
-
-    b.def("replaceWith", 1, [](Value self_, std::span<const Value> a) {
-        HostNodeState* st = hostNodeStateOfValue(self_);
-        if (!st || !st->el) return ev::undefined();
-        dom::Node* parent = st->el->parentNode();
-        if (!parent) return ev::undefined();
-        for (const Value& v : a) {
-            if (dom::Node* child = hostNodeOf(v)) {
-                hostInsertNode(parent, child, st->el);
-            } else if (!ev::isObject(v) && !ev::isUndefined(v)) {
-                if (dom::Document* doc = st->el->document()) {
-                    hostInsertNode(parent, doc->createTextNode(ev::toUtf8(v)), st->el);
-                }
-            }
-        }
-        parent->removeChild(st->el);
-        return ev::undefined();
-    });
-
-    b.def("replaceChildren", 0, [](Value self_, std::span<const Value> a) {
-        HostNodeState* st = hostNodeStateOfValue(self_);
-        if (!st || !st->el) return ev::undefined();
-        dom::Document* doc = st->el->document();
-        std::vector<dom::Node*> oldKids = st->el->childNodes();
-        while (!st->el->childNodes().empty()) {
-            st->el->removeChild(st->el->childNodes().front());
-        }
-        for (const Value& v : a) {
-            if (dom::Node* child = hostNodeOf(v)) {
-                oldKids.erase(std::remove(oldKids.begin(), oldKids.end(), child), oldKids.end());
-                hostInsertNode(st->el, child, nullptr);
-            } else if (!ev::isObject(v) && !ev::isUndefined(v)) {
-                if (doc)
-                    st->el->appendChild(doc->createTextNode(ev::toUtf8(v)));
-            }
-        }
-        if (doc) {
-            for (auto* old : oldKids) {
-                if (old->nodeType() != dom::NodeType::Element) {
-                    doc->freeNode(old);
-                }
-            }
-        }
-        return ev::undefined();
-    });
+    installMoveBefore(b);
+    installParentNodeMethods(b);
+    installChildNodeMethods(b);
 
     b.def("insertAdjacentHTML", 2, [](Value self_, std::span<const Value> a) {
         HostNodeState* st = hostNodeStateOfValue(self_);
         if (!st || !st->el || a.size() < 2) return ev::undefined();
-        std::string pos = ev::toUtf8(a[0]);
-        std::string html = ev::toUtf8(a[1]);
+        const std::string where = hostDomString(a[0]);
+        const ev::Persistent receiver(self_);
+        std::string html = trustedSinkText(a[1], TrustedKind::Html, "Element insertAdjacentHTML");
+        if (!st->el) return ev::undefined();
+        const Adjacent at = adjacentPlace(st->el, where, "insertAdjacentHTML");
+        if (!at.parent || at.parent->nodeType() == dom::NodeType::Document) {
+            return ev::throwValue(hostMakeDomError("NoModificationAllowedError",
+                                                   "Failed to execute 'insertAdjacentHTML' on 'Element': The element "
+                                                   "has no parent."));
+        }
         dom::Document* doc = st->el->document();
         if (!doc) return ev::undefined();
-        dom::Element* temp = doc->createElement("div");
-        if (!temp) return ev::undefined();
+        // Parsed as the content of what it goes into, <html> standing for
+        // the body and a fragment for no element in particular.
+        const auto* into = at.parent->nodeType() == dom::NodeType::Element ? static_cast<dom::Element*>(at.parent) : nullptr;
+        dom::Element* temp = doc->createElement(!into || into->tagName() == "HTML" ? "body" : into->tagName());
+        if (into) temp->setNs(into->ns());
+        dom::standInForRegistry(at.parent, temp);
         temp->setInnerHTML(html);
-        auto kids = temp->childNodes();
-        std::vector<dom::Node*> toMove(kids.begin(), kids.end());
+        const std::vector<dom::Node*> toMove = temp->childNodes();
         for (auto* k : toMove) temp->removeChild(k);
         doc->freeNode(temp);
-
-        if (pos == "beforebegin") {
-            dom::Node* parent = st->el->parentNode();
-            if (parent) {
-                for (auto* child : toMove) hostInsertNode(parent, child, st->el);
-            }
-        } else if (pos == "afterbegin") {
-            dom::Node* first = st->el->childNodes().empty() ? nullptr : st->el->childNodes().front();
-            for (auto* child : toMove) hostInsertNode(st->el, child, first);
-        } else if (pos == "beforeend") {
-            for (auto* child : toMove) hostInsertNode(st->el, child, nullptr);
-        } else if (pos == "afterend") {
-            dom::Node* parent = st->el->parentNode();
-            if (parent) {
-                dom::Node* ref = nullptr;
-                const auto& sibs = parent->childNodes();
-                for (size_t i = 0; i < sibs.size(); ++i) {
-                    if (sibs[i] == st->el && i + 1 < sibs.size()) {
-                        ref = sibs[i + 1];
-                        break;
-                    }
-                }
-                for (auto* child : toMove) hostInsertNode(parent, child, ref);
-            }
-        }
+        for (auto* child : toMove) hostInsertNode(at.parent, child, at.ref);
         return ev::undefined();
     });
 
     b.def("insertAdjacentElement", 2, [](Value self_, std::span<const Value> a) {
         HostNodeState* st = hostNodeStateOfValue(self_);
-        if (!st || !st->el || a.size() < 2) return ev::null();
-        std::string pos = ev::toUtf8(a[0]);
-        dom::Node* newEl = hostNodeOf(a[1]);
-        if (!newEl) return ev::null();
-
-        if (pos == "beforebegin") {
-            dom::Node* parent = st->el->parentNode();
-            if (parent) hostInsertNode(parent, newEl, st->el);
-        } else if (pos == "afterbegin") {
-            dom::Node* first = st->el->childNodes().empty() ? nullptr : st->el->childNodes().front();
-            hostInsertNode(st->el, newEl, first);
-        } else if (pos == "beforeend") {
-            hostInsertNode(st->el, newEl, nullptr);
-        } else if (pos == "afterend") {
-            dom::Node* parent = st->el->parentNode();
-            if (parent) {
-                dom::Node* ref = nullptr;
-                const auto& sibs = parent->childNodes();
-                for (size_t i = 0; i < sibs.size(); ++i) {
-                    if (sibs[i] == st->el && i + 1 < sibs.size()) {
-                        ref = sibs[i + 1];
-                        break;
-                    }
-                }
-                hostInsertNode(parent, newEl, ref);
-            }
+        if (!st || !st->el) return ev::throwTypeError("Illegal invocation");
+        const std::string where = hostDomString(argAt(a, 0));
+        dom::Element* el = hostElementOf(argAt(a, 1));
+        if (!el) {
+            return ev::throwTypeError("Failed to execute 'insertAdjacentElement' on 'Element': parameter 2 is not of "
+                                      "type 'Element'.");
         }
+        const Adjacent at = adjacentPlace(st->el, where, "insertAdjacentElement");
+        if (!at.parent) return ev::null();
+        insertAdjacent(at, el, "insertAdjacentElement");
         return a[1];
     });
 
     b.def("insertAdjacentText", 2, [](Value self_, std::span<const Value> a) {
         HostNodeState* st = hostNodeStateOfValue(self_);
-        if (!st || !st->el || a.size() < 2) return ev::undefined();
-        std::string pos = ev::toUtf8(a[0]);
-        std::string text = ev::toUtf8(a[1]);
+        if (!st || !st->el) return ev::throwTypeError("Illegal invocation");
+        if (a.size() < 2) return ev::throwTypeError("insertAdjacentText: 2 arguments required.");
+        const std::string where = hostDomString(a[0]);
+        const std::string text = hostDomString(a[1]);
+        const Adjacent at = adjacentPlace(st->el, where, "insertAdjacentText");
         dom::Document* doc = st->el->document();
-        if (!doc) return ev::undefined();
-        dom::TextNode* textNode = doc->createTextNode(text);
-        if (!textNode) return ev::undefined();
-
-        if (pos == "beforebegin") {
-            dom::Node* parent = st->el->parentNode();
-            if (parent) hostInsertNode(parent, textNode, st->el);
-        } else if (pos == "afterbegin") {
-            dom::Node* first = st->el->childNodes().empty() ? nullptr : st->el->childNodes().front();
-            hostInsertNode(st->el, textNode, first);
-        } else if (pos == "beforeend") {
-            hostInsertNode(st->el, textNode, nullptr);
-        } else if (pos == "afterend") {
-            dom::Node* parent = st->el->parentNode();
-            if (parent) {
-                dom::Node* ref = nullptr;
-                const auto& sibs = parent->childNodes();
-                for (size_t i = 0; i < sibs.size(); ++i) {
-                    if (sibs[i] == st->el && i + 1 < sibs.size()) {
-                        ref = sibs[i + 1];
-                        break;
-                    }
-                }
-                hostInsertNode(parent, textNode, ref);
-            }
-        }
+        if (at.parent && doc) insertAdjacent(at, doc->createTextNode(text), "insertAdjacentText");
         return ev::undefined();
     });
 

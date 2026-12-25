@@ -78,7 +78,7 @@ async function run() {
     for (let i = 0; i < 2; i++) {
         const dir = path.join(os.tmpdir(), `bro-agent-control-${process.pid}-${i}`);
         fs.mkdirSync(dir, { recursive: true });
-        const child = { proc: cp.spawn(broExe, ['--no-splash', childApp], { env, cwd: dir }), dir, exit: null };
+        const child = { proc: cp.spawn(broExe, ['--no-splash', childApp], { env, cwd: dir, stdio: 'ignore' }), dir, exit: null };
         child.proc.on('exit', (code, signal) => (child.exit = `${code}/${signal}`));
         children.push(child);
     }
@@ -154,7 +154,7 @@ async function run() {
     const exited = new Promise((resolve) => dead.on('exit', resolve));
     dead.kill('SIGKILL');
     await exited;
-    const thirdChild = { proc: cp.spawn(broExe, ['--no-splash', childApp], { env, cwd: children[1].dir }),
+    const thirdChild = { proc: cp.spawn(broExe, ['--no-splash', childApp], { env, cwd: children[1].dir, stdio: 'ignore' }),
                          dir: children[1].dir, exit: null };
     thirdChild.proc.on('exit', (code, signal) => (thirdChild.exit = `${code}/${signal}`));
     children.push(thirdChild);

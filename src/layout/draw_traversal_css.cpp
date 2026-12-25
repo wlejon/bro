@@ -1,8 +1,9 @@
 // CSS value helpers shared by the DrawTraversal painters: transforms with
-// ancestor perspective, shadow lengths, `filter`, blend modes, `clip-path`
-// polygons, overflow propagation and border radii.
+// ancestor perspective, shadow lengths, `filter`, blend modes, `clip-path`,
+// overflow propagation and border radii.
 
 #include "layout/draw_traversal_internal.h"
+#include "layout/css_shape.h"
 #include "layout/formatting_context.h"
 #include "dom/document.h"
 #include "dom/motion_path.h"
@@ -260,86 +261,16 @@ render::BlendMode parseBlendMode(const std::string& v) {
     return render::BlendMode::Normal;
 }
 
-/// Parse a CSS `clip-path: polygon(...)` value into vertex points (border-box
-/// relative). Returns empty when the value is none/auto/empty/unrecognized.
-/// Each coordinate is a <length-percentage> resolved through the shared
-/// htmlayout length resolver, so px, %, font-relative units, and the math
-/// functions (calc()/min()/max()/clamp()) all work. Skips a leading
-/// `<fill-rule>,` (nonzero|evenodd) since we treat the path as a simple
-/// polygon outline. A vertex that isn't exactly two components invalidates
-/// the whole value — no clip — matching CSS's declaration-level error
-/// handling. Tokenization is paren-depth aware and always consumes input, so
-/// no value can stall it (a bare `calc(...)` coordinate used to livelock the
-/// old strtof cursor loop here and hang the frame).
-std::vector<render::PointF> parseClipPathPolygon(
-    const std::string& val, float refW, float refH, float fontSize) {
-    std::vector<render::PointF> out;
-    size_t start = val.find_first_not_of(" \t\r\n");
-    if (start == std::string::npos) return out;
-    if (val.compare(start, 8, "polygon(") != 0) return out;
-    size_t open = start + 8;
-    size_t close = val.rfind(')');
-    if (close == std::string::npos || close < open) return out;
-    const std::string body = val.substr(open, close - open);
-
-    auto isWs = [](char c) {
-        return std::isspace(static_cast<unsigned char>(c)) != 0;
-    };
-    auto trim = [&](const std::string& s) -> std::string {
-        size_t b = 0, e = s.size();
-        while (b < e && isWs(s[b])) ++b;
-        while (e > b && isWs(s[e - 1])) --e;
-        return s.substr(b, e - b);
-    };
-
-    // Split the vertex list on top-level commas — min()/max()/clamp() carry
-    // commas of their own, so track paren depth.
-    std::vector<std::string> verts;
-    int depth = 0;
-    size_t vstart = 0;
-    for (size_t i = 0; i <= body.size(); ++i) {
-        char c = i < body.size() ? body[i] : ',';
-        if (c == '(') ++depth;
-        else if (c == ')') --depth;
-        else if (c == ',' && depth == 0) {
-            verts.push_back(trim(body.substr(vstart, i - vstart)));
-            vstart = i + 1;
-        }
-    }
-    if (verts.size() == 1 && verts[0].empty()) return out;  // polygon()
-
-    size_t first = 0;
-    if (!verts.empty() && (verts[0] == "nonzero" || verts[0] == "evenodd"))
-        first = 1;
-
-    out.reserve(verts.size() - first);
-    for (size_t vi = first; vi < verts.size(); ++vi) {
-        // Split the vertex into its x and y components on top-level
-        // whitespace — spaces inside calc(100% - 8px) don't separate.
-        std::vector<std::string> comps;
-        const std::string& v = verts[vi];
-        depth = 0;
-        size_t cstart = std::string::npos;
-        for (size_t i = 0; i <= v.size(); ++i) {
-            char c = i < v.size() ? v[i] : ' ';
-            if (c == '(') ++depth;
-            else if (c == ')') --depth;
-            if (depth == 0 && isWs(c)) {
-                if (cstart != std::string::npos) {
-                    comps.push_back(v.substr(cstart, i - cstart));
-                    cstart = std::string::npos;
-                }
-            } else if (cstart == std::string::npos) {
-                cstart = i;
-            }
-        }
-        if (comps.size() != 2) return {};
-        out.push_back({
-            htmlayout::layout::resolveLength(comps[0], refW, fontSize),
-            htmlayout::layout::resolveLength(comps[1], refH, fontSize),
-        });
-    }
-    return out;
+bool pushClipPath(render::Renderer& renderer, const htmlayout::css::ComputedStyle& style,
+                  float x, float y, float w, float h) {
+    const auto it = style.find("clip-path");
+    if (it == style.end() || it->second.empty() || it->second == "none") return false;
+    const PaintFont font(style);
+    CssShape shape;
+    if (!parseCssShape(it->second, w, h, paintFontSize, shape)) return false;
+    renderer.save();
+    clipToShape(renderer, shape, x, y);
+    return true;
 }
 
 /// Does this element's `overflow` belong to the *viewport* rather than to its

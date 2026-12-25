@@ -73,10 +73,10 @@ dom::Element* Engine::Impl::iframeHitTest(IframeDoc* dp, float lx, float ly) {
     if (!dp || !dp->document) return nullptr;
     auto* root = dp->document->layoutRoot();
     if (!root) return nullptr;
-    if (auto top = layout::hitTestTopLayer(dp->document.get(), root, lx, ly); top.handled)
+    if (auto top = layout::hitTestTopLayer(dp->document.get(), root, lx, ly, 0.0f, renderer_.get()); top.handled)
         return top.element;
     auto* node = htmlayout::layout::hitTest(root, lx, ly);
-    auto* hit = layout::hitElement(node, lx, ly);
+    auto* hit = layout::hitElement(node, lx, ly, 0.0f, renderer_.get());
     if (!hit || hit == dp->document->documentElement()) return nullptr;
     return hit;
 }
@@ -89,6 +89,7 @@ bool Engine::Impl::iframeHandleMouseDown(dom::Element* frameEl, float docX, floa
     dom::AbsoluteRect box = dom::absoluteContentBox(frameEl);
     float lx = docX - box.x, ly = docY - box.y;
     dom::Element* sub = iframeHitTest(dp, lx, ly);
+    if (sub && iframeHandleMouseDown(sub, lx, ly, button, movementX, movementY, mod)) return true;   // a frame in it
     if (sub) {
         dom::MouseEvent evt("mousedown");
         populateMouseEvent(evt, lx, ly, button, input_.pressedButtons, movementX, movementY,
@@ -109,6 +110,7 @@ bool Engine::Impl::iframeHandleMouseUp(dom::Element* frameEl, float docX, float 
     dom::AbsoluteRect box = dom::absoluteContentBox(frameEl);
     float lx = docX - box.x, ly = docY - box.y;
     dom::Element* sub = iframeHitTest(dp, lx, ly);
+    if (sub && iframeHandleMouseUp(sub, lx, ly, button, movementX, movementY, mod)) return true;
     if (sub) {
         dom::MouseEvent upEvt("mouseup");
         populateMouseEvent(upEvt, lx, ly, button, input_.pressedButtons, movementX, movementY,
@@ -570,10 +572,10 @@ bool Engine::requestPointerLock(dom::Element* target) {
         impl_->window_->cursor().setRelativeMode(true);
     }
 
-    if (impl_->document_ && impl_->document_->documentElement()) {
+    if (impl_->document_) {
         dom::Event evt("pointerlockchange", true, false);
         evt.setIsTrusted(true);
-        impl_->dispatchEvent(impl_->document_->documentElement(), evt);
+        dom::dispatchDocumentEvent(impl_->document_.get(), evt);
     }
     return true;
 }
@@ -585,18 +587,10 @@ void Engine::setPageVisibility(bool visible) {
     if (impl_->pageVisible_ == visible) return;
     impl_->pageVisible_ = visible;
     if (!visible && impl_->viewTransitions_) impl_->viewTransitions_->skipCurrent("InvalidStateError", "the page was hidden");
-    if (impl_->document_ && impl_->document_->documentElement()) {
+    if (impl_->document_) {
         dom::Event evt("visibilitychange", true, false);
         evt.setIsTrusted(true);
-        impl_->dispatchEvent(impl_->document_->documentElement(), evt);
-    }
-}
-
-void Engine::setFullscreenState(bool fullscreen) {
-    if (impl_->document_ && impl_->document_->documentElement()) {
-        dom::Event evt("fullscreenchange", true, false);
-        evt.setIsTrusted(true);
-        impl_->dispatchEvent(impl_->document_->documentElement(), evt);
+        dom::dispatchDocumentEvent(impl_->document_.get(), evt);
     }
 }
 
@@ -611,10 +605,10 @@ void Engine::exitPointerLock() {
         impl_->window_->cursor().setRelativeMode(false);
     }
 
-    if (impl_->document_ && impl_->document_->documentElement()) {
+    if (impl_->document_) {
         dom::Event evt("pointerlockchange", true, false);
         evt.setIsTrusted(true);
-        impl_->dispatchEvent(impl_->document_->documentElement(), evt);
+        dom::dispatchDocumentEvent(impl_->document_.get(), evt);
     }
 }
 

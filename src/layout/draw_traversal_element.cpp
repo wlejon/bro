@@ -47,7 +47,7 @@ void collectInlineRuns(const dom::Element* el, std::vector<htmlayout::layout::Re
             auto* ce = static_cast<const dom::Element*>(child);
             auto& cs = ce->computedStyle();
             auto d = cs.find("display");
-            if (d == cs.end() || d->second == "inline") collectInlineRuns(ce, out);
+            if (d == cs.end() || d->second == "inline" || d->second == "ruby") collectInlineRuns(ce, out);
         }
     }
 }
@@ -84,10 +84,17 @@ std::vector<htmlayout::layout::Rect> inlinePaintFragments(const dom::Element* el
     const float top = box.padding.top + box.border.top;
     const float bottom = box.padding.bottom + box.border.bottom;
     for (auto& l : lines) { l.y -= top; l.height += top + bottom; }
-    const float start = box.padding.left + box.border.left;
-    lines.front().x -= start;
-    lines.front().width += start;
-    lines.back().width += box.padding.right + box.border.right;
+    const auto is = [&](const char* name, const char* value) {
+        const auto it = el->computedStyle().find(name);
+        return it != el->computedStyle().end() && it->second == value;
+    };
+    const bool clone = is("box-decoration-break", "clone"), rtl = is("direction", "rtl");
+    const float left = box.padding.left + box.border.left, right = box.padding.right + box.border.right;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const bool first = i == 0, last = i + 1 == lines.size();
+        if (clone || (rtl ? last : first)) { lines[i].x -= left; lines[i].width += left; }
+        if (clone || (rtl ? first : last)) lines[i].width += right;
+    }
     return lines;
 }
 
@@ -359,21 +366,12 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
     // to the specified shape. Restored after children paint. A stacking-context
     // root's is applied by paintStackingContext around its whole subtree,
     // positioned descendants included (scRootClipped_).
-    bool hasClipPath = false;
-    auto cpIt = style.find("clip-path");
-    if (!scRootClipped_.count(elem) && cpIt != style.end() && !cpIt->second.empty() && cpIt->second != "none") {
-        float cpFontSize = 16.0f;
-        auto fsIt = style.find("font-size");
-        if (fsIt != style.end())
-            cpFontSize = htmlayout::layout::resolveLength(fsIt->second, 16.0f, 16.0f);
-        auto pts = parseClipPathPolygon(cpIt->second, bw, bh, cpFontSize);
-        if (!pts.empty()) {
-            for (auto& pt : pts) { pt.x += bx; pt.y += by; }
-            hasClipPath = true;
-            renderer_->save();
-            renderer_->setClipPolygon(pts);
-        }
-    }
+    const bool hasClipPath = !scRootClipped_.count(elem) && pushClipPath(*renderer_, style, bx, by, bw, bh);
+
+    const bool ownPicture = elem->controlKind() != dom::ControlKind::None || elem->tagName() == "IMG" || box.math ||
+                            elem->canvasScene() || elem->sceneGraph() || elem->webglContext() || elem->kernelCanvas() ||
+                            elem->webgpuContext();
+    const SubjectScope subject(*this, ownPicture ? elem : nullptr);
 
     if (visible) {
         // A `display: inline` element that wraps is a box per line, not one
@@ -382,15 +380,21 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
         std::vector<htmlayout::layout::Rect> frags;
         {
             auto dIt = style.find("display");
-            if (dIt != style.end() && dIt->second == "inline")
+            if (dIt != style.end() && (dIt->second == "inline" || dIt->second == "ruby"))
                 frags = inlinePaintFragments(elem);
         }
+        // A block divided over columns has its pieces from layout, about its
+        // border box.
+        const bool acrossLines = !frags.empty();
+        if (!acrossLines) frags = box.fragments;
         if (frags.empty()) {
             paintBoxDecorations(paintBoxOf(elem), bx, by, bw, bh);
         } else {
-            const PaintBox pbx = paintBoxOf(elem);
-            for (const auto& f : frags)
-                paintBoxDecorations(pbx, f.x + offsetX, f.y + offsetY, f.width, f.height);
+            for (auto& f : frags) {
+                f.x += acrossLines ? offsetX : bx;
+                f.y += acrossLines ? offsetY : by;
+            }
+            paintFragmentedDecorations(paintBoxOf(elem), frags, acrossLines);
         }
 
         // Column rules for multicol containers: one rule centered in each
@@ -472,6 +476,7 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
             bool outside = (lspIt == style.end() || lspIt->second != "inside");
             if (dispIt != style.end() && dispIt->second == "list-item" &&
                 listType != "none") {
+                const SubjectScope marker(*this, elem, "marker");
                 bromath::Color mc = cfromColor8({0, 0, 0, 255});
                 auto mcIt = style.find("color");
                 if (mcIt != style.end()) tryParseColor(mcIt->second, mc);

@@ -26,6 +26,10 @@ bool isObjectURL(const std::string& url) {
     return url.compare(0, 5, "blob:") == 0;
 }
 
+bool isInlineURL(const std::string& url) {
+    return isObjectURL(url) || url.compare(0, 5, "data:") == 0;
+}
+
 void registerObjectURL(const std::string& url, std::vector<uint8_t> bytes,
                        std::string type) {
     auto data = std::make_shared<ObjectURLData>();
@@ -47,7 +51,9 @@ void setObjectURLResolver(ObjectURLResolver resolver) {
     g_resolver = std::move(resolver);
 }
 
-std::shared_ptr<const ObjectURLData> lookupObjectURL(const std::string& url) {
+std::shared_ptr<const ObjectURLData> lookupObjectURL(const std::string& given) {
+    // A fragment is the user's of the bytes, not part of their name.
+    const std::string url = given.substr(0, given.find('#'));
     ObjectURLResolver resolverCopy;
     {
         std::lock_guard<std::mutex> lock(tableMutex());
@@ -73,8 +79,6 @@ std::string percentDecode(const std::string& s) {
             std::isxdigit(static_cast<unsigned char>(s[i + 2]))) {
             out += static_cast<char>(std::stoi(s.substr(i + 1, 2), nullptr, 16));
             i += 2;
-        } else if (s[i] == '+') {
-            out += ' ';
         } else {
             out += s[i];
         }
@@ -105,7 +109,7 @@ bool inlineURLBytes(const std::string& url, std::vector<uint8_t>& out,
         *mime = meta.substr(0, semi);
     }
     if (meta.find(";base64") != std::string::npos) {
-        out = base64Decode(body);
+        out = base64Decode(percentDecode(body));
     } else {
         const std::string decoded = percentDecode(body);
         out.assign(decoded.begin(), decoded.end());

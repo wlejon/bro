@@ -66,8 +66,8 @@
  *               gamma.
  *   Error       (code 'EACCES', `path` the absolute path) a path the app may
  *               not touch: a decoder / probe / frames entry point handed a
- *               path asks to read it, encodePngFile / encodeJpegFile ask to
- *               write it (docs/apps.md "Permissions"; outside the app's own
+ *               path asks to read it, encodePngFile / encodeJpegFile /
+ *               encodeImageFile ask to write it (docs/apps.md "Permissions"; outside the app's own
  *               places that needs the `files` grant). Named PermissionRevoked
  *               for a grant taken back. Nothing is read or written. Bytes
  *               never ask.
@@ -139,33 +139,72 @@
  * nearest-neighbour, for pixel art. A `<canvas>` drawImage follows the
  * context's `imageSmoothingEnabled` / `imageSmoothingQuality` instead.
  *
- * Optional width/height constructor arguments are accepted and ignored: they
- * set a layout box, and a detached image has none.
+ * WHICH PICTURE. `srcset` (`1x`, `2x`, or `640w` with `sizes`) and the
+ * `<source>`s of a `<picture>` (`srcset`, `sizes`, `media`, `type`, `width`,
+ * `height`) are chosen from by the screen's density and the viewport: the least
+ * density that fills the screen's pixels, else the most there is. A change to
+ * any of them is acted on once, at the next microtask checkpoint, and the
+ * choice is made again when the viewport changes; `src` alone begins at once.
+ * `currentSrc` is the choice. A 2x picture's natural size is half its pixels.
+ *
+ *     <picture>
+ *       <source media="(max-width: 600px)" srcset="narrow.avif">
+ *       <img src="wide.png" srcset="wide.png 1x, wide@2x.png 2x">
+ *     </picture>
+ *
+ * LAZY. `loading="lazy"` leaves an image unread until it is rendered within
+ * 1250 px of the viewport, or `decode()` is called. One that waits is not
+ * `complete`, and is not pending work to `perf.settle()`. Give it a size, or
+ * the ones after it are all near.
+ *
+ * MAPS. With `usemap="#name"`, the pointer over the image is over the `<area>`
+ * of that `<map>` it falls in: `shape` rect, circle, poly or default, `coords`
+ * in CSS px of the image's content box. Events are the area's, and
+ * `elementFromPoint` answers with it.
  */
 class HTMLImageElement extends HTMLElement {
 
-  constructor() {}
+  /**
+   * @param {number} [width] the `width` attribute
+   * @param {number} [height] the `height` attribute
+   */
+  constructor(width, height) {}
 
   /**
    * Image source: a path resolved against the app dir and the engine mounts,
-   * a `data:` URL, or a `URL.createObjectURL()` blob URL. Assigning a
-   * non-string throws.
+   * a `data:` URL, or a `URL.createObjectURL()` blob URL. Setting it loads it,
+   * the same one again too; an empty one is an `error`.
    * @type {string}
    */
   src;
 
+  /** Candidates, `url 2x` or `url 640w`, with commas between. @type {string} */
+  srcset;
+
+  /** The width it will have, for `w` candidates: `(max-width: 600px) 100vw, 50vw`. @type {string} */
+  sizes;
+
+  /** The source it shows, as a URL; "" before one is chosen. @readonly @type {string} */
+  currentSrc;
+
+  /** 'lazy' waits until it is near the viewport. @type {'eager'|'lazy'} */
+  loading;
+
+  /** `#name` of the `<map>` whose areas take the pointer. @type {string} */
+  useMap;
+
   /**
-   * Used width. Nothing in this layer scales an image, so `width` and
-   * `naturalWidth` are the same number.
-   * @readonly
+   * The width it is drawn at (its content box, in CSS px) when it is
+   * rendered; else the `width` attribute's, else its natural width. Setting it
+   * writes the attribute.
    * @type {number}
    */
   width;
 
-  /** @readonly @type {number} */
+  /** As `width`. @type {number} */
   height;
 
-  /** @readonly @type {number} */
+  /** The picture's width in CSS px: its pixels over the density of its candidate. @readonly @type {number} */
   naturalWidth;
 
   /** @readonly @type {number} */
@@ -173,8 +212,9 @@ class HTMLImageElement extends HTMLElement {
 
   /**
    * True once the load settled: the pixels are decoded, or the image is
-   * broken (then the natural size is 0). False between a `src` assignment and
-   * the decode landing, unless the picture was already cached.
+   * broken (then the natural size is 0); true too without a source. False
+   * between a `src` assignment and the decode landing, unless the picture was
+   * already cached.
    * @readonly
    * @type {boolean}
    */
@@ -190,7 +230,7 @@ class HTMLImageElement extends HTMLElement {
   /**
    * The promise a loader awaits before touching the pixels: resolves when the
    * off-thread decode has landed (at once when the image is already
-   * complete), rejects with an `EncodingError` when the image did not decode
+   * complete), rejects with an `EncodingError` DOMException when the image did not decode
    * or a newer `src` replaced the one it was waiting for.
    * @returns {Promise<void>}
    */
@@ -405,21 +445,30 @@ bro.image.alloc = function(w, h, channels, dtype) {};
 // covered by `new Image()`; these are the high-bit-depth, HDR and
 // auto-oriented cases.
 //
-// Formats (broimage): PNG, JPEG, BMP, TGA, GIF (the first frame; every frame
-// through `decodeFrames` / `openFrames` below), PSD, PIC, PNM, HDR, ICO/CUR
-// and TIFF - and, in bro, WebP (still, with an EXIF turn, and animated) and
-// SVG (rasterized at its intrinsic size: its width/height, else its viewBox),
-// which bro registers with broimage so every entry point here reads them, in
-// workers too. TIFF reads the first page: uncompressed, LZW (with
-// the horizontal predictor), Deflate, PackBits or JPEG compression; 1/2/4/8
-// or 16-bit unsigned samples; bilevel, gray, RGB, RGBA (associated alpha is
-// straightened), palette, CMYK, and YCbCr when JPEG-compressed; strips or
-// tiles, chunky or planar, either byte order. Not read: BigTIFF, float or
-// signed samples, old-style JPEG (compression 6), uncompressed YCbCr, CIELab,
-// 12-bit or arithmetic-coded JPEG, JPEG with alpha. `<img>`, CSS images and
-// createImageBitmap read the same set. An `<img>` or CSS image of an animated
-// GIF / WebP plays it (see "Animated images" below). AVIF and HEIC/HEIF go
-// through broimage's own HEIF reader (see "HEIF: AVIF and HEIC" below).
+// Formats (broimage): PNG, JPEG, WebP, JPEG XL, GIF, BMP, TGA, PIC, HDR,
+// ICO/CUR, TIFF, OpenEXR (the first part's colours; every part and channel
+// through `readExr`), PSD and PSB (the merged picture; the layers through
+// `readPsd`), PNM with PAM and PFM, QOI and DDS (BC1 to BC7 and plain pixels,
+// the first picture) - and, in bro, SVG (rasterized at its intrinsic size: its
+// width/height, else its viewBox), which bro registers with broimage so every
+// entry point here reads it, in workers too. An animated GIF, PNG, WebP or JPEG XL
+// gives its first frame here, and every frame through `decodeFrames` /
+// `openFrames` below. TIFF (classic or BigTIFF) reads the first page:
+// uncompressed, LZW, Deflate, PackBits or JPEG compression, with the
+// horizontal or floating-point predictor; 1/2/4/8/16/32-bit unsigned,
+// 8/16/32-bit signed or 32/64-bit float samples; bilevel, gray, RGB, RGBA
+// (associated alpha is straightened), palette, CMYK, and YCbCr when
+// JPEG-compressed; strips or tiles, chunky or planar, either byte order. Not
+// read: old-style TIFF JPEG (compression 6), uncompressed YCbCr, CIELab, JPEG
+// with alpha; 12-bit or arithmetic-coded JPEG; deep OpenEXR. A DNG gives the
+// raw picture developed: levels, the camera's white balance and matrices,
+// exposure and crop (Bayer or LinearRaw, 8 to 16 bits, plain or in lossless
+// JPEG; any other DNG its first page). A JPEG or HEIC with an HDR gain map
+// gives its plain picture, and through `decodeF32` the bright one, 1 being the
+// plain picture's white. `<img>`, CSS images and createImageBitmap read the
+// same set. An `<img>` or CSS image of an animation plays it (see "Animated
+// images" below). AVIF and HEIC/HEIF go through broimage's own HEIF reader
+// (see "HEIF: AVIF and HEIC" below).
 
 // ── HEIF: AVIF and HEIC ──────────────────────────────────────────────────────
 //
@@ -463,8 +512,8 @@ bro.image.alloc = function(w, h, channels, dtype) {};
 //
 // Limits: 65536 px a side, 2^28 pixels; a grid's tiles must cover its
 // output. Not read: image sequences past their first frame, depth and other
-// non-alpha auxiliary images, derived `iovl` overlays, gain maps (the base
-// SDR image shows), and HEVC tiles inside a grid where the system decoder
+// non-alpha auxiliary images, derived `iovl` overlays, gain maps outside
+// `decodeF32` (the base SDR image shows), and HEVC tiles inside a grid where the system decoder
 // takes the file whole (the system decodes the whole HEIC, grids included).
 
 /**
@@ -521,8 +570,8 @@ bro.image.decodeThumbnail = function(src, minSide) {};
 
 /**
  * Decode a 16-bit image - most importantly 16-bit PNG depth maps and masks,
- * which an 8-bit decode would quantize away. 16-bit TIFFs keep their
- * precision here too.
+ * which an 8-bit decode would quantize away. TIFF, JPEG XL, OpenEXR (as sRGB,
+ * cut off at 1), PSD and PNM keep their precision here too.
  * @param {string|ArrayBufferView} src path or encoded bytes
  * @returns {{width:number,height:number,channels:number,pixels:Uint16Array}|null}
  *   null on failure.
@@ -531,7 +580,9 @@ bro.image.decodeThumbnail = function(src, minSide) {};
 bro.image.decodeU16 = function(src) {};
 
 /**
- * Decode a float / HDR image (Radiance `.hdr`/`.pic`, float PNG).
+ * Decode a float / HDR image: Radiance `.hdr`/`.pic`, OpenEXR, PFM, JPEG XL,
+ * PSD, DDS (BC6H and float pixels), TIFF. RGBA in linear light, but for a
+ * TIFF's floats, which are as stored.
  * @param {string|ArrayBufferView} src
  * @returns {{width:number,height:number,channels:number,pixels:Float32Array}|null}
  */
@@ -656,7 +707,7 @@ bro.image.probeDimensions = function(bytes) {};
 
 // ── Animation frames ─────────────────────────────────────────────────────────
 //
-// An animated GIF or WebP, frame by frame. Each frame comes out COMPOSED: the
+// An animated GIF, WebP or JPEG XL, frame by frame. Each frame comes out COMPOSED: the
 // full canvas (`width` x `height`) as it shows at that frame, straight-alpha
 // RGBA8, with the format's disposal, blending, transparency and (GIF) local
 // palettes and interlace applied - what a viewer draws, not the raw patch.
@@ -665,7 +716,7 @@ bro.image.probeDimensions = function(bytes) {};
 //   frameCount  frames in one play-through, from the file's own structure
 //   loopCount   how many times it plays; 0 = forever. GIF: no NETSCAPE2.0
 //               extension plays once, a stored count n plays n + 1 times (as
-//               browsers read it). WebP: the ANIM chunk's count.
+//               browsers read it). WebP and JPEG XL: the count they store.
 //   delay       a frame's delay in ms as stored (0 = unspecified). A player
 //               should clamp tiny ones as browsers do - <img> shows a delay
 //               of 10 ms or less for 100 ms.
@@ -746,7 +797,7 @@ bro.image.openFrames = function(src) {};
 // ── Animated images in <img> and CSS ────────────────────────────────────────
 //
 // An <img> (or `new Image()`, or a CSS background / border-image) of an
-// animated GIF or WebP plays it, as browsers do:
+// animated GIF, WebP or JPEG XL plays it, as browsers do:
 //   - Frame 0 is the image: natural size is the canvas, `decode()`, `load`
 //     and `complete` are about frame 0, and createImageBitmap(img or blob)
 //     takes frame 0. Canvas drawImage and WebGL texImage2D of the <img> take
@@ -904,6 +955,158 @@ bro.image.encodeJpegFile = function(path, pixels, width, height, channels, quali
 
 /** JPEG into memory. @returns {Uint8Array|null} */
 bro.image.encodeJpeg = function(pixels, width, height, channels, quality) {};
+
+/**
+ * A picture into memory in one of the formats beside PNG and JPEG. A
+ * Uint8Array is 8 bits a sample, a Uint16Array 16, a Float32Array linear light.
+ *   'jxl'                        8 or 16 bits, lossless; 1, 3 or 4 channels
+ *   'tif', 'tiff'                8, 16 or float; 1 to 4 channels
+ *   'exr'                        float, stored as halves; 1, 3 or 4 channels
+ *   'hdr', 'pfm'                 float; 3 channels, or 4 whose last is dropped
+ *                                (pfm: 1 as well)
+ *   'pnm', 'ppm', 'pgm', 'pam'   8 or 16 bits; 1 to 4 channels
+ *   'qoi'                        8 bits; 3 or 4 channels
+ *   'bmp', 'tga'                 8 bits; 1, 3 or 4 channels
+ *   'webp'                       8 bits, lossless; 1, 3 or 4 channels, sides to 16383
+ * encodeSmall below writes lossy ones.
+ * @param {Uint8Array|Uint16Array|Float32Array} pixels interleaved, tightly packed
+ * @param {number} width
+ * @param {number} height
+ * @param {number} channels
+ * @param {string} format
+ * @returns {Uint8Array|null} null when the format does not take such pixels
+ * @throws {TypeError} an unknown format
+ * @example const jxl = bro.image.encodeImage(rgba, w, h, 4, 'jxl');
+ */
+bro.image.encodeImage = function(pixels, width, height, channels, format) {};
+
+/**
+ * As encodeImage, into a file. The format is the path's extension unless given.
+ * @param {string} path
+ * @param {Uint8Array|Uint16Array|Float32Array} pixels
+ * @param {number} width
+ * @param {number} height
+ * @param {number} channels
+ * @param {string} [format]
+ * @returns {boolean} true
+ * @throws {Error} the format does not take such pixels, or the file cannot be written
+ */
+bro.image.encodeImageFile = function(path, pixels, width, height, channels, format) {};
+
+/**
+ * A file that is to be small, for one that is kept: it takes longer to write
+ * than encodePng, encodeJpeg and encodeImage do.
+ *   'jpeg'   1 or 3 channels, or 4 whose last is dropped; quality 85 unless told
+ *   'png'    1 to 4 channels, always lossless; a quality throws
+ *   'webp'   1, 3 or 4 channels; lossless unless a quality is told
+ *   'jxl'    the same
+ * Alpha is always kept exactly. It runs on the calling thread.
+ * @param {Uint8Array} pixels interleaved, tightly packed
+ * @param {number} width
+ * @param {number} height
+ * @param {number} channels
+ * @param {'jpeg'|'png'|'webp'|'jxl'} format
+ * @param {{quality?:number, fullColour?:boolean}} [options] quality: 0 to 100, each
+ *   format's own; fullColour: a JPEG's colour at full size, not at half each way
+ * @returns {Uint8Array|null} null when the format does not take such pixels
+ * @throws {TypeError} an unknown format
+ * @example const webp = bro.image.encodeSmall(rgba, w, h, 4, 'webp', { quality: 80 });
+ */
+bro.image.encodeSmall = function(pixels, width, height, channels, format, options) {};
+
+/**
+ * The smallest file that looks as wanted: for each format the least quality
+ * whose picture, read back, differs by no more than `seen`, weighed against the
+ * lossless forms. `seen` is 0 for the same picture and about 1 for what can just
+ * be seen in flat places; it is a measure of broimage's own, not fitted to
+ * viewers' judgments and not comparable with other measures. It writes and reads
+ * dozens of files and holds the calling thread meanwhile: use a worker.
+ * @param {Uint8Array} pixels interleaved, tightly packed, 1 to 4 channels
+ * @param {number} width
+ * @param {number} height
+ * @param {number} channels
+ * @param {{seen?:number, formats?:Array<'jpeg'|'webp'|'jxl'|'png'>}} [options]
+ *   seen: the most allowed (default 1), 0 for lossless only; formats: only these
+ * @returns {Array<{format:string, quality:?number, fullColour:boolean, seen:number, bytes:Uint8Array}>}
+ *   one a format, the smallest first; `quality` null without loss. No JPEG for
+ *   a picture with alpha.
+ * @example const [best] = bro.image.optimizeImage(rgba, w, h, 4, { seen: 1.5 });
+ */
+bro.image.optimizeImage = function(pixels, width, height, channels, options) {};
+
+/**
+ * An animation as animated PNG or WebP, lossless; of each frame only the part
+ * that changed is stored. It takes what decodeFrames gives.
+ * @param {{width:number, height:number, loopCount?:number,
+ *   frames:Array<{pixels:Uint8Array, delay?:number}>}} animation pixels: RGBA of
+ *   the whole canvas; delay in ms; loopCount: 0 (the default) for ever
+ * @param {'png'|'webp'} [format='png']
+ * @returns {Uint8Array}
+ * @throws {TypeError} a frame of another size
+ * @throws {RangeError} no frames, or sides too large for the format
+ * @example
+ *   // A GIF made into an animated WebP.
+ *   const webp = bro.image.encodeAnimation(bro.image.decodeFrames('spinner.gif'), 'webp');
+ */
+bro.image.encodeAnimation = function(animation, format) {};
+
+/**
+ * Every part and channel of an OpenEXR file: scanline or tiled, compressions
+ * none, RLE, ZIPS, ZIP, PIZ, PXR24, B44, B44A, DWAA, DWAB; not deep parts.
+ * `x`, `y`, `width`, `height` are the data window. Every channel is as large
+ * as its part, whatever its type, a subsampled one spread out. A mipmapped or
+ * ripmapped part gives its full size; with `levels` every size is an entry, the
+ * full one first, with `part`, the file's part it is of, and `levelX` and
+ * `levelY`, how often it is halved across and down.
+ * @param {string|ArrayBufferView} src path or encoded bytes
+ * @param {{levels?:boolean}} [options]
+ * @returns {?Array<{part?:number, levelX?:number, levelY?:number, name:string, x:number, y:number, width:number, height:number,
+ *   display:{x:number,y:number,width:number,height:number}, compression:string,
+ *   channels:Array<{name:string, type:'uint'|'half'|'float', data:Float32Array}>}>}
+ *   null when it cannot be read
+ * @example
+ *   const [part] = bro.image.readExr('shot.exr');
+ *   const depth = part.channels.find(c => c.name === 'Z')?.data;
+ */
+bro.image.readExr = function(src, options) {};
+
+/**
+ * An OpenEXR file of parts as readExr gives them. `compression` is 'none',
+ * 'rle', 'zips' or 'zip' (the default), a channel's `type` 'half' unless told.
+ * @param {Array<{name?:string, x?:number, y?:number, width:number, height:number,
+ *   display?:{x:number,y:number,width:number,height:number}, compression?:string,
+ *   channels:Array<{name:string, type?:string, data:Float32Array}>}>} parts
+ * @param {{tile?:number}} [options] tile: a side in pixels, for tiled parts
+ * @returns {Uint8Array}
+ * @throws {Error} parts that cannot be written, and why
+ */
+bro.image.encodeExr = function(parts, options) {};
+
+/**
+ * A Photoshop file (PSD or PSB) and its layers, the lowest first. Pixels are
+ * RGBA in the file's own depth: Uint8Array, Uint16Array or Float32Array. A
+ * group is its 'group-end', then its layers, then 'group' or 'closed-group'.
+ * @param {string|ArrayBufferView} src path or encoded bytes
+ * @param {{pixels?:boolean}} [options] pixels: false gives names and places only
+ * @returns {?{width:number, height:number, depth:number, pixels:?ArrayBufferView,
+ *   layers:Array<{name:string, kind:'pixels'|'group'|'closed-group'|'group-end',
+ *     x:number, y:number, width:number, height:number, blend:string, opacity:number,
+ *     visible:boolean, clipped:boolean, pixels:?ArrayBufferView,
+ *     mask:?{x:number, y:number, width:number, height:number, outside:number,
+ *       enabled:boolean, pixels:?ArrayBufferView}}>}}
+ *   null when it cannot be read; `pixels` is the merged picture
+ * @example const names = bro.image.readPsd('poster.psd', { pixels: false }).layers.map(l => l.name);
+ */
+bro.image.readPsd = function(src, options) {};
+
+/**
+ * A Photoshop file of a document as readPsd gives it, 8 or 16 bits. Without
+ * `pixels` the merged picture is made from the layers.
+ * @param {{width:number, height:number, depth?:number, pixels?:ArrayBufferView, layers?:Array<object>}} document
+ * @returns {Uint8Array}
+ * @throws {Error} a document that cannot be written, and why
+ */
+bro.image.encodePsd = function(document) {};
 
 /**
  * Transcode a KTX2 / Basis texture to a GPU format or to plain RGBA8, mips

@@ -10,6 +10,7 @@
 
 namespace htmlayout::layout { class LayoutNode; }
 namespace bro::dom { class Document; class Element; }
+namespace bro::render { class Renderer; }
 
 namespace bro::layout {
 
@@ -23,8 +24,8 @@ struct TopLayerHit {
 
 // `x`, `y` are in the same space the caller would hand htmlayout's hitTest
 // for `root` (document space). `scrollY` is the document's scroll, which a
-// position:fixed entry does not move with.
+// position:fixed entry does not move with. `renderer` measures SVG text.
 TopLayerHit hitTestTopLayer(dom::Document* doc, htmlayout::layout::LayoutNode* root,
-                            float x, float y, float scrollY = 0.0f);
+                            float x, float y, float scrollY = 0.0f, render::Renderer* renderer = nullptr);
 
 }  // namespace bro::layout

@@ -71,6 +71,9 @@ RealmLink realmLinkOfCompartment(uint64_t compartment);
 // Runs `body` in the realm, on its thread, unless the realm is gone by then.
 // `body` may be destroyed on another thread: it holds no JS value.
 void postToRealm(const RealmLink& link, std::function<void()> body);
+// Has the IndexedDB installed next, in the current realm, hear of the others'
+// changes at once.
+void wakeNextIndexedDB();
 
 // The function js/ module `name` handles C++'s calls with, in the current
 // realm; callRealmHook calls it and reports what it throws. False when the

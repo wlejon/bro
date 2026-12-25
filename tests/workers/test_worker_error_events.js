@@ -58,7 +58,7 @@ const inWorkerListener = fromWorker.filter((m) => m.from === 'listener');
 assert(inWorker.length === ROUNDS, `worker onerror fired ${ROUNDS} times, got ${inWorker.length}`);
 assert(inWorkerListener.length === ROUNDS, `worker error listener fired ${ROUNDS} times, got ${inWorkerListener.length}`);
 for (let n = 0; n < inWorker.length; n++) {
-    assert(inWorker[n].type === 'error', `worker onerror event ${n} type`);
+    assert(inWorkerListener[n].type === 'error', `worker error listener event ${n} type`);
     assert(inWorker[n].message.indexOf('boom ' + n) >= 0, `worker onerror event ${n} message, got ${inWorker[n].message}`);
     assert(inWorker[n].hasFilename, `worker onerror event ${n} has a filename`);
     assert(inWorkerListener[n].message.indexOf('boom ' + n) >= 0, `worker error listener event ${n} message`);

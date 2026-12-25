@@ -73,6 +73,15 @@
  *       if (it.type === 'image/png') useImage(it.getAsFile());
  *     }
  *   });
+ *
+ * @example
+ *   // --- Choose what a copy or cut puts there --------------------------------
+ *   // Any text formats, written together in place of the selection.
+ *   list.addEventListener('copy', (e) => {
+ *     e.clipboardData.setData('text/plain', rowsAsText());
+ *     e.clipboardData.setData('text/html', rowsAsTable());
+ *     e.preventDefault();
+ *   });
  */
 
 /**

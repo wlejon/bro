@@ -51,7 +51,14 @@ struct JsepConfig {
     std::function<uint32_t()> random;  // the operating system's when empty
 };
 
+/// A header extension as one transceiver offers it; without a direction it does not.
+struct ExtensionUse {
+    std::string uri;
+    std::optional<Direction> direction;
+};
+
 struct Transceiver {
+    std::vector<ExtensionUse> extensions;  // all of the configuration's
     uint32_t id = 0;
     MediaKind kind = MediaKind::Audio;
     Direction direction = Direction::SendRecv;
@@ -66,6 +73,7 @@ struct Transceiver {
     std::string senderId;  // the track name the other end is told
     uint32_t ssrc = 0;
     uint32_t rtxSsrc = 0;
+    uint32_t fecSsrc = 0;
     std::vector<std::string> sendRids;  // more than one for simulcast
 
     // the receiver
@@ -122,6 +130,7 @@ struct MediaPlan {
     std::string cname;
     uint32_t ssrc = 0;
     uint32_t rtxSsrc = 0;
+    uint32_t fecSsrc = 0;
     std::vector<std::string> sendRids;
     std::vector<SsrcInfo> remoteSsrcs;
     std::vector<SsrcGroup> remoteSsrcGroups;
@@ -154,6 +163,8 @@ public:
     void setDirection(uint32_t transceiver, Direction direction);
     /// False when a preference is not among the codecs of the configuration.
     bool setCodecPreferences(uint32_t transceiver, std::vector<RtpCodec> codecs);
+    /// One direction for each of its `extensions`.
+    void setExtensions(uint32_t transceiver, const std::vector<std::optional<Direction>>& directions);
     void stop(uint32_t transceiver);
     /// There is a data channel, so descriptions have a section for them.
     void enableData() { dataWanted_ = true; }
@@ -182,9 +193,14 @@ public:
     bool negotiationNeeded() const;
     const std::vector<Transceiver>& transceivers() const { return transceivers_; }
     const Transceiver* transceiver(uint32_t id) const;
+    /// The name all our streams have in RTCP.
+    const std::string& cname() const { return cname_; }
     std::vector<TransportPlan> transports() const;
     std::vector<MediaPlan> media() const;
     std::optional<SctpPlan> sctp() const;
+    /// Where data channels are to run, known as soon as a description of ours
+    /// has them; what only the other end can say is as the standard assumes it.
+    std::optional<SctpPlan> dataSection() const;
 
     std::optional<DescriptionText> currentLocal() const { return textOf(currentLocal_); }
     std::optional<DescriptionText> currentRemote() const { return textOf(currentRemote_); }
@@ -277,6 +293,9 @@ private:
     uint32_t nextTransport_ = 1;
     std::string cname_;
 };
+
+/// Whether two descriptions can mean the same certificate: they share a digest.
+bool sameCertificate(const std::vector<Fingerprint>& a, const std::vector<Fingerprint>& b);
 
 /// The section that speaks for the bundle `section` is in, or itself.
 const MediaSection& transportSection(const SessionDescription& sdp, const MediaSection& section);

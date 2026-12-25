@@ -13,9 +13,13 @@
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_file_system.h"
 #include "bronze_host/host_js_modules.h"
+#include "bronze_host/host_media_hooks.h"
+#include "bronze_host/host_video_frame.h"
+#include <api/crypto_subtle_key.h>
 #include <brotable/api.h>
 #include "abi/bronze_abi.h"
 #include "embed/embed_clone.h"
+#include "embed/embed_wasm.h"
 #include "runtime/heap.h"
 #include <bromesh/api.h>
 #include <brotensor/api.h>
@@ -44,7 +48,8 @@ bool makesObject(uint8_t tag) {
     case kSharedArrayBuffer: case kTypedArray: case kTransferImageBitmap: case kDate: case kRegExp:
     case kMap: case kSet: case kError: case kDataView: case kTransferMesh:
     case kTableSnapshot: case kTransferTensor: case kTransferOffscreen:
-    case kFileSystemHandle: case kMessagePort:
+    case kFileSystemHandle: case kMessagePort: case kSharedWasm: case kCryptoKey:
+    case kVideoFrame: case kMediaData:
         return true;
     default:
         return false;
@@ -231,6 +236,17 @@ Value ReaderState::tagged(uint8_t tag, size_t slot, int depth) {
         const SerializedImage& simg = msg_.transferredImages[idx];
         return wrapHostImageBitmap(simg.pixels, simg.upload);
     }
+    case kVideoFrame: {
+        if (!r_.ok(4)) return ev::throwTypeError("postMessage: truncated VideoFrame index");
+        const uint32_t idx = r_.u32();
+        if (idx >= msg_.videoFrames.size()) return ev::throwTypeError("postMessage: invalid VideoFrame index");
+        return wrapVideoFrame(copyVideoFrame(*msg_.videoFrames[idx]));
+    }
+    case kMediaData: {
+        const ev::CallResult made = callMediaHook("unpackMedia", value(depth + 1));
+        if (made.thrown) return ev::throwValue(made.value);
+        return ev::isObject(made.value) ? made.value : ev::throwTypeError("postMessage: there is no WebCodecs here");
+    }
     case kTransferOffscreen: {
         if (!r_.ok(4)) return ev::throwTypeError("postMessage: truncated OffscreenCanvas index");
         const uint32_t idx = r_.u32();
@@ -268,11 +284,24 @@ Value ReaderState::tagged(uint8_t tag, size_t slot, int depth) {
         if (!str(named)) return ev::throwTypeError("postMessage: truncated file system handle");
         return reviveFileSystemHandle(named);
     }
+    case kCryptoKey: {
+        std::string key;
+        if (!str(key)) return ev::throwTypeError("postMessage: truncated CryptoKey");
+        const Value made = brokit::api::cryptoKeyFromBytes(
+            std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(key.data()), key.size()));
+        return ev::isUndefined(made) ? ev::throwTypeError("postMessage: invalid CryptoKey") : made;
+    }
     case kMessagePort: {
         if (!r_.ok(4)) return ev::throwTypeError("postMessage: truncated port index");
         const uint32_t idx = r_.u32();
         if (idx >= ports_.size()) return ev::throwTypeError("postMessage: invalid port index");
         return ports_[idx].get();
+    }
+    case kSharedWasm: {
+        if (!r_.ok(4)) return ev::throwTypeError("postMessage: truncated WebAssembly index");
+        const uint32_t idx = r_.u32();
+        if (idx >= msg_.sharedWasm.size()) return ev::throwTypeError("postMessage: invalid WebAssembly index");
+        return ev::adoptWasm(*msg_.sharedWasm[idx]);
     }
     case kTypedArray: {
         if (!r_.ok(1 + 4 + 4)) return ev::throwTypeError("postMessage: truncated typed array header");

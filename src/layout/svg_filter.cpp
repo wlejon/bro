@@ -204,7 +204,7 @@ bool buildSvgFilter(const SvgPaintCtx& ctx, const dom::Element* el, const gfx::R
         p.in2 = inputOf(fe, "in2");
         std::string space = attrOf(fe, "color-interpolation-filters");
         if (space.empty() || space == "auto" || space == "inherit") space = filterSpace;
-        p.linearRGB = space != "sRGB";
+        p.linearRGB = lower(space) != "srgb";
 
         // Subregion: the filter region, narrowed by any x/y/width/height.
         float sx = region.left, sy = region.top, sw = region.width(), sh = region.height();
@@ -322,6 +322,30 @@ bool buildSvgFilter(const SvgPaintCtx& ctx, const dom::Element* el, const gfx::R
             p.p[0] = plx(numAttr(fe, "scale", 0));
             p.mode = static_cast<uint8_t>(channelOf(attrOf(fe, "xChannelSelector")) |
                                           (channelOf(attrOf(fe, "yChannelSelector")) << 4));
+        } else if (tag == "feconvolvematrix") {
+            // Numbers that do not fit together leave the input as it is.
+            p.kind = Kind::Passthrough;
+            const std::vector<float> order = parseNumberList(attrOf(fe, "order"));
+            const std::vector<float> kernel = parseNumberList(attrOf(fe, "kernelMatrix"));
+            const float ox = order.empty() ? 3.0f : order[0], oy = order.size() > 1 ? order[1] : ox;
+            const bool whole = ox >= 1 && oy >= 1 && ox <= 64 && oy <= 64 && ox == std::floor(ox) && oy == std::floor(oy);
+            const float tx = std::floor(numAttr(fe, "targetX", std::floor(ox / 2)));
+            const float ty = std::floor(numAttr(fe, "targetY", std::floor(oy / 2)));
+            if (whole && kernel.size() == size_t(ox) * size_t(oy) && tx >= 0 && tx < ox && ty >= 0 && ty < oy) {
+                float divisor = numAttr(fe, "divisor", 0);
+                if (divisor == 0)
+                    for (float k : kernel) divisor += k;
+                if (divisor == 0) divisor = 1;
+                p.kind = Kind::ConvolveMatrix;
+                const float numbers[6] = {ox, oy, tx, ty, 1 / divisor, numAttr(fe, "bias", 0)};
+                std::copy(numbers, numbers + 6, p.p);
+                const std::string edges = attrOf(fe, "edgeMode");
+                p.mode = static_cast<uint8_t>((edges == "wrap" ? 1 : edges == "none" ? 2 : 0) |
+                                              (attrOf(fe, "preserveAlpha") == "true" ? 4 : 0));
+                p.dataOffset = static_cast<uint32_t>(data.size());
+                p.dataLen = static_cast<uint32_t>(kernel.size());
+                data.insert(data.end(), kernel.begin(), kernel.end());
+            }
         } else if (tag == "fediffuselighting" || tag == "fespecularlighting") {
             const bool spec = tag == "fespecularlighting";
             p.kind = spec ? Kind::SpecularLighting : Kind::DiffuseLighting;

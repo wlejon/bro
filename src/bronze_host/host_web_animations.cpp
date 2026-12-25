@@ -2,6 +2,7 @@
 #include "bronze_host/host_web_animations_internal.h"
 
 #include "bronze_host/bronze_host.h"
+#include "bronze_host/host_brokit.h"
 #include "bronze_host/host_class.h"
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_runtime.h"
@@ -11,7 +12,11 @@
 #include "bronze_host/host_globals_internal.h"
 #include "dom/document.h"
 #include "dom/element.h"
+#include "dom/control_state.h"
 #include "dom/css_easing.h"
+#include "dom/css_transitions.h"
+#include "dom/event_dispatch.h"
+#include "dom/node_handle.h"
 #include "dom/web_animations.h"
 #include "engine/engine.h"
 #include "util/log.h"
@@ -30,16 +35,6 @@
 namespace bro::bronze_host {
 
 namespace {
-
-static bool isJsArray(Value vIn) {
-    if (!ev::isObject(vIn)) return false;
-    const Rooted v(vIn);  // looking up Array.isArray allocates
-    Value isArrFn = ev::getProperty(ev::globalValue("Array").value, "isArray");
-    if (!ev::isFunction(isArrFn)) return false;
-    const Value arg = v.get();
-    Value res = ev::call(isArrFn, ev::undefined(), std::span<const Value>(&arg, 1)).value;
-    return ev::toBool(res);
-}
 
 HostClass g_animationClass;
 // CSSAnimation: the object a CSS @keyframes animation is seen through — an
@@ -66,6 +61,7 @@ void animationFinalizer(void* ptr) {
     strongPins().erase(st->id);
     engine::Engine* eng = hostEngine();
     if (eng && dom::WebAnimationManager::isLive(&eng->webAnimationManager())) {
+        forgetAnimation(st);
         if (dom::WebAnimationManager* mgr = eng->webAnimationManagerOf(st->id))
             mgr->releaseFromWrapper(st->id);
     }
@@ -85,290 +81,110 @@ void rejectFinishedPromise(AnimationState* st) {
     ev::rejectPromise(st->finishedPromise.get(), err);
 }
 
-// An Animation is an EventTarget (bronze's; see stateOf): the event (an Event carrying currentTime, as AnimationPlaybackEvent does) goes
-// to the on<type> handler, then to the addEventListener listeners.
-void fireHandler(Value handler, Value animObj, const char* type, Value currentTime) {
-    // Rooted before the event object is built: its allocations would leave
-    // the raw parameters pointing at the old semispace.
-    ev::Persistent handlerP(handler);
-    ev::Persistent animP(animObj);
-    ev::Persistent timeP(currentTime);
-    ev::Persistent dispatch(ev::getProperty(animP.get(), "dispatchEvent"));
-    ev::GlobalValue eventG = ev::globalValue("Event");
-    if (!eventG.found || !ev::isFunction(eventG.value)) return;
-    ev::Persistent eventCtor(eventG.value);
-    ev::Persistent typeV(ev::fromUtf8(type));
-    Value ctorArgs[1] = {typeV.get()};
-    ev::CallResult made = ev::construct(eventCtor.get(), std::span<const Value>(ctorArgs, 1));
-    if (made.thrown || !ev::isObject(made.value)) return;
-    ev::Persistent evt(made.value);
-    ev::setProperty(evt.get(), "currentTime", timeP.get());
-    ev::setProperty(evt.get(), "timelineTime", ev::null());
-    // The handler runs before the dispatch, so target is not yet set (it is
-    // the Event's own, which only dispatchEvent writes); `this` is the
-    // Animation.
-    if (ev::isFunction(handlerP.get())) {
-        Value args[1] = {evt.get()};
-        ev::CallResult r = ev::call(handlerP.get(), animP.get(), std::span<const Value>(args, 1));
-        if (r.thrown) reportBronzeError(type, r.value);
-    }
-    if (ev::isFunction(dispatch.get())) {
-        Value args[1] = {evt.get()};
-        ev::CallResult r = ev::call(dispatch.get(), animP.get(), std::span<const Value>(args, 1));
-        if (r.thrown) reportBronzeError(type, r.value);
-    }
+AnimationState* stateOf(Value self);
+double timelineZero(const dom::WebAnimation& rec);
+
+// A finish, cancel or remove that has happened: its event goes out before the
+// next frame's callbacks (updateAnimationsAndSendEvents), whatever becomes of
+// the animation until then.
+struct PlaybackEvent {
+    uint64_t id = 0;
+    uint64_t compartment = 0;
+    const char* type = "";
+    double when = 0;  // on the engine's clock, the order of dispatch
+    ev::Persistent animation;
+    ev::Persistent currentTime;
+    ev::Persistent timelineTime;
+};
+
+std::vector<PlaybackEvent>& playbackEvents() {
+    static auto* v = new std::vector<PlaybackEvent>();
+    return *v;
 }
 
-AnimationState* stateOf(Value self);
+void queuePlaybackEvent(AnimationState* st, Value animObj, const char* type, std::optional<double> currentTime,
+                        double when) {
+    PlaybackEvent e;
+    e.id = st->id;
+    e.compartment = st->compartment;
+    e.type = type;
+    e.when = when;
+    e.animation = ev::Persistent(animObj);
+    e.currentTime = ev::Persistent(ev::null());
+    e.timelineTime = ev::Persistent(ev::null());
+    engine::Engine* eng = hostEngine();
+    dom::WebAnimationManager* mgr = eng ? eng->webAnimationManagerOf(st->id) : nullptr;
+    if (const dom::WebAnimation* rec = mgr ? mgr->find(st->id) : nullptr) {
+        if (currentTime) e.currentTime.set(animationTimeValue(*rec, *currentTime));
+        if (rec->timeline) {
+            if (rec->timeline->last().active) e.timelineTime.set(animationTimeValue(*rec, rec->timeline->last().percent));
+        } else if (!rec->noTimeline) {
+            e.timelineTime.set(animationTimeValue(*rec, eng->clock().now() - timelineZero(*rec)));
+        }
+    }
+    playbackEvents().push_back(std::move(e));
+    // An idle page's next frame comes for it.
+    postHostTask([] {});
+}
+
+void sendPlaybackEvent(const PlaybackEvent& e) {
+    CompartmentScope scope(compartmentById(e.compartment));
+    // (A record gone with its document fires nothing.)
+    engine::Engine* eng = hostEngine();
+    if (!scope.entered() || !eng || !eng->webAnimationManagerOf(e.id)) return;
+    ev::GlobalValue eventG = ev::globalValue("AnimationPlaybackEvent");
+    if (!eventG.found || !ev::isFunction(eventG.value)) return;
+    const ev::Persistent ctor(eventG.value);
+    const ev::Persistent type(ev::fromUtf8(e.type));
+    const ev::Persistent init(ev::createObject());
+    ev::setProperty(init.get(), "currentTime", e.currentTime.get());
+    ev::setProperty(init.get(), "timelineTime", e.timelineTime.get());
+    const Value made[2] = {type.get(), init.get()};
+    ev::CallResult event = ev::construct(ctor.get(), std::span<const Value>(made, 2));
+    if (event.thrown || !ev::isObject(event.value)) return;
+    const ev::Persistent eventP(event.value);
+    const ev::Persistent dispatch(ev::getProperty(e.animation.get(), "dispatchEvent"));
+    if (!ev::isFunction(dispatch.get())) return;
+    const Value args[1] = {eventP.get()};
+    ev::CallResult r = ev::call(dispatch.get(), e.animation.get(), std::span<const Value>(args, 1));
+    if (r.thrown) reportBronzeError(e.type, r.value);
+}
 
 void settleFinish(AnimationState* st, Value animObjIn) {
     if (st->finishDelivered) return;
     st->finishDelivered = true;
-    // Resolving the promise allocates; the handler call below needs the
-    // object's post-resolve address.
+    // Resolving the promise allocates; what follows needs the object's
+    // post-resolve address.
     ev::Persistent animP(animObjIn);
     resolveFinishedPromise(st, animP.get());
     engine::Engine* eng = hostEngine();
-    Value ct = ev::null();
-    if (eng) {
-        dom::WebAnimationManager* mgr = eng->webAnimationManagerOf(st->id);
-        dom::WebAnimation* rec = mgr ? mgr->find(st->id) : nullptr;
-        if (rec) {
-            double now = eng->clock().now();
-            auto cur = rec->currentTimeMs(now);
-            if (cur) ct = animationTimeValue(*rec, *cur);
-        }
-    }
-    // The finish event is a task of its own, queued after the promise's
-    // reactions (Web Animations "finish notification steps"); one cancelled
-    // or replayed before it runs fires none, as in Chromium.
-    auto pending = std::make_shared<ev::Persistent>(animP.get());
-    auto ctP = std::make_shared<ev::Persistent>(ct);
+    dom::WebAnimationManager* mgr = eng ? eng->webAnimationManagerOf(st->id) : nullptr;
+    const dom::WebAnimation* rec = mgr ? mgr->find(st->id) : nullptr;
+    if (!rec) return;
     const uint64_t id = st->id;
-    const uint32_t compId = currentCompartmentId();
-    postHostTask([pending, ctP, id, compId] {
-        CompartmentScope scope(compartmentById(compId));
-        if (scope.entered()) {
-            AnimationState* now = stateOf(pending->get());
-            if (now && now->id == id && now->finishDelivered)
-                fireHandler(now->onfinish.get(), pending->get(), "finish", ctP->get());
-        }
-        // One on a progress timeline can finish again.
-        engine::Engine* e = hostEngine();
-        dom::WebAnimationManager* mgr = e ? e->webAnimationManagerOf(id) : nullptr;
-        const dom::WebAnimation* rec = mgr ? mgr->find(id) : nullptr;
-        if (!rec || !rec->timeline) strongPins().erase(id);
-    });
+    // One on a progress timeline can finish again.
+    const bool again = rec->timeline != nullptr;
+    queuePlaybackEvent(st, animP.get(), "finish", rec->currentTimeMs(eng->clock().now()),
+                       rec->scheduledAt(rec->playbackRate < 0 ? 0.0 : rec->endTimeMs()));
+    if (!again) strongPins().erase(id);
 }
 
 // cancel(): reject `finished` (and replace it with a fresh pending promise on
-// the next read), fire oncancel, release the pin.
+// the next read), queue the cancel event, release the pin.
 void settleCancel(AnimationState* st, Value animObjIn) {
     ev::Persistent selfP(animObjIn);
     rejectFinishedPromise(st);
     st->finishedPromise.set(ev::undefined());
     st->promiseSettled = false;
     st->finishDelivered = false;
-    fireHandler(st->oncancel.get(), selfP.get(), "cancel", ev::null());
+    // The play or pause it was waiting for will not come.
+    if (!st->readyResolved && !ev::isUndefined(st->readyPromise.get())) {
+        ev::rejectPromise(st->readyPromise.get(), hostMakeDomError("AbortError", "The animation was aborted"));
+        st->readyPromise.set(ev::undefined());
+    }
+    engine::Engine* eng = hostEngine();
+    queuePlaybackEvent(st, selfP.get(), "cancel", std::nullopt, eng ? eng->clock().now() : 0.0);
     strongPins().erase(st->id);
-}
-
-std::string camelToKebab(const std::string& str) {
-    std::string out;
-    for (char c : str) {
-        if (std::isupper(static_cast<unsigned char>(c))) {
-            out.push_back('-');
-            out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-        } else {
-            out.push_back(c);
-        }
-    }
-    return out;
-}
-
-std::string keyToCssProp(const std::string& key) {
-    if (key == "cssFloat") return "float";
-    if (key == "cssOffset") return "offset";
-    return camelToKebab(key);
-}
-
-bool computeOffsets(std::vector<double>& spec, std::vector<dom::WebAnimKeyframe>& frames) {
-    size_t n = frames.size();
-    if (n == 0) return true;
-    for (double o : spec) {
-        if (o >= 0 && (o < 0 || o > 1 || std::isnan(o))) return false;
-    }
-    if (n == 1) {
-        if (spec[0] < 0) spec[0] = 1.0;
-    } else {
-        if (spec[0] < 0) spec[0] = 0.0;
-        if (spec[n - 1] < 0) spec[n - 1] = 1.0;
-        size_t i = 0;
-        while (i < n) {
-            if (spec[i] >= 0) { ++i; continue; }
-            size_t runStart = i;
-            while (i < n && spec[i] < 0) ++i;
-            double lo = spec[runStart - 1];
-            double hi = spec[i];
-            size_t count = i - runStart + 1;
-            for (size_t k = runStart; k < i; ++k)
-                spec[k] = lo + (hi - lo) * static_cast<double>(k - runStart + 1) / count;
-        }
-    }
-    for (size_t i = 0; i < n; ++i) {
-        if (i > 0 && spec[i] < spec[i - 1]) return false;
-        frames[i].offset = static_cast<float>(spec[i]);
-    }
-    return true;
-}
-
-// Object.keys(obj) as strings. Everything is rooted across the call and the
-// element reads, which allocate.
-std::vector<std::string> ownKeys(Value objIn) {
-    std::vector<std::string> keys;
-    ev::Persistent obj(objIn);
-    ev::Persistent objCtor(ev::globalValue("Object").value);
-    ev::Persistent keysFn(ev::getProperty(objCtor.get(), "keys"));
-    Value arg = obj.get();
-    ev::CallResult r = ev::call(keysFn.get(), objCtor.get(), std::span<const Value>(&arg, 1));
-    if (r.thrown) return keys;
-    ev::Persistent arr(r.value);
-    Value lenVal = ev::getProperty(arr.get(), "length");
-    uint32_t len = 0;
-    if (!ev::isNumber(lenVal) || !lengthWithin(ev::toDouble(lenVal), kMaxHostListLength, len)) return keys;
-    keys.reserve(len);
-    for (uint32_t k = 0; k < len; ++k) keys.push_back(ev::toUtf8(ev::getElement(arr.get(), k)));
-    return keys;
-}
-
-// A keyframe value as its string: strings as they are, numbers through
-// ToString, anything else empty. Converted at once, never held raw.
-std::string keyframeValueString(Value v) {
-    return (ev::isString(v) || ev::isNumber(v)) ? ev::toUtf8(v) : std::string();
-}
-
-// A keyframe's `easing`: a TypeError on anything that is not an
-// <easing-function>, as the spec has it (it used to fall back to `ease`).
-bool parseKeyframeEasing(const std::string& es, dom::WebAnimKeyframe& kf, std::string& error) {
-    if (es.empty()) return true;
-    if (!dom::tryParseEasing(es, kf.easing)) {
-        error = "invalid easing '" + es + "'";
-        return false;
-    }
-    kf.hasEasing = true;
-    return true;
-}
-
-bool parseKeyframeArray(Value arrIn, std::vector<dom::WebAnimKeyframe>& frames,
-                        std::string& error) {
-    ev::Persistent arr(arrIn);
-    Value lenVal = ev::getProperty(arr.get(), "length");
-    uint32_t len = 0;
-    if (ev::isNumber(lenVal) && !lengthWithin(ev::toDouble(lenVal), kMaxHostListLength, len)) return false;
-    std::vector<double> offsets;
-    // Those a named range places have no offset to distribute.
-    std::vector<dom::WebAnimKeyframe> named;
-
-    for (int64_t i = 0; i < len; ++i) {
-        ev::Persistent item(ev::getElement(arr.get(), static_cast<uint32_t>(i)));
-        if (!ev::isObject(item.get())) return false;
-        dom::WebAnimKeyframe kf;
-        double off = -1.0;
-
-        for (const std::string& pname : ownKeys(item.get())) {
-            Value pv = ev::getProperty(item.get(), pname.c_str());
-            if (pname == "offset") {
-                if (ev::isNumber(pv)) {
-                    off = ev::toDouble(pv);
-                } else if ((ev::isString(pv) || ev::isObject(pv)) && !parseKeyframeRange(pv, kf, off)) {
-                    error = "invalid keyframe offset";
-                    return false;
-                }
-            } else if (pname == "easing") {
-                if (!parseKeyframeEasing(ev::toUtf8(pv), kf, error)) return false;
-            } else if (pname != "composite") {
-                kf.props.emplace_back(keyToCssProp(pname), keyframeValueString(pv));
-            }
-        }
-        if (!kf.rangeName.empty()) {
-            named.push_back(std::move(kf));
-            continue;
-        }
-        offsets.push_back(off);
-        frames.push_back(std::move(kf));
-    }
-    if (!computeOffsets(offsets, frames)) return false;
-    frames.insert(frames.end(), std::make_move_iterator(named.begin()), std::make_move_iterator(named.end()));
-    return true;
-}
-
-bool parseKeyframeObject(Value obj, std::vector<dom::WebAnimKeyframe>& frames,
-                         std::string& error) {
-    struct PropList {
-        std::string prop;
-        std::vector<std::string> values;
-    };
-    std::vector<PropList> lists;
-    std::vector<std::string> easings;
-
-    ev::Persistent objP(obj);
-    for (const std::string& pname : ownKeys(objP.get())) {
-        // Rooted: each element read and number conversion below allocates.
-        ev::Persistent pv(ev::getProperty(objP.get(), pname.c_str()));
-
-        auto collect = [&](std::vector<std::string>& out) {
-            if (isJsArray(pv.get())) {
-                Value lv = ev::getProperty(pv.get(), "length");
-                int64_t arrLen = ev::isNumber(lv) ? satCast<int64_t>(ev::toDouble(lv)) : 0;
-                for (int64_t i = 0; i < arrLen; ++i) {
-                    out.push_back(keyframeValueString(ev::getElement(pv.get(), static_cast<uint32_t>(i))));
-                }
-            } else {
-                out.push_back(keyframeValueString(pv.get()));
-            }
-        };
-
-        if (pname == "offset" || pname == "composite") {
-            // Ignore explicit offset list in object form (distributes evenly)
-        } else if (pname == "easing") {
-            collect(easings);
-        } else {
-            PropList pl;
-            pl.prop = keyToCssProp(pname);
-            collect(pl.values);
-            if (!pl.values.empty()) lists.push_back(std::move(pl));
-        }
-    }
-
-    std::vector<float> offsets;
-    auto offsetFor = [](size_t k, size_t m) -> float {
-        return m <= 1 ? 1.0f : static_cast<float>(k) / static_cast<float>(m - 1);
-    };
-    for (const auto& pl : lists) {
-        for (size_t k = 0; k < pl.values.size(); ++k) {
-            float o = offsetFor(k, pl.values.size());
-            if (std::find(offsets.begin(), offsets.end(), o) == offsets.end())
-                offsets.push_back(o);
-        }
-    }
-    std::sort(offsets.begin(), offsets.end());
-
-    for (size_t f = 0; f < offsets.size(); ++f) {
-        dom::WebAnimKeyframe kf;
-        kf.offset = offsets[f];
-        for (const auto& pl : lists) {
-            for (size_t k = 0; k < pl.values.size(); ++k) {
-                if (offsetFor(k, pl.values.size()) == offsets[f]) {
-                    kf.props.emplace_back(pl.prop, pl.values[k]);
-                    break;
-                }
-            }
-        }
-        if (!easings.empty() && !parseKeyframeEasing(easings[f % easings.size()], kf, error))
-            return false;
-        frames.push_back(std::move(kf));
-    }
-    return true;
 }
 
 // The native side of an Animation method call: its state, the engine, and
@@ -411,6 +227,11 @@ void markTargetDirty(const Call& c) {
     if (auto* el = c.mgr->resolveElement(*c.rec)) el->markDirty();
 }
 
+// The engine time its timeline calls 0 (in percent, 0 is 0).
+double timelineZero(const dom::WebAnimation& rec) {
+    return rec.timeline ? 0.0 : documentTimelineOrigin() + rec.timelineOrigin;
+}
+
 const char* replaceStateName(dom::WebAnimReplaceState s) {
     switch (s) {
         case dom::WebAnimReplaceState::Removed: return "removed";
@@ -425,6 +246,26 @@ AnimationState* animationStateOf(Value self) { return stateOf(self); }
 
 void pinAnimation(AnimationState* st) { strongPins()[st->id] = ev::Persistent(st->self.get()); }
 
+void settleAnimationState(uint64_t id) {
+    auto it = liveStates().find(id);
+    engine::Engine* eng = hostEngine();
+    dom::WebAnimationManager* mgr = eng ? eng->webAnimationManagerOf(id) : nullptr;
+    const dom::WebAnimation* rec = mgr ? mgr->find(id) : nullptr;
+    if (it == liveStates().end() || !rec) return;
+    AnimationState* st = it->second;
+    if (!rec->timeline && rec->state != dom::WebAnimState::Finished) {
+        if (st->promiseSettled) {
+            st->finishedPromise.set(ev::undefined());
+            st->promiseSettled = false;
+        }
+        st->finishDelivered = false;
+        if (rec->state != dom::WebAnimState::Idle) pinAnimation(st);
+    }
+    if (rec->pending != dom::WebAnimPending::None || st->readyResolved || ev::isUndefined(st->readyPromise.get())) return;
+    st->readyResolved = true;
+    ev::resolvePromise(st->readyPromise.get(), st->self.get());
+}
+
 Value wrapAnimation(uint64_t id, const std::string& name = "") {
     auto it = liveStates().find(id);
     if (it != liveStates().end()) {
@@ -436,6 +277,7 @@ Value wrapAnimation(uint64_t id, const std::string& name = "") {
     auto* st = new AnimationState();
     st->id = id;
     st->name = name;
+    st->compartment = currentCompartmentId();
     HostClass& cls = rec && rec->isCssAnimation    ? g_cssAnimationClass
                      : rec && rec->isCssTransition ? g_cssTransitionClass
                                                    : g_animationClass;
@@ -466,31 +308,46 @@ Value wrapAnimation(uint64_t id, const std::string& name = "") {
 
 namespace {
 
-Value animationConstructor(Value self, std::span<const Value> a) {
-    (void)self;
-    (void)a;
+// new Animation(effect = null, timeline = document.timeline)
+Value animationConstructor(Value, std::span<const Value> a) {
     engine::Engine* eng = hostEngine();
-    uint64_t id = 0;
-    if (eng) {
-        // Of the document whose script made it (an iframe's, a window's, the app's).
-        dom::WebAnimation& rec =
-            eng->webAnimationManagerFor(currentHostDocument()).create(nullptr, eng->clock().now());
-        id = rec.id;
-    }
-    return wrapAnimation(id);
+    if (!eng) return ev::throwError("Animation: no engine");
+    const Value effect = argAt(a, 0);
+    const bool has = !ev::isUndefined(effect) && !ev::isNull(effect);
+    if (has && !isAnimationEffect(effect)) return ev::throwTypeError("Animation: effect must be an AnimationEffect or null");
+    std::shared_ptr<dom::ProgressTimeline> timeline;
+    if (!parseTimelineValue(argAt(a, 1), timeline))
+        return ev::throwTypeError("Animation: timeline must be an AnimationTimeline or null");
+    // Of the document whose script made it (an iframe's, a window's, the app's).
+    dom::WebAnimationManager& mgr = eng->webAnimationManagerFor(currentHostDocument());
+    dom::WebAnimation& rec = mgr.create(nullptr, eng->clock().now());
+    // It waits for play(), and has no effect until it is given one.
+    mgr.cancelOp(rec);
+    rec.settling = false;
+    rec.hasEffect = false;
+    const ev::Persistent animation(wrapAnimation(rec.id));
+    AnimationState* st = stateOf(animation.get());
+    if (!st) return animation.get();
+    if (has) setAnimationEffect(st, argAt(a, 0));
+    if (!ev::isUndefined(argAt(a, 1))) attachTimeline(animation.get(), argAt(a, 1), std::move(timeline));
+    return animation.get();
 }
 
 void decorateAnimationProto(ObjectBuilder& b) {
     b.def("play", 0, [](Value self_, std::span<const Value>) {
         Call c = callOf(self_);
         if (!c.rec) return ev::undefined();
-        c.mgr->play(*c.rec, c.eng->clock().now());
+        if (!c.mgr->play(*c.rec, c.eng->clock().now()))
+            return ev::throwValue(hostMakeDomError("InvalidStateError", "play: an animation without an end cannot start from it"));
         c.rec->cssPlayOverride = true;  // animation-play-state no longer rules it
-        if (c.st->promiseSettled) {
-            c.st->finishedPromise.set(ev::undefined());
-            c.st->promiseSettled = false;
+        if (c.rec->timeline) {
+            if (c.st->promiseSettled) {
+                c.st->finishedPromise.set(ev::undefined());
+                c.st->promiseSettled = false;
+            }
+            c.st->finishDelivered = false;
         }
-        c.st->finishDelivered = false;
+        settleAnimationState(c.st->id);
         strongPins()[c.st->id] = ev::Persistent(self_);
         markTargetDirty(c);
         return ev::undefined();
@@ -499,8 +356,10 @@ void decorateAnimationProto(ObjectBuilder& b) {
     b.def("pause", 0, [](Value self_, std::span<const Value>) {
         Call c = callOf(self_);
         if (!c.rec) return ev::undefined();
-        c.mgr->pause(*c.rec, c.eng->clock().now());
+        if (!c.mgr->pause(*c.rec, c.eng->clock().now()))
+            return ev::throwValue(hostMakeDomError("InvalidStateError", "pause: an animation without an end cannot be held at it"));
         c.rec->cssPlayOverride = true;
+        settleAnimationState(c.st->id);
         markTargetDirty(c);
         return ev::undefined();
     });
@@ -508,11 +367,12 @@ void decorateAnimationProto(ObjectBuilder& b) {
     b.def("finish", 0, [](Value self_, std::span<const Value>) {
         Call c = callOf(self_);
         if (!c.rec) return ev::undefined();
-        if (c.rec->playbackRate == 0 ||
-            (c.rec->playbackRate > 0 && !std::isfinite(c.rec->endTimeMs()))) {
+        if (c.rec->effectiveRate() == 0 ||
+            (c.rec->effectiveRate() > 0 && !std::isfinite(c.rec->endTimeMs()))) {
             return ev::throwValue(hostMakeDomError("InvalidStateError", "Animation cannot be finished if playbackRate is 0 or end time is infinite"));
         }
-        c.mgr->finishOp(*c.rec);
+        c.mgr->finishOp(*c.rec, c.eng->clock().now());
+        settleAnimationState(c.st->id);
         markTargetDirty(c);
         settleFinish(c.st, self_);
         return ev::undefined();
@@ -530,8 +390,10 @@ void decorateAnimationProto(ObjectBuilder& b) {
     b.def("reverse", 0, [](Value self_, std::span<const Value>) {
         Call c = callOf(self_);
         if (!c.rec) return ev::undefined();
-        c.mgr->reverse(*c.rec, c.eng->clock().now());
+        if (!c.mgr->reverse(*c.rec, c.eng->clock().now()))
+            return ev::throwValue(hostMakeDomError("InvalidStateError", "reverse: an animation without an end cannot start from it"));
         c.rec->cssPlayOverride = true;
+        settleAnimationState(c.st->id);
         markTargetDirty(c);
         return ev::undefined();
     });
@@ -545,6 +407,7 @@ void decorateAnimationProto(ObjectBuilder& b) {
         double r = a.empty() ? 1.0 : ev::toDouble(a[0]);
         if (!std::isfinite(r)) return ev::throwTypeError("updatePlaybackRate: rate must be finite");
         c.mgr->updateRate(*c.rec, r, c.eng->clock().now());
+        settleAnimationState(c.st->id);
         markTargetDirty(c);
         return ev::undefined();
     });
@@ -561,13 +424,21 @@ void decorateAnimationProto(ObjectBuilder& b) {
             return ev::throwValue(hostMakeDomError(
                 "InvalidStateError", "commitStyles: the animation has no target element"));
         }
+        if (c.rec->pseudo != dom::PseudoId::None) {
+            return ev::throwValue(hostMakeDomError(
+                "NoModificationAllowedError", "commitStyles: a pseudo-element has no style of its own to write to"));
+        }
         const uint64_t id = c.st->id;
         c.eng->flushLayoutForRead(el->document());
         dom::WebAnimation* rec = mgr.find(id);
         el = rec ? mgr.resolveElement(*rec) : nullptr;
         if (!rec || !el) return ev::undefined();
+        if (!dom::isConnected(el) || dom::inDisplayNoneSubtree(el)) {
+            return ev::throwValue(hostMakeDomError(
+                "InvalidStateError", "commitStyles: the target element is not rendered"));
+        }
         std::vector<std::pair<std::string, std::string>> values;
-        if (mgr.effectValues(*rec, el->computedStyle(), c.eng->clock().now(), values)) {
+        if (mgr.stackValues(*rec, dom::styleUnderAnimations(el), c.eng->clock().now(), values)) {
             for (const auto& [prop, value] : values) el->style().setProperty(prop, value);
         }
         return ev::undefined();
@@ -604,6 +475,7 @@ void decorateAnimationProto(ObjectBuilder& b) {
             if (c.rec) {
                 double r = a.empty() ? 1.0 : ev::toDouble(a[0]);
                 c.mgr->setRate(*c.rec, r, c.eng->clock().now());
+                settleAnimationState(c.st->id);
                 markTargetDirty(c);
             }
             return ev::undefined();
@@ -627,27 +499,32 @@ void decorateAnimationProto(ObjectBuilder& b) {
                     ct = ev::toDouble(a[0]);
                 }
                 c.mgr->setCurrentTime(*c.rec, ct, c.eng->clock().now());
+                settleAnimationState(c.st->id);
                 markTargetDirty(c);
             }
             return ev::undefined();
         });
 
     // startTime: the timeline time at which currentTime was 0 — null while
-    // a hold time (pause, finish, idle) resolves currentTime instead.
+    // idle, paused, or waiting to play.
     b.accessor("startTime",
         [](Value self_, std::span<const Value>) {
             Call c = callOf(self_);
-            if (!c.rec || c.rec->hasHoldTime || !c.rec->hasStartTime ||
+            if (!c.rec || !c.rec->hasStartTime ||
                 c.rec->state == dom::WebAnimState::Idle) {
                 return ev::null();
             }
-            return animationTimeValue(*c.rec, c.rec->startTime);
+            return animationTimeValue(*c.rec, c.rec->startTime - timelineZero(*c.rec));
         },
         [](Value self_, std::span<const Value> a) {
             Call c = callOf(self_);
             double start = 0;
-            if (!c.rec || a.empty() || !readAnimationTime(a[0], *c.rec, start)) return ev::undefined();
-            c.mgr->setStartTime(*c.rec, start, c.eng->clock().now());
+            if (!c.rec || a.empty()) return ev::undefined();
+            if (ev::isNull(a[0])) c.mgr->setStartTime(*c.rec, std::nullopt, c.eng->clock().now());
+            else if (readAnimationTime(a[0], *c.rec, start))
+                c.mgr->setStartTime(*c.rec, start + timelineZero(*c.rec), c.eng->clock().now());
+            else return ev::undefined();
+            settleAnimationState(c.st->id);
             markTargetDirty(c);
             return ev::undefined();
         });
@@ -657,13 +534,31 @@ void decorateAnimationProto(ObjectBuilder& b) {
     b.accessor("effect", [](Value self_, std::span<const Value>) {
         auto* st = stateOf(self_);
         return st ? effectValueFor(st) : ev::null();
+    }, [](Value self_, std::span<const Value> a) {
+        const Value effect = argAt(a, 0);
+        if (!ev::isNull(effect) && !ev::isUndefined(effect) && !isAnimationEffect(effect))
+            return ev::throwTypeError("Animation.effect must be an AnimationEffect or null");
+        if (auto* st = stateOf(self_)) setAnimationEffect(st, effect);
+        return ev::undefined();
+    });
+
+    // overallProgress: how far through all its iterations it is, 0 to 1.
+    b.accessor("overallProgress", [](Value self_, std::span<const Value>) {
+        Call c = callOf(self_);
+        if (!c.rec || !c.rec->hasEffect) return ev::null();
+        const auto at = c.rec->currentTimeMs(c.eng->clock().now());
+        if (!at) return ev::null();
+        const double end = c.rec->endTimeMs();
+        if (end == 0) return ev::fromDouble(*at < 0 ? 0.0 : 1.0);
+        if (!std::isfinite(end)) return ev::fromDouble(0.0);
+        return ev::fromDouble(std::clamp(*at / end, 0.0, 1.0));
     }, nullptr);
 
     b.accessor("ready", [](Value self_, std::span<const Value>) {
         auto* st = stateOf(self_);
         if (!st) return ev::null();
         Call c = callOf(self_);
-        const bool pending = c.rec && c.rec->hasPendingRate;
+        const bool pending = c.rec && c.rec->pending != dom::WebAnimPending::None;
         if (ev::isUndefined(st->readyPromise.get()) || (pending && st->readyResolved)) {
             ev::Persistent self(self_);
             st->readyPromise.set(ev::createPromise());
@@ -678,7 +573,7 @@ void decorateAnimationProto(ObjectBuilder& b) {
 
     b.accessor("pending", [](Value self_, std::span<const Value>) {
         Call c = callOf(self_);
-        return ev::fromBool(c.rec && c.rec->hasPendingRate);
+        return ev::fromBool(c.rec && c.rec->pending != dom::WebAnimPending::None);
     }, nullptr);
 
     b.accessor("id",
@@ -710,24 +605,43 @@ void decorateAnimationProto(ObjectBuilder& b) {
         return st->finishedPromise.get();
     }, nullptr);
 
-    auto handlerAccessor = [&b](const char* name, ev::Persistent AnimationState::*slot) {
+    // An on<type> handler is a listener whose place is where it was first
+    // set: it calls whatever the slot holds then.
+    auto handlerAccessor = [&b](const char* name, uint8_t bit, ev::Persistent AnimationState::*slot) {
         b.accessor(name,
             [slot](Value self_, std::span<const Value>) {
                 auto* st = stateOf(self_);
                 return (st && ev::isFunction((st->*slot).get())) ? (st->*slot).get() : ev::null();
             },
-            [slot](Value self_, std::span<const Value> a) {
+            [slot, bit, type = name + 2](Value self_, std::span<const Value> a) {
                 auto* st = stateOf(self_);
-                if (st) {
-                    if (!a.empty() && ev::isFunction(a[0])) (st->*slot).set(a[0]);
-                    else (st->*slot).set(ev::undefined());
-                }
+                if (!st) return ev::undefined();
+                const bool given = !a.empty() && ev::isFunction(a[0]);
+                (st->*slot).set(given ? a[0] : ev::undefined());
+                if (!given || (st->handlersListening & bit)) return ev::undefined();
+                st->handlersListening |= bit;
+                const ev::Persistent self(self_);
+                const ev::Persistent add(ev::getProperty(self.get(), "addEventListener"));
+                if (!ev::isFunction(add.get())) return ev::undefined();
+                const ev::Persistent typeP(ev::fromUtf8(type));
+                const ev::Persistent listener(ev::makeFunction(
+                    [slot](Value on, std::span<const Value> args) -> Value {
+                        auto* state = stateOf(on);
+                        if (!state || !ev::isFunction((state->*slot).get())) return ev::undefined();
+                        const ev::Persistent handler((state->*slot).get());
+                        const ev::CallResult r = ev::call(handler.get(), on, args);
+                        if (r.thrown) return ev::throwValue(r.value);
+                        return ev::undefined();
+                    },
+                    1));
+                const Value args[2] = {typeP.get(), listener.get()};
+                ev::call(add.get(), self.get(), std::span<const Value>(args, 2));
                 return ev::undefined();
             });
     };
-    handlerAccessor("onfinish", &AnimationState::onfinish);
-    handlerAccessor("oncancel", &AnimationState::oncancel);
-    handlerAccessor("onremove", &AnimationState::onremove);
+    handlerAccessor("onfinish", 1, &AnimationState::onfinish);
+    handlerAccessor("oncancel", 2, &AnimationState::oncancel);
+    handlerAccessor("onremove", 4, &AnimationState::onremove);
 }
 
 void decorateCssAnimationProto(ObjectBuilder& b) {
@@ -747,6 +661,7 @@ void decorateCssTransitionProto(ObjectBuilder& b) {
 } // namespace
 
 void installWebAnimationGlobals() {
+    installWebAnimationHooks();
     installTimelineAndEffectClasses();
 
     g_animationClass.install("Animation", 0, animationConstructor, decorateAnimationProto);
@@ -780,70 +695,41 @@ void decorateElementWebAnimations(ObjectBuilder& b) {
         if (!nst || !nst->el) return ev::throwTypeError("Element.animate: invalid receiver");
         engine::Engine* eng = hostEngine();
         if (!eng) return ev::throwError("Element.animate: no engine");
-        if (a.empty() || (!ev::isObject(a[0]) && !isJsArray(a[0]))) {
-            return ev::throwTypeError("Element.animate: keyframes must be an object or array");
-        }
+        if (a.empty()) return ev::throwTypeError("Element.animate: keyframes (or null) are needed");
 
-        std::vector<dom::WebAnimKeyframe> frames;
-        std::string error;
-        bool ok = isJsArray(a[0]) ? parseKeyframeArray(a[0], frames, error)
-                                  : parseKeyframeObject(a[0], frames, error);
-        if (!ok) {
-            return ev::throwTypeError(
-                ("Element.animate: " + (error.empty() ? std::string("invalid keyframes") : error)).c_str());
-        }
-
-        dom::WebAnimation scratch;
-        std::string name;
-        dom::PseudoId pseudo = dom::PseudoId::None;
+        dom::WebAnimEffect effect;
+        EffectOptions given;
+        readEffectTiming(argAt(a, 1), "animate", effect, given);
         std::shared_ptr<dom::ProgressTimeline> timeline;
         dom::TimelineRangeEdge rangeStart, rangeEnd;
+        ev::Persistent timelineValue;
         if (a.size() >= 2 && ev::isObject(a[1])) {
-            if (!parseTimelineValue(ev::getProperty(a[1], "timeline"), timeline))
+            timelineValue.set(ev::getProperty(a[1], "timeline"));
+            if (!parseTimelineValue(timelineValue.get(), timeline))
                 return ev::throwTypeError("Element.animate: timeline is not an AnimationTimeline");
             if (!parseRangeValue(ev::getProperty(a[1], "rangeStart"), rangeStart) ||
                 !parseRangeValue(ev::getProperty(a[1], "rangeEnd"), rangeEnd))
                 return ev::throwTypeError("Element.animate: not an animation range");
-            const Value which = ev::getProperty(a[1], "pseudoElement");
-            if (ev::isString(which)) {
-                const std::string w = ev::toUtf8(which);
-                if (w == "::before" || w == ":before") pseudo = dom::PseudoId::Before;
-                else if (w == "::after" || w == ":after") pseudo = dom::PseudoId::After;
-                else if (pseudo = dom::viewTransitionPseudo(w); pseudo == dom::PseudoId::None)
-                    return ev::throwTypeError(("Element.animate: pseudoElement '" + w + "' is not one that can be animated (::before, ::after, the ::view-transition ones)").c_str());
-            }
         }
-        if (a.size() >= 2 && !ev::isUndefined(a[1]) && !ev::isNull(a[1])) {
-            if (ev::isNumber(a[1])) {
-                double d = ev::toDouble(a[1]);
-                if (!(d >= 0)) return ev::throwTypeError("Element.animate: duration must be a non-negative number");
-                scratch.duration = d;
-            } else if (ev::isObject(a[1])) {
-                uint32_t mask = 0;
-                if (!parseEffectTiming(a[1], scratch, mask, error, &name))
-                    return ev::throwTypeError(("Element.animate: " + error).c_str());
-            } else {
-                return ev::throwTypeError("Element.animate: invalid options");
-            }
-        }
+        effect.keyframes = readKeyframes(a[0]);
 
-        double now = eng->clock().now();
-        dom::WebAnimation& rec = eng->webAnimationManagerFor(nst->el->document()).create(nst->el, now, pseudo);
-        rec.keyframes = std::move(frames);
-        rec.duration = scratch.duration;
-        rec.delay = scratch.delay;
-        rec.endDelay = scratch.endDelay;
-        rec.iterations = scratch.iterations;
-        rec.direction = scratch.direction;
-        rec.fill = scratch.fill;
-        rec.easing = scratch.easing;
+        // (Reading ran script; the element's state is asked for again.)
+        nst = hostNodeStateOfValue(self_);
+        if (!nst || !nst->el) return ev::throwTypeError("Element.animate: invalid receiver");
+        dom::WebAnimation& rec =
+            eng->webAnimationManagerFor(nst->el->document()).create(nst->el, eng->clock().now(), effect.pseudo);
+        effect.elem = rec.elem;
+        effect.nodeId = rec.nodeId;
+        effect.doc = rec.doc;
+        static_cast<dom::WebAnimEffect&>(rec) = std::move(effect);
         rec.rangeStart = rangeStart;
         rec.rangeEnd = rangeEnd;
 
         nst->el->markDirty();
-        const Value animation = wrapAnimation(rec.id, name);
-        if (timeline) attachTimeline(animation, ev::getProperty(a[1], "timeline"), std::move(timeline));
-        return animation;
+        const ev::Persistent animation(wrapAnimation(rec.id, given.id));
+        if (a.size() >= 2 && ev::isObject(a[1]) && !ev::isUndefined(timelineValue.get()))
+            attachTimeline(animation.get(), timelineValue.get(), std::move(timeline));
+        return animation.get();
     });
 
     b.def("getAnimations", 0, [](Value self_, std::span<const Value> a) {
@@ -853,12 +739,20 @@ void decorateElementWebAnimations(ObjectBuilder& b) {
         if (!eng) return makeEmptyArray();
         // Style first, as on the web: an animation a class change just
         // started is listed by the getAnimations() that follows it.
+        dom::PseudoId pseudo = dom::PseudoId::None;
+        if (!a.empty() && ev::isObject(a[0])) {
+            const Value which = ev::getProperty(a[0], "pseudoElement");
+            if (ev::isString(which)) pseudo = readPseudoElement(which);
+        }
         eng->flushLayoutForRead(nst->el->document());
         dom::WebAnimationManager& mgr = eng->webAnimationManagerFor(nst->el->document());
         const double now = eng->clock().now();
         std::vector<uint64_t> ids;
-        // { subtree: true }: its descendants' and its pseudo-elements' too.
-        if (!a.empty() && ev::isObject(a[0]) && ev::toBool(ev::getProperty(a[0], "subtree"))) {
+        // { pseudoElement }: that one's. { subtree: true }: its descendants'
+        // and its pseudo-elements' too.
+        if (pseudo != dom::PseudoId::None) {
+            ids = mgr.animationsFor(nst->el, now, pseudo);
+        } else if (!a.empty() && ev::isObject(a[0]) && ev::toBool(ev::getProperty(a[0], "subtree"))) {
             ids = mgr.allAnimations(now);
             std::erase_if(ids, [&](uint64_t id) {
                 const dom::WebAnimation* rec = mgr.find(id);
@@ -913,17 +807,8 @@ void deliverWebAnimationFinishEvents() {
             removed.push_back(r);
         }
     });
-    // A pending rate applied: `ready` resolves, before any finish.
-    for (uint64_t id : ready) {
-        auto it = liveStates().find(id);
-        if (it == liveStates().end()) continue;
-        AnimationState* st = it->second;
-        if (ev::isUndefined(st->readyPromise.get()) || st->readyResolved) continue;
-        st->readyResolved = true;
-        ev::Persistent selfP(st->self.get());
-        ev::Persistent promise(st->readyPromise.get());
-        ev::resolvePromise(promise.get(), selfP.get());
-    }
+    // A pending play or pause took hold: `ready` resolves, before any finish.
+    for (uint64_t id : ready) settleAnimationState(id);
     for (uint64_t id : finished) {
         auto it = liveStates().find(id);
         if (it != liveStates().end()) {
@@ -955,9 +840,65 @@ void deliverWebAnimationFinishEvents() {
         if (it != liveStates().end()) {
             AnimationState* st = it->second;
             ev::Persistent selfP(st->self.get());
-            Value ct = r.currentTime ? ev::fromDouble(*r.currentTime) : ev::null();
-            fireHandler(st->onremove.get(), selfP.get(), "remove", ct);
+            queuePlaybackEvent(st, selfP.get(), "remove", r.currentTime, now);
         }
+    }
+}
+
+void updateAnimationsAndSendEvents() {
+    engine::Engine* eng = hostEngine();
+    if (!eng) return;
+    eng->updateAnimations();
+    deliverWebAnimationFinishEvents();
+    if (ev::microtasksPending()) {
+        // The promises' reactions, and the CSS events of what they did (a
+        // cancel() in a `ready` reaction).
+        drainMicrotasksAndLocalFetches(/*always=*/true);
+        eng->updateAnimations(/*cssOnly=*/true);
+    }
+
+    struct CssEvent {
+        dom::PendingCSSEvent event;
+        dom::ElementHandle target;
+        bool ofTransition;
+    };
+    std::vector<CssEvent> css;
+    eng->takeCssEvents([&css](dom::PendingCSSEvent&& e, bool ofTransition) {
+        dom::ElementHandle target(e.element->document(), e.element);
+        css.push_back({std::move(e), target, ofTransition});
+    });
+    // What a listener queues goes out with the next frame's.
+    std::vector<PlaybackEvent> playback;
+    playback.swap(playbackEvents());
+    if (css.empty() && playback.empty()) return;
+
+    std::vector<dom::AnimationEventKey> keys;
+    keys.reserve(playback.size() + css.size());
+    for (const PlaybackEvent& e : playback) {
+        dom::AnimationEventKey key;
+        key.when = e.when;
+        key.order = e.id;
+        dom::WebAnimationManager* mgr = eng->webAnimationManagerOf(e.id);
+        if (const dom::WebAnimation* rec = mgr ? mgr->find(e.id) : nullptr; rec && (rec->isCssTransition || rec->isCssAnimation)) {
+            key.kind = rec->isCssTransition ? 0 : 1;
+            key.element = mgr->resolveElement(*rec);
+            key.pseudo = rec->pseudo;
+            key.order = rec->isCssTransition ? rec->cssGeneration : static_cast<uint64_t>(rec->cssLayer);
+            if (rec->isCssTransition) key.name = rec->cssProperty;
+        }
+        keys.push_back(std::move(key));
+    }
+    for (const CssEvent& e : css) keys.push_back(dom::cssEventKey(e.event, e.ofTransition));
+
+    for (const size_t i : dom::eventOrder(keys)) {
+        if (i < playback.size()) {
+            sendPlaybackEvent(playback[i]);
+        } else {
+            const CssEvent& e = css[i - playback.size()];
+            if (dom::Element* target = e.target.get())
+                dom::dispatchCssEvent(target, e.event, e.ofTransition, &dom::dispatchDomEvent);
+        }
+        drainMicrotasksAndLocalFetches();
     }
 }
 

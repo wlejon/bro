@@ -11,6 +11,15 @@ namespace bro::net::rtc {
 
 namespace {
 
+/// What the other end left out is not offered to it again.
+void dropExtensions(Transceiver& t, const MediaSection& theirs) {
+    for (ExtensionUse& e : t.extensions) {
+        const bool has = std::any_of(theirs.extensions.begin(), theirs.extensions.end(),
+                                     [&](const HeaderExtension& o) { return o.uri == e.uri; });
+        if (!has) e.direction.reset();
+    }
+}
+
 JsepError invalid(std::string message) { return {JsepError::Kind::InvalidAccess, std::move(message)}; }
 
 bool isKnownMedia(const MediaSection& s) { return s.kind != MediaKind::Application; }
@@ -20,6 +29,10 @@ bool sameUse(const MediaSection& a, const MediaSection& b) {
 }
 
 }  // namespace
+
+bool sameCertificate(const std::vector<Fingerprint>& a, const std::vector<Fingerprint>& b) {
+    return std::any_of(a.begin(), a.end(), [&](const Fingerprint& f) { return std::find(b.begin(), b.end(), f) != b.end(); });
+}
 
 const MediaSection& remoteWay(const SessionDescription& sdp, std::string_view mid) {
     static const MediaSection kNone{};
@@ -74,6 +87,7 @@ void JsepSession::rollback(JsepResult& result) {
             t.receiverTrack = before->receiverTrack;
             t.receiverStreams = before->receiverStreams;
             t.everSent = before->everSent;
+            if (t.stopped && !before->stopped) t.stopped = false;  // it is ours to end now
         }
         kept.push_back(std::move(t));
     }
@@ -157,7 +171,7 @@ void JsepSession::setReceiving(Transceiver& t, const MediaSection* theirs, JsepR
         t.receiverStreams.clear();
         return;
     }
-    t.receiverStreams.clear();
+    const std::vector<std::string> before = std::exchange(t.receiverStreams, {});
     for (const MediaStreamId& id : theirs->msids) {
         const bool have = std::find(t.receiverStreams.begin(), t.receiverStreams.end(), id.stream) != t.receiverStreams.end();
         if (id.stream != "-" && !have) t.receiverStreams.push_back(id.stream);
@@ -166,7 +180,10 @@ void JsepSession::setReceiving(Transceiver& t, const MediaSection* theirs, JsepR
         if (!theirs->msids.empty()) t.receiverTrack = theirs->msids.front().track;
         if (t.receiverTrack.empty()) t.receiverTrack = randomText(16);
     }
-    if (!t.receiving) result.tracks.push_back({t.id, true, t.receiverTrack, t.receiverStreams});
+    // Said again when the track moves to other streams.
+    if (!t.receiving || before != t.receiverStreams) {
+        result.tracks.push_back({t.id, true, t.receiverTrack, t.receiverStreams});
+    }
     t.receiving = true;
 }
 
@@ -179,6 +196,7 @@ void JsepSession::settleTransceivers(const SessionDescription& offer, const Sess
         const Direction direction = answerIsOurs ? said.direction : reversed(said.direction);
         t->currentDirection = direction;
         t->everSent = t->everSent || sends(direction);
+        if (!answerIsOurs) dropExtensions(*t, said);
         if (!answerIsOurs) setReceiving(*t, &said, result);
         else if (!receives(direction)) setReceiving(*t, nullptr, result);
     }
@@ -390,6 +408,11 @@ JsepError JsepSession::checkRemote(SdpType type, SessionDescription& sdp) const 
         const MediaSection& way = remoteWay(sdp, !offer && group != nullptr ? std::string_view(group->front()) : std::string_view(s.mid));
         if (way.ice.ufrag.empty() || way.ice.pwd.empty()) return invalid("a media section has no ICE parameters");
         if (way.fingerprints.empty()) return invalid("a media section has no fingerprint");
+        const auto known = transportOf_.find(s.mid);
+        const Transport* const t = known != transportOf_.end() ? transport(known->second) : nullptr;
+        if (t != nullptr && t->hasRemote && t->remote == way.ice && !sameCertificate(t->fingerprints, way.fingerprints)) {
+            return invalid("another fingerprint needs an ICE restart");
+        }
         if (!offer && way.setup != DtlsSetup::Active && way.setup != DtlsSetup::Passive) {
             return invalid("an answer says active or passive in a=setup");
         }
@@ -403,8 +426,16 @@ void JsepSession::applyRemoteOffer(SessionDescription sdp, std::string text, Jse
     lastOffer_.reset();
     lastAnswer_.reset();
     for (const MediaSection& s : sdp.media) {
-        if (!isKnownMedia(s) || s.rejected()) continue;
+        if (!isKnownMedia(s)) continue;
         Transceiver* t = byMid(s.mid);
+        if (s.rejected()) {
+            // They end it; its section goes with our answer.
+            if (t == nullptr) continue;
+            setReceiving(*t, nullptr, result);
+            t->stopping = t->stopped = true;
+            t->direction = Direction::Inactive;
+            continue;
+        }
         if (t == nullptr && receives(s.direction)) {
             // One that waits to send a track of ours takes the place.
             for (Transceiver& waiting : transceivers_) {
@@ -420,6 +451,7 @@ void JsepSession::applyRemoteOffer(SessionDescription sdp, std::string text, Jse
         }
         t->mid = s.mid;
         t->proposedMid.clear();
+        dropExtensions(*t, s);
         setReceiving(*t, &s, result);
     }
     pendingRemote_ = Applied{SdpType::Offer, std::move(sdp), std::move(text)};

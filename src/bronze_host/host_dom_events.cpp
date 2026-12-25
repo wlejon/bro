@@ -1,14 +1,13 @@
 // Events between the engine's DOM and a bronze-compiled app: listener
 // registration, the compartment invocation seam, EventTarget bindings, and
-// programmatic dispatch. Event object marshaling lives in
-// host_dom_events_object.cpp.
+// programmatic dispatch. The event object is host_dom_events_object.cpp.
 //
-// THE SEAM, and why there is no second dispatch here. The DOM listener
-// registration is held natively on dom::Element, and dom::dispatchDomEvent
-// walks the event path with capture / at-target / bubble phases and shadow
-// retargeting. A compiled listener is a native listener: it fires in the same
-// walk, in registration order, with the same phases. So input dispatch reaches
-// a compiled handler naturally.
+// THE SEAM, and why there is no second dispatch here. A listener is held
+// natively, on its target's list, and the engine's dispatch (dom/
+// event_dispatch.cpp) walks the event path with capture / at-target / bubble
+// phases and shadow retargeting. A compiled listener is a native listener: it
+// fires in the same walk, in registration order, with the same phases. So
+// input dispatch reaches a compiled handler naturally.
 
 #include "bronze_host/host_dom_events_internal.h"
 #include "bronze_host/bronze_host.h"
@@ -16,6 +15,7 @@
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_document.h"
 #include "bronze_host/host_element.h"
+#include "bronze_host/host_event_classes.h"
 #include "bronze_host/host_event_spec.h"
 #include "bronze_host/host_events.h"
 #include "bronze_host/host_globals_internal.h"
@@ -29,8 +29,8 @@
 #include "dom/event.h"
 #include "dom/event_dispatch.h"
 #include "dom/event_target.h"
-#include "dom/node_handle.h"
 #include "dom/shadow_root.h"
+#include "embed/embed_events.h"
 #include "engine/element_activation.h"
 #include "engine/engine.h"
 #include "engine/game_input.h"
@@ -46,76 +46,117 @@ namespace bro::bronze_host {
 namespace {
 
 // ---------------------------------------------------------------------------
-// The event object a dispatchEvent() caller supplied
-// ---------------------------------------------------------------------------
-//
-// A stack, not a slot: a listener may dispatch another event from inside this
-// one, and each level has its own object. Entries are pushed for the duration
-// of one dom::dispatchDomEvent walk and matched by the dom::Event's address,
-// which is unique for as long as the walk owns it.
-struct ProvidedEvent {
-    dom::Event* ev = nullptr;
-    ev::Persistent obj;
-};
-
-std::vector<ProvidedEvent>& providedEvents() {
-    static auto* list = new std::vector<ProvidedEvent>();
-    return *list;
-}
-
-Value providedEventObjectFor(dom::Event& e) {
-    auto& list = providedEvents();
-    for (auto it = list.rbegin(); it != list.rend(); ++it) {
-        if (it->ev == &e) return it->obj.get();
-    }
-    return ev::undefined();
-}
-
-// Pushes on construction, pops on scope exit — including when a listener
-// throws its way out, which is why this is a guard and not two calls.
-struct ProvidedEventScope {
-    explicit ProvidedEventScope(dom::Event& e, Value obj) {
-        providedEvents().push_back({&e, ev::Persistent(obj)});
-    }
-    ~ProvidedEventScope() { providedEvents().pop_back(); }
-};
-
-// ---------------------------------------------------------------------------
 // Registrations
 // ---------------------------------------------------------------------------
 
+enum class TargetKind : uint8_t { Element, Root, Node, Document, Window };
+
+// Where a target's registrations are kept: under its node or its document. A
+// shadow root's are its host's, whose lifetime and sweep group it shares.
+struct TargetKey {
+    dom::Node* node = nullptr;
+    dom::Document* doc = nullptr;
+    TargetKind kind = TargetKind::Node;
+    const void* key() const { return node ? static_cast<const void*>(node) : static_cast<const void*>(doc); }
+};
+
+TargetKey keyOf(const EventTargetRef& t) {
+    if (t.el) return {t.el, nullptr, TargetKind::Element};
+    if (t.root) return {t.root->host(), nullptr, TargetKind::Root};
+    if (t.doc) return {nullptr, t.doc, TargetKind::Document};
+    if (t.window) return {nullptr, t.window, TargetKind::Window};
+    return {t.node, nullptr, TargetKind::Node};
+}
+
 // What removeEventListener needs to find the engine handle again, given the
-// (type, function) pair the program passes, keyed by element. Process-lived
-// and never freed, the same convention the rest of this layer's state follows.
-// An element's entries go when the element is freed (clearElementListeners,
-// from the registry's node-freed hook), so a key never outlives its node.
+// (type, function) pair the program passes.
 //
 // The function and receiver live in a ListenerRef shared with the engine-side
 // closure, not in Persistents captured by it: the detached-tree sweep takes
 // them off the roots while it asks whether the tree is still reachable, and a
 // copy captured in a closure would be a root nobody could take back.
-struct ElementListener {
+struct Registration {
     std::string type;
     std::shared_ptr<ListenerRef> ref;
     dom::ListenerHandle handle;
     bool capture = false;
-    bool once = false;
-    // Registered on the element's shadow root (keyed by its host, whose
-    // lifetime and sweep group it shares), not on the element.
-    bool onRoot = false;
+    TargetKind kind = TargetKind::Node;
 };
 
-using Registrations = std::unordered_map<dom::Element*, std::vector<ElementListener>>;
+// Process-lived and never freed, the same convention the rest of this layer's
+// state follows. A node's entries go when it is freed (clearNodeListeners,
+// from the registry's node-freed hook), so a key never outlives its node.
+struct TargetEntry {
+    dom::Node* node = nullptr;
+    dom::Document* doc = nullptr;
+    std::vector<Registration> list;
+};
+using Registrations = std::unordered_map<const void*, TargetEntry>;
 
 Registrations& registrations() {
     static auto* map = new Registrations();
     return *map;
 }
 
-void dropRef(const std::shared_ptr<ListenerRef>& ref) {
-    if (!ref) return;
-    ref->fn.set(ev::undefined());
-    ref->self.set(ev::undefined());
+void dropRefs(TargetEntry& entry) {
+    for (Registration& r : entry.list) {
+        if (r.ref) {
+            r.ref->fn.set(ev::undefined());
+            r.ref->self.set(ev::undefined());
+        }
+        if (r.kind == TargetKind::Node) dom::dropNodeListeners(entry.node);
+    }
+}
+
+dom::ListenerHandle addNative(const EventTargetRef& t, const std::string& type, dom::EventCallback cb,
+                              const dom::ListenerOptions& opts) {
+    if (t.el) {
+        const dom::ListenerHandle h = t.el->addEventListener(type, std::move(cb), opts);
+        if (h) t.el->addJsListener(type);
+        return h;
+    }
+    if (t.root) return t.root->addEventListener(type, std::move(cb), opts);
+    if (t.doc) return t.doc->documentListeners().add(type, std::move(cb), opts);
+    if (t.window) return t.window->windowListeners().add(type, std::move(cb), opts);
+    return dom::ensureNodeListeners(t.node).add(type, std::move(cb), opts);
+}
+
+void removeNative(const TargetEntry& at, const Registration& r) {
+    switch (r.kind) {
+        case TargetKind::Element:
+            static_cast<dom::Element*>(at.node)->removeEventListener(r.handle);
+            break;
+        case TargetKind::Root:
+            if (dom::ShadowRoot* sr = static_cast<dom::Element*>(at.node)->shadowRoot())
+                sr->removeEventListener(r.handle);
+            break;
+        case TargetKind::Node:
+            if (dom::NativeListenerList* list = dom::nodeListeners(at.node)) list->remove(r.handle);
+            break;
+        case TargetKind::Document:
+            if (dom::Document::isLiveDocument(at.doc)) at.doc->documentListeners().remove(r.handle);
+            break;
+        case TargetKind::Window:
+            if (dom::Document::isLiveDocument(at.doc)) at.doc->windowListeners().remove(r.handle);
+            break;
+    }
+}
+
+// Take out the first registration under `key` that `is` answers true for.
+template <typename Is>
+void removeRegistration(const void* key, bool native, Is&& is) {
+    auto& map = registrations();
+    auto found = map.find(key);
+    if (found == map.end()) return;
+    TargetEntry& entry = found->second;
+    for (auto it = entry.list.begin(); it != entry.list.end(); ++it) {
+        if (!is(*it)) continue;
+        if (native) removeNative(entry, *it);
+        if (it->kind == TargetKind::Element) static_cast<dom::Element*>(entry.node)->removeJsListener(it->type);
+        entry.list.erase(it);
+        break;
+    }
+    if (entry.list.empty()) map.erase(found);
 }
 
 // The global's current event (window.event), with the compartment whose
@@ -130,55 +171,203 @@ CurrentEvent& currentEvent() {
     return *slot;
 }
 
-// The receiver's element, for the shared form of the trio below. An
-// ElementSource captures ONE element, so a method built from it can only live
-// on that element's own object — which is why these three were the last
-// per-instance members an element had. Reading the receiver instead is the
-// same answer without the capture, so ONE function object serves every
-// element and two elements' `addEventListener` are the same value, the way
-// they are on the web and the way the other fifty-eight members here already
-// are.
-dom::Element* elementOfReceiver(Value self) {
+// The listener calls running, innermost last, with the object each was given.
+struct ActiveCall {
+    const dom::Event* event = nullptr;
+    const ev::Persistent* object = nullptr;
+};
+
+std::vector<ActiveCall>& activeCalls() {
+    static auto* calls = new std::vector<ActiveCall>();
+    return *calls;
+}
+
+// The target a node's wrapper stands for: the shared form of the trio, which
+// reads the receiver, so ONE function object serves every node and two
+// elements' `addEventListener` are the same value.
+EventTargetRef targetOfReceiver(Value self) {
+    EventTargetRef t;
     HostNodeState* st = hostNodeStateOfValue(self);
-    return st ? st->el : nullptr;
+    if (!st) return t;
+    if (st->el) t.el = st->el;
+    else if (st->shadowRoot) t.root = st->shadowRoot;
+    else t.node = st->node;
+    return t;
 }
 
-// `source` may be null, and that is the prototype form: resolve the element
-// from the receiver, and name it in diagnostics by its own tag.
-dom::Element* targetElement(const ElementSource& source, Value thisValue) {
-    return source ? source() : elementOfReceiver(thisValue);
+// ---------------------------------------------------------------------------
+// addEventListener's options
+// ---------------------------------------------------------------------------
+
+struct AddOptions {
+    dom::ListenerOptions native;
+    bool passiveGiven = false;
+    ev::Persistent signal;  // undefined without one
+};
+
+bool captureOption(Value optV) {
+    return ev::isObject(optV) ? ev::toBool(ev::getProperty(optV, "capture")) : ev::toBool(optV);
 }
 
-// The shadow root a ShadowRoot receiver is (the prototype form only).
-dom::ShadowRoot* targetRoot(const ElementSource& source, Value thisValue) {
-    if (source) return nullptr;
-    HostNodeState* st = hostNodeStateOfValue(thisValue);
-    return st && !st->el ? st->shadowRoot : nullptr;
+void readAddOptions(Value optV, AddOptions& out) {
+    ev::Persistent opts(optV);
+    out.native.capture = captureOption(optV);
+    if (!ev::isObject(opts.get())) return;
+    out.native.once = ev::toBool(ev::getProperty(opts.get(), "once"));
+    const Value passive = ev::getProperty(opts.get(), "passive");
+    out.passiveGiven = !ev::isUndefined(passive);
+    out.native.passive = ev::toBool(passive);
+    out.signal.set(ev::getProperty(opts.get(), "signal"));
+    if (ev::isUndefined(out.signal.get())) return;
+    ev::GlobalValue cls = ev::globalValue("AbortSignal");
+    const Value proto = cls.found && ev::isObject(cls.value) ? ev::getProperty(cls.value, "prototype")
+                                                             : ev::undefined();
+    bool isSignal = false;
+    if (ev::isObject(out.signal.get()) && ev::isObject(proto)) {
+        for (Value p = ev::getPrototype(out.signal.get()); ev::isObject(p) && !isSignal; p = ev::getPrototype(p))
+            isSignal = ev::toBits(p) == ev::toBits(proto);
+    }
+    if (!isSignal) ev::throwTypeError("addEventListener: member signal is not of type AbortSignal.");
 }
 
-std::string targetName(const ElementSource& source, const std::string& name,
-                       dom::Element* el) {
-    if (source || !el) return name;
-    return el->tagName();
+// Passive unless said otherwise, for the events a scroll waits on, on the
+// targets every scroll passes (DOM "default passive value").
+bool passiveByDefault(const std::string& type, const EventTargetRef& t) {
+    if (type != "touchstart" && type != "touchmove" && type != "wheel" && type != "mousewheel") return false;
+    if (t.window || t.doc) return true;
+    dom::Document* doc = t.el ? t.el->document() : nullptr;
+    return doc && (t.el == doc->documentElement() || t.el == doc->body());
+}
+
+std::string typeArgument(Value v) { return ev::isString(v) ? ev::toUtf8(v) : hostDomString(v); }
+
+Value addListener(const EventTargetSource& source, const std::string& what, Value thisValue,
+                  std::span<const Value> a) {
+    // thisValue is current at entry only; root it before anything below
+    // allocates (embed.h's NativeFn contract).
+    ev::Persistent self(thisValue);
+    if (ev::isUndefined(argAt(a, 0)) && ev::isUndefined(argAt(a, 1)))
+        return ev::throwTypeError(what + ".addEventListener: 2 arguments required");
+    const std::string type = typeArgument(argAt(a, 0));
+    const bool none = ev::isNull(argAt(a, 1)) || ev::isUndefined(argAt(a, 1));
+    // A function, or an EventListener object (its handleEvent is called).
+    if (!none && !ev::isObject(argAt(a, 1)))
+        return ev::throwTypeError(what + ".addEventListener: listener must be a function or an object");
+    AddOptions opts;
+    readAddOptions(argAt(a, 2), opts);
+    if (ev::isObject(opts.signal.get()) && ev::toBool(ev::getProperty(opts.signal.get(), "aborted")))
+        return ev::undefined();
+    if (none) return ev::undefined();
+    if (type.rfind("gamepad", 0) == 0) {
+        if (auto* eng = hostEngine()) eng->gameInput().useGamepads();
+    }
+
+    const EventTargetRef target = source(self.get());
+    const TargetKey at = keyOf(target);
+    // The registration says so rather than vanishing: a listener the program
+    // believes is attached, on a target that does not exist, is a failure
+    // nothing would show.
+    if (!target || !at.key()) return ev::throwError(what + ".addEventListener: the target does not exist");
+    if (!opts.passiveGiven) opts.native.passive = passiveByDefault(type, target);
+
+    // A repeat (type, listener, capture) triple is a no-op on the web; the
+    // engine's native list has no such rule of its own, so it is applied here.
+    auto& entries = registrations();
+    if (auto found = entries.find(at.key()); found != entries.end()) {
+        for (const Registration& r : found->second.list) {
+            if (r.kind == at.kind && r.capture == opts.native.capture && r.type == type &&
+                ev::toBits(r.ref->fn.get()) == ev::toBits(argAt(a, 1)))
+                return ev::undefined();
+        }
+    }
+
+    auto ref = std::make_shared<ListenerRef>();
+    ref->fn.set(argAt(a, 1));
+    ref->self.set(target.window && !ev::isObject(self.get()) ? ev::globalValue("window").value : self.get());
+    // A window's listeners run in the window's realm.
+    ref->realm = target.window ? target.window : currentHostDocument();
+    const std::string origin = (target.el ? target.el->tagName() : what) + " " + type + " listener";
+    auto callback = [ref, origin, at, once = opts.native.once](dom::Event& evt) {
+        // The target's demoted group, if any, comes back first.
+        if (at.node) hostSweepTouchNode(at.node);
+        else hostSweepTouchDocument(at.doc);
+        // Rooted here: the once-removal below may drop the last registration
+        // that shares this ListenerRef's roots.
+        ev::Persistent fn(ref->fn.get());
+        ev::Persistent thisObj(ref->self.get());
+        if (once) {
+            removeRegistration(at.key(), /*native=*/false,
+                               [&ref](const Registration& r) { return r.ref == ref; });
+        }
+        if (!ev::isObject(fn.get())) return;
+        callBronzeListener(fn, thisObj, evt, origin.c_str(), listenerRealm(*ref));
+    };
+    const dom::ListenerHandle handle = addNative(target, type, std::move(callback), opts.native);
+    if (!handle) return ev::throwError(what + ".addEventListener: the engine refused the registration");
+    TargetEntry& entry = entries[at.key()];
+    entry.node = at.node;
+    entry.doc = at.doc;
+    entry.list.push_back({type, ref, handle, opts.native.capture, at.kind});
+
+    if (ev::isObject(opts.signal.get())) {
+        // The signal keeps the listener no more alive than the registration
+        // does.
+        std::weak_ptr<ListenerRef> weak = ref;
+        ev::Persistent onAbort(ev::makeFunction(
+            [weak, key = at.key()](Value, std::span<const Value>) -> Value {
+                if (const auto held = weak.lock()) {
+                    removeRegistration(key, /*native=*/true,
+                                       [&held](const Registration& r) { return r.ref == held; });
+                }
+                return ev::undefined();
+            },
+            0));
+        ev::Persistent abortType(ev::fromUtf8("abort"));
+        ev::Persistent add(ev::getProperty(opts.signal.get(), "addEventListener"));
+        const Value args[2] = {abortType.get(), onAbort.get()};
+        ev::call(add.get(), opts.signal.get(), std::span<const Value>(args, 2));
+    }
+    return ev::undefined();
+}
+
+Value removeListener(const EventTargetSource& source, Value thisValue, std::span<const Value> a) {
+    ev::Persistent self(thisValue);
+    const std::string type = typeArgument(argAt(a, 0));
+    const bool capture = captureOption(argAt(a, 2));
+    const TargetKey at = keyOf(source(self.get()));
+    // Identity by a compare of two CURRENT addresses with no allocation
+    // between them — the one moment raw bits are a valid identity for heap
+    // values. The listener is read from its argument slot after everything
+    // that may allocate.
+    const uint64_t fn = ev::toBits(argAt(a, 1));
+    removeRegistration(at.key(), /*native=*/true, [&](const Registration& r) {
+        return r.kind == at.kind && r.capture == capture && r.type == type && ev::toBits(r.ref->fn.get()) == fn;
+    });
+    return ev::undefined();
 }
 
 }  // namespace
 
-void clearElementListeners(dom::Element* el) {
-    if (!el) return;
+// ---------------------------------------------------------------------------
+// Lifetime
+// ---------------------------------------------------------------------------
+
+void clearNodeListeners(dom::Node* node) {
     auto& map = registrations();
-    auto it = map.find(el);
-    if (it == map.end()) return;
-    for (ElementListener& r : it->second) dropRef(r.ref);
-    map.erase(it);
+    auto it = map.find(node);
+    if (it != map.end()) {
+        dropRefs(it->second);
+        map.erase(it);
+    }
 }
 
 void clearElementListenersForDocument(dom::Document* doc) {
     if (!doc) return;
     auto& map = registrations();
-    for (auto it = map.begin(); it != map.end(); ) {
-        if (it->first && it->first->document() == doc) {
-            for (ElementListener& r : it->second) dropRef(r.ref);
+    for (auto it = map.begin(); it != map.end();) {
+        const TargetEntry& e = it->second;
+        if (e.doc == doc || (e.node && e.node->document() == doc)) {
+            dropRefs(it->second);
             it = map.erase(it);
         } else {
             ++it;
@@ -188,21 +377,40 @@ void clearElementListenersForDocument(dom::Document* doc) {
 
 void clearAllElementListeners() {
     auto& map = registrations();
-    for (auto& [el, list] : map) {
-        for (ElementListener& r : list) dropRef(r.ref);
-    }
+    for (auto& [key, entry] : map) dropRefs(entry);
     map.clear();
 }
 
-void forEachElementListenerRef(
-    dom::Element* el, const std::function<void(const std::shared_ptr<ListenerRef>&)>& fn) {
-    if (!el) return;
+void clearWindowListeners() {
     auto& map = registrations();
-    auto it = map.find(el);
-    if (it != map.end()) {
-        for (const ElementListener& r : it->second) fn(r.ref);
+    for (auto it = map.begin(); it != map.end();) {
+        TargetEntry& entry = it->second;
+        std::erase_if(entry.list, [&entry](const Registration& r) {
+            if (r.kind != TargetKind::Window) return false;
+            removeNative(entry, r);
+            return true;
+        });
+        if (entry.list.empty()) it = map.erase(it);
+        else ++it;
     }
-    if (HostNodeState* st = hostNodeStateIfAny(el)) {
+}
+
+void eraseDocumentListeners(dom::Document* doc) {
+    auto& map = registrations();
+    const auto it = map.find(doc);
+    if (it == map.end()) return;
+    for (const Registration& r : it->second.list) removeNative(it->second, r);
+    map.erase(it);
+}
+
+void forEachListenerRef(dom::Node* node,const std::function<void(const std::shared_ptr<ListenerRef>&)>& fn) {
+    if (!node) return;
+    auto& map = registrations();
+    auto it = map.find(node);
+    if (it != map.end()) {
+        for (const Registration& r : it->second.list) fn(r.ref);
+    }
+    if (HostNodeState* st = hostNodeStateIfAny(node)) {
         for (const auto& [type, ref] : st->inlineFns) fn(ref);
         for (const auto& [type, ah] : st->attributeHandlers) {
             if (ah.second) fn(ah.second);
@@ -210,27 +418,16 @@ void forEachElementListenerRef(
     }
 }
 
-// addEventListener's third argument: `true` for capture, or an options object.
-// Anything else (absent, false, a number) is the default — the same shape the
-// web accepts. `passive` promises not to call preventDefault, which spares a
-// browser waiting for the listener before it scrolls; nothing here waits.
-dom::ListenerOptions readOptions(Value optV) {
-    dom::ListenerOptions opts;
-    if (ev::isObject(optV)) {
-        ev::Persistent root(optV);
-        Value capture = ev::getProperty(root.get(), "capture");
-        opts.capture = ev::toBool(capture);
-        Value once = ev::getProperty(root.get(), "once");
-        opts.once = ev::toBool(once);
-        ev::getProperty(root.get(), "passive");
-        return opts;
-    }
-    opts.capture = ev::toBool(optV);
-    return opts;
+void forEachDocumentListenerRef(dom::Document* doc,
+                                const std::function<void(const std::shared_ptr<ListenerRef>&)>& fn) {
+    auto& map = registrations();
+    auto it = map.find(doc);
+    if (it == map.end()) return;
+    for (const Registration& r : it->second.list) fn(r.ref);
 }
 
 // ---------------------------------------------------------------------------
-// The public seam
+// Calling a listener
 // ---------------------------------------------------------------------------
 
 dom::Document* listenerRealm(const ListenerRef& ref) {
@@ -242,34 +439,49 @@ Value hostCurrentWindowEvent() {
     return cur.compartment == currentCompartmentId() ? cur.value.get() : ev::undefined();
 }
 
+static bool isErrorEvent(const ev::Persistent& event) {
+    const ev::GlobalValue cls = ev::globalValue("ErrorEvent");
+    if (!cls.found || !ev::isFunction(cls.value)) return false;
+    const uint64_t proto = ev::toBits(ev::getProperty(cls.value, "prototype"));
+    for (Value p = ev::getPrototype(event.get()); ev::isObject(p); p = ev::getPrototype(p))
+        if (ev::toBits(p) == proto) return true;
+    return false;
+}
+
+static ev::CallResult callWithError(const ev::Persistent& fn, const ev::Persistent& self, const ev::Persistent& event) {
+    const ev::Persistent message(ev::getProperty(event.get(), "message"));
+    const ev::Persistent file(ev::getProperty(event.get(), "filename"));
+    const ev::Persistent line(ev::getProperty(event.get(), "lineno"));
+    const ev::Persistent column(ev::getProperty(event.get(), "colno"));
+    const ev::Persistent error(ev::getProperty(event.get(), "error"));
+    const Value args[5] = {message.get(), file.get(), line.get(), column.get(), error.get()};
+    return ev::call(fn.get(), self.get(), std::span<const Value>(args, 5));
+}
+
 static void callListenerInCompartment(const ev::Persistent& fn, const ev::Persistent& thisObj, dom::Event& evt,
-                                      const char* origin) {
-    auto live = std::make_shared<dom_events_detail::LiveEvent>();
-    live->ev = &evt;
-    // The event object is rooted for the call: buildEventValue's own
-    // allocations are done, but ev::call allocates to root the arguments.
-    //
-    // When this dispatch started from `el.dispatchEvent(obj)`, THAT object is
-    // the event — same identity for every listener on the path, and with the
-    // program's own `detail` untouched.
-    Value provided = providedEventObjectFor(evt);
-    ev::Persistent evtObj(ev::isObject(provided)
-                              ? dom_events_detail::decorateProvidedEventValue(provided, evt, live)
-                              : dom_events_detail::buildEventValue(evt, live));
+                                      const char* origin, ListenerCall how) {
+    const bool callable = ev::isFunction(fn.get());
+    if (how != ListenerCall::Listener && !callable) return;
+    if (!evt.hostObject()) evt.setHostObject(std::make_shared<dom_events_detail::JsEvent>());
+    // Every host object is this file's (dom::EventHostObject has no other).
+    auto* js = static_cast<dom_events_detail::JsEvent*>(evt.hostObject());
+    ev::Persistent evtObj(js->enter(evt));
     // window.event for the call, and the one before it again afterwards (a
     // listener may dispatch another event).
     CurrentEvent& cur = currentEvent();
     const uint64_t savedCompartment = cur.compartment;
     ev::Persistent savedEvent(cur.value.get());
-    const bool inShadowTree =
-        evt.currentTargetRoot() || (evt.currentTarget() && evt.currentTarget()->containingShadowRoot());
     cur.compartment = currentCompartmentId();
-    cur.value.set(inShadowTree ? ev::undefined() : evtObj.get());
+    cur.value.set(evt.currentTargetInShadowTree() ? ev::undefined() : evtObj.get());
+    activeCalls().push_back({&evt, &evtObj});
     // An EventListener object (DOM "inner invoke"): its handleEvent, read at
     // each call, with the object as `this`; a function is called with the
     // current target as `this`.
     ev::CallResult r;
-    if (ev::isFunction(fn.get())) {
+    const bool withError = how == ListenerCall::WindowError && isErrorEvent(evtObj);
+    if (withError) {
+        r = callWithError(fn, thisObj, evtObj);
+    } else if (callable) {
         Value arg = evtObj.get();
         r = ev::call(fn.get(), thisObj.get(), std::span<const Value>(&arg, 1));
     } else {
@@ -284,34 +496,35 @@ static void callListenerInCompartment(const ev::Persistent& fn, const ev::Persis
             r = ev::call(handler.get(), fn.get(), std::span<const Value>(&arg, 1));
         }
     }
+    activeCalls().pop_back();
+    js->leave(evt);
+    if (!r.thrown) {
+        // (onerror's answer is the other way round.)
+        if (how != ListenerCall::Listener && ev::isBool(r.value) && ev::toBool(r.value) == withError)
+            evt.preventDefault();
+    } else {
+        // Report and keep going — one broken listener must not silence the
+        // ones registered after it. The page's `error` handler sees this
+        // event as window.event.
+        ev::Persistent thrown(r.value);
+        reportBronzeError(origin, thrown.get());
+    }
     cur.compartment = savedCompartment;
     cur.value.set(savedEvent.get());
-    // Before the report, and before anything else can run: from here on the
-    // dom::Event may be destroyed at any point and the object must not reach
-    // it. A listener that stashed the object gets the named refusal instead.
-    live->ev = nullptr;
-    ev::Persistent thrown(r.thrown ? r.value : ev::undefined());
-
-    // Report and keep going — one broken listener must not silence the ones
-    // registered after it, which is what the rAF and window paths do too.
-    if (r.thrown) reportBronzeError(origin, thrown.get());
 }
 
 void callBronzeListener(const ev::Persistent& fn, const ev::Persistent& thisObj,
                         dom::Event& evt, const char* origin,
-                        dom::Document* docOverride) {
+                        dom::Document* docOverride, ListenerCall how) {
     // A listener on a demoted tree has its function in the sweep's group;
     // the group comes back before `fn` is read.
     // A shadow root's listeners are its host's (registered under it).
-    dom::Element* current = evt.currentTarget();
+    dom::Node* current = evt.currentTarget();
     if (!current && evt.currentTargetRoot()) current = evt.currentTargetRoot()->host();
+    if (!current) current = evt.currentTargetNode();
     if (current) hostSweepTouchNode(current);
     dom::Document* targetDoc = docOverride;
-    if (!targetDoc) {
-        if (evt.target()) targetDoc = evt.target()->document();
-        else if (evt.targetRoot() && evt.targetRoot()->host()) targetDoc = evt.targetRoot()->host()->document();
-        else if (current) targetDoc = current->document();
-    }
+    if (!targetDoc) targetDoc = current ? current->document() : evt.currentTargetDocument();
 
     // The event object, the call and the report of what it throws, all in
     // the compartment of the document the event is dispatched in: an element
@@ -320,191 +533,98 @@ void callBronzeListener(const ev::Persistent& fn, const ev::Persistent& thisObj,
     // reads what the listener did, so it runs to its end before this returns
     // (or the app is stopped), and may capture by reference.
     runEntry(targetDoc ? compartmentForDocument(targetDoc) : currentCompartment(), EntryKind::Sync,
-             [&] { callListenerInCompartment(fn, thisObj, evt, origin); });
+             [&] { callListenerInCompartment(fn, thisObj, evt, origin, how); });
 }
 
-void installElementEventTarget(ObjectBuilder& b, ElementSource source,
-                               const char* what) {
-    std::string name = what;
-
-    b.def("addEventListener", 3, [source, name](Value thisValue,
-                                                std::span<const Value> a) {
-        // thisValue is current at entry only; root it before anything below
-        // allocates (embed.h's NativeFn contract).
-        auto ref = std::make_shared<ListenerRef>();
-        ref->self.set(thisValue);
-        ref->realm = currentHostDocument();
-        dom::ShadowRoot* root = targetRoot(source, ref->self.get());
-        dom::Element* el = root ? root->host() : targetElement(source, ref->self.get());
-        const std::string who = root ? std::string("ShadowRoot") : targetName(source, name, el);
-        Value typeV = argAt(a, 0);
-        Value fn = argAt(a, 1);
-        if (ev::isObject(typeV) || ev::isUndefined(typeV)) {
-            return ev::throwTypeError(who + ".addEventListener: type must be a string");
+void installEventHooks() {
+    ev::EventHostHooks hooks;
+    hooks.now = [] { return hostClockMs(); };
+    hooks.report = [](Value thrown) {
+        if (!hostEngine()) return false;
+        reportBronzeError("event", thrown);
+        return true;
+    };
+    hooks.swapCurrent = [](Value event) {
+        ev::Persistent before(hostCurrentWindowEvent());
+        CurrentEvent& cur = currentEvent();
+        cur.compartment = currentCompartmentId();
+        cur.value.set(event);
+        return before.get();
+    };
+    hooks.composedPath = [](Value event) {
+        const auto& calls = activeCalls();
+        for (auto it = calls.rbegin(); it != calls.rend(); ++it) {
+            if (ev::toBits(it->object->get()) == ev::toBits(event))
+                return dom_events_detail::composedPathValue(*it->event);
         }
-        // A null listener is no registration (DOM addEventListener step 2).
-        if (ev::isNull(fn) || ev::isUndefined(fn)) return ev::undefined();
-        // A function, or an EventListener object (its handleEvent is called).
-        if (!ev::isObject(fn)) {
-            return ev::throwTypeError(who +
-                                      ".addEventListener: listener must be a function or an object");
-        }
-        ref->fn.set(fn);
-        // The type string first: readOptions reads properties, which may
-        // allocate, and `typeV` is a plain copy (the `a` slots themselves
-        // are what the collector updates).
-        std::string type = ev::toUtf8(argAt(a, 0));
-        dom::ListenerOptions opts = readOptions(argAt(a, 2));
-        if (type.rfind("gamepad", 0) == 0) {
-            if (auto* eng = hostEngine()) eng->gameInput().useGamepads();
-        }
-
-        if (!el) {
-            // The registration says so rather than vanishing: a listener the
-            // program believes is attached, on a target that does not exist,
-            // is the failure this whole file is here to end.
-            return ev::throwError(who +
-                                  ".addEventListener: the element does not exist yet");
-        }
-
-        // A repeat (type, listener, capture) triple is a no-op on the web; the engine's
-        // native list has no such rule of its own, so it is applied here.
-        auto& mine = registrations()[el];
-        for (const ElementListener& r : mine) {
-            if (r.type == type && r.capture == opts.capture && r.onRoot == (root != nullptr) &&
-                ev::toBits(r.ref->fn.get()) == ev::toBits(ref->fn.get())) {
-                return ev::undefined();
-            }
-        }
-
-        std::string origin = who + " " + type + " listener";
-        bool isOnce = opts.once;
-        ListenerRef* key = ref.get();
-        const bool onRoot = root != nullptr;
-        auto callback =
-            [ref, origin, el, type, isOnce, key, onRoot](dom::Event& evt) {
-                // Rooted here: the once-removal below may drop the last
-                // registration that shares this ListenerRef's roots. The
-                // element's demoted group, if any, comes back first.
-                hostSweepTouchNode(el);
-                ev::Persistent fn(ref->fn.get());
-                ev::Persistent self(ref->self.get());
-                if (isOnce) {
-                    if (el && !onRoot) el->removeJsListener(type);
-                    auto& map = registrations();
-                    auto found = map.find(el);
-                    if (found != map.end()) {
-                        auto& list = found->second;
-                        for (auto it = list.begin(); it != list.end(); ++it) {
-                            if (it->ref.get() == key) {
-                                list.erase(it);
-                                break;
-                            }
-                        }
-                    }
-                }
-                callBronzeListener(fn, self, evt, origin.c_str(), listenerRealm(*ref));
-            };
-        dom::ListenerHandle handle = root ? root->addEventListener(type, std::move(callback), opts)
-                                          : el->addEventListener(type, std::move(callback), opts);
-        if (!handle) {
-            return ev::throwError(who + ".addEventListener: the engine refused the "
-                                        "registration");
-        }
-        if (!onRoot) el->addJsListener(type);
-        registrations()[el].push_back({std::move(type), ref, handle, opts.capture, opts.once, onRoot});
         return ev::undefined();
-    });
+    };
+    ev::setEventHostHooks(hooks);
+}
 
-    b.def("removeEventListener", 3, [source, name](Value thisValue,
-                                                   std::span<const Value> a) {
-        dom::ShadowRoot* root = targetRoot(source, thisValue);
-        dom::Element* el = root ? root->host() : targetElement(source, thisValue);
-        Value typeV = argAt(a, 0);
-        if (ev::isObject(typeV) || ev::isUndefined(typeV)) {
-            return ev::throwTypeError((root ? std::string("ShadowRoot") : targetName(source, name, el)) +
-                                      ".removeEventListener: type must be a string");
-        }
-        std::string type = ev::toUtf8(typeV);
-        dom::ListenerOptions opts = readOptions(argAt(a, 2));
-        auto& map = registrations();
-        auto found = map.find(el);
-        if (found == map.end()) return ev::undefined();
-        auto& list = found->second;
-        for (auto it = list.begin(); it != list.end(); ++it) {
-            // Identity by a compare of two CURRENT addresses with no
-            // allocation between them — the one moment raw bits are a valid
-            // identity for heap values. The listener is re-read from its
-            // argument slot here, after readOptions, which may allocate.
-            if (it->type != type) continue;
-            if (it->capture != opts.capture) continue;
-            if (it->onRoot != (root != nullptr)) continue;
-            if (ev::toBits(it->ref->fn.get()) != ev::toBits(argAt(a, 1))) continue;
-            if (root) {
-                root->removeEventListener(it->handle);
-            } else if (el) {
-                el->removeEventListener(it->handle);
-                el->removeJsListener(type);
-            }
-            list.erase(it);
-            break;
-        }
-        if (list.empty()) map.erase(found);
-        return ev::undefined();
-    });
+// ---------------------------------------------------------------------------
+// The EventTarget trio, and dispatch
+// ---------------------------------------------------------------------------
 
-    b.def("dispatchEvent", 1, [source, name](Value thisValue,
-                                             std::span<const Value> a) {
-        if (dom::ShadowRoot* root = targetRoot(source, thisValue)) return hostDispatchToShadowRoot(root, argAt(a, 0));
-        dom::Element* el = targetElement(source, thisValue);
-        const std::string who = targetName(source, name, el);
-        return hostDispatchToElement([el]() { return el; }, who.c_str(), argAt(a, 0));
+void installEventTarget(ObjectBuilder& b, EventTargetSource source, const char* what) {
+    const std::string name = what;
+    if (!source) source = &targetOfReceiver;
+    b.def("addEventListener", 2, [source, name](Value self, std::span<const Value> a) {
+        return addListener(source, name, self, a);
+    });
+    b.def("removeEventListener", 2, [source](Value self, std::span<const Value> a) {
+        return removeListener(source, self, a);
+    });
+    b.def("dispatchEvent", 1, [source, name](Value self, std::span<const Value> a) {
+        return hostDispatchEvent(source(self), name.c_str(), argAt(a, 0));
     });
 }
 
-Value hostDispatchToElement(ElementSource source, const char* what, Value desc) {
+Value hostDispatchEvent(const EventTargetRef& target, const char* what, Value desc, bool trusted) {
+    using namespace ev::EventFlag;
     // Rooted first: readEventSpec reads properties, which allocates.
     ev::Persistent descRoot(desc);
-    EventSpec spec;
-    if (!readEventSpec(descRoot.get(), what, spec)) return ev::undefined();
-    engine::Engine* engine = hostEngine();
-    dom::Element* el = source();
-    if (!engine || !el) {
-        return ev::throwError(std::string(what) +
-                              ".dispatchEvent: no element to dispatch at");
+    const bool real = ev::isEvent(desc);
+    if (real && (ev::eventFlags(desc) & (Dispatching | Uninitialized))) {
+        return ev::throwValue(hostMakeDomError(
+            "InvalidStateError", std::string(what) + ".dispatchEvent: the event is being dispatched already, or "
+                                                     "is not initialized"));
     }
-    const bool notPrevented = dispatchEventSpec(spec, [engine, el, &descRoot](dom::Event& evt) {
-        // Listeners on the path receive the caller's own object, not a copy of
-        // its fields — see decorateProvidedEventValue.
-        {
-            ProvidedEventScope scope(evt, descRoot.get());
-            // A click runs its target's activation behaviour (DOM 2.9), as
-            // a real one does: a dispatched click ticks a checkbox, follows a
+    EventSpec spec;
+    readEventSpec(descRoot.get(), what, spec);
+    if (trusted) spec.isTrusted = true;
+    if (!target) return ev::throwError(std::string(what) + ".dispatchEvent: no target to dispatch at");
+    if (real) ev::setEventFlags(descRoot.get(), Trusted, trusted);
+
+    const bool notPrevented = dispatchEventSpec(spec, [&target, &descRoot, real](dom::Event& evt) {
+        dom::Node* related = nullptr;
+        if (real) {
+            const uint32_t flags = ev::eventFlags(descRoot.get());
+            if (flags & Canceled) evt.preventDefault();
+            if (flags & StoppedNow) evt.stopImmediatePropagation();
+            else if (flags & Stopped) evt.stopPropagation();
+            const bool sourced = hasEventSource(descRoot.get());
+            related = hostNodeOf(ev::getProperty(descRoot.get(), sourced ? "source" : "relatedTarget"));
+            if (sourced) evt.setSource(related);
+            else evt.setRelatedNode(related);
+        }
+        // Listeners on the path receive the caller's own object.
+        evt.setHostObject(std::make_shared<dom_events_detail::JsEvent>(descRoot.get(), related));
+        if (target.doc) {
+            dom::dispatchDocumentEvent(target.doc, evt);
+        } else if (target.window) {
+            dom::dispatchWindowEvent(target.window, evt);
+        } else {
+            dom::Node* node = target.el ? target.el : target.root ? target.root : target.node;
+            // A click runs its target's activation behaviour (DOM 2.9), as a
+            // real one does: a dispatched click ticks a checkbox, follows a
             // link, submits a form.
             auto* click = evt.type() == "click" ? dynamic_cast<dom::MouseEvent*>(&evt) : nullptr;
-            if (click) engine::dispatchActivatingClick(el, *click);
-            else engine->dispatchElementEvent(el, evt);
+            if (click) engine::dispatchActivatingClick(node, *click);
+            else dom::dispatchDomEventAtNode(node, evt);
         }
-        dom_events_detail::finishProvidedEventValue(descRoot.get(), evt);
     });
     return ev::fromBool(notPrevented);
-}
-
-Value hostDispatchToShadowRoot(dom::ShadowRoot* root, Value desc) {
-    ev::Persistent descRoot(desc);
-    EventSpec spec;
-    if (!readEventSpec(descRoot.get(), "ShadowRoot", spec)) return ev::undefined();
-    if (!root || !root->host()) return ev::throwError("ShadowRoot.dispatchEvent: the root has no host");
-    dom::Document* doc = root->host()->document();
-    dom::NodeHandle<dom::Element> host(doc, root->host());
-    return ev::fromBool(dispatchEventSpec(spec, [&host, &descRoot](dom::Event& evt) {
-        {
-            ProvidedEventScope scope(evt, descRoot.get());
-            dom::Element* h = host.get();
-            if (h && h->shadowRoot()) dom::dispatchDomEventAtRoot(h->shadowRoot(), evt);
-        }
-        dom_events_detail::finishProvidedEventValue(descRoot.get(), evt);
-    }));
 }
 
 // The window of the realm the caller is running in: a secondary window's or an
@@ -520,19 +640,9 @@ Value hostDispatchToWindow(Value desc, bool trusted) {
 }
 
 Value hostDispatchToWindowOf(dom::Document* doc, Value desc, bool trusted) {
-    // Rooted first: readEventSpec reads properties, which allocates.
-    ev::Persistent descRoot(desc);
-    EventSpec spec;
-    if (!readEventSpec(descRoot.get(), "window", spec)) return ev::undefined();
-    if (trusted) spec.isTrusted = true;
-    if (!doc) return ev::throwError("window.dispatchEvent: no document");
-    return ev::fromBool(dispatchEventSpec(spec, [doc, &descRoot](dom::Event& evt) {
-        {
-            ProvidedEventScope scope(evt, descRoot.get());
-            dom::dispatchWindowEvent(doc, evt);
-        }
-        dom_events_detail::finishProvidedEventValue(descRoot.get(), evt);
-    }));
+    EventTargetRef target;
+    target.window = doc;
+    return hostDispatchEvent(target, "window", desc, trusted);
 }
 
 }  // namespace bro::bronze_host

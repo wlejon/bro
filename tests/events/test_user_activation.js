@@ -160,7 +160,7 @@ det.addEventListener('toggle', () => toggles++);
 press(document.getElementById('sum'));
 assert(!det.open, 'a press does not open the details');
 release(document.getElementById('sum'));
-assert(det.open && toggles === 1, 'the click opens it and fires toggle');
+assert(det.open && waitUntil(() => toggles === 1), 'the click opens it and fires toggle');
 document.getElementById('sum').focus();
 keyDown('Enter');
 keyUp('Enter');

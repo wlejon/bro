@@ -108,7 +108,14 @@ void Inspector::pick(dom::Element* el) {
     engine_.systemPanels().markDirty();
 }
 
+void Inspector::setHighlight(dom::Element* el) {
+    if (el) highlight_.assign(el->document(), el);
+    else highlight_.reset();
+    if (engine_.document()) engine_.document()->markPaintDirty();
+}
+
 void Inspector::forgetElements() {
+    highlight_.reset();
     selected_.reset();
     pickerHover_.reset();
     nodes_.clear();

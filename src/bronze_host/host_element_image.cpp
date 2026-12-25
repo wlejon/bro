@@ -23,10 +23,12 @@
 // is what lets `hostImageOf` answer for an img element and lets
 // webgl_textures.cpp keep asking one question.
 
+#include "bronze_host/host_reflect.h"
 #include "bronze_host/host_url_reflect.h"
 #include "bronze_host/host_builder.h"  // ObjectBuilder, argAt
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_class.h"
+#include "bronze_host/host_custom_elements.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_image.h"
 #include "bronze_host/host_node.h"
@@ -34,11 +36,16 @@
 #include "bronze_host/host_html_interfaces.h"
 #include "bronze_host/host_node_sweep.h"
 
+#include "bronze_host/host_values.h"
+
+#include "css/zoom.h"
+#include "dom/control_state.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "engine/engine.h"
 #include "layout/image_loading.h"
 
+#include <cmath>
 #include <memory>
 #include <string>
 
@@ -48,16 +55,11 @@ namespace {
 
 HostClass g_imageClass;
 
-// The image state behind this receiver, refreshed from its element's load
-// (hostImageOf). An <img> that has never been given a `src` still has to
-// answer `width` and `complete`, so the state exists from the first read.
-const HostImage* imageStateOf(Value self) {
-    return hostImageOf(self);
-}
-
-Value sizeMember(Value self, int HostImage::*field) {
-    const HostImage* img = imageStateOf(self);
-    return ev::fromDouble(img ? img->*field : 0);
+// Whether a srcset or a <picture> may have a say in what `el` shows.
+bool hasSourceSet(const dom::Element* el) {
+    if (el->hasAttribute("srcset")) return true;
+    const dom::Element* parent = el->parentElement();
+    return parent && (parent->tagName() == "PICTURE" || parent->tagName() == "picture");
 }
 
 Value imageSrcGetter(Value self, std::span<const Value>) {
@@ -69,57 +71,108 @@ Value imageSrcSetter(Value self, std::span<const Value> a) {
     // Re-root before anything allocates: `self` is a plain copy, current only
     // at entry (embed.h's NativeFn contract).
     ev::Persistent receiver(self);
-    Value v = argAt(a, 0);
-    if (ev::isObject(v)) return ev::throwTypeError("img.src must be a string");
-    const std::string src = ev::toUtf8(v);  // ALLOCATES for a non-string input
+    const std::string src = hostDomString(argAt(a, 0));  // may run a toString()
 
     // Host pointers, read from the receiver's CURRENT address.
     HostNodeState* st = hostNodeStateOfValue(receiver.get());
     if (!st || !st->el) return ev::throwTypeError("img.src: the receiver is not an img");
 
     // The attribute, then the load: a stat and a header read here, the
-    // decode on the store's threads (layout/image_loading.h). Starting it
-    // here rather than at the next layout pass is what makes a detached image
-    // — three.js's ImageLoader never appends one — load at all, and what
-    // records the src as loaded, so the layout walk does not start it twice.
-    st->el->setAttribute("src", src);
-    loadHostImage(st->el, src);
+    // decode on the store's threads (layout/image_loading.h). An image with
+    // other sources to choose from waits for the checkpoint, when they are
+    // all there.
+    writeReflected(st->el, "src", src);
+    st = hostNodeStateOfValue(receiver.get());
+    if (st && st->el && !hasSourceSet(st->el)) layout::updateImageElement(st->el);
     return ev::undefined();
+}
+
+// The size it is drawn at, in CSS px, of an image that is rendered; else what
+// the attribute says, or its natural size.
+Value imageDimension(Value self, const char* attr, bool width) {
+    HostNodeState* st = hostNodeStateOfValue(self);
+    if (!st || !st->el) return ev::fromDouble(0);
+    dom::Element* el = st->el;
+    if (dom::isConnected(el)) {
+        if (engine::Engine* eng = hostEngine()) eng->flushLayoutForRead(el->document());
+        if (layout::isRenderedImage(el)) {
+            const auto& box = el->layoutBox().contentRect;
+            const double zoom = htmlayout::css::totalZoom(&el->computedStyle());
+            return ev::fromDouble(std::round((width ? box.width : box.height) / (zoom > 0 ? zoom : 1.0)));
+        }
+    }
+    double v = 0;
+    // (-0.5 is the integer 0, not a negative one; + 0.0 makes -0 of it 0.)
+    if (attributeNumber(el, attr, v) && v > -1) return ev::fromDouble(std::trunc(v) + 0.0);
+    return ev::fromDouble(width ? el->imageNaturalWidth() : el->imageNaturalHeight());
+}
+
+void writeDimension(dom::Element* el, const char* attr, double v) {
+    const uint32_t n = jsToUint32(v);
+    writeReflected(el, attr, std::to_string(n > 2147483647u ? 0u : n));
+}
+
+Value setImageDimension(Value self, const char* attr, Value v) {
+    const ev::Persistent receiver(self);
+    const double n = hostNumber(v);
+    HostNodeState* st = hostNodeStateOfValue(receiver.get());
+    if (st && st->el) writeDimension(st->el, attr, n);
+    return ev::undefined();
+}
+
+Value naturalDimension(Value self, bool width) {
+    HostNodeState* st = hostNodeStateOfValue(self);
+    if (!st || !st->el) return ev::fromDouble(0);
+    return ev::fromDouble(width ? st->el->imageNaturalWidth() : st->el->imageNaturalHeight());
+}
+
+Value imageComplete(Value self, std::span<const Value>) {
+    HostNodeState* st = hostNodeStateOfValue(self);
+    if (!st || !st->el) return ev::fromBool(false);
+    const dom::Element* el = st->el;
+    if (!el->hasAttribute("srcset") && el->getAttribute("src").empty()) return ev::fromBool(true);
+    return ev::fromBool(!el->imageChoice().due && el->imageComplete());
+}
+
+// The source it shows, as a URL.
+Value imageCurrentSrc(Value self, std::span<const Value>) {
+    HostNodeState* st = hostNodeStateOfValue(self);
+    if (!st || !st->el) return ev::fromUtf8("");
+    return ev::fromUtf8(resolvedUrl(st->el, st->el->imageProbedSrc()));
+}
+
+Value inputDimension(Value self, const char* attr, bool width) {
+    HostNodeState* st = hostNodeStateOfValue(self);
+    if (!st || !st->el || !dom::isImageButton(st->el)) return ev::fromDouble(0);
+    return imageDimension(self, attr, width);
 }
 
 }  // namespace
 
+void decorateInputPicture(ObjectBuilder& b) {
+    b.accessor(
+        "width", [](Value self, std::span<const Value>) { return inputDimension(self, "width", true); },
+        [](Value self, std::span<const Value> a) { return setImageDimension(self, "width", argAt(a, 0)); });
+    b.accessor(
+        "height", [](Value self, std::span<const Value>) { return inputDimension(self, "height", false); },
+        [](Value self, std::span<const Value> a) { return setImageDimension(self, "height", argAt(a, 0)); });
+}
+
 void decorateImageProto(ObjectBuilder& b) {
     b.accessor("src", imageSrcGetter, imageSrcSetter);
 
-    // The four numbers three.js reads. `width`/`height` are the used size and
-    // `naturalWidth`/`naturalHeight` the intrinsic one; nothing in this layer
-    // scales an image, so they are the same pair twice rather than a second
-    // stored value that could disagree with the first.
     b.accessor(
-        "width",
-        [](Value self, std::span<const Value>) { return sizeMember(self, &HostImage::width); },
-        nullptr);
+        "width", [](Value self, std::span<const Value>) { return imageDimension(self, "width", true); },
+        [](Value self, std::span<const Value> a) { return setImageDimension(self, "width", argAt(a, 0)); });
     b.accessor(
-        "height",
-        [](Value self, std::span<const Value>) { return sizeMember(self, &HostImage::height); },
-        nullptr);
+        "height", [](Value self, std::span<const Value>) { return imageDimension(self, "height", false); },
+        [](Value self, std::span<const Value> a) { return setImageDimension(self, "height", argAt(a, 0)); });
     b.accessor(
-        "naturalWidth",
-        [](Value self, std::span<const Value>) { return sizeMember(self, &HostImage::width); },
-        nullptr);
+        "naturalWidth", [](Value self, std::span<const Value>) { return naturalDimension(self, true); }, nullptr);
     b.accessor(
-        "naturalHeight",
-        [](Value self, std::span<const Value>) { return sizeMember(self, &HostImage::height); },
-        nullptr);
-
-    b.accessor(
-        "complete",
-        [](Value self, std::span<const Value>) {
-            const HostImage* img = imageStateOf(self);
-            return ev::fromBool(img && img->complete);
-        },
-        nullptr);
+        "naturalHeight", [](Value self, std::span<const Value>) { return naturalDimension(self, false); }, nullptr);
+    b.accessor("complete", imageComplete, nullptr);
+    b.accessor("currentSrc", imageCurrentSrc, nullptr);
 
     // decode(): the promise a loader awaits before it uses the pixels —
     // resolved when the decode off the page thread has landed (now, when it
@@ -133,14 +186,7 @@ void decorateImageProto(ObjectBuilder& b) {
                 ev::resolvePromise(p.get(), ev::undefined());
                 return;
             }
-            // Rooted: the Error lookup may allocate (builtins build lazily).
-            Rooted reason(ev::fromUtf8("EncodingError: the image could not be decoded"));
-            Value ctor = ev::globalValue("Error").value;
-            if (ev::isFunction(ctor)) {
-                const Value msg = reason.get();
-                ev::CallResult made = ev::construct(ctor, std::span<const Value>(&msg, 1));
-                if (!made.thrown) reason.set(made.value);
-            }
+            const ev::Persistent reason(hostMakeDomError("EncodingError", "the image could not be decoded"));
             ev::rejectPromise(p.get(), reason.get());
         };
         if (!st || !st->el) {
@@ -151,30 +197,27 @@ void decorateImageProto(ObjectBuilder& b) {
         layout::whenImageSettled(st->el, settle);
         return p.get();
     });
-
-    // Stored and ignored: there is no network here, so there is no origin to be
-    // cross. three.js assigns it on every ImageLoader load, and the assignment
-    // lands as an own property over this default, which is what the web does
-    // too.
-    {
-        Value nul = ev::null();
-        b.set("crossOrigin", nul);
-    }
 }
 
 namespace {
 
-// `new Image()` — a detached <img>, which is exactly what the web's
-// [[HTMLConstructor]] produces. The optional width/height arguments set the
-// element's LAYOUT box, not the decode, and this layer has no layout box for a
-// detached image: accepted and ignored, as they were before.
-Value imageConstructor(Value, std::span<const Value>) {
+// `new Image(width, height)`: a detached <img>, with those attributes when
+// they are given.
+Value imageConstructor(Value self, std::span<const Value> a) {
+    if (!ev::isObject(self)) return ev::throwTypeError("Image is a constructor: call it with new");
+    if (constructsCustomizedBuiltin(self)) return constructCustomizedBuiltin(self);
+    const bool sized[2] = {!argAt(a, 0).isUndefined(), !argAt(a, 1).isUndefined()};
+    const ev::Persistent second(argAt(a, 1));
+    const double w = sized[0] ? hostNumber(argAt(a, 0)) : 0;
+    const double h = sized[1] ? hostNumber(second.get()) : 0;
     dom::Document* doc = currentHostDocument();  // the caller's own
     if (!doc) return ev::throwError("new Image(): the engine has no document");
     dom::Element* el = doc->createElement("img");
     if (!el) return ev::throwError("new Image(): the document refused an <img>");
     HostNodeState* st = hostNodeStateFor(el);
     if (st) st->fromImageConstructor = true;
+    if (sized[0]) writeDimension(el, "width", w);
+    if (sized[1]) writeDimension(el, "height", h);
     return hostElementValue(el);
 }
 
@@ -188,6 +231,7 @@ void installImageGlobal() {
     g_imageClass.install("HTMLImageElement", 0, imageConstructor, decorateImageProto);
     g_imageClass.alias("Image");
     g_imageClass.inherit(htmlElementHostClass());
+    installReflection("HTMLImageElement", g_imageClass.prototype());
 }
 
 Value makeImageElementHandle(dom::Element* el) {
@@ -201,9 +245,8 @@ void primeImageFromMarkup(dom::Element* el) {
     // makes the size true before the program's first read (from the header)
     // and the decode under way — the same answer the markup path gives on the
     // web. The layout walk sees the src already loaded and leaves it.
-    const std::string src = el->getAttribute("src");
-    if (src.empty() || src == el->imageProbedSrc()) return;
-    loadHostImage(el, src);
+    if (!el->hasAttribute("src") && !hasSourceSet(el)) return;
+    layout::updateImageElement(el);
 }
 
 }  // namespace bro::bronze_host

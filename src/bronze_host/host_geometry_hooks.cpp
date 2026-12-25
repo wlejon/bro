@@ -27,8 +27,10 @@
 #include "dom/document.h"
 #include "dom/element.h"
 #include "engine/engine.h"
+#include "layout/svg_common.h"
 #include "layout/svg_geometry.h"
 
+#include <cmath>
 #include <span>
 
 namespace bro::bronze_host {
@@ -90,8 +92,10 @@ void installGeometryHooks() {
         dom::Element* el = hostElementOf(argAt(a, 0));
         gfx::Path path;
         gfx::Point at, along;
-        if (el && layout::svgElementPath(el, path))
-            gfx::PathMeasure(path, 0.01f, true).at(static_cast<float>(a.size() > 1 ? ev::toDouble(a[1]) : 0.0), at, along);
+        if (el && layout::svgElementPath(el, path)
+            && !gfx::PathMeasure(path, 0.01f, true).at(static_cast<float>(a.size() > 1 ? ev::toDouble(a[1]) : 0.0), at, along)
+            && !path.points().empty())
+            at = path.points()[0];   // one with no length is where it starts
         const double p[2] = {at.x, at.y};
         return numbersArray(p, 2);
     });
@@ -104,10 +108,9 @@ void installGeometryHooks() {
         const auto& style = el->computedStyle();
         const gfx::Point p{static_cast<float>(ev::toDouble(a[1])), static_cast<float>(ev::toDouble(a[2]))};
         if (boolAt(a, 3)) {
-            gfx::Stroke stroke;
-            const auto w = style.find("stroke-width");
-            stroke.width = w == style.end() ? 1.0f : std::strtof(w->second.c_str(), nullptr);
-            path = gfx::strokeOutline(path, stroke);
+            float w = 0, h = 0;
+            layout::svgcommon::viewportOf(el, w, h);
+            path = gfx::strokeOutline(path, layout::svgcommon::strokeOf(el, std::sqrt((w * w + h * h) * 0.5f), &path));
         } else if (const auto rule = style.find("fill-rule"); rule != style.end() && rule->second == "evenodd") {
             path.rule = gfx::FillRule::EvenOdd;
         }

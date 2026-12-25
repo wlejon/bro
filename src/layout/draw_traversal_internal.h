@@ -93,6 +93,9 @@ inline bromath::Color styleCurrentColor(const htmlayout::css::ComputedStyle& sty
     return c;
 }
 
+// A gradient's text with `color` where it says currentcolor.
+std::string withCurrentColor(std::string value, const htmlayout::css::ComputedStyle& style);
+
 // CSS image-rendering: pixelated / crisp-edges sample nearest, the rest
 // (auto, smooth, high-quality) smooth. Inherited, so the computed value is
 // the element's own.
@@ -124,9 +127,10 @@ std::vector<render::CssFilterParams> parseCSSFilter(const std::string& val,
 // CSS `mix-blend-mode` / `background-blend-mode` keyword → render::BlendMode.
 render::BlendMode parseBlendMode(const std::string& v);
 
-// CSS `clip-path: polygon(...)` → border-box-relative vertices (empty = no clip).
-std::vector<render::PointF> parseClipPathPolygon(
-    const std::string& val, float refW, float refH, float fontSize);
+// save() and clip to the style's clip-path, its reference box at (x, y).
+// False, and nothing saved, without one.
+bool pushClipPath(render::Renderer& renderer, const htmlayout::css::ComputedStyle& style,
+                  float x, float y, float w, float h);
 
 // ---------------------------------------------------------------------------
 // Overflow
@@ -234,10 +238,13 @@ dom::Element* absoluteContainingBlock(dom::Element* elem);
 dom::Element* fixedContainingBlock(dom::Element* elem);
 bool getZIndex(const htmlayout::css::ComputedStyle& s, int& outZ);
 bool createsStackingContext(dom::Element* elem, bool isRoot);
-// Whether a style masks its element by an image (mask-image: a gradient, an image).
+// Whether a style masks its element by an image (mask-image or mask-border).
 inline bool hasMaskImage(const htmlayout::css::ComputedStyle& s) {
-    auto it = s.find("mask-image");
-    return it != s.end() && !it->second.empty() && it->second != "none";
+    for (const char* name : {"mask-image", "mask-border-source"}) {
+        auto it = s.find(name);
+        if (it != s.end() && !it->second.empty() && it->second != "none") return true;
+    }
+    return false;
 }
 
 } // namespace bro::layout

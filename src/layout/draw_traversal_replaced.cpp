@@ -2,6 +2,7 @@
 // (form controls, video, terminal, remote view, <img>, ::before/::after/children).
 
 #include "layout/draw_traversal_internal.h"
+#include "layout/cue_paint.h"
 #include "layout/el_input.h"
 #include "layout/el_remote_view.h"
 #include "layout/el_select.h"
@@ -9,6 +10,7 @@
 #include "layout/el_textarea.h"
 #include "layout/el_video.h"
 #include "layout/line_clamp.h"
+#include "layout/math_paint.h"
 #include "layout/svg_image.h"
 #include "dom/element_geometry.h"
 #include "render/image_store.h"
@@ -16,6 +18,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <sstream>
+#include <utility>
 
 namespace bro::layout {
 
@@ -32,6 +35,7 @@ void DrawTraversal::paintReplacedContent(dom::Element* elem,
     // (IME, popups), so it is never moved for a document scroll.
     if (inputCtrl || elem->textareaControl() || elem->selectControl()) {
         spanPinned_ = true;
+        if (controlCb_ && controlCb_(elem, offsetX, offsetY)) return;
         const bool live = (inputCtrl && (inputCtrl->isFocused() || inputCtrl->isDragging())) ||
                           (elem->textareaControl() && elem->textareaControl()->isFocused());
         if (live) noteVolatile(SpanMiss::Control);
@@ -57,6 +61,10 @@ void DrawTraversal::paintReplacedContent(dom::Element* elem,
         if (auto ofIt = style.find("object-fit"); ofIt != style.end() && !ofIt->second.empty())
             videoFit = ofIt->second;
         videoCtrl->draw(renderer_, elem, box, offsetX, offsetY, videoFit);
+        if (videoCtrl->cues) {
+            videoCtrl->cues->draw(*renderer_, box.contentRect.x + offsetX, box.contentRect.y + offsetY,
+                                  box.contentRect.width, box.contentRect.height);
+        }
     }
     if (auto* termCtrl = elem->terminalControl()) {
         noteVolatile(terminalLayers_ && layerBreakCb_ ? SpanMiss::LayerBreak : SpanMiss::Terminal);
@@ -97,11 +105,10 @@ void DrawTraversal::paintReplacedContent(dom::Element* elem,
             if (lb.quad.w > 0 && lb.quad.h > 0) layerBreakCb_(lb);
         }
     }
-    // <img> replaced content.
+    // The picture of an <img> or an image button.
     const std::string& tag = elem->tagName();
-    if (tag == "img" || tag == "IMG") {
-        std::string src = elem->getAttribute("src");
-        if (!src.empty()) {
+    if (tag == "img" || tag == "IMG" || (inputCtrl && dom::isImageButton(elem))) {
+        if (elem->imageRequest() || !elem->getAttribute("src").empty()) {
             auto pic = elementPaintImage(elem, styleImageOriented(style));
             if (pic && (pic->isSvg ? !pic->svgMarkup.empty() : !pic->rgba.empty())) {
                 float ix = box.contentRect.x + offsetX;
@@ -117,15 +124,18 @@ void DrawTraversal::paintReplacedContent(dom::Element* elem,
                         fit = ofIt->second;
                     bool needClip = false;
                     if (fit != "fill" && imgW > 0 && imgH > 0) {
+                        // (A srcset's 2x picture is half its pixels wide.)
+                        const double density = std::as_const(*elem).imageChoice().density;
+                        const float natural = density > 0 ? static_cast<float>(1.0 / density) : 1.0f;
                         float fitScale = 1.0f;
                         if (fit == "contain") {
                             fitScale = std::min(iw / imgW, ih / imgH);
                         } else if (fit == "cover") {
                             fitScale = std::max(iw / imgW, ih / imgH);
                         } else if (fit == "none") {
-                            fitScale = 1.0f;
+                            fitScale = natural;
                         } else if (fit == "scale-down") {
-                            fitScale = std::min(1.0f, std::min(iw / imgW, ih / imgH));
+                            fitScale = std::min(natural, std::min(iw / imgW, ih / imgH));
                         }
                         dw = imgW * fitScale;
                         dh = imgH * fitScale;
@@ -158,7 +168,7 @@ void DrawTraversal::paintReplacedContent(dom::Element* elem,
 
                     if (needClip) { renderer_->save(); renderer_->setClip(ix, iy, iw, ih); }
                     if (pic->isSvg) {
-                        paintSvgImage(renderer_, *pic, dx, dy, dw, dh);
+                        if (paintSvgImage(renderer_, *pic, dx, dy, dw, dh)) noteVolatile(SpanMiss::AnimatedImage);
                     } else {
                         renderer_->drawPicture(render::pictureOf(pic), 0, 0, imgW, imgH,
                                                     dx, dy, dw, dh, styleImageSampling(style));
@@ -170,17 +180,47 @@ void DrawTraversal::paintReplacedContent(dom::Element* elem,
     }
 }
 
+ChildIndex* DrawTraversal::childIndexOf(const dom::Element* elem) {
+    if (!ChildIndex::wanted(elem)) return nullptr;
+    auto& index = childIndexes_[elem];
+    if (!index || index->ownerId != elem->nodeId()) {
+        index = std::make_unique<ChildIndex>();
+        index->ownerId = elem->nodeId();
+    }
+    index->lastDraw = drawCount_;
+    return index->refresh(elem) ? index.get() : nullptr;
+}
+
 void DrawTraversal::paintContent(dom::Element* elem, const htmlayout::css::ComputedStyle& style,
                                  const htmlayout::layout::LayoutBox& box, bool visible, float childOffsetX,
                                  float childOffsetY) {
     if (visible && !box.partBoxes.empty()) paintPartBoxes(elem, box, childOffsetX, childOffsetY);
+    if (visible && box.math)
+        paintMath(renderer_, *box.math, maskText_ ? cfromColor8({0, 0, 0, 255}) : styleCurrentColor(style), childOffsetX, childOffsetY);
     if (visible) drawPseudo(elem, "before", childOffsetX, childOffsetY);
 
-    if (!elem->textareaControl() && !elem->selectControl()) {
+    // Under a clip, a long list's children that can show in it (paintElement
+    // would cull the rest, by the same measure).
+    ChildIndex* index = nullptr;
+    // (Not printed, where footnotes' calls are among them.)
+    if (!elem->textareaControl() && !elem->selectControl() && !clipRectStack_.empty() &&
+        clipRectStack_.back().depth == transformDepth_ && !dom::Element::anyFootnoteCall())
+        index = childIndexOf(elem);
+    if (index) {
+        constexpr float kReach = SpanKey::kCullSlack + 1.0f;
+        const float top = clipRectStack_.back().y - kReach - childOffsetY;
+        const float bottom = top + clipRectStack_.back().h + 2.0f * kReach;
+        const auto& kids = elem->childNodes();
+        index->forEachBetween(top, bottom, [&](size_t i) { drawNode(kids[i], childOffsetX, childOffsetY); });
+        for (uint32_t i : index->floats()) drawNode(kids[i], childOffsetX, childOffsetY);
+    } else if (!elem->textareaControl() && !elem->selectControl()) {
         std::vector<dom::Node*> floatedChildren;
         for (auto* child : elem->composedChildNodes()) {
             if (child && child->nodeType() == dom::NodeType::Element) {
-                auto& cs = static_cast<dom::Element*>(child)->computedStyle();
+                auto* childElem = static_cast<dom::Element*>(child);
+                if (visible && childElem->hasFootnoteCall())
+                    drawPseudo(childElem, "footnote-call", childOffsetX, childOffsetY);
+                auto& cs = childElem->computedStyle();
                 auto fIt = cs.find("float");
                 if (fIt != cs.end() && fIt->second != "none" &&
                     !fIt->second.empty()) {
