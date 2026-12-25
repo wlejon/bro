@@ -465,16 +465,15 @@ void Engine::Impl::windowHostFocus(WindowHost& h, dom::Element* nextEl) {
     if (newInput) {
         newInput->setFocused(true);
         if (newInput->isTextType(nextEl)) {
-            std::string v = dom::editText(nextEl);
-            newInput->setCursorPos(static_cast<int>(v.size()));
+            newInput->selectAll();
             safeStartTextInput(h.window.get());
         } else {
             safeStopTextInput(h.window.get());
         }
     } else if (newTa) {
         newTa->setFocused(true);
-        std::string v = dom::editText(nextEl);
-        newTa->setCursorPos(static_cast<int>(v.size()));
+        if (newTa->selectionStart() == 0 && newTa->selectionEnd() == 0)
+            newTa->setCursorPos(static_cast<int>(dom::editText(nextEl).size()));
         safeStartTextInput(h.window.get());
     } else {
         safeStopTextInput(h.window.get());

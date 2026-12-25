@@ -26,8 +26,10 @@
 // load() fails, duration stays NaN.
 //
 // VideoEncoder writes a WebM or MP4 file with a video track, VP9 encoded on the CPU
-// (libvpx) or AV1 encoded by the GPU's hardware encoder (`codec: 'av1'`,
-// brovideo), and an optional Opus audio track. Frames are RGBA in; audio is
+// (libvpx), AV1 encoded by the GPU's hardware encoder (`codec: 'av1'`,
+// brovideo) or H.264 (`codec: 'h264'`), and an optional Opus or AAC audio track.
+// For a film to be sent to people, `codec: 'h264'` into an .mp4: phones,
+// televisions and QuickTime play that, and not always the others. Frames are RGBA in; audio is
 // caller-provided interleaved float PCM (libopus). The audio track is only
 // created when audioSampleRate is set in the constructor config.
 //
@@ -58,8 +60,8 @@
 //
 // Required:
 //   path, output file path (string). One that ends in .mp4, .m4v, .m4a or
-//                   .mov is an MP4 file with the same tracks (VP9 or AV1, and
-//                   Opus); any other name is a WebM file.
+//                   .mov is an MP4 file with the same tracks (and H.264
+//                   and AAC, which go into nothing else); any other name is a WebM file.
 //   width,
 //   height, frame size in pixels. Both must be even (4:2:0 chroma)
 //                   and at most 16384.
@@ -69,7 +71,10 @@
 //                   dropping frames there is no track for.
 //
 // Optional:
-//   codec, 'vp9' (default) | 'av1'. 'vp9' is libvpx on the CPU. 'av1' is
+//   codec, 'vp9' (default) | 'av1' | 'h264'. 'h264' is the system's encoder
+//                   (Media Foundation, VideoToolbox, VA-API), hardware
+//                   where there is one, at a constant `bitrateKbps`, into
+//                   .mp4 or .mov. 'vp9' is libvpx on the CPU. 'av1' is
 //                   the GPU's hardware encoder through brovideo (Media
 //                   Foundation on Windows, VA-API on Linux), at a constant
 //                   `bitrateKbps`; quality and threads do not apply. There
@@ -104,7 +109,7 @@
 //   fpsDen, fps denominator if you need a non-integer rate
 //                   (e.g. fps=24000, fpsDen=1001 for 23.976). Default 1.
 //   bitrateKbps, VBR target. Default auto: ~0.07 bits/pixel/frame,
-//                   clamped to [200, 8000].
+//                   clamped to [200, 8000]; for 'h264' ~0.12, up to 24000.
 //   keyframeIntervalSec, max gap between keyframes (default 2). The
 //                   encoder may insert extra keyframes on top of this.
 //   quality, 'realtime' | 'good' | 'best' (default 'good').
@@ -120,10 +125,13 @@
 //                   a phone does. 0 writes no rotation metadata at all, so
 //                   an ordinary file is unchanged. Anything that is not a
 //                   quarter turn is ignored.
-//   audioSampleRate, 8000 / 12000 / 16000 / 24000 / 48000. Set to enable
-//                      the Opus audio track; 0 (default) = no audio.
+//   audioCodec, 'opus' (default) | 'aac' (default with 'h264'; into .mp4,
+//                      .mov and .m4a). AAC-LC by broaudio's encoder.
+//   audioSampleRate, 8000 / 12000 / 16000 / 24000 / 48000, for AAC 44100 and
+//                      the others of its rates too. Set to enable the audio
+//                      track; 0 (default) = no audio.
 //   audioChannels, 1 (mono) or 2 (stereo). Default 2.
-//   audioBitrateKbps, Opus VBR target. Default 96.
+//   audioBitrateKbps, VBR target. Default 96; for AAC 80 a channel.
 //   faststart, of an MP4: its header comes first, so that it plays over a
 //                   network before all of it is there (default true). It is
 //                   put there by finish(). false leaves it at the end.

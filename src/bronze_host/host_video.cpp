@@ -79,7 +79,7 @@ struct HostVideoEncoder {
     int width = 0;
     int height = 0;
     int audioChannels = 0;  // 0 = the file has no audio track
-    std::string codec;      // "vp9" / "av1"; "" for a sound-only file
+    std::string codec;      // "vp9" / "av1" / "h264"; "" for a sound-only file
     std::string backend;    // what encodes the video (WebmEncoder::backend)
     std::string lastErr;
     // The last viewport frame, rendered and submitted but not yet read back
@@ -547,11 +547,15 @@ Value videoEncoderCtor(Value, std::span<const Value> a) {
     cfg.quality = parseQuality(r.getStr("quality"));
     cfg.audioSampleRate = r.getInt("audioSampleRate", 0);
     cfg.audioChannels = r.getInt("audioChannels", 2);
-    cfg.audioBitrateKbps = r.getInt("audioBitrateKbps", 96);
     const std::string codec = r.getStr("codec");
     if (codec.empty() || codec == "vp9") cfg.codec = video::WebmEncoder::Codec::VP9;
     else if (codec == "av1") cfg.codec = video::WebmEncoder::Codec::AV1;
-    else return ev::throwTypeError("VideoEncoder: `codec` must be 'vp9' or 'av1', not '" + codec + "'");
+    else if (codec == "h264") cfg.codec = video::WebmEncoder::Codec::H264;
+    else return ev::throwTypeError("VideoEncoder: `codec` must be 'vp9', 'av1' or 'h264', not '" + codec + "'");
+    const std::string sound = r.getStr("audioCodec");
+    if (sound == "aac" || (sound.empty() && codec == "h264")) cfg.sound = video::WebmEncoder::Sound::AAC;
+    else if (!sound.empty() && sound != "opus") return ev::throwTypeError("VideoEncoder: `audioCodec` must be 'opus' or 'aac', not '" + sound + "'");
+    cfg.audioBitrateKbps = r.getInt("audioBitrateKbps", cfg.sound == video::WebmEncoder::Sound::AAC ? 80 * cfg.audioChannels : 96);
     const auto flag = [&r](const char* name, bool unsaid) {
         const Value v = ev::getProperty(r.cfg.get(), name);
         return ev::isUndefined(v) || ev::isNull(v) ? unsaid : ev::toBool(v);
@@ -568,7 +572,7 @@ Value videoEncoderCtor(Value, std::span<const Value> a) {
 
     auto* d = new HostVideoEncoder();
     d->backend = enc->backend();
-    d->codec = d->backend.empty() ? "" : (cfg.codec == video::WebmEncoder::Codec::AV1 ? "av1" : "vp9");
+    d->codec = d->backend.empty() ? "" : (codec.empty() ? "vp9" : codec);
     d->enc = std::move(enc);
     d->width = cfg.width;
     d->height = cfg.height;

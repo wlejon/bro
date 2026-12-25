@@ -1,6 +1,7 @@
 #include "video/webm_encoder_internal.h"
 
 #include "video/av1_obu.h"
+#include "video/avc_config.h"
 #include "video/rgba_to_yuv.h"
 
 #include <algorithm>
@@ -113,32 +114,64 @@ bool WebmEncoderImpl::initVideoCodec(std::string* err) {
     return true;
 }
 
-// AV1 in hardware: brovideo's encoder for this machine (no software
-// fallback: there is no software AV1 encoder here, and VP9 is the
-// software path). Its packets are temporal units of OBUs, one a frame.
+// AV1 and H.264: brovideo's encoder for this machine, one packet a frame.
+// AV1 has no software fallback (there is none here, and VP9 is the software
+// path); its packets are temporal units of OBUs. H.264's are Annex B.
 bool WebmEncoderImpl::initHardwareCodec(std::string* err) {
     brovideo::EncoderConfig ec;
-    ec.codec = brovideo::Codec::AV1;
+    const bool h264 = cfg_.codec == Codec::H264;
+    ec.codec = h264 ? brovideo::Codec::H264 : brovideo::Codec::AV1;
     ec.color = cfg_.hdr ? brovideo::ColorSpace::Bt2100Pq : brovideo::ColorSpace::Bt709;
     ec.width = static_cast<uint32_t>(cfg_.width);
     ec.height = static_cast<uint32_t>(cfg_.height);
     ec.fps = static_cast<uint32_t>(std::max(1, (cfg_.fpsNum + cfg_.fpsDen / 2) / cfg_.fpsDen));
     ec.bitrate_kbps = static_cast<uint32_t>(cfg_.targetBitrateKbps);
-    ec.allow_software = false;
+    ec.allow_software = h264;
     std::string e;
     hw_ = brovideo::create_encoder(ec, &e);
     if (!hw_) {
-        setErr("no hardware AV1 encoder: " + e);
+        setErr((h264 ? "no H.264 encoder: " : "no hardware AV1 encoder: ") + e);
         if (err) *err = lastErr_;
         return false;
     }
     backend_ = hw_->info().description;
-    if (backend_.empty()) backend_ = "hardware av1";
+    if (backend_.empty()) backend_ = h264 ? "h264" : "hardware av1";
     hwInited_ = true;
     return true;
 }
 
+bool WebmEncoderImpl::initAacTrack() {
+    std::string why;
+    aacEnc_ = broaudio::AacEncoder::create({cfg_.audioSampleRate, cfg_.audioChannels, cfg_.audioBitrateKbps * 1000}, &why);
+    if (!aacEnc_) {
+        setErr(why);
+        return false;
+    }
+    WriterTrack t;
+    t.info.id = audioTrackId_;
+    t.info.kind = TrackKind::Audio;
+    t.info.codec = video::Codec::AAC;
+    t.info.sampleRate = static_cast<uint32_t>(cfg_.audioSampleRate);
+    t.info.channels = static_cast<uint32_t>(cfg_.audioChannels);
+    t.info.codecPrivate = aacEnc_->config();
+    t.delay = static_cast<int64_t>(broaudio::AacEncoder::kDelay) * 1'000'000'000LL / cfg_.audioSampleRate;
+    writerTracks_.push_back(std::move(t));
+    audioFrameSize_ = broaudio::AacEncoder::kFrames;
+    return true;
+}
+
+// Packets as they come, one after another; `over` frames at the end of the last are nothing.
+void WebmEncoderImpl::enqueueAac(const std::vector<std::vector<uint8_t>>& packets, int over) {
+    for (const std::vector<uint8_t>& p : packets) {
+        const uint64_t pts = static_cast<uint64_t>(audioFramesEncoded_) * 1'000'000'000ULL / static_cast<uint64_t>(cfg_.audioSampleRate);
+        const int64_t discard = &p == &packets.back() ? static_cast<int64_t>(over) * 1'000'000'000LL / cfg_.audioSampleRate : 0;
+        enqueuePacket(pts, audioTrackId_, /*isKey=*/true, p.data(), p.size(), discard);
+        audioFramesEncoded_ += audioFrameSize_;
+    }
+}
+
 bool WebmEncoderImpl::initAudioTrack() {
+    if (cfg_.sound == Sound::AAC) return initAacTrack();
     if (!isOpusSampleRate(cfg_.audioSampleRate)) {
         setErr("audioSampleRate must be 8000, 12000, 16000, 24000, or 48000");
         return false;
@@ -239,9 +272,9 @@ void WebmEncoderImpl::encodeLoop() {
     }
 }
 
-// One frame through the hardware encoder into a Block: its temporal
-// delimiter dropped, the first keyframe's sequence header kept for the
-// track's CodecPrivate.
+// One frame through the system's encoder into a packet as the file has it:
+// AV1's temporal delimiter dropped, H.264's units with their lengths. The
+// first keyframe says the track's CodecPrivate.
 bool WebmEncoderImpl::encodeHardware(const std::vector<uint8_t>& rgba, std::string& e) {
     const uint64_t ptsNs = frameIndex_ * static_cast<uint64_t>(cfg_.fpsDen) * 1'000'000'000ULL /
                            static_cast<uint64_t>(cfg_.fpsNum);
@@ -266,18 +299,27 @@ bool WebmEncoderImpl::encodeHardware(const std::vector<uint8_t>& rgba, std::stri
     std::string why;
     // (The frame stays ours until encode returns, so its release is nothing.)
     if (!hw_->encode(f, frameIndex_ % kfEvery == 0, [] {}, pkt, &why)) {
-        e = "hardware AV1 encode failed: " + why;
+        e = "the encoder failed: " + why;
         return false;
     }
-    if (pkt.keyframe && av1Private_.empty()) av1Private_ = av1CodecPrivate(pkt.data);
-    const std::vector<uint8_t> block = av1BlockFromTemporalUnit(pkt.data);
+    const bool h264 = cfg_.codec == Codec::H264;
+    if (!described_) {
+        std::vector<uint8_t> about = !pkt.keyframe ? std::vector<uint8_t>{} : h264 ? avcCodecPrivate(pkt.data) : av1CodecPrivate(pkt.data);
+        if (about.empty()) {
+            e = "the first picture does not say how it is coded";
+            return false;
+        }
+        std::lock_guard<std::mutex> lock(packetMutex_);
+        writer_->setCodecPrivate(videoTrackId_, std::move(about));
+        described_ = true;
+    }
+    const std::vector<uint8_t> block = h264 ? avcSample(pkt.data) : av1BlockFromTemporalUnit(pkt.data);
     if (block.empty()) {
-        e = "hardware AV1 encode: a packet that is not OBUs";
+        e = "the encoder gave no picture";
         return false;
     }
     enqueuePacket(ptsNs, videoTrackId_, pkt.keyframe, block.data(), block.size());
     ++frameIndex_;
-    ++framesQueuedHw_;
     return true;
 }
 
