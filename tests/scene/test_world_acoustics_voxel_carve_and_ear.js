@@ -85,6 +85,15 @@
     const replayCapture = bro.audio.stopCapture();
     assert(replayCapture && replayCapture.events.length >= 1, 'expected captured excitation event');
 
+    // A knock on wood is over long before the room's tail is, which steel's own ring would hide.
+    const knock = bro.audio.createEmitter({ material: 'wood', shape: 'box', size: 0.4, mass: 3.0, position: [0.0, 1.8, 0.0] });
+    bro.audio.startCapture();
+    knock.excite('impact', 1.8, { contactHardness: 0.9 });
+    advanceTime(16);
+    flush();
+    const knockCapture = bro.audio.stopCapture();
+    knock.destroy();
+
     // Helper: pump acoustics ticks with listener at `lpos` facing emitter
     const pumpAcoustics = (lpos, frames = 4) => {
         const dx = -lpos[0], dy = 1.8 - lpos[1], dz = -lpos[2];
@@ -127,7 +136,7 @@
     const loudSealed = bro.ear.loudness(pcmSealed);
 
     // Render offline indoor replay (acoustics: true vs acoustics: false) to verify early reflections + FDN tail
-    const pcmInWet = bro.audio.renderReplay(replayCapture, {
+    const pcmInWet = bro.audio.renderReplay(knockCapture, {
         listener: [0.0, 1.8, 1.2],
         listenerForward: [0, 0, -1],
         duration: 0.8,
@@ -135,7 +144,7 @@
         stereo: true,
         acoustics: true,
     });
-    const pcmInDry = bro.audio.renderReplay(replayCapture, {
+    const pcmInDry = bro.audio.renderReplay(knockCapture, {
         listener: [0.0, 1.8, 1.2],
         listenerForward: [0, 0, -1],
         duration: 0.8,
@@ -212,7 +221,7 @@
         `expected open doorway Zwicker Nmax loudness > sealed (${loudOpen.Nmax} vs ${loudSealed.Nmax})`);
     assert(earOpen.centroidHz > earSealed.centroidHz,
         `expected open doorway replay brighter than sealed (${earOpen.centroidHz} vs ${earSealed.centroidHz})`);
-    assert(tailWet > tailDry * 1.15,
+    assert(tailWet > 0.0005 && tailWet > tailDry * 4,
         `expected indoor acoustics:true reverb tail (${tailWet}) > dry (${tailDry})`);
 
     voxBind.unbind();
