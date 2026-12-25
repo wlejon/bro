@@ -331,7 +331,7 @@ bool SceneRenderer::blendedOverflowed() const { return vkBridge_ && vkBridge_->l
 
 bool SceneRenderer::lastRenderOverflowed() { return vkBridge_ && vkBridge_->lastRenderOverflowed(); }
 
-void SceneRenderer::timeGpuPasses() { vk::SceneGpuTimer::timePasses(); }
+bool SceneRenderer::timeGpuPasses(bool on) { return vk::SceneGpuTimer::timePasses(on); }
 
 void SceneRenderer::countDraws() { vk::SceneDrawStats::enable(); }
 

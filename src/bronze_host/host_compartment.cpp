@@ -17,7 +17,9 @@
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_membrane.h"
+#include "bronze_host/host_realm_link.h"
 #include "bronze_host/host_runtime.h"
+#include "bronze_host/host_scheduler.h"
 #include "engine/app_permissions.h"
 #include "engine/app_runtime.h"
 #include "engine/engine.h"
@@ -400,6 +402,9 @@ void destroyCompartment(Compartment* c, const std::string& why) {
         for (auto h = c->teardownHooks.rbegin(); h != c->teardownHooks.rend(); ++h)
             if (*h) (*h)();
         c->teardownHooks.clear();
+        // Its ports, locks, shared workers and place as a service worker's client.
+        endRealmSharing();
+        dropRealmHooks(c->id);
         if (!c->aotDir.empty()) {
             bronze::embed::writeInlineCacheHarvests();
             settleAotHarvestsForDir(c->aotDir);
@@ -412,6 +417,7 @@ void destroyCompartment(Compartment* c, const std::string& why) {
     clearParsedDocumentsForCompartment(c->id);
     clearWindowProxies(c->id);
     clearCustomElementsForCompartment(c->id);
+    dropScheduledTasks(c->id);
     dropObserverState(c->id);
     if (auto* eng = hostEngine(); eng && eng->onDropCompartment()) {
         eng->onDropCompartment()(c->id);

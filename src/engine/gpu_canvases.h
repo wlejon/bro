@@ -1,8 +1,8 @@
 #pragma once
 
-// The canvases the GPU draws for script: getContext('webgl' / 'webgl2')
-// contexts and getContext('kernel') displays. Each is the engine's, kept as
-// long as its canvas lives, in the document or out of it.
+// The canvases the GPU draws for script: getContext('webgl' / 'webgl2') and
+// getContext('webgpu') contexts and getContext('kernel') displays. Each is the
+// engine's, kept as long as its canvas lives, in the document or out of it.
 
 #include <cstdint>
 #include <memory>
@@ -11,6 +11,7 @@
 namespace bro::dom { class Document; class Element; }
 namespace bro::render { class KernelCanvas; class KernelCanvasBlit; }
 namespace bro::webgl { class WebGL2RenderingContext; class WebGLThread; struct ContextAttributes; }
+namespace bro::webgpu { class GPUCanvasContext; }
 
 namespace bro::engine {
 
@@ -34,6 +35,19 @@ public:
         uint32_t elementId = 0;
     };
 
+    struct WebGPU {
+        std::shared_ptr<webgpu::GPUCanvasContext> context;
+        dom::Element* element = nullptr;  // non-owning
+        dom::Document* document = nullptr;
+        uint32_t elementId = 0;
+    };
+    /// What the script side of WebGPU is called for, once a page has touched it.
+    struct WebGPUHooks {
+        void (*turn)() = nullptr;      // a turn of the event loop: its promises, errors and events
+        bool (*waiting)() = nullptr;   // something of its is under way, so turns are wanted
+        void (*end)() = nullptr;       // the page is going, and its devices with it
+    };
+
     explicit GpuCanvases(Engine& engine);
     ~GpuCanvases();
     GpuCanvases(const GpuCanvases&) = delete;
@@ -46,10 +60,17 @@ public:
                                                int version = 2);
     /// The canvas's kernel display, made on first call. Null without a GPU.
     render::KernelCanvas* createKernel(dom::Element* canvas);
+    /// The canvas's 'webgpu' context, made on first call at the size its
+    /// width and height attributes give. Null without a GPU.
+    std::shared_ptr<webgpu::GPUCanvasContext> createWebGPU(dom::Element* canvas);
+
+    void setWebGPUHooks(const WebGPUHooks& hooks) { webgpuHooks_ = hooks; }
+    bool webgpuWaiting() const { return webgpuHooks_.waiting && webgpuHooks_.waiting(); }
 
     // The context or display drawn for a layer's canvas, while it lives.
     webgl::WebGL2RenderingContext* webglFor(uint32_t elementId) const;
     render::KernelCanvas* kernelFor(uint32_t elementId) const;
+    webgpu::GPUCanvasContext* webgpuFor(uint32_t elementId) const;
 
     // Drop the contexts whose canvas is gone. A canvas out of the document
     // keeps its context, as in a browser: put back, it shows what it drew.
@@ -58,7 +79,8 @@ public:
     // height attributes, else its box.
     void syncSizes();
     // Fire the webglcontextlost / webglcontextrestored events a context owes
-    // its canvas (WEBGL_lose_context), a task after the call that caused them.
+    // its canvas (WEBGL_lose_context), a task after the call that caused them,
+    // and give WebGPU its turn.
     void pumpContextEvents();
 
     // The composite under way is the live loop's frame (not a capture, a
@@ -80,6 +102,8 @@ private:
     Engine& engine_;
     std::vector<WebGL> webgl_;
     std::vector<Kernel> kernels_;
+    std::vector<WebGPU> webgpu_;
+    WebGPUHooks webgpuHooks_;
     bool framesMayLag_ = false;
     // The thread every WebGL context's backend lives on: made with the first
     // context, kept until shutdown (after the contexts, before the device).

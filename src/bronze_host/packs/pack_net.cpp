@@ -5,6 +5,7 @@
 
 #include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_js_modules.h"
+#include "bronze_host/host_rtc.h"
 #include "engine/engine.h"
 #include "net/bronze_api/net_capsule_api.h"
 #include "net/net_service.h"
@@ -86,9 +87,18 @@ void attachNetEngine(engine::Engine& engine) {
     engine.setSubsystemActive("steam", false);
 }
 
-void installNetRealm(engine::Engine*) {
+void installNetRealm(engine::Engine* engine) {
     setNetPollHooks(&pollNetPackImpl, &releaseNetStatePackImpl);
     installNetSyncModule();
+    installRtcModule();
+    static engine::Engine* s_hooked = nullptr;
+    if (engine && s_hooked != engine) {
+        s_hooked = engine;
+        engine->addBackgroundStopHook([] {
+            closeRtcConnections();
+            s_hooked = nullptr;
+        });
+    }
     ev::GlobalValue broG = ev::globalValue("bro");
     if (broG.found && ev::isObject(broG.value)) {
         ev::Persistent broRoot(broG.value);
@@ -126,7 +136,7 @@ const PackExtension* netExtension() {
         .installWorker = &installNetWorker,
         .tickWorker = nullptr,
         .shutdownWorker = &releaseNetStatePackImpl,
-        .shutdownForReload = nullptr,
+        .shutdownForReload = &resetRtcModule,
     };
     return &kExt;
 }

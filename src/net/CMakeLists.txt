@@ -6,6 +6,10 @@ add_library(bro_net STATIC
     net_service.cpp
     capsule.cpp
     udp_socket.cpp
+    rtc/connection.cpp
+    rtc/link.cpp
+    rtc/names.cpp
+    rtc/rtp_payload.cpp
     rtc/session/data_transport.cpp
     rtc/session/jsep.cpp
     rtc/session/jsep_apply.cpp

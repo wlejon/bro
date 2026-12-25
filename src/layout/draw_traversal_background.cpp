@@ -4,6 +4,7 @@
 
 #include "layout/draw_traversal_internal.h"
 #include "layout/svg_image.h"
+#include "dom/anchor_follow.h"
 #include "render/image_store.h"
 
 #include <algorithm>
@@ -52,7 +53,9 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float bx, float by, float
             paintTextMask(pb.elem, cx, cy);
         } else {
             const bool was = std::exchange(maskText_, true);
-            drawPseudo(pb.host, &box == &pb.host->pseudoBox("before") ? "before" : "after", cx - box.contentRect.x, cy - box.contentRect.y);
+            const dom::AbsolutePoint drawn = dom::anchorOffset(box);   // drawPseudo adds it
+            drawPseudo(pb.host, &box == &pb.host->pseudoBox("before") ? "before" : "after",
+                       cx - box.contentRect.x - drawn.x, cy - box.contentRect.y - drawn.y);
             maskText_ = was;
         }
         renderer_->restore();

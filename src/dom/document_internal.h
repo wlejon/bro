@@ -55,6 +55,10 @@ inline uint8_t propFlags(const std::string& p) {
             "border-bottom-left-radius", "border-bottom-right-radius",
             "opacity", "transform", "transform-origin", "transform-style",
             "translate", "rotate", "scale",
+            "offset-path", "offset-distance", "offset-rotate", "offset-anchor", "offset-position",
+            "animation-timeline", "animation-range-start", "animation-range-end",
+            "scroll-timeline-name", "scroll-timeline-axis", "view-timeline-name", "view-timeline-axis",
+            "view-timeline-inset", "timeline-scope",
             "perspective", "perspective-origin", "backface-visibility",
             "transition", "transition-property", "transition-duration",
             "transition-timing-function", "transition-delay",
@@ -65,6 +69,7 @@ inline uint8_t propFlags(const std::string& p) {
             "cursor", "text-decoration", "text-decoration-color",
             "text-decoration-line", "text-decoration-style",
             "text-decoration-thickness", "text-underline-offset",
+            "text-underline-position", "text-decoration-skip-ink",
             "filter", "backdrop-filter", "visibility", "pointer-events",
             "z-index", "user-select", "-webkit-user-select",
             "caret-color", "accent-color", "fill", "stroke", "stroke-width",
@@ -86,6 +91,9 @@ inline uint8_t propFlags(const std::string& p) {
             "text-transform", "text-rendering", "-webkit-text-fill-color",
             "text-emphasis-color", "text-orientation", "writing-mode",
             "white-space", "word-break", "word-wrap", "overflow-wrap", "hyphens",
+            "hyphenate-character", "hyphenate-limit-chars", "line-break", "hanging-punctuation",
+            "text-emphasis-style", "text-emphasis-position", "text-wrap-style",
+            "text-decoration-skip-ink", "text-underline-offset", "text-underline-position",
             "tab-size", "quotes", "orphans", "widows",
             "list-style", "list-style-image", "list-style-position",
             "list-style-type",
@@ -128,8 +136,16 @@ struct StyleChange {
 // cached bounds (see Element::markHitBoundsDirty).
 inline bool hitTransformChanged(const htmlayout::css::ComputedStyle& a,
                                 const htmlayout::css::ComputedStyle& b) {
-    static const char* kProps[] = {"transform", "transform-origin", "translate", "rotate", "scale"};
+    static const char* kProps[] = {"transform", "transform-origin", "translate", "rotate", "scale", "offset-path"};
     for (const char* k : kProps) {
+        auto ia = a.find(k), ib = b.find(k);
+        const bool ha = ia != a.end(), hb = ib != b.end();
+        if (ha != hb || (ha && ia->second != ib->second)) return true;
+    }
+    // Where on its offset-path it is: read only for a box that has one.
+    auto path = b.find("offset-path");
+    if (path == b.end() || path->second.empty() || path->second == "none") return false;
+    for (const char* k : {"offset-distance", "offset-rotate", "offset-anchor", "offset-position"}) {
         auto ia = a.find(k), ib = b.find(k);
         const bool ha = ia != a.end(), hb = ib != b.end();
         if (ha != hb || (ha && ia->second != ib->second)) return true;

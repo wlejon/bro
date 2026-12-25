@@ -468,6 +468,79 @@ marker {
     overflow: hidden;
 }
 
+)CSS" R"CSS(
+/* ---------- View transitions ---------- */
+
+/* engine/view_transitions.cpp sets the --ua-vt- values on each pseudo-element
+   as it resolves: where a captured element is, and what the parts of its
+   group take from the group's own animation. */
+:root {
+    view-transition-name: root;
+}
+
+::view-transition {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+}
+
+::view-transition-group(*) {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: var(--ua-vt-width);
+    height: var(--ua-vt-height);
+    transform: var(--ua-vt-transform);
+    mix-blend-mode: var(--ua-vt-blend);
+    backdrop-filter: var(--ua-vt-backdrop);
+    animation-name: var(--ua-vt-animation);
+    animation-duration: 0.25s;
+    animation-fill-mode: both;
+}
+
+::view-transition-image-pair(*) {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    isolation: var(--ua-vt-isolation);
+    animation-duration: var(--ua-vt-duration);
+    animation-delay: var(--ua-vt-delay);
+    animation-timing-function: var(--ua-vt-timing);
+    animation-fill-mode: var(--ua-vt-fill);
+}
+
+::view-transition-old(*),
+::view-transition-new(*) {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: auto;
+    mix-blend-mode: var(--ua-vt-blend);
+    animation-name: var(--ua-vt-animation);
+    animation-duration: var(--ua-vt-duration);
+    animation-delay: var(--ua-vt-delay);
+    animation-timing-function: var(--ua-vt-timing);
+    animation-fill-mode: var(--ua-vt-fill);
+}
+
+@keyframes -ua-view-transition-fade-out {
+    to { opacity: 0; }
+}
+
+@keyframes -ua-view-transition-fade-in {
+    from { opacity: 0; }
+}
+
+/* Its values are each group's own: where its old picture was. */
+@keyframes -ua-view-transition-group {
+    from { transform: none; width: 0; height: 0; }
+}
+
 )CSS";
 
 } // namespace bro::engine

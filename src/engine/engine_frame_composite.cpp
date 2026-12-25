@@ -26,6 +26,7 @@
 #include "util/log.h"
 #include "util/boot_trace.h"
 #include "webgl/webgl2_context.h"
+#include "webgpu/gpu/canvas_context.h"
 
 #include "scene/scene_graph.h"
 #include "scene/scene_renderer.h"
@@ -344,6 +345,15 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
                     if (vulkanContext_) vulkanContext_->compute().flush();
                     fc.addKey(canvas->generation());
                     placeLayerImage(canvas->image(), quad);
+                }
+            },
+            [&](const render::WebGPULayerSource& src) {
+                // The frame's drawing ends here: its texture expires, and is
+                // what the canvas shows until another is finished.
+                if (webgpu::GPUCanvasContext* ctx = gpuCanvases_->webgpuFor(src.elementId)) {
+                    const render::LayerImage img = ctx->frameEnd();
+                    fc.addKey(ctx->generation());
+                    placeLayerImage(img, quad);
                 }
             },
             [&](const render::DmabufLayerSource& src) {

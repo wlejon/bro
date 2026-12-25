@@ -2,6 +2,7 @@
 // for DrawTraversal.
 
 #include "layout/draw_traversal_internal.h"
+#include "dom/anchor_follow.h"
 #include "dom/document.h"
 #include "dom/element_geometry.h"
 #include "dom/element_scroll.h"
@@ -211,7 +212,7 @@ std::unique_ptr<StackingContext> DrawTraversal::buildStackingContextTree(
     };
 
     const uint64_t scanEpoch = dom::Element::paintEpoch();
-    const bool canSkipScanned = topLayerSet.empty() && frameSet.empty();
+    const bool canSkipScanned = topLayerSet.empty() && frameSet.empty() && !capturedSet_;
 
     std::function<bool(dom::Element*, StackingContext*, float, float,
                        const std::vector<ClipRect>&, bool)> visit;
@@ -263,7 +264,18 @@ std::unique_ptr<StackingContext> DrawTraversal::buildStackingContextTree(
                 offY += d.y;
             }
         }
-        const std::vector<ClipRect>& inClips = (inTopLayer || isFrame || isOverlay) ? kNoClips : ancestorClips;
+        if (elem->layoutBox().anchor) {
+            if (dom::anchorHides(elem->layoutBox())) {
+                skipSet_.insert(elem);
+                return true;
+            }
+            const dom::AbsolutePoint d = dom::anchorOffset(elem->layoutBox());
+            offX += d.x;
+            offY += d.y;
+        }
+        // One recorded into a picture of its own (drawCaptured).
+        const bool captured = capturedSet_ && elem != root && capturedSet_->count(elem) != 0;
+        const std::vector<ClipRect>& inClips = (inTopLayer || isFrame || isOverlay || captured) ? kNoClips : ancestorClips;
 
         auto& box = elem->layoutBox();
         float x = box.contentRect.x + offX;
@@ -272,7 +284,7 @@ std::unique_ptr<StackingContext> DrawTraversal::buildStackingContextTree(
         float childOffY = y - dom::clampedScrollTopOf(elem);
 
         bool isThisRoot = (elem == root);
-        bool isSC = inTopLayer || isFrame || isOverlay || createsStackingContext(elem, isThisRoot);
+        bool isSC = inTopLayer || isFrame || isOverlay || captured || createsStackingContext(elem, isThisRoot);
         bool positioned = isPositioned(style);
         auto floatIt = style.find("float");
         bool isFloat = (floatIt != style.end() && !floatIt->second.empty() && floatIt->second != "none");
@@ -292,6 +304,7 @@ std::unique_ptr<StackingContext> DrawTraversal::buildStackingContextTree(
             sc->zIsAuto = getZIndex(style, sc->zIndex);
             sc->treeOrder = dfsCounter++;
             sc->ancestorClips = ownClips;
+            sc->captured = captured;
             descendantSC = sc.get();
             currentSC->children.push_back(std::move(sc));
             skipSet_.insert(elem);

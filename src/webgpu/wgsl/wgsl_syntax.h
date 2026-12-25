@@ -128,9 +128,16 @@ struct Directive {
     Attribute diagnostic;
 };
 
+/// A `@diagnostic` inside a function, and the source of what it is of.
+struct ScopedRule {
+    Attribute rule;
+    Span over;
+};
+
 struct Syntax {
     std::vector<Token> tokens;
     std::vector<Directive> directives;
+    std::vector<ScopedRule> scoped;
     std::vector<Decl*> decls;
 
     std::deque<Syn> exprs;

@@ -63,6 +63,8 @@ void DrawTraversal::paintReplacedContent(dom::Element* elem,
         if (terminalLayers_ && layerBreakCb_) {
             LayerBreak lb;
             lb.element = elem;
+            lb.localX = box.contentRect.x + offsetX, lb.localY = box.contentRect.y + offsetY;
+            lb.localW = box.contentRect.width, lb.localH = box.contentRect.height;
             const auto cb = dom::absoluteContentBox(elem);
             lb.quad.x = cb.x + rootOffsetX_;
             lb.quad.y = cb.y + rootOffsetY_;
@@ -82,6 +84,8 @@ void DrawTraversal::paintReplacedContent(dom::Element* elem,
         if (layerBreakCb_) {
             LayerBreak lb;
             lb.element = elem;
+            lb.localX = box.contentRect.x + offsetX, lb.localY = box.contentRect.y + offsetY;
+            lb.localW = box.contentRect.width, lb.localH = box.contentRect.height;
             const auto cb = dom::absoluteContentBox(elem);
             lb.quad.x = cb.x + rootOffsetX_;
             lb.quad.y = cb.y + rootOffsetY_;
@@ -169,6 +173,7 @@ void DrawTraversal::paintReplacedContent(dom::Element* elem,
 void DrawTraversal::paintContent(dom::Element* elem, const htmlayout::css::ComputedStyle& style,
                                  const htmlayout::layout::LayoutBox& box, bool visible, float childOffsetX,
                                  float childOffsetY) {
+    if (visible && !box.partBoxes.empty()) paintPartBoxes(elem, box, childOffsetX, childOffsetY);
     if (visible) drawPseudo(elem, "before", childOffsetX, childOffsetY);
 
     if (!elem->textareaControl() && !elem->selectControl()) {

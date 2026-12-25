@@ -1,22 +1,22 @@
 #include "video/mp4_demuxer.h"
 
 #include "video/audio_decoder.h"
+#include "video/mp4_boxes.h"
+#include "video/mp4_extras.h"
 
 #include <broaudio/codec/aac_decoder.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
-#include <filesystem>
 #include <limits>
+#include <utility>
 
 namespace bro::video {
 
 namespace {
-
-constexpr uint32_t fourcc(const char (&s)[5]) {
-    return uint32_t(uint8_t(s[0])) << 24 | uint32_t(uint8_t(s[1])) << 16 | uint32_t(uint8_t(s[2])) << 8 | uint8_t(s[3]);
-}
 
 constexpr uint64_t kMostHeader = 512ull * 1024 * 1024;   // a moov of ten hours is some tens of MB
 constexpr uint32_t kMostSample = 256u * 1024 * 1024;
@@ -25,93 +25,9 @@ constexpr uint32_t kPcmRun = 4096;   // frames
 // numbers count from earlier ones, and are given whole a few times a second.
 constexpr TimeNs kAudioLead = 500'000'000;
 
-/// Units of `scale` a second as ns, without passing 64 bits on the way.
-TimeNs toNs(int64_t v, uint32_t scale) {
-    if (scale == 0) return 0;
-    const int64_t s = v / scale, rest = v % scale;
-    constexpr int64_t kMost = std::numeric_limits<int64_t>::max() / 1'000'000'000 - 1;
-    return std::clamp(s, -kMost, kMost) * 1'000'000'000 + rest * 1'000'000'000 / scale;
-}
-
-std::FILE* openFile(const std::string& path) {
-#ifdef _WIN32
-    return _wfopen(std::filesystem::path(reinterpret_cast<const char8_t*>(path.c_str())).c_str(), L"rb");
-#else
-    return std::fopen(path.c_str(), "rb");
-#endif
-}
+TimeNs toNs(int64_t v, uint32_t scale) { return mp4Ns(v, scale); }
 
 } // namespace
-
-/// Bytes of a box, read from the front. Past the end it reads nothing but
-/// zeros and is no longer `ok`.
-class Mp4Demuxer::Boxes {
-public:
-    Boxes() = default;
-    Boxes(const uint8_t* p, size_t n) : p_(p), end_(p + n) {}
-
-    size_t left() const { return static_cast<size_t>(end_ - p_); }
-    bool ok() const { return ok_; }
-    const uint8_t* data() const { return p_; }
-    std::vector<uint8_t> rest() const { return {p_, end_}; }
-
-    uint64_t bits(int bytes) {
-        if (left() < static_cast<size_t>(bytes)) {
-            ok_ = false;
-            p_ = end_;
-            return 0;
-        }
-        uint64_t v = 0;
-        for (int i = 0; i < bytes; ++i) v = v << 8 | *p_++;
-        return v;
-    }
-    uint8_t u8() { return static_cast<uint8_t>(bits(1)); }
-    uint16_t u16() { return static_cast<uint16_t>(bits(2)); }
-    uint32_t u32() { return static_cast<uint32_t>(bits(4)); }
-    int32_t i32() { return static_cast<int32_t>(bits(4)); }
-    uint64_t u64() { return bits(8); }
-    void skip(size_t n) {
-        if (left() < n) {
-            ok_ = false;
-            p_ = end_;
-        } else {
-            p_ += n;
-        }
-    }
-    Boxes take(size_t n) {
-        const uint8_t* at = p_;
-        skip(n);
-        return ok_ ? Boxes(at, n) : Boxes();
-    }
-
-    /// The next box within these bytes. A size past the end is cut to it.
-    bool next(uint32_t& type, Boxes& body) {
-        if (left() < 8) return false;
-        const uint8_t* start = p_;
-        const size_t have = left();
-        uint64_t size = u32();
-        type = u32();
-        if (size == 1) size = u64();
-        else if (size == 0) size = have;
-        const size_t head = static_cast<size_t>(p_ - start);
-        if (!ok_ || size < head) return false;
-        body = take(static_cast<size_t>(std::min<uint64_t>(size, have)) - head);
-        return true;
-    }
-    /// The first box of that type.
-    Boxes find(uint32_t wanted) const {
-        Boxes in = *this, body;
-        uint32_t type = 0;
-        while (in.next(type, body))
-            if (type == wanted) return body;
-        return {};
-    }
-
-private:
-    const uint8_t* p_ = nullptr;
-    const uint8_t* end_ = nullptr;
-    bool ok_ = true;
-};
 
 struct Mp4Demuxer::Box {
     uint32_t type = 0;
@@ -126,16 +42,6 @@ TimeNs Mp4Demuxer::Track::at(const Sample& s) const {
 TimeNs Mp4Demuxer::Track::decodedAt(const Sample& s) const { return toNs(s.dts - editStart, timescale) + waitNs; }
 
 // ── The file ────────────────────────────────────────────────────────────────
-
-bool Mp4Demuxer::read(uint64_t at, void* into, size_t n) {
-    if (at > size_ || n > size_ - at) return false;
-#ifdef _WIN32
-    if (_fseeki64(file_.get(), static_cast<__int64>(at), SEEK_SET) != 0) return false;
-#else
-    if (fseeko(file_.get(), static_cast<off_t>(at), SEEK_SET) != 0) return false;
-#endif
-    return std::fread(into, 1, n, file_.get()) == n;
-}
 
 bool Mp4Demuxer::topBox(uint64_t at, Box& box) {
     uint8_t head[16];
@@ -163,21 +69,13 @@ bool Mp4Demuxer::readBox(const Box& box, std::vector<uint8_t>& into) {
     return into.empty() || read(box.body, into.data(), into.size());
 }
 
-bool Mp4Demuxer::open(const std::string& path) {
-    file_.reset(openFile(path));
-    size_ = 0;
-    tracks_.clear();
-    infos_.clear();
-    lastError_.clear();
-    if (!file_) return false;
-    std::error_code ec;
-#ifdef _WIN32
-    const auto size = std::filesystem::file_size(std::filesystem::path(reinterpret_cast<const char8_t*>(path.c_str())), ec);
-#else
-    const auto size = std::filesystem::file_size(path, ec);
-#endif
-    if (ec) return false;
-    size_ = size;
+bool Mp4Demuxer::open(const std::string& path) { return open(openMediaBytes(path)); }
+
+bool Mp4Demuxer::open(std::unique_ptr<MediaBytes> bytes_in) {
+    *this = Mp4Demuxer();
+    bytes_ = std::move(bytes_in);
+    if (!bytes_) return false;
+    size_ = bytes_->size();
 
     Box box;
     if (!topBox(0, box)) return false;
@@ -209,6 +107,29 @@ bool Mp4Demuxer::open(const std::string& path) {
     return !infos_.empty();
 }
 
+bool Mp4Demuxer::begin(const std::vector<uint8_t>& moov) {
+    *this = Mp4Demuxer();
+    if (!movie(moov)) {
+        if (lastError_.empty()) lastError_ = "its movie header cannot be read";
+        return false;
+    }
+    finish();
+    if (infos_.empty()) lastError_ = "it has no picture or sound";
+    return !infos_.empty();
+}
+
+void Mp4Demuxer::fragment(const std::vector<uint8_t>& moof, uint64_t moofAt, std::unique_ptr<MediaBytes> bytes, std::vector<MediaPacket>& out) {
+    bytes_ = std::move(bytes);
+    size_ = bytes_ ? bytes_->size() : 0;
+    for (Track& t : tracks_) {
+        t.samples.clear();
+        t.next = 0;
+    }
+    fragment(moof, moofAt);
+    MediaPacket packet;
+    while (readPacket(packet)) out.push_back(std::move(packet));
+}
+
 // ── The movie header ────────────────────────────────────────────────────────
 
 bool Mp4Demuxer::movie(const std::vector<uint8_t>& moov) {
@@ -221,7 +142,13 @@ bool Mp4Demuxer::movie(const std::vector<uint8_t>& moov) {
     const int version = mvhd.u8();
     mvhd.skip(3 + (version == 1 ? 16 : 8));
     const uint32_t scale = mvhd.u32();
-    mvhd.skip((version == 1 ? 8 : 4) + 16);
+    const auto lasts = [&](Boxes& from, int v) {   // all ones: not known
+        const uint64_t n = v == 1 ? from.u64() : from.u32();
+        if (from.ok() && n != (v == 1 ? ~0ull : 0xffffffffull) && n <= uint64_t(std::numeric_limits<int64_t>::max()))
+            movieNs_ = std::max(movieNs_, toNs(static_cast<int64_t>(n), scale));
+    };
+    lasts(mvhd, version);
+    mvhd.skip(16);
     int32_t matrix[9];
     for (int32_t& m : matrix) m = mvhd.i32();
     if (!mvhd.ok() || scale == 0) return false;
@@ -231,8 +158,15 @@ bool Mp4Demuxer::movie(const std::vector<uint8_t>& moov) {
     while (in.next(type, body))
         if (type == fourcc("trak")) track(body, matrix, scale);
 
-    padding(all.find(fourcc("udta")).find(fourcc("meta")));
+    const Boxes udta = all.find(fourcc("udta"));
+    padding(udta.find(fourcc("meta")));
+    readMp4Remarks(udta, remarks_);
     Boxes mvex = all.find(fourcc("mvex"));
+    if (Boxes mehd = mvex.find(fourcc("mehd")); mehd.left()) {
+        const int v = mehd.u8();
+        mehd.skip(3);
+        lasts(mehd, v);
+    }
     while (mvex.next(type, body)) {
         if (type != fourcc("trex")) continue;
         body.skip(4);
@@ -299,11 +233,14 @@ void Mp4Demuxer::track(Boxes trak, const int32_t* movieMatrix, uint32_t movieSca
     // All ones is how "not known" is written.
     if (length != (version == 1 ? ~0ull : 0xffffffffull) && length <= uint64_t(std::numeric_limits<int64_t>::max()))
         t.mediaDuration = static_cast<int64_t>(length);
+    if (const uint32_t packed = mdhd.u16(); packed >= 0x400 && packed != 0x7fff && packed != 0x55c4)   // three letters; 0x55c4: "und"
+        for (const int shift : {10, 5, 0}) t.info.language += static_cast<char>(0x60 + (packed >> shift & 31));
 
     if (t.info.kind == TrackKind::Video) t.info.rotationDegrees = turnOf(matrix, movieMatrix);
 
     const Boxes stbl = mdia.find(fourcc("minf")).find(fourcc("stbl"));
     sampleEntry(stbl.find(fourcc("stsd")), t);
+    if (t.info.encrypted) lastError_ = "track " + std::to_string(t.info.id) + " is encrypted, which is not decoded here";
     if (t.info.kind == TrackKind::Video && (t.info.width == 0 || t.info.height == 0)) return;
     if (t.info.kind == TrackKind::Audio && (t.info.sampleRate == 0 || t.info.channels == 0)) return;
     if (!sampleTables(stbl, t)) {
@@ -331,6 +268,10 @@ void Mp4Demuxer::editList(Boxes elst, uint32_t movieScale, Track& t) {
             t.editStart = from;
             t.editDurationNs = toNs(static_cast<int64_t>(length), movieScale);
             found = true;
+        } else if (std::llabs(from - t.editStart - std::llround(static_cast<double>(t.editDurationNs) * t.timescale / 1e9)) <= 1) {
+            // It goes on where the last left off.
+            constexpr TimeNs kMost = std::numeric_limits<TimeNs>::max() / 4;
+            t.editDurationNs = std::min(t.editDurationNs, kMost) + std::min(toNs(static_cast<int64_t>(length), movieScale), kMost);
         } else {
             lastError_ = "track " + std::to_string(t.info.id) + " is cut together from several runs; only the first is played";
             return;
@@ -381,6 +322,8 @@ void Mp4Demuxer::sampleEntry(Boxes stsd, Track& t) {
     Boxes entry;
     uint32_t type = 0;
     if (!stsd.next(type, entry)) return;
+    for (const int shift : {24, 16, 8, 0}) t.info.codecName += static_cast<char>(type >> shift);
+    t.info.encrypted = type == fourcc("encv") || type == fourcc("enca");
     entry.skip(8);   // six reserved, and which data reference
     if (t.info.kind == TrackKind::Audio) return soundEntry(entry, type, t);
 
@@ -405,6 +348,7 @@ void Mp4Demuxer::sampleEntry(Boxes stsd, Track& t) {
     if (config) t.info.codecPrivate = entry.find(config).rest();
     Boxes in = entry, colr;
     while (in.next(type, colr)) {
+        readMp4Grade(type, colr, t.info.hdr);
         if (type != fourcc("colr")) continue;   // there may be two: an ICC profile beside this
         const uint32_t kind = colr.u32();
         if (kind != fourcc("nclx") && kind != fourcc("nclc")) continue;
@@ -804,6 +748,8 @@ bool Mp4Demuxer::readPacket(MediaPacket& out) {
             lastError_ = "a sample could not be read";
             return false;
         }
+        out = {};
+        out.dts = t->decodedAt(s);
         out.trackId = t->info.id;
         out.codec = t->info.codec;
         out.kind = t->info.kind;

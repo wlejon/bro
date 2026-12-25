@@ -120,7 +120,11 @@ public:
     /// the GPU: the Y plane, then U and V at half size, rows packed. Null until
     /// there is one; a new picture is a new buffer and this one is never
     /// written again.
-    const std::shared_ptr<const std::vector<uint8_t>>& currentI420() const { return shown_; }
+    const std::shared_ptr<const std::vector<uint8_t>>& currentI420();
+    /// The same picture where the GPU decoded it, for a renderer to draw from
+    /// there; null when the CPU did. currentI420() of one brings it back, which
+    /// waits for the GPU.
+    const std::shared_ptr<const util::DevicePicture>& currentDevicePicture() const { return shownDevice_; }
     const util::YuvColour& currentColour() const { return shownColour_; }
     /// The same picture as RGBA8, converted here on the CPU when it is first
     /// asked for: for a canvas or WebGL, which read the pixels.
@@ -145,12 +149,20 @@ public:
                workerSeeking_.load(std::memory_order_relaxed);
     }
     TimeNs durationNs() const { return duration_; }
+    /// For a source whose length changes as it is played (a page's stream).
+    void setDurationNs(TimeNs length) { duration_ = length; }
     TimeNs clockNs() const { return clock_ ? clock_->nowNs() : 0; }
     MediaClock* clock() const { return clock_.get(); }
     void setClock(std::unique_ptr<MediaClock> clock);
     bool hasVideo() const { return vdec_ != nullptr; }
 
     TimeNs currentPts() const;
+    // The timestamp of the picture being shown (currentPts() goes on with the
+    // clock once the pictures have run out).
+    TimeNs shownPts() const;
+    // Playing, and yet the clock has stood still for a while: the sound it
+    // follows has run out.
+    bool clockStopped() const;
     double frameRate() const { return frameRate_; }
     bool isEnded() const;
 
@@ -179,6 +191,7 @@ public:
 private:
     struct Picture {
         std::vector<uint8_t> yuv;
+        std::shared_ptr<const util::DevicePicture> device;   // instead of those
         int w = 0;
         int h = 0;
         TimeNs pts = -1;
@@ -226,7 +239,7 @@ private:
     uint32_t audioTrackId_ = 0;
     uint32_t audioRate_ = 0;
     uint32_t audioChannels_ = 0;
-    TimeNs duration_ = 0;
+    std::atomic<TimeNs> duration_{0};
     double frameRate_ = 0.0;
     int rotation_ = 0;
 
@@ -257,7 +270,8 @@ private:
     mutable std::recursive_mutex callerMu_;
     Picture cur_;
     std::deque<Picture> staged_;
-    std::shared_ptr<const std::vector<uint8_t>> shown_;   // currentI420()
+    std::shared_ptr<const std::vector<uint8_t>> shown_;   // currentI420(); of shownDevice_, once asked for
+    std::shared_ptr<const util::DevicePicture> shownDevice_;
     util::YuvColour shownColour_;
     std::vector<uint8_t> rgba_;                           // currentRgba(), of rgbaOf_
     std::shared_ptr<const std::vector<uint8_t>> rgbaOf_;

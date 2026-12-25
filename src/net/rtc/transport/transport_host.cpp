@@ -116,6 +116,16 @@ TransportHost::Peer* TransportHost::add(TransportConfig config, PeerTransport::C
     auto socket = UdpSocket::open(port, waiter_);
     if (!socket) return nullptr;
     if (config.ice.hosts.empty()) config.ice.hosts = localAddresses(socket->port());
+    if (config.ice.hosts.empty()) {
+        // On no network: whoever else is on this machine can still be reached.
+        NetAddress self;
+        self.port = socket->port();
+        self.ip[10] = self.ip[11] = 0xFF;
+        self.ip[12] = 127;
+        self.ip[15] = 1;
+        config.ice.hosts = {self};
+        config.ice.allowLoopback = true;
+    }
     callbacks.send = [to = socket.get()](const NetAddress& address, ByteView d) { to->send(address, d); };
     auto peer = std::make_unique<Peer>();
     peer->socket = std::move(socket);

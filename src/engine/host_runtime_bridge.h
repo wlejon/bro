@@ -70,6 +70,12 @@ public:
 
     // Globals, realm, reload & sub-document script lifecycle
     virtual void installAccessPolicy() {}
+    // The page is not to be read ahead of the launch: a service worker, whose
+    // thread needs the engine up, may answer for the page's own files.
+    virtual bool pageWaitsForRealm(Engine&) { return false; }
+    // The app's page is about to be read: launch, reload or navigation. (Twice
+    // at a launch that waited for the realm.)
+    virtual void preparePage(Engine&) {}
     virtual bool isWebHostGlobalsInstalled() { return false; }
     virtual void installWebHostGlobals(Engine&) {}
     virtual void runHostSubDocScripts(Engine&, dom::Document*, const std::vector<ScriptEntry>&,
@@ -128,6 +134,8 @@ public:
     virtual void revealElement(dom::Element*) {}
     /// Closes `dialog`; `button` (or null) is what it was answered with.
     virtual void closeDialog(dom::Element* dialog, dom::Element* button) { (void)dialog; (void)button; }
+    /// The form of a form-associated custom element was reset.
+    virtual void resetCustomControl(dom::Element*) {}
     /// A press on an element (null: on none) closes the popovers it is outside of.
     virtual void dismissPopovers(dom::Document*, dom::Element*) {}
     virtual bool runAnchorDownload(dom::Element*) { return false; }

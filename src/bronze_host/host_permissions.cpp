@@ -26,6 +26,7 @@
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_confine.h"
+#include "bronze_host/host_event_classes.h"
 #include "bronze_host/host_permission_prompts.h"
 #include "bronze_host/host_permissions.h"
 #include "bronze_host/host_extensions.h"
@@ -287,11 +288,7 @@ void afterGrantChange(bool appChanged) {
     if (changeListeners().empty()) return;
     const auto listeners = changeListeners();
     for (const auto& fn : listeners) {
-        ev::Persistent evt(ev::createObject());
-        {
-            ev::Persistent type(ev::fromUtf8("change"));
-            evt.set(ev::setProperty(evt.get(), "type", type.get()));
-        }
+        ev::Persistent evt(makeHostEvent("Event", "change", ev::undefined()));
         const Value args[1] = {evt.get()};
         ev::CallResult r = ev::call(fn->get(), ev::undefined(), std::span<const Value>(args, 1));
         if (r.thrown) LOG_WARN("bro.permissions: a 'change' listener threw");

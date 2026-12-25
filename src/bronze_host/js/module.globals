@@ -18,6 +18,8 @@ __bro_observers
 __bro_cssom
 __bro_fonts
 __bro_geometry
+__bro_dom_extras
+__bro_view_transition
 bro
 __bro
 Terrain

@@ -78,7 +78,7 @@ bool DrawTraversal::placeablePromoted(dom::Element* root, float rbx, float rby, 
     if (parentPerspective(root) > 0.0f) return false;
 
     out = render::LayerPlacement{};
-    const std::string trStr = combinedTransformString(style);
+    const std::string trStr = boxTransform(root, style, rbw, rbh);
     if (!trStr.empty()) {
         if (transformHas3D(trStr)) return false;
         const auto m = htmlayout::css::parseTransform(trStr, rbw, rbh);

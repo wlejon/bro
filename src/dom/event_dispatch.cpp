@@ -5,6 +5,7 @@
 #include "dom/event.h"
 #include "dom/node_handle.h"
 #include "dom/shadow_root.h"
+#include "util/time.h"
 
 #include <algorithm>
 namespace bro::dom {
@@ -156,6 +157,8 @@ void setAttributeHandlerHook(AttributeHandlerHook hook) {
 
 namespace {
 
+DispatchObserver g_observer;
+
 // The path of each event being dispatched, innermost dispatch last (a
 // listener may dispatch another event), for composedPath(). Handles, so a
 // listener that removes a node on the path leaves it unresolvable rather than
@@ -266,10 +269,19 @@ void dispatchAlongPath(Node* target, Document* targetDoc, Event& event) {
 
 }  // namespace
 
+void setDispatchObserver(const DispatchObserver& observer) { g_observer = observer; }
+
 void dispatchDomEvent(Element* target, Event& event) {
     if (!target) return;
     if (event.isTrusted() && event.type() == "change") target->setUserTouched(true);
+    if (!event.isTrusted() || !g_observer.event) {
+        dispatchAlongPath(target, target->document(), event);
+        return;
+    }
+    const ElementHandle handle(target->document(), target);
+    const double begin = util::currentTimeMs();
     dispatchAlongPath(target, target->document(), event);
+    g_observer.event(handle, event, begin, util::currentTimeMs());
 }
 
 void dispatchDomEventAtRoot(ShadowRoot* root, Event& event) {
@@ -347,16 +359,25 @@ void advanceDocumentReadiness(Document* doc, const char* state) {
 
 void completeDocumentLoad(Document* doc) {
     if (!doc || doc->readyState() == "complete") return;
+    auto note = [doc](const char* milestone) {
+        if (g_observer.loading) g_observer.loading(doc, milestone);
+    };
+    note("domInteractive");
     advanceDocumentReadiness(doc, "interactive");
+    note("domContentLoadedEventStart");
     if (Element* root = doc->documentElement()) {
         Event loaded("DOMContentLoaded", /*bubbles=*/true, /*cancelable=*/false);
         dispatchDomEvent(root, loaded);
     }
+    note("domContentLoadedEventEnd");
+    note("domComplete");
     advanceDocumentReadiness(doc, "complete");
     // `load` is fired at the window only: no listener on the document or an
     // element hears it, as on the web.
     Event load("load", /*bubbles=*/false, /*cancelable=*/false);
+    note("loadEventStart");
     dispatchWindowEvent(doc, load);
+    note("loadEventEnd");
 }
 
 } // namespace bro::dom

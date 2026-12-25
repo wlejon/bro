@@ -1,5 +1,5 @@
-// bro.media.tags reads WebM: bro's own VideoEncoder writes one (libwebm's
-// mkvmuxer: SeekHead, Info with Duration, Tracks, Clusters, Cues) and the tag
+// bro.media.tags reads WebM: bro's own VideoEncoder writes one
+// (SeekHead, Info with Duration, Tracks, Clusters, Cues) and the tag
 // reader answers its length and audio format without decoding it, on the page
 // and in a Worker. broaudio's tests/test_audio_tags_matroska.cpp covers the
 // container in depth (tags, attachments, live recordings, damaged files).

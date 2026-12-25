@@ -25,6 +25,7 @@
 #include "engine/device_scale.h"
 #include "render/command_replayer.h"
 #include "render/recording_renderer.h"
+#include "dom/declarative_shadow.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/node.h"
@@ -187,6 +188,7 @@ void buildSubDocDocument(SubDocRef d, const SubDocSource& src, const std::string
     d.document->setMediaResolution(resolution);
     d.document->setMediaViewport(static_cast<float>(d.boxW), static_cast<float>(d.boxH));
     d.document->parse(src.html, src.authorStyles, kDefaultStyles);
+    dom::attachDeclarativeShadowRoots(d.document.get());
     d.document->markDirty();  // so a script that reads layout as it loads has it laid out
     d.document->setReadyState("loading");  // until runSubDocScripts' run ends
 }
@@ -230,6 +232,7 @@ void warnNestedIframes(SubDocRef d, const char* what) {
 }
 
 bool tickSubDoc(SubDocRef d, double /*nowMs*/) {
+    if (d.document) d.animations.web.updateTimelines();  // what scrolled since marks its elements
     if (d.document && d.document->documentElement() && d.document->isDirty()) {
         // Its transitions and animations advance with the frame even when
         // nothing records it (a headless advanceTime, a minimized window):
@@ -272,6 +275,8 @@ void recordSubDoc(SubDocRef d, render::RecordingRenderer* rec,
     d.animations.tick(d.document.get(), d.document->animationTime());
     d.document->performLayout(static_cast<float>(d.boxW),
                               static_cast<float>(d.boxH), metrics);
+    if (d.animations.web.hasTimelines())
+        dom::settleTimelines(*d.document, d.animations.web, static_cast<float>(d.boxW), static_cast<float>(d.boxH), metrics);
     for (auto& scene : d.canvasScenes) {
         if (scene) scene->stageCommandsForRaster();
     }

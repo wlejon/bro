@@ -2,9 +2,11 @@
 
 #include "css/selector.h"
 #include "dom/element.h"
+#include "dom/element_internals.h"
 #include "dom/node.h"
 #include "dom/node_handle.h"
 #include "dom/shadow_root.h"
+#include "dom/view_transition.h"
 #include <string>
 #include <string_view>
 #include <span>
@@ -255,6 +257,7 @@ public:
         return elem_->validity().range;
     }
     bool userTouched() const override { return elem_ && elem_->userTouched(); }
+    bool hasCustomState(std::string_view name) const override { return dom::hasCustomState(elem_, name); }
 
     bool isReadOnly() const override {
         if (!elem_) return false;
@@ -302,6 +305,15 @@ public:
         for (const auto& e : elem_->document()->topLayer())
             if (e.element == elem_) return e.popover;
         return false;
+    }
+
+    // :active-view-transition and :active-view-transition-type() match the
+    // document element (dom/view_transition.h).
+    bool inActiveViewTransition() const override {
+        return isDocumentElement() && dom::hasActiveViewTransition(elem_->document());
+    }
+    bool hasViewTransitionType(std::string_view type) const override {
+        return isDocumentElement() && dom::activeViewTransitionHasType(elem_->document(), type);
     }
 
     void* scope() const override {
@@ -391,6 +403,10 @@ public:
     }
 
 private:
+    bool isDocumentElement() const {
+        return elem_ && elem_->document() && elem_->document()->documentElement() == elem_;
+    }
+
     dom::Element* elem_;
     mutable std::vector<ElementRef*> childrenView_;
 

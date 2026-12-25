@@ -118,3 +118,12 @@ document.body.style.background = '#ffffff';
 }
 
 console.log('test_dom_style_regressions: OK');
+
+// element.style and classList take what is assigned to them.
+{
+    const p = document.createElement('p');
+    p.style = 'width: 100px; color: red';
+    p.classList = 'a b';
+    assert(p.style.width === '100px' && p.style.color === 'red' && p.classList.contains('b') && p.className === 'a b',
+        `style and classList assigned: ${p.getAttribute('style')}, ${p.className}`);
+}

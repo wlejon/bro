@@ -1,5 +1,4 @@
-// Polygon navmesh — bro.ai.game.bakeNavMesh / loadNavMesh (Recast/Detour via
-// brogameagent::NavMesh) plus node.navigateTo agent routing. Exercises raw
+// Polygon navmesh — bro.ai.game.bakeNavMesh / loadNavMesh (brogameagent::NavMesh) plus node.navigateTo agent routing. Exercises raw
 // triangle-soup bakes, fromDynamics fixed-geometry collection
 // (dynamics::World::fixedTriangles), fromTerrain height sampling,
 // multi-level paths (the NavGrid-impossible case), save/load round-trips,
@@ -9,7 +8,7 @@
 
 const G = bro.ai.game;
 if (G.navMeshAvailable !== true) {
-    // Soft-disabled build — recastnavigation wasn't installed, so the
+    // Built without it (BROGAMEAGENT_WITH_NAVMESH=OFF): the
     // binding stubs the navmesh surface out. Nothing to test.
     skipTest('test_navmesh: navmesh not compiled in');
 } else {

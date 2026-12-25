@@ -95,6 +95,7 @@ void CanvasScene::dropSurface() {
     canvas_.reset();
     list_.clear();
     surfWidth_ = surfHeight_ = 0;
+    forgetKept(true);
 }
 
 void CanvasScene::ensureSurface(int w, int h, bool forceRaster, bool checkOrphaned) {

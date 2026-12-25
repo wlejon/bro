@@ -33,6 +33,7 @@ class WorldAudio;
 class TerminalLayers;
 class FrameTrace;
 class ControlServer;
+class ViewTransitions;
 struct SubDocRef;
 
 /// The audio engine, made on first ask: a <video> is given it, and a page

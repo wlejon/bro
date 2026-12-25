@@ -23,7 +23,7 @@ std::string_view trimmed(std::string_view s) {
 // RFC 6381's names, by their first part.
 Codec codecNamed(std::string_view name) {
     const std::string_view first = name.substr(0, name.find('.'));
-    if (first == "vp8") return Codec::VP8;
+    if (first == "vp8" || first == "vp08") return Codec::VP8;
     if (first == "vp9" || first == "vp09") return Codec::VP9;
     if (first == "av01" || first == "av1") return Codec::AV1;
     if (first == "avc1" || first == "avc3") return Codec::H264;

@@ -25,6 +25,7 @@
 #include "dom/element.h"
 #include "dom/node_handle.h"
 #include "engine/engine.h"
+#include "util/log.h"
 #include "util/main_loop_wake.h"
 #include "util/string_utils.h"
 
@@ -115,7 +116,10 @@ void decorate(ObjectBuilder& b) {
         auto* oc = offscreenCanvasOf(self);
         if (!oc) return ev::throwTypeError("Illegal invocation");
         if (oc->detached) return stateError("OffscreenCanvas.getContext: it was transferred to another thread");
-        if (ev::toUtf8(argAt(a, 0)) != "2d") return ev::null();
+        const std::string type = ev::toUtf8(argAt(a, 0));
+        if (type == "webgpu")
+            LOG_WARN("OffscreenCanvas.getContext('webgpu') is null: WebGPU draws to a <canvas> of the page, or to textures");
+        if (type != "2d") return ev::null();
         ev::Persistent canvas(self);
         const Value existing = ev::getProperty(canvas.get(), "__bro_ctx2d__");
         if (ev::isObject(existing)) return existing;

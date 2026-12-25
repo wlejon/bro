@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dom/pseudo_id.h"
 #include "layout/paint_cache.h"
 #include "layout/scroll_layer.h"
 #include "render/layer_source.h"
@@ -11,13 +12,14 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace bro::canvas { class CanvasScene; }
-namespace bro::render { struct DecodedImage; class ImageRequest; class RecordingRenderer; }
+namespace bro::render { class CommandBuffer; struct DecodedImage; class ImageRequest; class RecordingRenderer; }
 namespace bro::dom { class Element; class Node; }
 namespace htmlayout::css { class ComputedStyle; }
-namespace htmlayout::layout { struct LayoutBox; }
+namespace htmlayout::layout { struct LayoutBox; struct PlacedTextRun; }
 
 namespace bro::layout {
 
@@ -85,6 +87,9 @@ struct StackingContext {
     //   step 7: zIndex > 0  (and zIndex == 0 with !zIsAuto)
     std::vector<std::unique_ptr<StackingContext>> children;
     int treeOrder = 0; // DFS index assigned when first encountered (for stable sort)
+    // Recorded into a picture of its own, not where the walk comes to it
+    // (DrawTraversal::drawCaptured).
+    bool captured = false;
 };
 
 // Walks the DOM tree with layout boxes and issues Renderer draw calls.
@@ -97,10 +102,20 @@ struct TextDecoration {
     float thickness = 1;
     float offset = 0;    // text-underline-offset; NaN: auto
     bool under = false;  // text-underline-position: under
+    enum class SkipInk : uint8_t { None, Auto, All };
+    SkipInk skipInk = SkipInk::Auto;
+};
+// A run of text as drawn, for what is laid out along its glyphs.
+struct DecoratedText {
+    std::string_view text;
+    render::FontRef font;
+    float letterSpacing = 0, wordSpacing = 0;
 };
 // Those that reach text in `from` (or in a pseudo-element of it with the style
 // `own`): its own and its in-flow ancestors', the outermost first.
 std::vector<TextDecoration> textDecorations(const htmlayout::css::ComputedStyle* own, dom::Element* from, float fontSize);
+
+struct TransitionBox;  // layout/transition_box.h
 
 class DrawTraversal {
 public:
@@ -113,6 +128,24 @@ public:
     // placing the layers, never inside the traversal.
     void draw(dom::Element* root, float scrollX, float scrollY,
               int viewportW, int viewportH, int viewportTop = 0);
+
+    // Record the document as draw() does, with each element of `captured` left
+    // out of what it is in and recorded into a picture of its own, for a view
+    // transition (draw_traversal_captured.cpp). A captured element's picture
+    // has what is painted of it and in it, its opacity, filter, mask and
+    // clip-path too, but not its transform, blend mode and backdrop filter,
+    // nor anything of its ancestors'. The first picture is the page's own;
+    // the others follow in paint order. Only with a recording renderer.
+    struct CapturedPicture {
+        dom::Element* element = nullptr;
+        std::shared_ptr<render::CommandBuffer> commands;
+        float x = 0, y = 0, w = 0, h = 0;  // its border box in the recording (the page's: the viewport)
+        bool still = true;                 // the same again while nothing in the document is stamped
+    };
+    std::vector<CapturedPicture> drawCaptured(dom::Element* root, float scrollX, float scrollY, int viewportW,
+                                              int viewportH, const std::unordered_set<dom::Element*>& captured);
+    // The ::view-transition tree over the viewport; `host` is the document element.
+    void paintTransitionTree(dom::Element* host, const TransitionBox& tree, int viewportW, int viewportH);
 
     // Draw a single element and its subtree (used for overlays)
     void drawElement(dom::Element* elem, float offsetX, float offsetY);
@@ -145,6 +178,9 @@ public:
         dom::Element* element = nullptr;
         render::LayerSource source;
         render::LayerQuad quad;
+        // The content box where the renderer's own transform and clips are,
+        // for callers that draw the content inline.
+        float localX = 0, localY = 0, localW = 0, localH = 0;
     };
     using LayerBreakCallback = std::function<void(const LayerBreak&)>;
     void setLayerBreakCallback(LayerBreakCallback cb) { layerBreakCb_ = std::move(cb); }
@@ -404,15 +440,37 @@ private:
     void drawPseudo(dom::Element* host, const std::string& which,
                     float offsetX, float offsetY);
     // Of a run of text on `baseline`, `width` long (draw_traversal_decoration.cpp).
+    // Given the text itself, an under- or overline leaves its glyphs clear.
     void drawTextDecorations(const std::vector<TextDecoration>& layers, float x, float baseline, float width,
-                             float ascent, float descent);
+                             float ascent, float descent, const DecoratedText* text = nullptr);
+    // draw_traversal_text_parts.cpp: where the text's ink crosses the band
+    // [top, bottom] around `baseline`, as ranges of x, ascending and apart.
+    std::vector<std::pair<float, float>> inkGaps(const DecoratedText& text, float x, float baseline,
+                                                 float top, float bottom, float pad, bool all);
+    // The marks text-emphasis puts over or under each character.
+    void drawEmphasis(const htmlayout::css::ComputedStyle& style, const DecoratedText& text, float x,
+                      float baseline, float ascent, float descent, bromath::Color ink);
+    // ::first-letter (part 1) and ::first-line (2): the text style of a run in
+    // `from` whose own style is `el`, the run itself, and the boxes behind them.
+    static htmlayout::css::ComputedStyle partTextStyle(const htmlayout::css::ComputedStyle& el,
+                                                       dom::Element* from, int part);
+    void drawPartRun(const htmlayout::layout::PlacedTextRun& run,
+                     const htmlayout::css::ComputedStyle& style, dom::Element* decorated, float x,
+                     float top);
+    void paintPartBoxes(dom::Element* elem, const htmlayout::layout::LayoutBox& box, float x, float y);
+    static render::FontRef styleFontRef(const htmlayout::css::ComputedStyle& style);
     // The text under `elem`, opaque, its content box at (x, y): the shape of
     // background-clip: text.
     void paintTextMask(dom::Element* elem, float x, float y);
     bool maskText_ = false;
     // A pseudo-element's transform, opacity, filter and clip-path around its
     // border box. Returns how many restore() calls end them.
-    int beginPseudoEffects(dom::Element* host, const htmlayout::css::ComputedStyle& style, float bx, float by, float bw, float bh);
+    int beginPseudoEffects(dom::Element* host, const htmlayout::css::ComputedStyle& style, float bx, float by, float bw, float bh,
+                           dom::PseudoId pseudo = dom::PseudoId::None);
+    // The transform list of `elem`'s border box (bw, bh), or of a pseudo-
+    // element's: its offset-path and the transform properties.
+    std::string boxTransform(const dom::Element* elem, const htmlayout::css::ComputedStyle& style, float bw, float bh,
+                             dom::PseudoId pseudo = dom::PseudoId::None) const;
 
     // CSS 2.1 Appendix E painting (stacking contexts + z-index order).
     // buildStackingContextTree walks the DOM accumulating absolute offsets and
@@ -452,6 +510,14 @@ private:
     // Of those, the ones whose clip-path it applied: drawElementContent
     // doesn't clip them a second time.
     std::unordered_set<dom::Element*> scRootClipped_;
+
+    // drawCaptured: the elements to record apart (null: none), the one whose
+    // picture is being recorded, and those the walk came to in it.
+    const std::unordered_set<dom::Element*>* capturedSet_ = nullptr;
+    const StackingContext* capturedRoot_ = nullptr;
+    std::vector<StackingContext*> capturedFound_;
+    void paintTransitionBox(dom::Element* host, const TransitionBox& tb, float cbX, float cbY, float cbW, float cbH);
+    void paintTransitionPicture(const TransitionBox& tb, const htmlayout::layout::LayoutBox& box);
 
     // Paint-mode filter state. In the default (All + null set) neither is
     // consulted and paintStackingContext takes exactly the original single-pass

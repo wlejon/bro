@@ -1,12 +1,16 @@
 // `bro.profiler` (docs/profiler-api.js): bronze's sampling profiler
-// (bronze/src/embed/embed_profiler.h) started and stopped from script, and
-// heap snapshots as bro.table Tables (embed/embed_gc.h). Also the thread
-// registrations that decide what a profile can see: the main thread as the
-// realm is built, each Worker's thread for its lifetime (ProfilerThreadScope).
+// (bronze/src/embed/embed_profiler.h) started and stopped from script, the
+// report of where an app's time goes (profile_capture.h), and heap snapshots
+// as bro.table Tables (embed/embed_gc.h). Also the thread registrations that
+// decide what a profile can see: the main thread as the realm is built, each
+// Worker's thread for its lifetime (ProfilerThreadScope).
 
+#include "bronze_host/host_access.h"
 #include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_natives.h"
 #include "bronze_host/host_node_sweep.h"
+#include "bronze_host/host_runtime.h"
+#include "bronze_host/profile_capture.h"
 #include "bronze_host/slow_run.h"
 #include "embed/embed_bind.h"
 #include "embed/embed_gc.h"
@@ -15,6 +19,7 @@
 #include <brotable/api.h>
 #include <brotable/table.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <memory>
@@ -98,7 +103,9 @@ ev::Value stopFromOpts(ev::Value optsVal, const char* fnName) {
     o.top = static_cast<uint32_t>(top);
     rt::ProfilerResult r;
     std::string err;
-    if (bro::bronze_host::slowRunWatchSampling() || !ev::profilerStop(o, r, &err)) {
+    // (A profile of the whole run, or bro-ctl's, is not the script's to end.)
+    if (bro::bronze_host::slowRunWatchSampling() || bro::bronze_host::captureRunning() ||
+        !ev::profilerStop(o, r, &err)) {
         ev::throwError("bro.profiler.stop: no profile is running");
     }
 
@@ -186,6 +193,122 @@ ev::Value profilerProfileFn(ev::Value /*self*/, std::span<const ev::Value> args)
         ev::throwValue(cr.value);
     }
     return stopFromOpts(opts.get(), "bro.profiler.profile");
+}
+
+std::string stringOption(ev::Value opts, const char* name, const char* fnName) {
+    if (!ev::isObject(opts)) return {};
+    ev::Value v = ev::getProperty(opts, name);
+    if (ev::isUndefined(v)) return {};
+    if (!ev::isString(v)) ev::throwTypeError(std::string(fnName) + ": opts." + name + " must be a string");
+    return ev::toUtf8(v);
+}
+
+double numberOption(ev::Value opts, const char* name, double fallback, const char* fnName) {
+    if (!ev::isObject(opts)) return fallback;
+    ev::Value v = ev::getProperty(opts, name);
+    if (ev::isUndefined(v)) return fallback;
+    if (!ev::isNumber(v) || !(ev::toDouble(v) > 0.0)) {
+        ev::throwTypeError(std::string(fnName) + ": opts." + name + " must be > 0");
+    }
+    return ev::toDouble(v);
+}
+
+// `json` parsed, with `text` beside it.
+ev::Value reportObject(const std::string& json, const std::string& text) {
+    ev::CallResult parsed = ev::parseJson(json);
+    if (parsed.thrown) ev::throwValue(parsed.value);
+    ev::Persistent obj(parsed.value);
+    ev::Persistent said(ev::fromUtf8(text));
+    obj.set(ev::setProperty(obj.get(), "text", said.get()));
+    return obj.get();
+}
+
+bro::bronze_host::ProfileReport readKept(const std::string& path) {
+    bro::bronze_host::requirePathAccess(path, false);
+    bro::bronze_host::ProfileReport report;
+    std::string err;
+    if (!bro::bronze_host::readProfileFile(path, report, &err)) ev::throwError("bro.profiler: " + err);
+    return report;
+}
+
+// bro.profiler.hotspots(body, opts): body run under a profile of the whole
+// app, and where the time went (profile_capture.h).
+ev::Value profilerHotspotsFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    namespace host = bro::bronze_host;
+    constexpr const char* kName = "bro.profiler.hotspots";
+    if (args.empty() || !ev::isFunction(args[0])) {
+        ev::throwTypeError(std::string(kName) + ": first argument must be a function");
+    }
+    ev::Persistent fn(args[0]);
+    ev::Persistent opts(args.size() > 1 ? args[1] : ev::undefined());
+    if (!ev::isUndefined(opts.get()) && !ev::isObject(opts.get())) {
+        ev::throwTypeError(std::string(kName) + ": opts must be an object");
+    }
+    host::ProfileCaptureOptions capture;
+    capture.hz = static_cast<uint32_t>(std::min(numberOption(opts.get(), "hz", 1000, kName), 4000.0));
+    if (const std::string threads = stringOption(opts.get(), "threads", kName); !threads.empty()) capture.threads = threads;
+    if (!host::isProfileThreads(capture.threads)) {
+        ev::throwTypeError(std::string(kName) + ": threads must be 'main', 'workers', 'js' or 'all', not '" +
+                           capture.threads + "'");
+    }
+    capture.label = stringOption(opts.get(), "label", kName);
+    const size_t top = static_cast<size_t>(std::clamp(numberOption(opts.get(), "top", 15, kName), 1.0, 200.0));
+    const std::string json = stringOption(opts.get(), "json", kName);
+    const std::string trace = stringOption(opts.get(), "trace", kName);
+    const std::string against = stringOption(opts.get(), "against", kName);
+    if (!json.empty()) host::requirePathAccess(json, true);
+    if (!trace.empty()) host::requirePathAccess(trace, true);
+    host::ProfileReport before;
+    if (!against.empty()) before = readKept(against);
+
+    std::string err;
+    if (!host::startCapture(capture, host::hostEngine(), &err)) ev::throwError(std::string(kName) + ": " + err);
+    ev::CallResult ran = ev::call(fn.get(), ev::undefined(), {});
+    if (ran.thrown) {
+        ev::Persistent thrown(ran.value);
+        host::dropCapture();
+        ev::throwValue(thrown.get());
+    }
+    host::CapturedProfile profile;
+    if (!host::finishCapture(!trace.empty(), profile, &err) ||
+        (!json.empty() && !host::writeProfileFile(json, host::profileJson(profile.report), &err)) ||
+        (!trace.empty() && !host::writeProfileFile(trace, profile.trace, &err))) {
+        ev::throwError(std::string(kName) + ": " + err);
+    }
+    std::string text = host::profileText(profile.report, top);
+    if (against.empty()) return reportObject(host::profileJson(profile.report), text);
+
+    const host::ProfileComparison change = host::compareProfiles(before, profile.report);
+    const std::string changeText = host::comparisonText(change);
+    ev::Persistent out(reportObject(host::profileJson(profile.report), text + "\n" + changeText));
+    ev::Persistent comparison(reportObject(host::comparisonJson(change), changeText));
+    out.set(ev::setProperty(out.get(), "comparison", comparison.get()));
+    return out.get();
+}
+
+// A profile given to compare(): the path of a kept one, or a report object.
+bro::bronze_host::ProfileReport reportOf(ev::Value v) {
+    if (ev::isString(v)) return readKept(ev::toUtf8(v));
+    bro::bronze_host::ProfileReport report;
+    if (ev::isObject(v)) {
+        ev::Persistent obj(v);
+        ev::Persistent json(ev::globalValue("JSON").value);
+        const ev::Value stringify = ev::getProperty(json.get(), "stringify");
+        const ev::Value arg = obj.get();
+        const ev::CallResult r = ev::call(stringify, json.get(), std::span<const ev::Value>(&arg, 1));
+        if (r.thrown) ev::throwValue(r.value);
+        if (ev::isString(r.value) && bro::bronze_host::readProfileJson(ev::toUtf8(r.value), report, nullptr)) return report;
+    }
+    ev::throwTypeError("bro.profiler.compare: each profile is a hotspots() report or the path of a kept one's JSON");
+}
+
+ev::Value profilerCompareFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    if (args.size() < 2) ev::throwTypeError("bro.profiler.compare: needs the earlier profile and the later one");
+    ev::Persistent after(args[1]);
+    const bro::bronze_host::ProfileReport a = reportOf(args[0]);
+    const bro::bronze_host::ProfileReport b = reportOf(after.get());
+    const bro::bronze_host::ProfileComparison change = bro::bronze_host::compareProfiles(a, b);
+    return reportObject(bro::bronze_host::comparisonJson(change), bro::bronze_host::comparisonText(change));
 }
 
 // bro.profiler.heapSnapshot(opts): the JS heap as two bro.table Tables, one
@@ -301,6 +424,8 @@ void installProfilerApi(ev::Value broRoot) {
         .prop<&profilerRunningGet>("running")
         .rawFn("stop", 1, &profilerStopFn)
         .rawFn("profile", 2, &profilerProfileFn)
+        .rawFn("hotspots", 2, &profilerHotspotsFn)
+        .rawFn("compare", 2, &profilerCompareFn)
         .rawFn("heapSnapshot", 1, &profilerHeapSnapshotFn);
 }
 

@@ -10,8 +10,10 @@
 #include "dom/document.h"
 #include "dom/document_type.h"
 #include "dom/element.h"
+#include "dom/shadow_root.h"
 #include "dom/text_node.h"
 
+#include <algorithm>
 #include <cctype>
 #include <string>
 #include <unordered_map>
@@ -223,9 +225,26 @@ void doctypeMarkup(std::string& out, const DocumentType* dt) {
     out += ">";
 }
 
-void htmlNode(std::string& out, const Node* node);
+void htmlNode(std::string& out, const Node* node, const HtmlShadowOptions* shadow = nullptr);
+void htmlChildren(std::string& out, const Node* node, const HtmlShadowOptions* shadow = nullptr);
 
-void htmlChildren(std::string& out, const Node* node) {
+// The shadow root of `el` as the template that declares it, if `shadow` has it.
+void htmlShadowRoot(std::string& out, const Element* el, const HtmlShadowOptions* shadow) {
+    const ShadowRoot* root = shadow ? el->shadowRoot() : nullptr;
+    if (!root) return;
+    const ShadowRoot::Options& o = root->options();
+    const auto& named = shadow->shadowRoots;
+    if (!(shadow->serializableShadowRoots && o.serializable) && std::find(named.begin(), named.end(), root) == named.end()) return;
+    out += "<template shadowrootmode=\"" + root->modeString() + "\"";
+    if (o.delegatesFocus) out += " shadowrootdelegatesfocus=\"\"";
+    if (o.serializable) out += " shadowrootserializable=\"\"";
+    if (o.clonable) out += " shadowrootclonable=\"\"";
+    out += ">";
+    htmlChildren(out, root, shadow);
+    out += "</template>";
+}
+
+void htmlChildren(std::string& out, const Node* node, const HtmlShadowOptions* shadow) {
     const bool raw = isRawTextParent(node);
     for (const Node* child : serializedChildren(node)) {
         if (child->nodeType() == NodeType::Text) {
@@ -233,12 +252,12 @@ void htmlChildren(std::string& out, const Node* node) {
             if (raw) out += data;
             else escapeHtml(out, data, false);
         } else {
-            htmlNode(out, child);
+            htmlNode(out, child, shadow);
         }
     }
 }
 
-void htmlNode(std::string& out, const Node* node) {
+void htmlNode(std::string& out, const Node* node, const HtmlShadowOptions* shadow) {
     switch (node->nodeType()) {
         case NodeType::Text:
             if (isRawTextParent(node->parentNode())) out += static_cast<const TextNode*>(node)->data();
@@ -253,12 +272,12 @@ void htmlNode(std::string& out, const Node* node) {
         case NodeType::Element:
             break;
         default:
-            htmlChildren(out, node);
+            htmlChildren(out, node, shadow);
             return;
     }
     const auto* el = static_cast<const Element*>(node);
     if (el->tagName() == "#DOCUMENT-FRAGMENT") {
-        htmlChildren(out, node);
+        htmlChildren(out, node, shadow);
         return;
     }
     const std::string name = htmlName(el);
@@ -277,7 +296,8 @@ void htmlNode(std::string& out, const Node* node) {
     }
     out += ">";
     if (el->ns() == Element::Namespace::HTML && isVoidElement(name)) return;
-    htmlChildren(out, node);
+    htmlShadowRoot(out, el, shadow);
+    htmlChildren(out, node, shadow);
     out += "</" + name + ">";
 }
 
@@ -379,6 +399,14 @@ void xmlNode(std::string& out, const Node* node, const std::string& defaultNs, P
 std::string serializeHtmlChildren(const Node* node) {
     std::string out;
     if (node) htmlChildren(out, node);
+    return out;
+}
+
+std::string serializeHtmlWithShadow(const Node* node, const HtmlShadowOptions& shadow) {
+    std::string out;
+    if (!node) return out;
+    if (node->nodeType() == NodeType::Element) htmlShadowRoot(out, static_cast<const Element*>(node), &shadow);
+    htmlChildren(out, node, &shadow);
     return out;
 }
 

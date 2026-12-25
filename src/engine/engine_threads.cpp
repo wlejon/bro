@@ -14,6 +14,7 @@
 #include "layout/element_ref_adapter.h"
 #include "layout/shaped_text_metrics.h"
 #include "platform/window.h"
+#include "util/frame_phase.h"
 #include "util/log.h"
 #include "util/time.h"
 
@@ -151,6 +152,7 @@ void Engine::Impl::runLayoutPass(const LayoutPassSnapshot& snap) {
             // stuck at scale(0), tiles invisible). Re-trigger after completion
             // is prevented by AnimationManager's longhand signature memo.
             const double tStyle = util::currentTimeMs();
+            util::FramePhaseScope phase(util::FramePhase::Style);
             document_->resolveStyles();
             syncPageFonts();
             const double tTick = util::currentTimeMs();
@@ -223,6 +225,7 @@ void Engine::Impl::runLayoutPass(const LayoutPassSnapshot& snap) {
             layoutPipeline_->setPromotedActive(!raster_.promotedElements.empty());
             layoutPipeline_->setBaseAnimated(baseAnimated);
             const double tLayout = util::currentTimeMs();
+            phase.set(util::FramePhase::Layout);
             raster_.layoutPassTimes.animTickMs = tLayout - tTick;
             raster_.layoutPassTimes.activeAnimations =
                 static_cast<uint32_t>(webAnimationManager_.activeThisTick().size());
@@ -240,6 +243,10 @@ void Engine::Impl::runLayoutPass(const LayoutPassSnapshot& snap) {
                 raster_.lastLayoutContentW = contentW;
                 raster_.lastLayoutContentH = contentH;
                 if (a11yBridge_) a11yBridge_->markStale();
+                if (webAnimationManager_.hasTimelines() &&
+                    dom::settleTimelines(*document_, webAnimationManager_, static_cast<float>(contentW),
+                                         static_cast<float>(contentH), *textMetrics_))
+                    animationManager_.tick(now);  // the events of what that moved
             }
             raster_.layoutPassTimes.layoutMs = util::currentTimeMs() - tLayout;
             document_->clearDirty();
@@ -248,6 +255,8 @@ void Engine::Impl::runLayoutPass(const LayoutPassSnapshot& snap) {
             // dropped that, and an idle page never ran it (a background
             // animation's last colour stayed on screen until input).
             for (auto* e : webAnimationManager_.finishedThisTick()) e->markDirty();
+            // A scroll-driven animation that laid its own timeline out anew.
+            webAnimationManager_.updateTimelines();
         }
 
         layoutPipeline_->publishDone();

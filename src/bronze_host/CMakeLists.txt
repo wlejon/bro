@@ -31,6 +31,15 @@ set(BRO_BRONZE_HOST_SOURCES
     webgl_transform_feedback.cpp
     webgl_context.cpp
     webgl1.cpp
+    webgpu_canvas.cpp
+    webgpu_compile.cpp
+    webgpu_convert.cpp
+    webgpu_descriptors.cpp
+    webgpu_device.cpp
+    webgpu_encoders.cpp
+    webgpu_external.cpp
+    webgpu_queue.cpp
+    webgpu_resources.cpp
     host_profile.cpp
     host_telemetry.cpp
     app_aot.cpp
@@ -84,6 +93,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_dom_events.cpp
     host_dom_events_object.cpp
     host_dom_events_types.cpp
+    host_event_classes.cpp
     host_error_events.cpp
     host_rejection_events.cpp
     host_timers.cpp
@@ -94,6 +104,8 @@ set(BRO_BRONZE_HOST_SOURCES
     host_anchor_download.cpp
     host_access.cpp
     host_file_path.cpp
+    host_file_system.cpp
+    host_file_system_paths.cpp
     host_event_spec.cpp
     host_navigator.cpp
     host_performance.cpp
@@ -102,6 +114,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_intl_date.cpp
     host_web_animations.cpp
     host_web_animations_effect.cpp
+    host_scroll_timelines.cpp
     host_brokit.cpp
     host_headless.cpp
     host_headless_input.cpp
@@ -129,6 +142,19 @@ set(BRO_BRONZE_HOST_SOURCES
     host_worker_msg_read.cpp
     host_worker.cpp
     host_worker_thread.cpp
+    host_worker_role.cpp
+    host_realm_link.cpp
+    host_message_ports.cpp
+    host_web_locks.cpp
+    host_element_internals.cpp
+    host_scheduler.cpp
+    host_cache_storage.cpp
+    host_shared_worker.cpp
+    host_service_worker.cpp
+    host_service_worker_broker.cpp
+    host_service_worker_events.cpp
+    host_service_worker_scope.cpp
+    host_audio_worklet.cpp
     host_window_open.cpp
     host_window_message.cpp
     host_screen_capture.cpp
@@ -139,6 +165,8 @@ set(BRO_BRONZE_HOST_SOURCES
     host_appview.cpp
     host_observer_hooks.cpp
     host_cssom_hooks.cpp
+    host_dom_extras.cpp
+    host_view_transition.cpp
     host_geometry_hooks.cpp
     host_svg_interfaces.cpp
     host_document_node.cpp
@@ -169,6 +197,13 @@ set(BRO_BRONZE_HOST_SOURCES
     native_video_output.cpp
     native_dunder_bro.cpp
     native_profiler.cpp
+    profile_analyze.cpp
+    profile_capture.cpp
+    profile_command.cpp
+    profile_compare.cpp
+    profile_json.cpp
+    profile_text.cpp
+    profile_trace.cpp
     slow_run.cpp
     unread_options.cpp
     native_server.cpp
@@ -211,6 +246,11 @@ set(BRO_BRONZE_HOST_SOURCES
     host_verify_explore.cpp
     host_menu.cpp
     host_video.cpp
+    host_video_frame.cpp
+    host_media_hooks.cpp
+    host_media_capture.cpp
+    host_media_play.cpp
+    host_media_source.cpp
     host_element_video.cpp
     host_element_terminal.cpp
     host_element_terminal_view.cpp
@@ -422,7 +462,7 @@ endfunction()
 # only through an engine's symbol table, so no link order is load-bearing.
 find_package(Vulkan REQUIRED)
 target_link_libraries(bro_bronze_host
-    PUBLIC bro_engine bro_eye bro_webgl brotable::brotable broimage::broimage bronze::runtime_shared bronze::cli Vulkan::Vulkan
+    PUBLIC bro_engine bro_eye bro_webgl bro_webgpu bro_wgsl_spirv brotable::brotable broimage::broimage bronze::runtime_shared bronze::cli Vulkan::Vulkan
 )
 
 # brokit_api supplies the Node half (require(), fs, path, os, child_process,
@@ -523,6 +563,9 @@ else()
 
     bro_compile_js(observers  bro_observers_main)
     bro_compile_js(cssom      bro_cssom_main)
+    bro_compile_js(dom_extras bro_dom_extras_main)
+    bro_compile_js(xpath      bro_xpath_main)
+    bro_compile_js(view_transition bro_view_transition_main)
     bro_compile_js(font_face  bro_font_face_main)
     bro_compile_js(attr       bro_attr_main)
     bro_compile_js(geometry   bro_geometry_main)
@@ -531,11 +574,26 @@ else()
     bro_compile_js(interface_tags bro_interface_tags_main)
     bro_compile_js(events     bro_events_main)
     bro_compile_js(clipboard  bro_clipboard_main)
+    bro_compile_js(file_system bro_file_system_main)
     bro_compile_js(notification bro_notification_main)
+    bro_compile_js(web_locks  bro_web_locks_main)
+    bro_compile_js(element_internals bro_element_internals_main)
+    bro_compile_js(scheduler  bro_scheduler_main)
+    bro_compile_js(cache_storage bro_cache_storage_main)
+    bro_compile_js(shared_worker bro_shared_worker_main)
+    bro_compile_js(shared_worker_scope bro_shared_worker_scope_main)
+    bro_compile_js(service_worker bro_service_worker_main)
+    bro_compile_js(service_worker_scope bro_service_worker_scope_main)
     bro_compile_js(image_gpu  bro_image_gpu_main)
     bro_compile_js(eye_why    bro_eye_why_main)
     bro_compile_js(eye_watch  bro_eye_watch_main)
     bro_compile_js(scene_impostor bro_scene_impostor_main)
+    bro_compile_js(webcodecs  bro_webcodecs_main)
+    bro_compile_js(media_capture bro_media_capture_main)
+    bro_compile_js(media_recorder bro_media_recorder_main)
+    bro_compile_js(media_play bro_media_play_main)
+    bro_compile_js(media_source bro_media_source_main)
+    bro_compile_js(webgpu     bro_webgpu_main)
 
     add_library(bro_bronze_js STATIC ${BRO_COMPILED_JS_OBJECTS})
     # Nothing in it is C++; the archiver still has to be told which one to be.
@@ -545,6 +603,8 @@ else()
     if("net" IN_LIST BRO_ENABLED_PACKS)
         set(BRO_NET_JS_OBJECTS "")
         bro_compile_js(net_sync bro_net_sync_main BRO_NET_JS_OBJECTS)
+        bro_compile_js(rtc_objects bro_rtc_objects_main BRO_NET_JS_OBJECTS)
+        bro_compile_js(rtc bro_rtc_main BRO_NET_JS_OBJECTS)
         add_library(bro_bronze_js_net STATIC ${BRO_NET_JS_OBJECTS})
         set_target_properties(bro_bronze_js_net PROPERTIES LINKER_LANGUAGE CXX)
         target_link_libraries(bro_bronze_js_net INTERFACE bronze::runtime_shared)

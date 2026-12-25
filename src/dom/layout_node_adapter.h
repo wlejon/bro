@@ -4,6 +4,7 @@
 #include "dom/element.h"
 #include "dom/element_scroll.h"
 #include "dom/element_geometry.h"
+#include "dom/motion_path.h"
 #include "dom/text_node.h"
 #include "dom/node.h"
 #include "dom/shadow_root.h"
@@ -100,6 +101,10 @@ public:
         return empty;
     }
 
+    const htmlayout::css::ComputedStyle* partStyle(int part) const override {
+        return elem_ && !pseudoHost_ ? elem_->partStyle(part) : nullptr;
+    }
+
     LayoutNode* pseudoBefore() const override { return ensurePseudo("before"); }
     LayoutNode* pseudoAfter()  const override { return ensurePseudo("after");  }
 
@@ -119,6 +124,14 @@ public:
         const dom::AbsolutePoint d = dom::stickyOffset(elem_);
         dx = d.x;
         dy = d.y;
+    }
+    // Anchor positioning (anchor_follow.cpp).
+    LayoutNode* implicitAnchor() const override;
+    const htmlayout::css::PositionTryRule* positionTryRule(std::string_view name) const override;
+    bool paintsInTopLayer() const override;
+    void viewportScrollPx(float& x, float& y) const override;
+    std::string offsetTransform(float borderBoxW, float borderBoxH) const override {
+        return elem_ ? dom::offsetPathTransform(*this, elem_->document(), borderBoxW, borderBoxH) : std::string();
     }
 
     bool intrinsicSize(float& w, float& h, float maxWidth) const override {

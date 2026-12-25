@@ -14,6 +14,7 @@
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/element_geometry.h"
+#include "dom/highlight_registry.h"
 #include "dom/text_offsets.h"
 #include "dom/text_node.h"
 #include "layout/selection_geometry.h"
@@ -46,6 +47,7 @@ void hostRangeDtor(void* p) {
 // range, the selection moved: report it (and repaint).
 void noteRangeMutated(bro::dom::Range* r) {
     if (!r || !r->document()) return;
+    dom::HighlightRegistry::noteRangeMoved(r);
     auto* doc = r->document();
     if (auto* sel = doc->selection(); sel && sel->getRangeAt(0) == r)
         doc->fireSelectionChange();

@@ -203,6 +203,7 @@ struct CssAnimationLayer {
     const htmlayout::css::KeyframeBlock* block = nullptr;
     size_t blockHash = 0;
     TimingFunction timing;      // the layer's animation-timing-function
+    std::string timeline, rangeStart, rangeEnd;  // its animation-timeline and animation-range, as applied
     // Phase/iteration last reported through events.
     int lastPhase = 0;          // WebAnimPhase as int; 0 = Idle
     double lastIteration = 0;

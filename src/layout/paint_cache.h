@@ -44,6 +44,7 @@ enum class SpanMiss : uint8_t {
     AnimatedImage,
     PendingImage,   // an image still decoding: the gap paints nothing
     SvgReference,   // an <svg> that uses something outside itself
+    MotionPath,     // on an offset-path its containing block's box places
     Count
 };
 const char* spanMissName(SpanMiss m);

@@ -25,6 +25,7 @@
 // (engine teardown destroys members before the JS runtime), the static
 // isLive() registry makes the release a no-op.
 
+#include "dom/animation_timeline.h"
 #include "dom/document.h"
 #include "dom/pseudo_id.h"
 #include "dom/element.h"
@@ -33,6 +34,7 @@
 #include <css/cascade.h>
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -54,6 +56,12 @@ struct WebAnimKeyframe {
     TimingFunction easing;  // linear
     bool hasEasing = false;
     std::vector<std::pair<std::string, std::string>> props;
+    // A place on the animation's view timeline ("entry 25%"): `offset` follows
+    // it at each sample. `placed` is false while it has none, on any other
+    // timeline, and the keyframe then takes no part.
+    std::string rangeName;
+    float rangeOffset = 0.0f;
+    bool placed = true;
 };
 
 enum class WebAnimDirection { Normal, Reverse, Alternate, AlternateReverse };
@@ -81,6 +89,20 @@ enum WebAnimTimingField : uint32_t {
     kTimingDirection = 1u << 4,
     kTimingFill = 1u << 5,
     kTimingEasing = 1u << 6,
+    // Not of the effect, but overridden the same way: anim.timeline,
+    // rangeStart, rangeEnd.
+    kTimingTimeline = 1u << 7,
+    kTimingRangeStart = 1u << 8,
+    kTimingRangeEnd = 1u << 9,
+};
+
+// The effect's times as they run: as specified on the document timeline; on a
+// progress timeline, fitted to the animation's range, in percent of the
+// timeline (Web Animations 2, "normalize specified timing").
+struct WebAnimTimes {
+    double duration = 0;  // of one iteration
+    double delay = 0;
+    double endDelay = 0;
 };
 
 struct WebAnimation {
@@ -124,6 +146,24 @@ struct WebAnimation {
     double pendingRate = 1.0;
     WebAnimReplaceState replaceState = WebAnimReplaceState::Active;
 
+    // --- Progress timeline (Scroll-driven Animations 1) -------------------
+    // Null on the document timeline. With one, every time above (startTime,
+    // holdTime, the current time) is in percent of the timeline, the record
+    // stays Running where a clock-driven one would turn Finished (scrolling
+    // back undoes it), and updateTimelines() moves it instead of the tick.
+    std::shared_ptr<ProgressTimeline> timeline;
+    TimelineRangeEdge rangeStart, rangeEnd;
+    double rangeStartPercent = 0, rangeEndPercent = 100;
+    // The start time follows the range's start (its end, playing backwards)
+    // until script sets the times.
+    bool autoAlignStart = true;
+    // What its element was last styled with.
+    struct TimelineSeen {
+        bool active = false;
+        double percent = 0, start = 0, end = 0;
+        bool operator==(const TimelineSeen&) const = default;
+    } timelineSeen;
+
     // --- CSS animation (CSSAnimation) ------------------------------------
     bool isCssAnimation = false;
     // Still tied to its animation-name layer: markup controls it and it
@@ -155,6 +195,10 @@ struct WebAnimation {
     bool orphaned = false;       // JS wrapper finalized; GC record when it stops contributing
     bool finishNotified = false; // finish event already queued/delivered
 
+    WebAnimTimes times() const;
+    // A progress timeline at its 0% or 100%: the active interval's own ends
+    // are still inside it, so an animation without a fill shows there.
+    bool atTimelineLimit() const;
     double activeDuration() const;               // duration * iterations (inf ok)
     double endTimeMs() const;                    // max(delay + activeDuration + endDelay, 0)
     std::optional<double> currentTimeMs(double now) const; // nullopt = unresolved (idle)
@@ -216,6 +260,19 @@ public:
     // longhands): a finished animation whose end moved past its current time
     // runs again.
     void timingChanged(WebAnimation& a, double now);
+
+    // --- progress timelines (web_animations_timeline.cpp) ------------------
+    // Move `a` to `timeline` (null: the document's), keeping how far along it
+    // is where that can be kept.
+    void setTimeline(WebAnimation& a, std::shared_ptr<ProgressTimeline> timeline, double now);
+    void setRange(WebAnimation& a, const TimelineRangeEdge& start, const TimelineRangeEdge& end);
+    bool hasTimelines() const { return !onTimeline_.empty(); }
+    // Sample the progress timelines in use. An animation whose place on its
+    // timeline moved marks its element dirty, and one that came to its end
+    // queues its finish. Called before a style resolve, where a scroll since
+    // the last one shows, and after a layout, which may have moved the boxes a
+    // timeline measures; true when anything moved.
+    bool updateTimelines();
 
     // The markup that owned a CSS animation stopped naming it (or its element
     // went away): the animation is canceled and handed to script if a JS
@@ -305,9 +362,17 @@ public:
     // script animations by creation.
     std::vector<uint64_t> allAnimations(double now) const;
 
+    // The animations of `root`'s ::view-transition pseudo-elements, in no
+    // order (view_transition.cpp), and their end with the transition. The tick
+    // runs them without marking `root` dirty: they are drawn over the page,
+    // whose own style they do not change.
+    std::vector<uint64_t> viewTransitionAnimations(const dom::Element* root) const;
+    void dropViewTransition(const dom::Element* root);
+
     // Whole-document teardown — Element*/Document* keys are about to dangle.
     void clearAll() {
         records_.clear();
+        onTimeline_.clear();
         byElem_.clear();
         activeThisTick_.clear();
         finishedThisTick_.clear();
@@ -328,8 +393,13 @@ private:
     // Apply a pending rate now: a running animation's clock starts from
     // the held time at `now`.
     static void applyPendingRate(WebAnimation& a, double now);
+    // Fit a record on a progress timeline to the timeline's last sample:
+    // its range, its keyframes placed by name, its start time. True when
+    // that moved it.
+    static bool syncToTimeline(WebAnimation& a);
 
     std::unordered_map<uint64_t, WebAnimation> records_;
+    std::set<uint64_t> onTimeline_;  // the records on a progress timeline
     // Element* used purely as a hash key (never dereferenced); entries carry a
     // nodeId generation check against address reuse.
     std::unordered_multimap<const dom::Element*, uint64_t> byElem_;
@@ -369,6 +439,13 @@ inline std::vector<dom::Element*> WebAnimationManager::resolveTicked(const std::
 // owns first (by generation, then property name), then CSS animations it owns
 // in animation-name order, then everything else by creation.
 bool compositeOrderLess(const WebAnimation& a, const WebAnimation& b);
+
+// After a layout of `doc`, before its dirty flags are cleared: the boxes its
+// scroll-driven animations measure may have moved (or been placed for the first
+// time), and where that moved an animation, the document is styled and laid out
+// once more. True when it was.
+bool settleTimelines(dom::Document& doc, WebAnimationManager& web, float width, float height,
+                     htmlayout::layout::TextMetrics& metrics);
 
 // Compositor hint — true iff the element has at least one running animation
 // (CSS transition, CSS animation or script) and every running one is confined

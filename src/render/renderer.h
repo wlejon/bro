@@ -159,6 +159,7 @@ enum class BlendMode {
     Saturation,
     Color,
     Luminosity,
+    PlusLighter,  // the two added, colours and alpha: a cross-fade's halves
 };
 
 // SVG paint server — a resolved fill or stroke paint in USER (local) space, as

@@ -5,15 +5,20 @@
 #include "render/renderer.h"
 
 #include <future>
+#include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace bro::dom { class Element; }
-namespace bro::video { class VideoPipeline; class MediaSource; class AudioReader; struct MediaBackend; }
+namespace bro::video { class VideoPipeline; class MediaSource; class AudioReader; class PageStream; struct MediaBackend; struct Picture; }
 namespace broaudio { class Engine; struct MediaElementOutput; }
 namespace bro::util { struct MediaFile; }
 
 namespace bro::layout {
+
+class LiveSound;
 
 // Replaced-element controller for <video>. Owns a VideoPipeline and
 // renders its current decoded frame into the element's content box on
@@ -59,8 +64,8 @@ public:
     // `autoplay` starts; on failure error() becomes MEDIA_ERR_SRC_NOT_SUPPORTED
     // and `error` is queued.
     bool load(const std::string& path);
-    /// A source is being fetched: play() is remembered until it is here.
-    bool isFetching() const { return fetch_.valid(); }
+    /// A source is being fetched, or put together: play() is remembered until it is here.
+    bool isFetching() const { return fetch_.valid() || (stream_ && !pipeline_ && !errorCode_); }
     /// Events are due, or a source is: the element is kept until they were told.
     bool hasPendingEvents() const {
         return isFetching() || pendingLoadStart_ || pendingLoadedMetadata_ || pendingCanPlayThrough_ || pendingEmptied_ || pendingError_;
@@ -107,7 +112,28 @@ public:
     bool isReady() const;   // have a decoded frame and tracks
     bool isEnded() const;   // pipeline has drained and decoded last frame
     bool isSeeking() const;
-    bool hasPipeline() const { return pipeline_ != nullptr; }
+    /// There is a resource: an open source, or a live one.
+    bool hasPipeline() const { return pipeline_ || live_ || streamTold_; }
+
+    // ── A MediaStream (srcObject; el_video_live.cpp) ───────────────────────
+    //
+    // The script side gives what its tracks give: pictures, a sound for each
+    // audio track, and the time played. It wins over `src` until it ends.
+    struct Live {
+        bool known = false;     // it has had a track
+        bool video = false;     // it has pictures
+        bool playing = false;
+        bool over = false;      // no track is left
+        double time = 0.0;      // seconds played
+        std::shared_ptr<const bro::video::Picture> picture;
+        std::vector<std::shared_ptr<LiveSound>> sounds;
+        std::vector<uint8_t> rgba;   // of `picture`, once asked for
+    };
+    Live* live() { return live_.get(); }
+    void beginLive();
+    void endLive();
+    /// Another picture; the element becomes its size.
+    void showLive(std::shared_ptr<const bro::video::Picture> picture);
 
     // Resolved URL of the currently-loaded resource. Empty when no resource
     // has been selected. Matches HTMLMediaElement.currentSrc.
@@ -136,8 +162,8 @@ public:
     // picture" is what a script reads these for. The element's *box* keeps the
     // 300x150 replaced-element fallback (see getContentSize), because a box of
     // zero would collapse a playing element out of the page.
-    int videoWidth() const { return pipeline_ && hasPicture_ ? intrinsicWidth_ : 0; }
-    int videoHeight() const { return pipeline_ && hasPicture_ ? intrinsicHeight_ : 0; }
+    int videoWidth() const { return hasPipeline() && hasPicture_ ? intrinsicWidth_ : 0; }
+    int videoHeight() const { return hasPipeline() && hasPicture_ ? intrinsicHeight_ : 0; }
 
     /// How far the picture is turned clockwise to be shown, in degrees:
     /// 0, 90, 180 or 270. Read-only — it comes from the container.
@@ -171,7 +197,27 @@ public:
     // the open waits. True when it was taken now.
     bool takeFirstPicture();
 
+    /// `buffered` and `seekable`, in seconds.
+    std::vector<std::pair<double, double>> bufferedRanges() const;
+    std::vector<std::pair<double, double>> seekableRanges() const;
+
 private:
+    // ── A page's own stream (MediaSource; el_video_stream.cpp) ─────────────
+    std::shared_ptr<bro::video::PageStream> stream_;
+    bool streamTold_ = false;     // its tracks are known, and loadedmetadata was fired
+    bool held_ = false;           // it plays, but what comes next is not there yet
+    double startAt_ = 0.0;        // where it is to start, once there is something
+    int streamReopened_ = 0;
+    bool beginStream(const std::string& url);
+    void endStream();
+    double streamDuration() const;
+    bool seekStream(double seconds);
+    bool pumpStream();
+
+    std::unique_ptr<Live> live_;
+    void drawLive(render::Renderer* renderer, float x, float y, float w, float h, const std::string& objectFit);
+    void pumpLive();
+
     render::Renderer* renderer_;
     dom::Element* elem_ = nullptr;
     // Out-of-line ~ElVideo() in el_video.cpp keeps VideoPipeline and
@@ -180,7 +226,7 @@ private:
 
     // The planes draw() last handed the renderer, and the id they went under:
     // a picture keeps its id for as long as it is the one shown.
-    std::shared_ptr<const std::vector<uint8_t>> drawnFrame_;
+    std::shared_ptr<const void> drawnFrame_;
     gfx::ImageRef drawnPicture_;
     void invalidateCachedFrame();
 
@@ -203,6 +249,7 @@ private:
     std::future<std::shared_ptr<util::MediaFile>> fetch_;
     std::shared_ptr<broaudio::MediaElementOutput> graph_;
     float graphGain_ = 1.0f, graphPan_ = 0.0f;   // as last applied
+    int graphBus_ = 0;
     bool pendingCanPlayThrough_ = false;
     bool pendingEmptied_ = false;
     bool pendingError_ = false;

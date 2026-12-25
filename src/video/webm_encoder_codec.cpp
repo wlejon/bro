@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 namespace bro::video::detail {
 
@@ -166,28 +167,15 @@ bool WebmEncoderImpl::initAudioTrack() {
         static_cast<int64_t>(lookahead) * 48000 / cfg_.audioSampleRate);
     audioPreSkip48k_ = preSkip48k;
 
-    audioTrackId_ = segment_.AddAudioTrack(cfg_.audioSampleRate,
-                                           cfg_.audioChannels, 0);
-    if (audioTrackId_ == 0) {
-        setErr("AddAudioTrack failed");
-        return false;
-    }
-    auto* atrack = static_cast<mkvmuxer::AudioTrack*>(
-        segment_.GetTrackByNumber(audioTrackId_));
-    if (!atrack) {
-        setErr("GetTrackByNumber(audio) returned null");
-        return false;
-    }
-    atrack->set_codec_id("A_OPUS");
-    auto opusHead = makeOpusHead(cfg_.audioChannels,
-                                 cfg_.audioSampleRate, preSkip48k);
-    atrack->SetCodecPrivate(opusHead.data(),
-                            static_cast<int>(opusHead.size()));
-    // codec_delay (pre-skip in nanoseconds at 48 kHz) and
-    // seek_pre_roll (Opus standard: 80 ms) help decoders prime.
-    atrack->set_codec_delay(static_cast<uint64_t>(
-        static_cast<int64_t>(preSkip48k) * 1'000'000'000LL / 48000));
-    atrack->set_seek_pre_roll(80'000'000ULL);
+    WriterTrack t;
+    t.info.id = audioTrackId_;
+    t.info.kind = TrackKind::Audio;
+    t.info.codec = video::Codec::Opus;
+    t.info.sampleRate = static_cast<uint32_t>(cfg_.audioSampleRate);
+    t.info.channels = static_cast<uint32_t>(cfg_.audioChannels);
+    t.info.codecPrivate = makeOpusHead(cfg_.audioChannels, cfg_.audioSampleRate, preSkip48k);
+    t.delay = static_cast<int64_t>(preSkip48k) * 1'000'000'000LL / 48000;
+    writerTracks_.push_back(std::move(t));
 
     // Frame size: 20 ms Opus packets — best size/latency tradeoff.
     audioFrameSize_ = cfg_.audioSampleRate / 50;

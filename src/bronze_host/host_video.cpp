@@ -1,4 +1,4 @@
-// VideoEncoder and GifEncoder: RGBA frames in, a .webm or .gif file out.
+// VideoEncoder and GifEncoder: RGBA frames in, a .webm, .mp4 or .gif file out.
 //
 // The engine owns both encoders (src/video/webm_encoder.h,
 // src/video/gif_encoder.h). This file wraps them as bronze host globals:
@@ -6,10 +6,10 @@
 // encoder specification. An app that records itself should not have to know which
 // half of the runtime is executing it.
 //
-// THERE IS NO `VideoFrame` HERE because there is none in bro. The name comes
-// from WebCodecs, whose model is a frame OBJECT you construct, hand to an
-// encoder and then close; bro's encoders take pixels directly — a typed array,
-// a 2D canvas, or the composited viewport — and own the copy.
+// These encoders take pixels directly — a typed array, a 2D canvas, or the
+// composited viewport — and own the copy. WebCodecs' VideoEncoder, which takes
+// VideoFrames and gives chunks, is js/webcodecs.js: a config with an `output`
+// callback instead of a `path` makes that one.
 //
 // WHY A COMPILED APP WANTS THIS AT ALL: capture is the one thing an app cannot
 // do for itself. Everything else in this layer has a pure-JS fallback of some
@@ -25,7 +25,7 @@
 //
 // The destructor still calls finish(), because the collection case is real and
 // a half-written file is worse than a closed one. But the contract this layer
-// documents is: call finish(). A truncated .webm is the failure, and it looks
+// documents is: call finish(). A truncated file is the failure, and it looks
 // like a bug in the encoder rather than a missing call.
 // ---------------------------------------------------------------------------
 //
@@ -39,6 +39,7 @@
 #include "bronze_host/host_access.h"
 #include "bronze_host/host_class.h"
 #include "bronze_host/host_context.h"
+#include "bronze_host/host_media_hooks.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_web_globals.h"
@@ -244,10 +245,10 @@ std::vector<uint8_t> canvasPixels(Value elValue, int wantW, int wantH,
         err = "addCanvasFrame: argument is not an element";
         return {};
     }
-    if (el->sceneGraph() || el->webglContext()) {
-        err = "addCanvasFrame: this canvas has a 3D scene or a WebGL context, not a "
+    if (el->sceneGraph() || el->webglContext() || el->webgpuContext()) {
+        err = "addCanvasFrame: this canvas has a 3D scene or a WebGL or WebGPU context, not a "
               "plain 2D drawing buffer — use addViewportFrame() to capture "
-              "composited scene/WebGL content";
+              "composited scene/WebGL/WebGPU content";
         return {};
     }
     auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());
@@ -527,7 +528,11 @@ Value videoEncoderCtor(Value, std::span<const Value> a) {
     ConfigReader r(cfgV);
 
     const std::string path = r.getStr("path");
-    if (path.empty()) return ev::throwTypeError("VideoEncoder: `path` is required");
+    if (path.empty()) {
+        // With an `output` callback it is WebCodecs' (js/webcodecs.js).
+        if (const Value codec = makeWebCodecsVideoEncoder(r.cfg.get()); ev::isObject(codec)) return codec;
+        return ev::throwTypeError("VideoEncoder: `path`, or an `output` callback, is required");
+    }
     requirePathAccess(path, true);  // the host's gate, before the file is made
 
     video::WebmEncoder::Config cfg;
@@ -547,10 +552,13 @@ Value videoEncoderCtor(Value, std::span<const Value> a) {
     if (codec.empty() || codec == "vp9") cfg.codec = video::WebmEncoder::Codec::VP9;
     else if (codec == "av1") cfg.codec = video::WebmEncoder::Codec::AV1;
     else return ev::throwTypeError("VideoEncoder: `codec` must be 'vp9' or 'av1', not '" + codec + "'");
-    {
-        Value hdrV = ev::getProperty(r.cfg.get(), "hdr");
-        cfg.hdr = !ev::isUndefined(hdrV) && !ev::isNull(hdrV) && ev::toBool(hdrV);
-    }
+    const auto flag = [&r](const char* name, bool unsaid) {
+        const Value v = ev::getProperty(r.cfg.get(), name);
+        return ev::isUndefined(v) || ev::isNull(v) ? unsaid : ev::toBool(v);
+    };
+    cfg.hdr = flag("hdr", false);
+    cfg.fragmented = flag("fragmented", false);
+    cfg.fastStart = flag("faststart", true);
     if (cfg.hdr && onWorkerThread())
         return ev::throwTypeError("VideoEncoder: `hdr` records the viewport, which a Worker has not");
 

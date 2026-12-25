@@ -11,6 +11,7 @@
 #include <vector>
 #include "video/audio_decoder.h"
 #include "video/media_analysis.h"
+#include "video/media_backend.h"
 #include "video/media_support.h"
 #include "video/media_source.h"
 #include "video/video_decoder.h"
@@ -261,6 +262,105 @@ static Value js_media_tags(Value, std::span<const Value> a) {
     return out.get();
 }
 
+static const char* codecName(video::Codec codec) {
+    switch (codec) {
+        case video::Codec::VP8: return "vp8";
+        case video::Codec::VP9: return "vp9";
+        case video::Codec::AV1: return "av1";
+        case video::Codec::H264: return "h264";
+        case video::Codec::H265: return "h265";
+        case video::Codec::MPEG2Video: return "mpeg2";
+        case video::Codec::MPEG4: return "mpeg4";
+        case video::Codec::ProRes: return "prores";
+        case video::Codec::Opus: return "opus";
+        case video::Codec::Vorbis: return "vorbis";
+        case video::Codec::AAC: return "aac";
+        case video::Codec::MP3: return "mp3";
+        case video::Codec::FLAC: return "flac";
+        case video::Codec::AC3: return "ac3";
+        case video::Codec::EAC3: return "eac3";
+        case video::Codec::PCM: return "pcm";
+        case video::Codec::Unknown:
+        case video::Codec::Other: break;
+    }
+    return "";
+}
+
+static Value trackValue(const video::TrackInfo& t) {
+    ObjectBuilder out;
+    auto num = [](ObjectBuilder& o, const char* name, double v) { o.set(name, ev::fromDouble(v)); };
+    auto str = [&](const char* name, const std::string& s) { out.set(name, ev::fromUtf8(s)); };
+    const bool pictures = t.kind == video::TrackKind::Video;
+    num(out, "id", t.id);
+    str("kind", pictures ? "video" : "audio");
+    str("codec", codecName(t.codec));
+    str("codecName", t.codecName);
+    str("language", t.language);
+    num(out, "duration", t.durationNs / 1e9);
+    out.set("encrypted", ev::fromBool(t.encrypted));
+    if (!pictures) {
+        num(out, "sampleRate", t.sampleRate);
+        num(out, "channels", t.channels);
+        return out.get();
+    }
+    num(out, "width", t.width);
+    num(out, "height", t.height);
+    num(out, "frameRate", t.frameRate);
+    num(out, "rotation", t.rotationDegrees);
+    out.set("alpha", ev::fromBool(t.alpha));
+    ObjectBuilder colour;
+    num(colour, "primaries", t.colour.primaries);
+    num(colour, "transfer", t.colour.transfer);
+    num(colour, "matrix", t.colour.matrix);
+    colour.set("fullRange", ev::fromBool(t.colour.fullRange));
+    out.set("colour", colour.get());
+    if (!t.hdr.mastering() && !t.hdr.light()) {
+        out.set("hdr", ev::null());
+        return out.get();
+    }
+    ObjectBuilder hdr;
+    num(hdr, "maxLuminance", t.hdr.maxLuminance);
+    num(hdr, "minLuminance", t.hdr.minLuminance);
+    num(hdr, "maxContentLight", t.hdr.maxContentLight);
+    num(hdr, "maxAverageLight", t.hdr.maxAverageLight);
+    out.set("hdr", hdr.get());
+    return out.get();
+}
+
+// bro.media.probe(path): what a container says of itself, with nothing decoded.
+static Value js_media_probe(Value, std::span<const Value> a) {
+    if (a.empty()) return ev::throwTypeError("probe(path)");
+    const std::string path = readableMediaPath(ev::toUtf8(a[0]));
+    for (const video::MediaBackend& backend : video::mediaBackends()) {
+        const auto source = backend.open ? backend.open(path) : nullptr;
+        if (!source) continue;
+        const std::vector<video::TrackInfo> tracks = source->tracks();
+        const video::MediaRemarks remarks = source->remarks();
+        video::TimeNs length = 0;
+        for (const auto& t : tracks) length = std::max(length, t.durationNs);
+        ObjectBuilder out;
+        out.set("container", ev::fromUtf8(backend.name));
+        out.set("duration", ev::fromDouble(length / 1e9));
+        out.set("tracks", hostArrayOf(tracks.size(), [&](size_t i) -> Value { return trackValue(tracks[i]); }));
+        out.set("chapters", hostArrayOf(remarks.chapters.size(), [&](size_t i) -> Value {
+            const video::MediaChapter& c = remarks.chapters[i];
+            ObjectBuilder one;
+            one.set("start", ev::fromDouble(c.start / 1e9));
+            one.set("end", ev::fromDouble(c.end / 1e9));
+            one.set("title", ev::fromUtf8(c.title));
+            return one.get();
+        }));
+        out.set("tags", hostArrayOf(remarks.tags.size(), [&](size_t i) -> Value {
+            ObjectBuilder one;
+            one.set("name", ev::fromUtf8(remarks.tags[i].first));
+            one.set("value", ev::fromUtf8(remarks.tags[i].second));
+            return one.get();
+        }));
+        return out.get();
+    }
+    return ev::null();
+}
+
 } // namespace
 
 Value makeBroMediaValue() {
@@ -269,6 +369,7 @@ Value makeBroMediaValue() {
     media.def("peaks", 2, js_media_peaks);
     media.def("thumbnails", 2, js_media_thumbnails);
     media.def("tags", 1, js_media_tags);
+    media.def("probe", 1, js_media_probe);
     media.def("canDecode", 1, js_media_canDecode);
     if (!g_videoReaderClass.installed()) g_videoReaderClass.install("VideoReader", 0, nullptr, decorateVideoReader, false);
     media.def("openVideo", 1, js_media_openVideo);

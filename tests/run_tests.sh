@@ -356,7 +356,7 @@ done
 # BRO_BUILD_TESTS). Listed by name so a renamed or dropped one is noticed here.
 NATIVE_TESTS=(bro_vulkan_test bro_gfx_test bro_coverage_test bro_vulkan_scene_test bro_vulkan_scene_passes_test
               bro_vulkan_webgl_test bro_webgl_ring_test bro_tile_test bro_mediaclocktest
-              bro_mediabackendtest bro_mp4_test bro_videoencodetest bro_terminal_test
+              bro_mediabackendtest bro_mp4_test bro_videoencodetest bro_hwdecodetest bro_terminal_test
               bro_a11y_test bro_vulkan_dmabuf_test bro_nested_compositor_test
               bro_drm_screen_test bro_shell_surfaces_test bro_xwayland_test
               bro_daily_driver_test bro_window_stacking_test bro_compositor_edges_test
@@ -370,7 +370,8 @@ NATIVE_TESTS=(bro_vulkan_test bro_gfx_test bro_coverage_test bro_vulkan_scene_te
               bro_rtc_session_test
               bro_host_class_realm_test bro_host_context_test bro_bind_test bro_voxel_dag_test
               bro_software_cursor_test bro_window_fit_test bro_cocoa_window_test bro_desktop_mac_test
-              bro_linux_services_test bro_title_bar_test bro_wgsl_test)
+              bro_linux_services_test bro_title_bar_test bro_wgsl_test bro_wgsl_spirv_test
+              bro_webgpu_core_test)
 BRO_DIR="$(dirname "$BRO")"
 EXE_SUFFIX=""
 [[ "$BRO" == *.exe ]] && EXE_SUFFIX=".exe"

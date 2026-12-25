@@ -80,6 +80,15 @@ public:
         return tm.xHeight > 0 ? tm.xHeight : 0.5f * fontSize;
     }
 
+    // The top of an H above the baseline.
+    float capHeight(std::string_view fontFamily,
+                    float fontSize,
+                    std::string_view fontWeight) override {
+        const render::ShapedRun* run = shaped("H", fontFamily, fontSize, fontWeight);
+        const float top = run ? -run->bounds().top : 0.0f;
+        return top > 0 ? top : 0.7f * fontSize;
+    }
+
     // --- caret geometry, answered from the shaper's cluster map -------------
     //
     // A run that could not be shaped (empty text) answers with the interface

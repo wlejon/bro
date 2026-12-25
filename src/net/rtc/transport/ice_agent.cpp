@@ -49,7 +49,8 @@ IceCredentials IceCredentials::make() { return {randomText(8), randomText(24)}; 
 bool IceCredentials::valid() const { return iceText(ufrag, 4) && iceText(password, 22); }
 
 IceAgent::IceAgent(IceConfig config, Callbacks callbacks)
-    : config_(std::move(config)), callbacks_(std::move(callbacks)), local_(IceCredentials::make()),
+    : config_(std::move(config)), callbacks_(std::move(callbacks)),
+      local_(config_.local.valid() ? config_.local : IceCredentials::make()),
       controlling_(config_.controlling), wake_(kNever) {
     std::array<uint8_t, 8> random;
     randomBytes(random);
@@ -589,10 +590,10 @@ void IceAgent::setWake(Micros) {
     wake_ = at;
 }
 
-void IceAgent::restart(Micros now) {
+void IceAgent::restart(Micros now, const IceCredentials* local) {
     if (state_ == IceState::Closed) return;
     now_ = now;
-    local_ = IceCredentials::make();
+    local_ = local && local->valid() ? *local : IceCredentials::make();
     remote_.reset();
     candidates_.clear();
     remotes_.clear();

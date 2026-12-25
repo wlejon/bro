@@ -6,6 +6,7 @@
 
 #include "a11y/a11y_bridge.h"
 #include "engine/host_runtime_bridge.h"
+#include "dom/declarative_shadow.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/event.h"
@@ -33,6 +34,7 @@
 namespace bro::engine {
 
 void Engine::Impl::initAppRealm() {
+    if (aotBuildDir_.empty() && appHtmlOverride_.empty()) hostBridge().preparePage(engine_);
     // Read again on every reload and navigation; at launch, construct's read.
     if (!manifestFresh_) manifest_ = loadPageManifest();
     manifestFresh_ = false;
@@ -116,6 +118,7 @@ void Engine::Impl::initAppRealm() {
         return css;
     });
     document_->parse(html, authorStyles, kDefaultStyles);
+    dom::attachDeclarativeShadowRoots(document_.get());
     document_->setReadyState("loading");
     document_->setUrl(pageUrl_);
 
@@ -208,6 +211,7 @@ void Engine::Impl::beginPageCompile() {
     // access policy: install it now, so a script over http is asked of the
     // app's `net` like every later load rather than fetched unasked.
     hostBridge().installAccessPolicy();
+    if (aotBuildDir_.empty() && hostBridge().pageWaitsForRealm(engine_)) return;
     manifest_ = loadPageManifest();
     manifestFresh_ = true;
     util::setAssetPathContext(manifest_.basePath, &assetMounts_);

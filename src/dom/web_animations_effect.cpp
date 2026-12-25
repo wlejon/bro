@@ -65,10 +65,16 @@ bool WebAnimationManager::applyOne(const WebAnimation& a,
     if (!ctOpt) return false; // idle
     double ct = *ctOpt;
 
+    const WebAnimTimes times = a.times();
     double activeDur = a.activeDuration();
-    double localT = ct - a.delay;
+    double localT = ct - times.delay;
+    // The ends of a progress timeline belong to the active phase.
+    const bool atLimit = a.atTimelineLimit();
+    const double slack = atLimit ? 1e-6 : 0.0;
+    if (atLimit && localT < 0 && localT >= -slack) localT = 0;
     bool before = localT < 0;
-    bool after = std::isfinite(activeDur) && localT >= activeDur;
+    const bool ended = std::isfinite(activeDur) && localT >= activeDur - slack;
+    bool after = ended && !(atLimit && localT <= activeDur + slack);
 
     // Fill phases: nothing applies before the delay without a backwards fill,
     // nor after the active interval without a forwards fill.
@@ -78,7 +84,7 @@ bool WebAnimationManager::applyOne(const WebAnimation& a,
     // Iteration progress + current iteration index.
     double localProgress;
     int curIter;
-    if (a.duration <= 0 || a.iterations <= 0) {
+    if (times.duration <= 0 || a.iterations <= 0) {
         localProgress = before ? 0.0 : 1.0;
         curIter = 0;
         if (!before && a.iterations > 1.0 && std::isfinite(a.iterations))
@@ -89,10 +95,10 @@ bool WebAnimationManager::applyOne(const WebAnimation& a,
         curIter = 0;
     } else {
         double overall = std::min(localT, std::isfinite(activeDur) ? activeDur : localT);
-        double ip = overall / a.duration;
+        double ip = overall / times.duration;
         curIter = static_cast<int>(ip);
         localProgress = ip - curIter;
-        if (after) {
+        if (ended) {
             // Land exactly on the final iteration's end progress.
             double frac = std::isfinite(a.iterations)
                               ? a.iterations - std::floor(a.iterations)
@@ -133,9 +139,11 @@ bool WebAnimationManager::applyOne(const WebAnimation& a,
     std::vector<const std::string*> props;
     {
         std::unordered_set<std::string_view> seen;
-        for (const auto& kf : a.keyframes)
+        for (const auto& kf : a.keyframes) {
+            if (!kf.placed) continue;
             for (const auto& [p, v] : kf.props)
                 if (seen.insert(p).second) props.push_back(&p);
+        }
     }
 
     auto baseValueFor = [&](const std::string& prop,
@@ -152,6 +160,7 @@ bool WebAnimationManager::applyOne(const WebAnimation& a,
         const std::string& prop = *propPtr;
         stops.clear();
         for (const auto& kf : a.keyframes) {
+            if (!kf.placed) continue;
             for (const auto& [p, v] : kf.props) {
                 if (p == prop) { stops.push_back({kf.offset, &v, &kf}); break; }
             }
@@ -237,6 +246,8 @@ bool WebAnimationManager::activeAnimatesOnly(
         const WebAnimation& a = rIt->second;
         if (a.elem != elem || a.nodeId != elem->nodeId()) continue;
         if (a.state != WebAnimState::Running) continue;
+        if (isViewTransitionPseudo(a.pseudo)) continue;
+        if (a.timeline) return false;                  // restyles as it scrolls
         if (a.pseudo != PseudoId::None) return false;  // painted with the element, not apart
         any = true;
         for (const auto& kf : a.keyframes)

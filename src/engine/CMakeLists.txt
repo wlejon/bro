@@ -121,6 +121,8 @@ add_library(bro_engine STATIC
     iframe.cpp
     page_navigation.cpp
     sub_document.cpp
+    view_transitions.cpp
+    view_transition_stills.cpp
     scroll_layers.cpp
     window_host.cpp
     window_host_input.cpp
@@ -153,7 +155,7 @@ set_source_files_properties(app_exe.cpp PROPERTIES COMPILE_DEFINITIONS "BRO_VERS
 if(WIN32)
     target_link_libraries(bro_engine PRIVATE ole32 shell32 shlwapi propsys version)
 endif()
-target_link_libraries(bro_engine PUBLIC bro_platform bro_render bro_dom bro_layout bro_canvas bro_webgl bro_audio_inference broaudio bro_util bro_dynamics bro_scene brogameagent bro_a11y bro_compositor)
+target_link_libraries(bro_engine PUBLIC bro_platform bro_render bro_dom bro_layout bro_canvas bro_webgl bro_webgpu bro_audio_inference broaudio bro_util bro_dynamics bro_scene brogameagent bro_a11y bro_compositor)
 # The source watcher behind the edit loop (source_watcher.cpp) is brokit's
 # FsWatcher, the same one behind fs.watch.
 target_link_libraries(bro_engine PRIVATE brokit_api)

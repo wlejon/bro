@@ -282,6 +282,11 @@ struct DiagnosticFilter {
     std::string rule;
     Severity severity = Severity::Error;
 };
+/// A `@diagnostic` of a function or a statement, and the source it is over.
+struct ScopedFilter {
+    DiagnosticFilter filter;
+    Span over;
+};
 
 struct Module {
     std::string source;
@@ -292,6 +297,7 @@ struct Module {
     std::vector<const Func*> functions;      // a callee before its callers
     std::vector<EntryPoint> entryPoints;     // in the source's order
     std::vector<DiagnosticFilter> filters;   // the diagnostic directives
+    std::vector<ScopedFilter> scopedFilters; // of two over one place the smaller is it
     std::vector<std::string> enabled;        // the extensions named by `enable`
 
     const EntryPoint* entryPoint(std::string_view name) const;

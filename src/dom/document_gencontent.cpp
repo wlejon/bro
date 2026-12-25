@@ -13,9 +13,13 @@
 #include "dom/element_ref_adapter.h"
 #include "dom/web_animations.h"
 #include "layout/counter_style.h"
+#include "layout/formatting_context.h"
+#include "layout/text_parts.h"
 #include "css/cascade.h"
+#include "css/length.h"
 #include <algorithm>
 #include <cstdlib>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -126,7 +130,110 @@ struct Document::GenContentState {
         if (stack.empty()) stack.push_back({0, 0});
         stack.back().value += value;
     }
+
+    static void resolveTextParts(Document& doc);
+    static void resolveTextPart(Document& doc, Element* elem, int part, bool applies);
 };
+
+namespace {
+
+bool holdsTextParts(const htmlayout::css::ComputedStyle& style) {
+    const auto it = style.find("display");
+    if (it == style.end()) return false;
+    const std::string& d = it->second;
+    return d == "block" || d == "list-item" || d == "flow-root" || d == "inline-block" ||
+           d == "table-cell" || d == "table-caption";
+}
+
+// A part's font-size in px, whatever it was written in; `of` is the size of the
+// text it is laid over.
+void computeFontSize(htmlayout::css::ComputedStyle& style, const htmlayout::css::ComputedStyle& of) {
+    const auto it = style.find("font-size");
+    if (it == style.end() || it->second.empty()) return;
+    const auto base = of.find("font-size");
+    float parent = base == of.end() ? 16.0f : std::strtof(base->second.c_str(), nullptr);
+    if (parent <= 0) parent = 16.0f;
+    static constexpr struct { const char* name; float px; } kNamed[] = {
+        {"xx-small", 9}, {"x-small", 10}, {"small", 13}, {"medium", 16}, {"large", 18},
+        {"x-large", 24}, {"xx-large", 32}, {"xxx-large", 48}};
+    float px = -1.0f;
+    for (const auto& named : kNamed)
+        if (it->second == named.name) px = named.px;
+    if (it->second == "smaller") px = parent / 1.2f;
+    else if (it->second == "larger") px = parent * 1.2f;
+    if (px < 0) px = htmlayout::layout::resolveLength(it->second, parent, parent);
+    std::string text = std::to_string(px);
+    text.erase(text.find_last_not_of('0') + 1);
+    if (text.back() == '.') text.pop_back();
+    it->second = text + "px";
+}
+
+// The first line of a block is often in its first child: those boxes are laid
+// out again with it.
+void markFirstLineDirty(Element* elem) {
+    while (elem) {
+        elem->markLayoutDirty();
+        Element* next = nullptr;
+        for (Node* c : elem->childNodes()) {
+            if (c->nodeType() != NodeType::Element) continue;
+            auto* e = static_cast<Element*>(c);
+            const auto& style = e->computedStyle();
+            const auto value = [&](const char* p) {
+                const auto it = style.find(p);
+                return it == style.end() ? std::string() : it->second;
+            };
+            const std::string flt = value("float"), pos = value("position");
+            if (value("display") == "none" || flt == "left" || flt == "right" ||
+                pos == "absolute" || pos == "fixed")
+                continue;
+            next = e;
+            break;
+        }
+        elem = next;
+    }
+}
+
+} // namespace
+
+void Document::GenContentState::resolveTextPart(Document& doc, Element* elem, int part,
+                                                bool applies) {
+    using htmlayout::css::ComputedStyle;
+    std::unique_ptr<ComputedStyle> style;
+    if (applies) {
+        // The first letter lies inside the first line and inherits from it.
+        const ComputedStyle* line = part == 1 ? elem->partStyle(2) : nullptr;
+        const ComputedStyle& over = line ? *line : elem->computedStyle();
+        doc.perf_.pseudoResolves++;
+        ComputedStyle resolved = doc.cascade_.resolvePseudo(
+            *ElementRefAdapter::getOrCreate(elem), part == 1 ? "first-letter" : "first-line", over);
+        if (!resolved.empty()) {
+            doc.resolveColorSchemeValues(resolved);
+            htmlayout::css::setLengthRootFontSize(doc.rootFontSize_);
+            computeFontSize(resolved, over);
+            htmlayout::layout::notePartStyles();
+            style = std::make_unique<ComputedStyle>(std::move(resolved));
+        }
+    }
+    const ComputedStyle* old = elem->partStyle(part);
+    if (!old && !style) return;
+    if (!old || !style || classifyStyleChange(*old, *style, /*wantLayout=*/true).layoutAffecting) {
+        doc.layoutDirty_ = true;
+        markFirstLineDirty(elem);
+    }
+    elem->setPartStyle(part, std::move(style));
+}
+
+// ::first-letter and ::first-line of the elements whose pseudos' inputs moved.
+void Document::GenContentState::resolveTextParts(Document& doc) {
+    const bool letters = doc.cascade_.hasPseudoElementRules("first-letter");
+    const bool lines = doc.cascade_.hasPseudoElementRules("first-line");
+    if (!letters && !lines && !htmlayout::layout::partStylesInUse()) return;
+    for (Element* elem : doc.pseudoRestyled_) {
+        const bool holds = holdsTextParts(elem->computedStyle());
+        resolveTextPart(doc, elem, 2, holds && lines);
+        resolveTextPart(doc, elem, 1, holds && letters);
+    }
+}
 
 static void clearPseudosRecursive(Node* n) {
     if (!n || n->nodeType() != NodeType::Element) return;
@@ -140,6 +247,7 @@ static void clearPseudosRecursive(Node* n) {
 
 void Document::resolveGeneratedContent() {
     if (!documentElement_) return;
+    GenContentState::resolveTextParts(*this);
 
     // No ::before/::after rule anywhere ⇒ clear once if any previously existed, then skip.
     if (!cascade_.hasPseudoElementRules("before") &&

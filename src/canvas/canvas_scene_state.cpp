@@ -483,6 +483,11 @@ void CanvasScene::recordText(bool stroke, const std::string& text, float x, floa
     const float tw = run->width(spacing());
     cmd.blob = run->makeBlob(spacing());
     if (!cmd.blob) return;
+    if (run->glyphCount() != t.size() ||
+        std::any_of(t.begin(), t.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; })) {
+        cmd.text = t;
+        cmd.clusters = run->clusterList(spacing());
+    }
 
     if (maxWidth > 0.0f && tw > maxWidth) {
         cmd.p[0] = adjustTextX(0.0f, tw);

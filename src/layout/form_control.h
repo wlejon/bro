@@ -77,7 +77,8 @@ void setTabIndex(dom::Element* el, int value);
 // Check if an element is an <input type="radio">.
 bool isRadioInput(dom::Element* el);
 
-// Scoped form owner of an element (nearest <form> ancestor), or nullptr.
+// The form an element belongs to: the one its form attribute names, else the
+// nearest <form> ancestor; or nullptr.
 dom::Element* formOwnerOf(dom::Element* el);
 
 // Uncheck all same-named radio inputs sharing the same form owner.
@@ -90,13 +91,16 @@ std::vector<dom::Element*> radioGroup(dom::Element* el);
 dom::Element* checkedRadioInGroup(dom::Element* el);
 
 // Check if an element is labelable (button, input [except hidden],
-// meter, output, progress, select, textarea).
+// meter, output, progress, select, textarea, a form-associated custom element).
 bool isLabelable(const dom::Element* el);
 
 // Find the labeled control for a <label> element:
 // 1. If [for] is present, the element with that ID if labelable, else nullptr.
 // 2. Otherwise, the first labelable descendant element.
 dom::Element* findLabeledControl(const dom::Element* label);
+
+// control.labels: the <label>s whose control it is, in document order.
+std::vector<dom::Element*> labelsOf(dom::Element* el);
 
 // Check if an element is interactive content that blocks label activation
 // when clicked inside a label (button, select, textarea, details, embed, iframe,

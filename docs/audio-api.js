@@ -74,7 +74,7 @@
  *   the source stopped, not at the exact sample. Nodes and contexts carry
  *   addEventListener / removeEventListener / dispatchEvent of their own; their
  *   prototypes do not chain to EventTarget.prototype. There is no
- *   AudioWorklet, ScriptProcessorNode or MediaElementSource.
+ *   ScriptProcessorNode; see AudioWorkletNode below.
  * - OFFLINEAUDIOCONTEXT IS A REAL GRAPH. None of the rules above apply to
  *   an OfflineAudioContext (below): its nodes take nothing from the engine,
  *   and it renders exactly what its connect() edges describe, in 128-frame
@@ -367,10 +367,10 @@ class AudioNode {
    */
   removeEventListener(type, listener) {}
 
-  /** 0 for sources, the input count for a ChannelMergerNode, else 1. @readonly @type {number} */
+  /** 0 for sources, the input count for a ChannelMergerNode or AudioWorkletNode, else 1. @readonly @type {number} */
   numberOfInputs;
 
-  /** 0 for the destination, the output count for a ChannelSplitterNode, else 1. @readonly @type {number} */
+  /** 0 for the destination, the output count for a ChannelSplitterNode or AudioWorkletNode, else 1. @readonly @type {number} */
   numberOfOutputs;
 
   /** 2 by default (a splitter its output count, a merger 1, an offline destination the context's channels).
@@ -1023,24 +1023,33 @@ class ChannelMergerNode extends AudioNode {
 }
 
 /**
- * What `navigator.mediaDevices.getUserMedia` resolves with. It stands for
- * "engine mic capture is running" and carries no tracks. `new MediaStream()`
- * works but does not start capture.
- */
-class MediaStream {
-
-  /** Always true. @readonly @type {boolean} */
-  active;
-
-}
-
-/**
- * The microphone as a graph node. It carries no audio through the graph: its
- * only effect is that connecting it to an AnalyserNode sets the analyser's
- * `source` to 1. Hearing the mic is `ctx.micMuted` / `micMonitorGain` /
- * `micBus`.
+ * A MediaStream (docs/media-recorder-api.js) as a graph node: the sound tracks
+ * it has when the node is made, heard as far as the graph leads to
+ * `destination`, as a media element's node is (`createMediaElementSource`).
+ *
+ * For getUserMedia's own stream, the microphone, it carries no audio through
+ * the graph: its only effect is that connecting it to an AnalyserNode sets the
+ * analyser's `source` to 1. Hearing the mic is `ctx.micMuted` /
+ * `micMonitorGain` / `micBus`.
  */
 class MediaStreamAudioSourceNode extends AudioNode {}
+
+/**
+ * A place for the graph to end in other than the output: what is connected to
+ * it is not heard, but is the sound of the one track in `stream`, to be sent
+ * (docs/webrtc-api.js) or recorded (docs/media-recorder-api.js). GainNodes and
+ * StereoPannerNodes on the way count; other effects on the way are the master
+ * bus's, and so are not in it.
+ */
+class MediaStreamAudioDestinationNode extends AudioNode {
+
+  /** @param {AudioContext} context */
+  constructor(context) {}
+
+  /** Stereo, at the context's rate. @readonly @type {MediaStream} */
+  stream;
+
+}
 
 /**
  * The listener, `ctx.listener`: a plain object, not a class instance. The
@@ -1130,6 +1139,9 @@ class AudioContext {
 
   /** @readonly @type {AudioListener} */
   listener;
+
+  /** @readonly @type {AudioWorklet} */
+  audioWorklet;
 
   /** Not in Web Audio. Engine master gain, 0..2: the user's volume setting (1 unless changed). @type {number} */
   masterGain;
@@ -1245,6 +1257,9 @@ class AudioContext {
    * @returns {MediaStreamAudioSourceNode}
    */
   createMediaStreamSource(stream) {}
+
+  /** @returns {MediaStreamAudioDestinationNode} */
+  createMediaStreamDestination() {}
 
   /**
    * An <audio> or <video> element's sound as a node. From then on it is heard
@@ -1395,6 +1410,7 @@ class OfflineAudioContext {
   /** @readonly @type {number} */ sampleRate;
   /** The time rendered so far (at a suspend, the suspend time). @readonly @type {number} */ currentTime;
   /** 'suspended' until startRendering, 'running', 'suspended' at a suspend, then 'closed'. @readonly @type {string} */ state;
+  /** @readonly @type {AudioWorklet} */ audioWorklet;
 
   /** Rejects with InvalidStateError when called a second time. @returns {Promise<AudioBuffer>} */
   startRendering() {}
@@ -1444,6 +1460,135 @@ class IIRFilterNode extends AudioNode {
    */
   getFrequencyResponse(frequencyHz, magResponse, phaseResponse) {}
 }
+
+// ── AudioWorklet ────────────────────────────────────────────────────────────
+
+/**
+ * `context.audioWorklet`, on an AudioContext and an OfflineAudioContext alike:
+ * runs modules on a thread of its own, in an AudioWorkletGlobalScope, where
+ * they register AudioWorkletProcessors. Not constructible.
+ *
+ * Offline, process() is called in graph order at the frame it renders, so the
+ * result is exact. Live, the thread renders ahead of the audio callback, which
+ * never waits for it:
+ * - What a worklet makes is heard about 1024 frames (21 ms at 48 kHz) after it
+ *   is computed. When the thread falls behind there is a gap, and the lead
+ *   grows, up to 4096 frames.
+ * - A live source feeding a worklet is held back about 1024 frames more. All
+ *   of that source's connections, the ones straight to the destination too,
+ *   are delayed alike, until it ends.
+ * - `currentTime` / `currentFrame` in process() are when the quantum is heard.
+ * - GainNode and StereoPannerNode params on the way in or out are applied per
+ *   sample; a PannerNode after a worklet places it. A DelayNode, compressor,
+ *   shaper, convolver or filter is a master-bus effect as for any live source.
+ * - Oscillators, buffer sources, media elements and the microphone can feed a
+ *   worklet. Audio connected to an AudioWorkletNode's AudioParam has no effect,
+ *   and a worklet connected back to itself hears silence.
+ *
+ * @example
+ *   await ctx.audioWorklet.addModule('noise.js');
+ *   const node = new AudioWorkletNode(ctx, 'noise', { parameterData: { level: 0.2 } });
+ *   node.connect(ctx.destination);
+ *   // noise.js
+ *   registerProcessor('noise', class extends AudioWorkletProcessor {
+ *     static get parameterDescriptors() { return [{ name: 'level', defaultValue: 1 }]; }
+ *     process(inputs, outputs, parameters) {
+ *       const level = parameters.level;
+ *       for (const ch of outputs[0])
+ *         for (let i = 0; i < ch.length; i++)
+ *           ch[i] = (Math.random() * 2 - 1) * (level.length > 1 ? level[i] : level[0]);
+ *       return true;
+ *     }
+ *   });
+ */
+class AudioWorklet {
+  /**
+   * Runs a module: a path or URL as `new Worker` takes it, or a blob: or data:
+   * URL. It may import others. Resolves once it has run, on a later frame
+   * tick; a module already added to this context is not run again. Rejects
+   * with AbortError when it cannot be read, or with the error it threw (name
+   * and message).
+   * @param {string} moduleURL
+   * @returns {Promise<void>}
+   */
+  addModule(moduleURL) {}
+
+  /** To the global scope's `port`; there from the first addModule(). @readonly @type {MessagePort} */
+  port;
+}
+
+/**
+ * A node whose sound a registered processor makes. `extends AudioWorkletNode`
+ * works. A live node is kept while process() returns true or something is
+ * connected to it.
+ */
+class AudioWorkletNode extends AudioNode {
+  /**
+   * InvalidStateError when no processor `name` is registered in the context,
+   * NotSupportedError with neither inputs nor outputs, IndexSizeError when
+   * outputChannelCount has not one entry (1..32) per output.
+   * @param {AudioContext|OfflineAudioContext} context
+   * @param {string} name
+   * @param {Object} [options]
+   * @param {number} [options.numberOfInputs=1]
+   * @param {number} [options.numberOfOutputs=1]
+   * @param {number[]} [options.outputChannelCount] Without it, a node with one
+   *   input and one output has its input's channels on its output, any other 1.
+   * @param {Object<string, number>} [options.parameterData] The params' first values.
+   * @param {*} [options.processorOptions] Cloned for the processor's constructor.
+   * @param {number} [options.channelCount]
+   * @param {string} [options.channelCountMode]
+   * @param {string} [options.channelInterpretation]
+   */
+  constructor(context, name, options) {}
+
+  /**
+   * The params `parameterDescriptors` names. Each also has a settable
+   * `automationRate`, 'a-rate' or 'k-rate'.
+   * @readonly @type {Map<string, AudioParam>}
+   */
+  parameters;
+
+  /** To the processor's `port`. Messages are structured clones, delivered on the frame tick. @readonly @type {MessagePort} */
+  port;
+
+  /**
+   * The processor's constructor or process() threw: `{type: 'processorerror',
+   * message, error}`. The node is silent from then on. Also as listeners.
+   * @type {?function(Object): void}
+   */
+  onprocessorerror;
+}
+
+/**
+ * In a module's global scope, beside `currentFrame`, `currentTime`,
+ * `sampleRate` and `port`. That scope has console, URL, TextEncoder /
+ * TextDecoder, structuredClone, EventTarget and MessageChannel, and no timers,
+ * fetch or files.
+ */
+class AudioWorkletProcessor {
+  /** To the node's `port`. @readonly @type {MessagePort} */
+  port;
+
+  /**
+   * Makes one quantum of 128 frames. The arrays are reused from call to call.
+   * @param {Float32Array[][]} inputs [input][channel]; no channels when nothing is connected
+   * @param {Float32Array[][]} outputs [output][channel], zeroed
+   * @param {Object<string, Float32Array>} parameters 128 values, or 1 when the
+   *   param does not change within the quantum
+   * @returns {boolean} true to be called again while nothing is connected
+   */
+  process(inputs, outputs, parameters) {}
+}
+
+/**
+ * In a module's global scope only. NotSupportedError for an empty name or one
+ * already registered. The class may have a static `parameterDescriptors`:
+ * `[{name, defaultValue = 0, minValue, maxValue, automationRate = 'a-rate'}]`.
+ * @param {string} name
+ * @param {function(new:AudioWorkletProcessor, Object)} processorCtor
+ */
+function registerProcessor(name, processorCtor) {}
 
 // ── Microphone ───────────────────────────────────────────────────────────────
 

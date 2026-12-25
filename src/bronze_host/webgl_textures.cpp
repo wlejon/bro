@@ -22,9 +22,13 @@
 #include "bronze_host/host_image.h"
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_globals_internal.h"
+#include "bronze_host/host_video_frame.h"
+#include "bronze_host/webgpu_bindings.h"
 
 #include "canvas/canvas_scene.h"
 #include "dom/element.h"
+#include "gfx/paint.h"
+#include "render/image_store.h"
 #include "layout/el_video.h"
 #include "util/log.h"
 
@@ -63,6 +67,15 @@ SourcePixels resolveSource(Value sourceIn, const char* who, bool wantPremul) {
         return {bmp->rgba(), static_cast<GLsizei>(bmp->width), static_cast<GLsizei>(bmp->height), bmp->pixels};
     }
 
+    if (const HostVideoFrame* frame = hostVideoFrameOf(source)) {
+        const gfx::ImageRef& shown = frame->image();
+        if (!shown || !shown->pixels()) {
+            LOG_WARN("bronze_host: %s was given a closed VideoFrame", who);
+            return {};
+        }
+        return {shown->pixels(), static_cast<GLsizei>(shown->width()), static_cast<GLsizei>(shown->height())};
+    }
+
     if (const HostImage* img = hostImageOf(source)) {
         if (!img->rgba()) {
             // A broken image: HTML gives it zero natural dimensions and no
@@ -94,6 +107,13 @@ SourcePixels resolveSource(Value sourceIn, const char* who, bool wantPremul) {
                                     ? (wantPremul ? scene->snapshotPremulPixels(w, h) : scene->snapshotPixels(w, h))
                                     : nullptr;
             if (px) return {px, static_cast<GLsizei>(w), static_cast<GLsizei>(h), {}, wantPremul};
+        }
+        if (el->webgpuContext()) {
+            auto read = std::make_shared<render::DecodedImage>();
+            if (readWebGPUCanvas(el, read->rgba, read->width, read->height)) {
+                read->id = gfx::Image::newId();
+                return {read->rgba.data(), static_cast<GLsizei>(read->width), static_cast<GLsizei>(read->height), read};
+            }
         }
         if (auto* vc = el->videoControl()) {
             int vw = 0, vh = 0;

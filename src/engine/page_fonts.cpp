@@ -11,6 +11,8 @@
 #include "render/font_generation.h"
 #include "render/renderer.h"
 #include "util/log.h"
+#include "util/load_timing.h"
+#include "util/resource_interceptor.h"
 #include "util/subresource_access.h"
 
 
@@ -161,6 +163,21 @@ bool Engine::Impl::readFontFace(const htmlayout::css::FontFaceRule& ff, const st
     std::shared_ptr<const void> keep;
     const void* data = nullptr;
     size_t size = 0;
+    util::LoadTimer timer(path, util::ResourceKind::Font);
+    if (auto answer = util::interceptResource(path, util::ResourceKind::Font)) {
+        timer.loaded(answer->bytes.size());
+        // A service worker's answer (util/resource_interceptor.h).
+        out.face = answer->failed ? nullptr
+                                  : faceOf(reinterpret_cast<const uint8_t*>(answer->bytes.data()), answer->bytes.size());
+        if (!out.face) {
+            LOG_WARN("@font-face '%s': the service worker answered '%s' with no font", ff.family.c_str(), path.c_str());
+            return false;
+        }
+        out.family = ff.family;
+        out.weight = ff.weight;
+        out.italic = ff.italic;
+        return true;
+    }
 #ifdef _WIN32
     if (std::ifstream file(path, std::ios::binary | std::ios::ate); file.is_open()) {
         auto owned = std::make_shared<std::vector<char>>(static_cast<size_t>(file.tellg()));
@@ -189,6 +206,7 @@ bool Engine::Impl::readFontFace(const htmlayout::css::FontFaceRule& ff, const st
         LOG_WARN("Failed to load @font-face '%s' from '%s'", ff.family.c_str(), path.c_str());
         return false;
     }
+    timer.loaded(size);
     out.face = gfx::loadFace(std::move(keep), data, size);
     if (!out.face) {
         LOG_WARN("@font-face '%s': '%s' is not a font the renderer reads", ff.family.c_str(), path.c_str());

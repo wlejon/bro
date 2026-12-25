@@ -41,6 +41,27 @@
  * `slot` or the slot's `name` changed) gets a bubbling `slotchange` at the
  * next microtask checkpoint.
  *
+ * `attachShadow({ mode, delegatesFocus, clonable, serializable })`: the three
+ * flags read back from the root; cloneNode copies a clonable root with its
+ * host, and `delegatesFocus` is recorded only (focus does not move by it).
+ *
+ * Declarative shadow roots: in a page's own markup, `setHTMLUnsafe(html)` (on
+ * an element or a shadow root) and `Document.parseHTMLUnsafe(html)`, a
+ * `<template shadowrootmode="open|closed">` becomes its parent's shadow root,
+ * with `shadowrootdelegatesfocus`, `shadowrootclonable` and
+ * `shadowrootserializable` for the flags. innerHTML and DOMParser leave it a
+ * template. The first attachShadow of the same mode on such a host answers
+ * that root, emptied.
+ *
+ * `getHTML({ serializableShadowRoots, shadowRoots })`, on an element or a
+ * shadow root, is innerHTML with those shadow roots written as such templates:
+ * every serializable one when the first is true, and each root in the array.
+ *
+ * @example
+ *   el.setHTMLUnsafe('<my-card><template shadowrootmode="open" shadowrootserializable><slot></slot></template>Hi</my-card>');
+ *   el.firstChild.shadowRoot.querySelector('slot');
+ *   el.getHTML({ serializableShadowRoots: true });
+ *
  * @example
  *   const root = el.attachShadow({ mode: "open" });
  *   root.innerHTML = "<slot></slot>";

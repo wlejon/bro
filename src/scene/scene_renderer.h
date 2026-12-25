@@ -146,9 +146,10 @@ public:
     bool blendedOverflowed() const;
     /// The same of the last render, waited for where it drew any.
     bool lastRenderOverflowed();
-    /// Every scene renderer's renders from now on time their passes
-    /// (perf.gpuPasses(); nothing is stamped before the first call).
-    static void timeGpuPasses();
+    /// Every scene renderer's renders from now on time their passes, or with
+    /// `on` false do not (perf.gpuPasses(), a profile; nothing is stamped
+    /// before the first call). Whether they did before.
+    static bool timeGpuPasses(bool on = true);
 
     /// The settle state: what the scene still has to stream or converge for
     /// the current view, one reason a kind of work (empty once settled).

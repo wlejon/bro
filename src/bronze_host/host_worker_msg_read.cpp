@@ -11,6 +11,7 @@
 #include "bronze_host/host_worker_msg.h"
 #include "bronze_host/host_worker_msg_format.h"
 #include "bronze_host/host_builder.h"
+#include "bronze_host/host_file_system.h"
 #include "bronze_host/host_js_modules.h"
 #include <brotable/api.h>
 #include "abi/bronze_abi.h"
@@ -43,6 +44,7 @@ bool makesObject(uint8_t tag) {
     case kSharedArrayBuffer: case kTypedArray: case kTransferImageBitmap: case kDate: case kRegExp:
     case kMap: case kSet: case kError: case kDataView: case kTransferMesh:
     case kTableSnapshot: case kTransferTensor: case kTransferOffscreen:
+    case kFileSystemHandle: case kMessagePort:
         return true;
     default:
         return false;
@@ -60,8 +62,8 @@ uint32_t bytesPerElement(uint8_t subtype) {
 
 class ReaderState {
 public:
-    ReaderState(const Message& msg, size_t offset)
-        : r_(msg.data.data() + offset, msg.data.size() - offset), msg_(msg) {}
+    ReaderState(const Message& msg, size_t offset, const std::vector<ev::Persistent>& ports)
+        : r_(msg.data.data() + offset, msg.data.size() - offset), msg_(msg), ports_(ports) {}
 
     Value value(int depth);
 
@@ -79,6 +81,7 @@ private:
 
     Reader r_;
     const Message& msg_;
+    const std::vector<ev::Persistent>& ports_;
     // The reader's side of the memory: each object made so far, numbered in
     // the writer's order. A container claims its number when its tag is read
     // and fills it once the object exists, before its children are read, so a
@@ -260,6 +263,17 @@ Value ReaderState::tagged(uint8_t tag, size_t slot, int depth) {
         std::unique_ptr<brotensor::api::TransferredTensor> moved = std::move(msg_.transferredTensors[idx]);
         return brotensor::api::createGpuTensorFromTransferred(std::move(*moved));
     }
+    case kFileSystemHandle: {
+        std::string named;
+        if (!str(named)) return ev::throwTypeError("postMessage: truncated file system handle");
+        return reviveFileSystemHandle(named);
+    }
+    case kMessagePort: {
+        if (!r_.ok(4)) return ev::throwTypeError("postMessage: truncated port index");
+        const uint32_t idx = r_.u32();
+        if (idx >= ports_.size()) return ev::throwTypeError("postMessage: invalid port index");
+        return ports_[idx].get();
+    }
     case kTypedArray: {
         if (!r_.ok(1 + 4 + 4)) return ev::throwTypeError("postMessage: truncated typed array header");
         const uint8_t subtype = r_.u8();
@@ -375,12 +389,18 @@ Value ReaderState::tagged(uint8_t tag, size_t slot, int depth) {
 
 }  // namespace
 
-Value deserializeMessage(const Message& msg, size_t offset) {
+Value deserializeMessage(const Message& msg, size_t offset, std::vector<ev::Persistent>* ports) {
     if (offset > msg.data.size()) {
         return ev::throwTypeError("deserializeMessage: offset out of range");
     }
-    ReaderState st(msg, offset);
-    return st.value(0);
+    std::vector<ev::Persistent> received;
+    received.reserve(msg.ports.size());
+    for (PortEnd& end : msg.ports) received.emplace_back(receivePort(std::move(end)));
+    msg.ports.clear();
+    ReaderState st(msg, offset, received);
+    const Value v = st.value(0);
+    if (ports) *ports = std::move(received);
+    return v;
 }
 
 }  // namespace bro::bronze_host

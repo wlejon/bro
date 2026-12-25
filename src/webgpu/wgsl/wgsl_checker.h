@@ -83,7 +83,7 @@ private:
     // --- the module
     void directives();
     void enable(std::string_view name, Span span);
-    void diagnosticRule(const Attribute& a, bool directive);
+    void diagnosticRule(const Attribute& a, const Span* over);  // null: a directive's
     void collect();
     void resolve(Decl& d, Span use);
     void declaration(Decl& d);

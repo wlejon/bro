@@ -61,7 +61,7 @@ bool Checker::run() {
 void Checker::directives() {
     for (const Directive& d : in_.directives) {
         if (d.kind == Directive::Kind::Diagnostic) {
-            diagnosticRule(d.diagnostic, true);
+            diagnosticRule(d.diagnostic, nullptr);
             continue;
         }
         for (const Token& t : d.names) {
@@ -78,6 +78,7 @@ void Checker::directives() {
             if (!known) fail(t.span, "there is no language feature " + quoted(t.text) + " here");
         }
     }
+    for (const ScopedRule& s : in_.scoped) diagnosticRule(s.rule, &s.over);
 }
 
 void Checker::enable(std::string_view name, Span span) {
@@ -97,13 +98,16 @@ void Checker::enable(std::string_view name, Span span) {
     fail(span, "there is no extension " + quoted(name));
 }
 
-void Checker::diagnosticRule(const Attribute& a, bool directive) {
+void Checker::diagnosticRule(const Attribute& a, const Span* over) {
     DiagnosticFilter f;
     if (!severityOf(a, f.severity)) fail(a.span, "diagnostic takes a severity (error, warning, info or off) and a rule");
     const Syn* rule = a.args[1];
     f.rule = rule->kind == Syn::Kind::Member ? std::string(rule->args[0]->text) + "." + std::string(rule->text) : std::string(rule->text);
     if (rule->kind == Syn::Kind::Name && f.rule != "derivative_uniformity" && f.rule != "subgroup_uniformity") warn(rule->span, "there is no diagnostic rule " + quoted(f.rule));
-    if (!directive) return;
+    if (over) {
+        out_.scopedFilters.push_back({std::move(f), *over});
+        return;
+    }
     for (const DiagnosticFilter& other : out_.filters)
         if (other.rule == f.rule && other.severity != f.severity) fail(a.span, "the diagnostic rule " + quoted(f.rule) + " is given two severities");
     out_.filters.push_back(std::move(f));
@@ -326,7 +330,10 @@ void Checker::signature(Decl& d) {
             if (f.stage != ShaderStage::None) fail(a.span, "a function is an entry point of one stage");
             f.stage = stage;
         }
-        if (a.name == "diagnostic") diagnosticRule(a, false);
+        if (a.name == "diagnostic") {
+            const Span over{a.span.begin, d.end.end};
+            diagnosticRule(a, &over);
+        }
     }
     const bool entry = f.stage != ShaderStage::None;
     const auto io = [&](const Attributes& attributes, const Type* t, Span span, const char* what) {

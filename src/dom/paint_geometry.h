@@ -1,5 +1,6 @@
 #pragma once
 
+#include "layout/anchor.h"
 #include "layout/box.h"
 
 namespace bro::dom {
@@ -24,12 +25,28 @@ inline bool paintGeometryDiffers(const htmlayout::layout::LayoutBox& a,
         a.textTruncated != b.textTruncated || a.clampHidden != b.clampHidden ||
         a.baselineOffset != b.baselineOffset)
         return true;
+    if (a.anchor != b.anchor) {
+        const auto drawn = [](const htmlayout::layout::LayoutBox& x) {
+            return x.anchor ? *x.anchor : htmlayout::layout::AnchorPlacement{};
+        };
+        const auto p = drawn(a), q = drawn(b);
+        if (p.dx != q.dx || p.dy != q.dy || p.hidden != q.hidden) return true;
+    }
     if (a.textRuns.size() != b.textRuns.size()) return true;
     for (size_t i = 0; i < a.textRuns.size(); ++i) {
         const auto& p = a.textRuns[i];
         const auto& q = b.textRuns[i];
         if (p.x != q.x || p.y != q.y || p.width != q.width || p.height != q.height ||
-            p.srcStart != q.srcStart || p.srcEnd != q.srcEnd || p.text != q.text)
+            p.srcStart != q.srcStart || p.srcEnd != q.srcEnd || p.text != q.text ||
+            p.part != q.part || p.fontSize != q.fontSize)
+            return true;
+    }
+    if (a.partBoxes.size() != b.partBoxes.size()) return true;
+    for (size_t i = 0; i < a.partBoxes.size(); ++i) {
+        const auto& p = a.partBoxes[i];
+        const auto& q = b.partBoxes[i];
+        if (p.part != q.part || rectNe(p.contentRect, q.contentRect) ||
+            edgesNe(p.padding, q.padding) || edgesNe(p.border, q.border))
             return true;
     }
     return false;

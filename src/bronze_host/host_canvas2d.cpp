@@ -15,6 +15,8 @@
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_html_interfaces.h"
+#include "bronze_host/host_video_frame.h"
+#include "bronze_host/webgpu_bindings.h"
 #include "canvas/canvas2d.h"
 #include "canvas/canvas_scene.h"
 #include "dom/element.h"
@@ -663,6 +665,9 @@ void installCanvas2DContextClass() {
             if (bmp->closed) return ev::undefined();
             img = bmp->image();
             upload = bmp->upload;
+        } else if (const HostVideoFrame* frame = hostVideoFrameOf(src)) {
+            if (!frame->picture) return ev::throwValue(hostMakeDomError("InvalidStateError", "drawImage: the VideoFrame is closed"));
+            img = frame->image();
         } else if (const HostImage* el = hostImageOf(src)) {
             if (el->ok && (img = el->picture()) && int64_t(img->width()) * img->height() >= gfx::kWorthPreloading) {
                 upload = gfx::Gpu::preload(img);
@@ -672,6 +677,11 @@ void installCanvas2DContextClass() {
         } else if (dom::Element* srcEl = hostElementOf(src)) {
             if (auto* srcCs = static_cast<canvas::CanvasScene*>(srcEl->canvasScene())) {
                 img = srcCs->snapshotImage();
+            } else if (srcEl->webgpuContext()) {
+                std::vector<uint8_t> px;
+                int w = 0, h = 0;
+                if (readWebGPUCanvas(srcEl, px, w, h))
+                    img = gfx::Image::copy(px.data(), w, h, static_cast<size_t>(w) * 4, false);
             } else if (auto* vc = srcEl->videoControl()) {
                 int vw = 0, vh = 0;
                 const uint8_t* px = vc->currentFrameRgba(&vw, &vh);

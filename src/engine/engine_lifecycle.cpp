@@ -228,6 +228,14 @@ void Engine::Impl::teardown() {
     }
     raster_.baseScrollLayers.clear();
     raster_.captureScrollLayers.clear();
+    // A transition's pictures may be textures, in the last recordings too.
+    if (viewTransitions_) {
+        viewTransitions_->drop();
+        viewTransitions_.reset();
+        for (render::CommandBuffer* b : {&raster_.baseCommands, &raster_.prevBaseCommands, &raster_.captureCommands,
+                                         &raster_.capturePrevCommands})
+            b->clear();
+    }
     drawTraversal_.reset();
 
     if (gizmo_) gizmo_->clearCallbacks();

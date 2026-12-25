@@ -11,8 +11,10 @@
 #include "bronze_host/host_list_iteration.h"
 
 #include "dom/element.h"
+#include "dom/pseudo_id.h"
 #include "dom/style_proxy.h"
 #include "engine/engine.h"
+#include "engine/view_transitions.h"
 #include "layout/computed_style.h"
 #include "css/properties.h"
 #include "util/asset_path.h"
@@ -130,6 +132,7 @@ struct StyleDeclState {
     StateRef st;
     bool computed = false;
     const char* pseudo = nullptr;  // "before" or "after": that box's computed style
+    dom::PseudoId transition = dom::PseudoId::None;  // a ::view-transition pseudo-element's
     StyleDeclState(HostNodeState* raw, bool isComputed) : st(raw), computed(isComputed) {}
 };
 
@@ -378,6 +381,15 @@ static std::string absoluteCssUrls(const std::string& value, dom::Document* doc)
 
 std::string resolveComputedCss(StyleDeclState* s, const std::string& css) {
     if (!s || !s->st->el) return std::string();
+    if (s->transition != dom::PseudoId::None) {
+        engine::ViewTransitions* vt = hostEngine()->existingViewTransitions();
+        if (!vt || !vt->active() || s->st->el != hostEngine()->document()->documentElement()) return std::string();
+        hostEngine()->flushLayoutForRead(s->st->el->document());
+        const htmlayout::css::ComputedStyle* style = vt->styleOf(s->transition);
+        if (!style) return std::string();
+        const auto it = style->find(css);
+        return it != style->end() ? it->second : htmlayout::css::initialValue(css);
+    }
     hostEngine()->flushLayoutForRead(s->st->el->document());
     return absoluteCssUrls(layout::computedProperty(s->st->el, css, hostEngine()->textMetrics(), s->pseudo),
                            s->st->el->document());
@@ -409,9 +421,10 @@ Value computedStyleMethods() {
     return g_computedStyleMethodsClass.prototype();
 }
 
-Value makeComputedStyleObject(HostNodeState* raw, const char* pseudo) {
+Value makeComputedStyleObject(HostNodeState* raw, const char* pseudo, dom::PseudoId transition) {
     auto sd = std::make_shared<StyleDeclState>(raw, true);
     sd->pseudo = pseudo;
+    sd->transition = transition;
     HostProxyTraps t;
     t.methods = computedStyleMethods();
     t.proto = styleDeclarationProto();
@@ -457,10 +470,14 @@ Value hostComputedStyleFor(Value elValue, Value pseudo) {
     if (ev::isString(pseudo)) {
         std::string_view which;
         const std::string named = ev::toUtf8(pseudo);
+        if (const dom::PseudoId t = dom::viewTransitionPseudo(named); t != dom::PseudoId::None)
+            return makeComputedStyleObject(st, nullptr, t);
         which = named;
         while (which.starts_with(':')) which.remove_prefix(1);
         if (which == "before") return makeComputedStyleObject(st, "before");
         if (which == "after") return makeComputedStyleObject(st, "after");
+        if (which == "first-letter") return makeComputedStyleObject(st, "first-letter");
+        if (which == "first-line") return makeComputedStyleObject(st, "first-line");
     }
     if (!st->hasComputed) {
         const Rooted el(elValue);
@@ -487,7 +504,14 @@ void decorateElementStyle(ObjectBuilder& b) {
                    }
                    return st->styleObj.get();
                },
-               nullptr);
+               // Assigned to, it is its cssText that is set.
+               [](Value self_, std::span<const Value> a) {
+                   HostNodeState* st = hostNodeStateOfValue(self_);
+                   const Value v = argAt(a, 0);
+                   if (st && st->el && !ev::isObject(v))
+                       st->el->style().setCssText(ev::isUndefined(v) ? "" : ev::toUtf8(v));
+                   return ev::undefined();
+               });
 }
 
 }  // namespace bro::bronze_host

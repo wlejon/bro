@@ -6,7 +6,7 @@
 
 namespace bro::video {
 
-// Video encoder + WebM muxer. Single video track, RGBA in, file out. The
+// Video encoder into WebM or MP4. Single video track, RGBA in, file out. The
 // video is VP9 encoded in software (libvpx), or AV1 encoded in hardware
 // through brovideo (Media Foundation on Windows, VA-API on Linux; there is
 // no software AV1 encoder, so AV1 is refused where neither has one).
@@ -63,9 +63,16 @@ public:
         int audioSampleRate = 0;
         int audioChannels   = 2;
         int audioBitrateKbps = 96;
+
+        // Of a file named .mp4, .m4v, .m4a or .mov, which is MP4 with the same
+        // tracks in it: whether its header comes first (it is put there at
+        // the end), and whether it is written in fragments instead, which
+        // needs no end to be played as far as it goes.
+        bool fastStart = true;
+        bool fragmented = false;
     };
 
-    // Open a WebM file for writing. Returns null on init failure (codec
+    // Open a file for writing: WebM, or MP4 by its name. Returns null on init failure (codec
     // refused config, file open failed, etc) and writes a human-readable
     // reason into *err if provided.
     static std::unique_ptr<WebmEncoder> create(const std::string& path,
@@ -95,7 +102,7 @@ public:
     // zero-padded inside finish(). No-op if no audio track was configured.
     virtual bool addAudioFramesPCM(const float* interleaved, int frameCount) = 0;
 
-    // Flush remaining frames out of the encoder, write the WebM trailer,
+    // Flush remaining frames out of the encoder, write the file's index,
     // close the file. Safe to call multiple times; subsequent calls no-op.
     // Destructor calls finish() if still open.
     virtual bool finish() = 0;

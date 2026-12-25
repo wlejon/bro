@@ -3,6 +3,7 @@
 #include "layout/form_control.h"
 
 #include "dom/document.h"
+#include "dom/element_internals.h"
 #include "layout/el_input.h"
 #include "layout/el_select.h"
 #include "layout/el_textarea.h"
@@ -291,6 +292,10 @@ bool isRadioInput(dom::Element* el) {
 }
 
 dom::Element* formOwnerOf(dom::Element* el) {
+    if (el && el->hasAttribute("form") && el->document()) {
+        dom::Element* named = el->document()->getElementById(el->getAttribute("form"));
+        return named && tagIs(named, "form", "FORM") ? named : nullptr;
+    }
     for (auto* p = el ? el->parentElement() : nullptr; p; p = p->parentElement()) {
         const std::string& tag = p->tagName();
         if (tag == "FORM" || tag == "form") return p;
@@ -360,7 +365,7 @@ bool isLabelable(const dom::Element* el) {
         for (char& c : t) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         return t != "hidden";
     }
-    return false;
+    return dom::isFormAssociatedCustom(el);
 }
 
 bool isInteractiveContent(const dom::Element* el) {
@@ -405,6 +410,15 @@ dom::Element* findLabeledControl(const dom::Element* label) {
         return nullptr;
     };
     return findFirstLabelable(findFirstLabelable, label);
+}
+
+std::vector<dom::Element*> labelsOf(dom::Element* el) {
+    std::vector<dom::Element*> out;
+    dom::Element* root = el && el->document() ? el->document()->documentElement() : nullptr;
+    if (!root || !isLabelable(el)) return out;
+    for (dom::Element* label : root->querySelectorAll("label"))
+        if (findLabeledControl(label) == el) out.push_back(label);
+    return out;
 }
 
 }  // namespace bro::layout

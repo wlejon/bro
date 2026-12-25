@@ -14,6 +14,7 @@ add_library(bro_wgsl STATIC
     wgsl_override.cpp
     wgsl_parser.cpp
     wgsl_types.cpp
+    wgsl_uniformity.cpp
 )
 target_include_directories(bro_wgsl PUBLIC ${bro_SOURCE_DIR}/src)
 

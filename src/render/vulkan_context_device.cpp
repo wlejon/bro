@@ -347,6 +347,9 @@ void VulkanContext::findVideoDecode(const std::set<int>& taken, std::vector<cons
 #ifdef VK_KHR_video_decode_av1
         codec(VK_VIDEO_CODEC_OPERATION_DECODE_AV1_BIT_KHR, VK_KHR_VIDEO_DECODE_AV1_EXTENSION_NAME);
 #endif
+#ifdef VK_KHR_video_decode_vp9
+        codec(VK_VIDEO_CODEC_OPERATION_DECODE_VP9_BIT_KHR, VK_KHR_VIDEO_DECODE_VP9_EXTENSION_NAME);
+#endif
         if (!codecs) continue;
         videoDecode_ = {int(i), codecs, (flags & (VK_QUEUE_TRANSFER_BIT | VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) != 0};
         extensions.push_back(VK_KHR_VIDEO_QUEUE_EXTENSION_NAME);

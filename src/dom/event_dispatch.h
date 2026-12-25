@@ -26,6 +26,21 @@ void dispatchDomEventAtRoot(ShadowRoot* root, Event& event);
 using AttributeHandlerHook = void (*)(Element* el, Event& event);
 void setAttributeHandlerHook(AttributeHandlerHook hook);
 
+template <typename T> class NodeHandle;
+
+/// Who hears what the engine's own events and a document's load took
+/// (performance entries). Times are util::currentTimeMs.
+struct DispatchObserver {
+    /// A trusted event was dispatched at `target`, its listeners running
+    /// between the two times.
+    void (*event)(const NodeHandle<Element>& target, const Event& event, double beginMs, double endMs) = nullptr;
+    /// `doc` came to "domInteractive", "domContentLoadedEventStart",
+    /// "domContentLoadedEventEnd", "domComplete", "loadEventStart" or
+    /// "loadEventEnd".
+    void (*loading)(Document* doc, const char* milestone) = nullptr;
+};
+void setDispatchObserver(const DispatchObserver& observer);
+
 /// Dispatches an event directly at window listeners on the given document.
 void dispatchWindowEvent(Document* doc, Event& event);
 

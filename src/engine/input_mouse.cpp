@@ -584,6 +584,7 @@ void Engine::setPageVisibility(bool visible) {
     // for one transition.
     if (impl_->pageVisible_ == visible) return;
     impl_->pageVisible_ = visible;
+    if (!visible && impl_->viewTransitions_) impl_->viewTransitions_->skipCurrent("InvalidStateError", "the page was hidden");
     if (impl_->document_ && impl_->document_->documentElement()) {
         dom::Event evt("visibilitychange", true, false);
         evt.setIsTrusted(true);

@@ -3,11 +3,15 @@
 
 #include "dom/document.h"
 #include "dom/element.h"
+#include "dom/element_internals.h"
+#include "layout/date_value.h"
 #include "layout/el_select.h"
 #include "layout/form_control.h"
 
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
+#include <iterator>
 
 namespace bro::layout {
 
@@ -87,8 +91,8 @@ bool willValidate(const dom::Element* el) {
     const bool isInput = tagIs(el, "input", "INPUT");
     const bool isTextarea = tagIs(el, "textarea", "TEXTAREA");
     const bool isSelect = tagIs(el, "select", "SELECT");
-    if (!isInput && !isTextarea && !isSelect) return false;
-    if (el->hasAttribute("disabled") || el->hasAttribute("readonly")) return false;
+    if (!isInput && !isTextarea && !isSelect && !dom::isFormAssociatedCustom(el)) return false;
+    if (el->hasAttribute("readonly") || dom::isDisabledControl(el)) return false;
     if (isInput) {
         const std::string& t = el->getAttribute("type");
         if (t == "hidden" || t == "button" || t == "submit" ||
@@ -108,6 +112,15 @@ std::string controlValue(dom::Element* el) {
 ValidityReport computeValidity(dom::Element* el, const PatternTester& testPattern) {
     ValidityReport r;
     if (!el) return r;
+    if (dom::isFormAssociatedCustom(el)) {
+        // Its class decides, by internals.setValidity().
+        bool* const flags[] = {&r.valueMissing, &r.typeMismatch, &r.patternMismatch, &r.tooShort,
+                               &r.tooLong, &r.rangeUnderflow, &r.rangeOverflow, &r.stepMismatch,
+                               &r.badInput, &r.customError};
+        const uint32_t bits = el->internals()->validityBits;
+        for (size_t i = 0; i < std::size(flags); ++i) *flags[i] = (bits >> i & 1u) != 0;
+        return r;
+    }
     if (!el->customValidity().empty()) r.customError = true;
     if (!willValidate(el)) return r;
 
@@ -172,30 +185,21 @@ ValidityReport computeValidity(dom::Element* el, const PatternTester& testPatter
     }
 
     // ---- range underflow / overflow / step --------------------------------
-    if (!r.badInput && !empty && (type == "number" || type == "range")) {
-        double num = 0.0;
-        parseDouble(value, num);
-        double bound = 0.0;
-        if (el->hasAttribute("min") && parseDouble(el->getAttribute("min"), bound) &&
-            num < bound) {
-            r.rangeUnderflow = true;
-        }
-        if (el->hasAttribute("max") && parseDouble(el->getAttribute("max"), bound) &&
-            num > bound) {
-            r.rangeOverflow = true;
-        }
-        if (el->hasAttribute("step")) {
-            const std::string& s = el->getAttribute("step");
-            double step = 0.0;
-            if (s != "any" && parseDouble(s, step) && step > 0) {
-                double base = 0.0;
-                if (el->hasAttribute("min")) parseDouble(el->getAttribute("min"), base);
-                const double off = num - base;
-                // Fuzzy modulo: 0.3 - 0.1*3 is not 0 in binary floating point,
-                // and a step of 0.1 is the commonest one there is.
-                const double rem = off - std::round(off / step) * step;
-                if (std::fabs(rem) > 1e-9) r.stepMismatch = true;
+    if (const ValueKind kind = valueKindOf(el); !r.badInput && !empty && kind != ValueKind::None) {
+        const double num = parseControlValue(kind, value);
+        if (std::isnan(num)) {
+            r.badInput = true;  // typed, and no date or time
+        } else {
+            const ValueRange range = valueRangeOf(el, kind);
+            if (range.min > range.max && kind == ValueKind::Time) {
+                // From min past midnight to max.
+                r.rangeUnderflow = r.rangeOverflow = !range.contains(num);
+            } else {
+                r.rangeUnderflow = num < range.min;
+                r.rangeOverflow = num > range.max;
             }
+            // A number is held to the default step of 1 only when it says so.
+            if (kind != ValueKind::Number || el->hasAttribute("step")) r.stepMismatch = !range.onStep(num);
         }
     }
 
@@ -213,6 +217,7 @@ void installValidityForSelectors() {
 }
 
 std::string defaultValidationMessage(const ValidityReport& r, dom::Element* el) {
+    if (dom::isFormAssociatedCustom(el)) return r.valid() ? std::string() : el->internals()->validationMessage;
     if (r.customError && el) return el->customValidity();
     if (r.valueMissing)    return "Please fill out this field.";
     if (r.typeMismatch)    return "Please enter a value of the correct type.";
@@ -235,7 +240,7 @@ void collectFormElements(dom::Element* form, std::vector<dom::Element*>& out) {
         return tagIs(e, "input", "INPUT") || tagIs(e, "select", "SELECT") ||
                tagIs(e, "textarea", "TEXTAREA") || tagIs(e, "button", "BUTTON") ||
                tagIs(e, "fieldset", "FIELDSET") || tagIs(e, "object", "OBJECT") ||
-               tagIs(e, "output", "OUTPUT");
+               tagIs(e, "output", "OUTPUT") || dom::isFormAssociatedCustom(e);
     };
 
     // The walk starts at the document element rather than at the form, because

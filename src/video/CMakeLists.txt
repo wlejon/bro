@@ -1,4 +1,3 @@
-find_package(unofficial-libwebm CONFIG REQUIRED)
 find_package(unofficial-libvpx CONFIG REQUIRED)
 find_package(Opus CONFIG REQUIRED)
 include(${bro_SOURCE_DIR}/cmake/dav1d.cmake)
@@ -7,8 +6,16 @@ add_library(bro_video STATIC
     media_backend.cpp
     media_support.cpp
     media_clock.cpp
+    media_bytes.cpp
+    webm_format.cpp
     webm_demuxer.cpp
     mp4_demuxer.cpp
+    mp4_extras.cpp
+    webm_writer.cpp
+    mp4_writer.cpp
+    page_stream.cpp
+    page_stream_parser.cpp
+    page_stream_source.cpp
     camera_feed.cpp
     video_decoder.cpp
     av1_decoder.cpp
@@ -28,21 +35,38 @@ add_library(bro_video STATIC
     video_pipeline_sync.cpp
     media_analysis.cpp
     frame_reader.cpp
+    picture.cpp
+    codec_session.cpp
+    live_encoders.cpp
+    codec_works.cpp
+    call_codecs.cpp
+    recorder_work.cpp
 )
 target_include_directories(bro_video PUBLIC ${bro_SOURCE_DIR}/src)
 target_link_libraries(bro_video
     PUBLIC bro_util bro_vulkan
-    PRIVATE unofficial::libwebm::libwebm
-            unofficial::libvpx::libvpx
+    PRIVATE unofficial::libvpx::libvpx
             bro_dav1d
             Opus::opus
 )
 
-# H.264 and H.265 are decoded by macOS there, and by the GPU elsewhere (vulkan_decoder).
+# H.264 and H.265 are decoded by macOS there, and by the GPU elsewhere
+# (vulkan_decoder), as AV1 and VP9 are where it takes them (hw/).
 if(APPLE)
     target_sources(bro_video PRIVATE videotoolbox_decoder.cpp)
     target_link_libraries(bro_video PRIVATE "-framework VideoToolbox" "-framework CoreMedia"
                                             "-framework CoreVideo" "-framework CoreFoundation")
+else()
+    target_sources(bro_video PRIVATE
+        hw/av1_frame.cpp
+        hw/av1_sequence.cpp
+        hw/av1_stream.cpp
+        hw/device.cpp
+        hw/hardware_decoder.cpp
+        hw/session.cpp
+        hw/vp9_headers.cpp
+        hw/vp9_stream.cpp
+    )
 endif()
 
 # The cameras (camera_feed), and VideoEncoder's AV1 track, encoded in hardware
@@ -53,18 +77,6 @@ target_link_libraries(bro_video PUBLIC brovideo)
 # AAC, resampling, and the files of sound alone (WAV, FLAC, MP3, Ogg) that no
 # media backend opens.
 target_link_libraries(bro_video PRIVATE broaudio)
-
-# vcpkg's unofficial-libwebm target exposes headers at include/webm/, but
-# libwebm's own headers cross-reference each other via mkvparser/... with
-# no prefix. Add the webm/ subdir directly so those resolve.
-get_target_property(_webm_inc unofficial::libwebm::libwebm INTERFACE_INCLUDE_DIRECTORIES)
-if(_webm_inc)
-    foreach(_d IN LISTS _webm_inc)
-        if(EXISTS "${_d}/webm")
-            target_include_directories(bro_video PUBLIC "${_d}/webm")
-        endif()
-    endforeach()
-endif()
 
 # libvpx comes from bro's overlay port (cmake/vcpkg-ports/libvpx), built
 # without /GL: upstream's /GL made every link that took vpx.lib a
@@ -98,6 +110,10 @@ if(BRO_BUILD_TESTS)
     # I420: what to hold beside another decoder's, byte for byte.
     add_executable(bro_decodestream tools/decode_stream.cpp)
     target_link_libraries(bro_decodestream PRIVATE bro_video)
+
+    # VP9 and AV1 by the GPU and by the CPU: the same pictures.
+    add_executable(bro_hwdecodetest tools/hw_decode_test.cpp)
+    target_link_libraries(bro_hwdecodetest PRIVATE bro_video)
 
     # Unit test: AudioSlavedClock vs FileClock timing accuracy, +200 ppm skew,
     # underruns, seeks & rate changes.

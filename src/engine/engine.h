@@ -349,6 +349,9 @@ public:
     size_t pendingDocumentFrees() const;
     /// The WebGL contexts and 'kernel' canvas displays (gpu_canvases.h).
     GpuCanvases& gpuCanvases();
+    /// The app document's view transitions (view_transitions.h), made on first ask.
+    ViewTransitions& viewTransitions();
+    ViewTransitions* existingViewTransitions() const;
     canvas::CanvasScene* createCanvasContext(dom::Element* canvas);
     /// A 2D canvas of no element (OffscreenCanvas on the page), drawn as an element's is.
     std::shared_ptr<canvas::CanvasScene> makeOffscreenScene();
@@ -895,6 +898,7 @@ private:
     friend class SystemPanels;
     friend class Iframes;
     friend class WindowHosts;
+    friend class ViewTransitions;
     friend struct ControlRecorder;
     struct Impl;
     std::unique_ptr<Impl> impl_;

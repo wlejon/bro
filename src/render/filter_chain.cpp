@@ -117,6 +117,7 @@ gfx::Blend toGfxBlend(BlendMode mode) {
         case BlendMode::Saturation: return gfx::Blend::Saturation;
         case BlendMode::Color: return gfx::Blend::Color;
         case BlendMode::Luminosity: return gfx::Blend::Luminosity;
+        case BlendMode::PlusLighter: return gfx::Blend::Plus;
         default: return gfx::Blend::SrcOver;
     }
 }

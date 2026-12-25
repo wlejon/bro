@@ -7,6 +7,7 @@
 #include "bronze_host/host_access.h"
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_context.h"
+#include "bronze_host/host_event_classes.h"
 #include "bronze_host/host_runtime.h"
 #include "embed/embed_bind.h"
 #include "embed/embed_object_builder.h"
@@ -636,8 +637,7 @@ void dispatchWindowFocus(bool gained) {
     auto* st = desktopStateIfPresent();
     if (!st) return;
     const char* type = gained ? "focus" : "blur";
-    ev::ObjectBuilder evObj;
-    evObj.set("type", type);
+    ev::ObjectBuilder evObj(makeHostEvent("FocusEvent", type, ev::undefined()));
     evObj.set("target", st->broWinObj ? st->broWinObj->get() : ev::undefined());
     ev::Persistent evP(evObj.build());
 

@@ -1,5 +1,6 @@
 #include "dom/css_interpolation.h"
 #include "dom/element.h"
+#include "dom/motion_path.h"
 #include "css/color.h"
 
 #include <algorithm>
@@ -391,6 +392,8 @@ bool blendValues(const std::string& fromIn, const std::string& toIn, float t,
     if (property == "transform") return interpolateTransformLists(fromIn, toIn, t, out);
     if (property == "box-shadow" || property == "text-shadow")
         return interpolateShadowLists(fromIn, toIn, t, property == "text-shadow", out);
+    // (basic shapes in offset-path blend by their components, below)
+    if (isMotionProperty(property) && interpolateMotionValue(property, fromIn, toIn, t, out)) return true;
     std::string from = fromIn, to = toIn;
     substituteNoneIdentity(from, to, property);
     if (interpolateComponents(from, to, t, out) || mixedUnitNumbers(from, to, t, out)) {
@@ -535,7 +538,10 @@ std::string initialValueForProperty(const std::string& prop,
         prop == "border-bottom-right-radius")
         return "0px";
     if (prop == "box-shadow") return "0 0 0 rgba(0, 0, 0, 0)";
-    if (prop == "filter") return "none";
+    if (prop == "filter" || prop == "translate" || prop == "rotate" || prop == "scale") return "none";
+    if (prop == "offset-distance") return "0px";
+    if (prop == "offset-rotate" || prop == "offset-anchor") return "auto";
+    if (prop == "offset-position") return "normal";
     if (prop == "margin" || prop == "margin-top" || prop == "margin-right" ||
         prop == "margin-bottom" || prop == "margin-left" ||
         prop == "padding" || prop == "padding-top" || prop == "padding-right" ||

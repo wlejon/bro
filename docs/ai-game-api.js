@@ -406,7 +406,7 @@ comp[a] === comp[b];   // false ⇒ findPath(a → b) is null without a search
 
 
 // -----------------------------------------------------------------------------
-// NavMesh, polygon navigation mesh (Recast/Detour)
+// NavMesh, polygon navigation mesh
 // -----------------------------------------------------------------------------
 //
 // The 3D counterpart to NavGrid, for worlds a flat 2D grid cannot represent:
@@ -424,7 +424,7 @@ comp[a] === comp[b];   // false ⇒ findPath(a → b) is null without a search
 // (see "Dynamic obstacles" below) with incremental tile rebuilds, no rebake.
 //
 // Availability: requires a build configured with
-// -DBROGAMEAGENT_WITH_NAVMESH=ON (Recast/Detour from vcpkg). Feature-detect
+// -DBROGAMEAGENT_WITH_NAVMESH=ON (the default). Feature-detect
 // with `bro.ai.game.navMeshAvailable`, when false, bakeNavMesh/loadNavMesh
 // throw.
 
@@ -468,7 +468,7 @@ comp[a] === comp[b];   // false ⇒ findPath(a → b) is null without a search
  * @param {string[]} [opts.ignoreNodes] - node name substrings to skip when collecting fromScene
  * @param {number} [opts.maxSceneTriangles=200000] - triangle budget cap for fromScene extraction
  *
- * Bake config (Recast semantics, tuned for a ~0.5 m radius humanoid in
+ * Bake config (tuned for a ~0.5 m radius humanoid in
  * meter-scale worlds):
  * @param {number} [opts.cellSize=0.25]       - XZ voxel size (~agentRadius/2)
  * @param {number} [opts.cellHeight=0.2]      - Y voxel size
@@ -491,20 +491,17 @@ comp[a] === comp[b];   // false ⇒ findPath(a → b) is null without a search
  *     dynamicObstacles fails the bake (tile rebuilds would drop the links).
  *
  * Dynamic obstacles (tiled bake: see the "Dynamic obstacles" section):
- * @param {boolean} [opts.dynamicObstacles=false] - bake TILED via Detour's
- *     dtTileCache so obstacles can be added/removed at runtime. Trade-offs vs
- *     the default static bake: no detail mesh (waypoint Y is quantized to
- *     cellHeight: slightly coarser on slopes), no save() serialization, and
- *     small disconnected islands (e.g. crate tops) survive instead of being
- *     culled by regionMinSize. Bake time is comparable; queries are the same.
+ * @param {boolean} [opts.dynamicObstacles=false] - bake in tiles, so
+ *     that obstacles can be added and removed at runtime. Unlike the default
+ *     static bake it cannot be saved, takes no off-mesh links, and keeps
+ *     islands smaller than regionMinSize.
  * @param {number} [opts.tileSize=16] - tile edge length (world units),
  *     clamped to 16..255 cells. Smaller tiles = cheaper per-obstacle rebuild
- *     but more tiles; an obstacle may span at most 8 tile-layers, so keep
- *     tileSize at least about half your largest obstacle's footprint.
+ *     but more tiles.
  * @param {number} [opts.maxObstacles=128] - obstacle slot budget
  *
  * @returns {NavMesh}
- * @throws {Error} on bake failure, with the Recast build log in the message
+ * @throws {Error} on bake failure, with the reason in the message
  */
 const navMesh = bro.ai.game.bakeNavMesh({
     fromDynamics: level,           // level collision geometry...
@@ -593,7 +590,7 @@ navMesh.samplePosition({ x: 0, y: 10, z: 0 }); // === nearestPoint
  * @param {Object} [opts] - only the core six are read here: cellSize,
  *     cellHeight, agentRadius, agentHeight, agentMaxClimb, agentMaxSlopeDeg
  * @returns {NavMesh} this mesh
- * @throws {Error} on a failed bake, with the Recast log in the message
+ * @throws {Error} on a failed bake, with the reason in the message
  */
 navMesh.buildFromMesh(positions, indices, { agentRadius: 0.5 });
 
@@ -643,14 +640,11 @@ const mesh = cached
 // stale route. Call `while (!mesh.update()) {}` only when a change must
 // apply synchronously (e.g. right before a findPath in the same tick).
 //
-// Limits: an obstacle may span at most 8 tile-layers (size obstacles ≲
-// 2 tiles across, or raise tileSize); at most 64 add/remove requests may be
-// queued between pumps (addObstacle throws "request queue full" beyond
-// that); obstacle slots are capped by bakeNavMesh's maxObstacles.
+// Obstacle slots are capped by bakeNavMesh's maxObstacles.
 
 const dyn = bro.ai.game.bakeNavMesh({
     fromDynamics: level,
-    dynamicObstacles: true,   // tiled dtTileCache bake
+    dynamicObstacles: true,   // baked in tiles
     tileSize: 16,
     maxObstacles: 128,
 });
@@ -662,7 +656,7 @@ const dyn = bro.ai.game.bakeNavMesh({
  *   {type: 'box', center, halfExtents, yaw?}  Y-rotated box (yaw in radians)
  * @returns {number} handle for removeObstacle()
  * @throws {Error} on a static (non-dynamicObstacles) mesh, a malformed
- *     descriptor, a full request queue, or exhausted obstacle slots
+ *     descriptor, or exhausted obstacle slots
  */
 const door = dyn.addObstacle({
     type: 'box', min: { x: 4, y: 0, z: -1 }, max: { x: 5, y: 3, z: 1 },
@@ -683,7 +677,7 @@ dyn.removeObstacle(door);
  * Pump pending changes by hand: rebuilds at most one touched tile per call,
  * returns true once fully up to date. The engine already pumps once per
  * frame: use this only for synchronous application.
- * @param {number} [dt=1/60] - forwarded to Detour (currently unused by it)
+ * @param {number} [dt=1/60] - unused
  * @returns {boolean}
  */
 while (!dyn.update()) {}          // apply everything right now
@@ -705,7 +699,7 @@ dyn.obstaclesPending;
 dyn.generation;
 
 /**
- * Incrementally re-rasterize and rebuild only the Detour `dtTileCache` tiles
+ * Incrementally re-rasterize and rebuild only the tiles
  * overlapping a dirty world-space AABB (e.g. after carving a doorway in a
  * `VoxelWorld` or editing geometry at runtime). Requires a mesh baked with
  * `{ dynamicObstacles: true }`. Bumps `generation` so attached agents re-plan.
@@ -727,7 +721,7 @@ const rebuiltTiles = dyn.rebuildBounds({
 //
 // The Godot NavigationLink analog: a point-to-point shortcut baked into the
 // mesh at bakeNavMesh time. Path queries traverse links automatically.
-// Detour routes through them like any polygon, and the result marks each
+// Routes go through them like any polygon, and the result marks each
 // takeoff point (findPath's `links` indices; navigationInfo().onLink for a
 // routed agent) so apps can play a jump/climb animation while the agent
 // moves straight along the link segment.
@@ -738,11 +732,11 @@ const rebuiltTiles = dyn.rebuildBounds({
 //     like a Godot link placed off the mesh.
 //   - `bidirectional: false` makes the link one-way (start → end), think
 //     drop-down ledges.
-//   - Links live in the baked Detour data, so save()/loadNavMesh() keeps
+//   - Links live in the baked data, so save()/loadNavMesh() keeps
 //     them.
 //   - Limitation (honest): links are NOT available on dynamicObstacles
-//     (tiled) bakes, dtTileCache rebuilds tiles at runtime and would drop
-//     bake-time connections, so bakeNavMesh throws instead of losing them
+//     (tiled) bakes: rebuilding a tile can take away the ground under a
+//     link, so bakeNavMesh throws instead of losing them
 //     silently. Bake a static mesh for linked levels.
 //   - Agents (node.navigateTo) traverse a link by moving straight from
 //     takeoff to landing (Y interpolates linearly along the segment when no

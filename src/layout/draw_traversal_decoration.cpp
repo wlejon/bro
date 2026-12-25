@@ -67,6 +67,10 @@ std::vector<TextDecoration> textDecorations(const htmlayout::css::ComputedStyle*
             t.thickness = std::max(1.0f, decorationLength(styleOf(s, "text-decoration-thickness"), fs, std::round(fs / 15.0f)));
             t.offset = decorationLength(styleOf(s, "text-underline-offset"), fs, NAN);
             t.under = styleOf(s, "text-underline-position").find("under") != std::string::npos;
+            const std::string& skip = styleOf(s, "text-decoration-skip-ink");
+            t.skipInk = skip == "none"  ? TextDecoration::SkipInk::None
+                        : skip == "all" ? TextDecoration::SkipInk::All
+                                        : TextDecoration::SkipInk::Auto;
             const std::string& style = styleOf(s, "text-decoration-style");
             t.style = style == "double"   ? TextDecoration::Style::Double
                       : style == "dotted" ? TextDecoration::Style::Dotted
@@ -84,14 +88,14 @@ std::vector<TextDecoration> textDecorations(const htmlayout::css::ComputedStyle*
     return out;
 }
 
-void DrawTraversal::drawTextDecorations(const std::vector<TextDecoration>& layers, float x, float baseline, float width,
-                                        float ascent, float descent) {
-    if (!(width > 0)) return;
+void DrawTraversal::drawTextDecorations(const std::vector<TextDecoration>& layers, float lineX, float baseline, float lineWidth,
+                                        float ascent, float descent, const DecoratedText* text) {
+    if (!(lineWidth > 0)) return;
     for (const TextDecoration& t : layers) {
         const float th = t.thickness;
         const bromath::Color color = maskText_ ? cfromColor8({0, 0, 0, 255}) : t.color;
         // `y` is the line's middle; `away` the side a second line or a wave goes.
-        const auto line = [&](float y, float away) {
+        const auto stretch = [&](float x, float width, float y, float away) {
             using Style = TextDecoration::Style;
             if (t.style == Style::Solid || t.style == Style::Double) {
                 renderer_->drawLine(x, y, x + width, y, color, th);
@@ -126,12 +130,28 @@ void DrawTraversal::drawTextDecorations(const std::vector<TextDecoration>& layer
             renderer_->drawSvgPath(d, render::PathFillRule::NonZero, none, {}, ink, {}, stroke, {});
             renderer_->restore();
         };
+        // An under- or overline, broken where the glyphs cross it.
+        const auto line = [&](float y, float away) {
+            std::vector<std::pair<float, float>> gaps;
+            if (text && t.skipInk != TextDecoration::SkipInk::None) {
+                const float half = t.style == TextDecoration::Style::Wavy ? 1.0f + std::round(3 * th + 0.5f) + th : th / 2;
+                const float second = t.style == TextDecoration::Style::Double ? away * (th + 1) : 0.0f;
+                gaps = inkGaps(*text, lineX, baseline, y + std::min(second, 0.0f) - half, y + std::max(second, 0.0f) + half,
+                               std::max(1.0f, th), t.skipInk == TextDecoration::SkipInk::All);
+            }
+            float from = lineX;
+            for (const auto& [left, right] : gaps) {
+                if (left > from + 0.5f) stretch(from, std::min(left, lineX + lineWidth) - from, y, away);
+                from = std::max(from, right);
+            }
+            if (from < lineX + lineWidth - (gaps.empty() ? 0.0f : 0.5f)) stretch(from, lineX + lineWidth - from, y, away);
+        };
         if (t.underline) {
             const float from = t.under ? descent : std::isnan(t.offset) ? std::max(1.0f, std::round(descent * 0.45f)) : 0.0f;
             line(baseline + from + (std::isnan(t.offset) ? 0.0f : t.offset) + th / 2, 1);
         }
         if (t.overline) line(baseline - ascent + th / 2, -1);
-        if (t.lineThrough) line(baseline - ascent * 0.35f, 1);
+        if (t.lineThrough) stretch(lineX, lineWidth, baseline - ascent * 0.35f, 1);
     }
 }
 
@@ -154,11 +174,11 @@ void DrawTraversal::paintTextMask(dom::Element* elem, float x, float y) {
 }
 
 int DrawTraversal::beginPseudoEffects(dom::Element* host, const htmlayout::css::ComputedStyle& style, float bx, float by, float bw,
-                                      float bh) {
+                                      float bh, dom::PseudoId pseudo) {
     int saved = 0;
-    if (const std::string t = combinedTransformString(style); !t.empty()) {
+    if (const std::string t = boxTransform(host, style, bw, bh, pseudo); !t.empty()) {
         bool is3D = false;
-        const auto solid = buildElementTransform4x4(style, bx, by, bw, bh, 0, 0, 0, 0, 0, nullptr, is3D);
+        const auto solid = buildElementTransform4x4(style, t, bx, by, bw, bh, 0, 0, 0, 0, 0, nullptr, is3D);
         renderer_->save();
         ++saved;
         if (is3D) {

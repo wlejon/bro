@@ -1,5 +1,6 @@
 #pragma once
 
+#include "video/media_writer.h"
 #include "video/webm_encoder.h"
 
 #include <brovideo/encoder.h>
@@ -9,9 +10,6 @@
 #include <vpx/vpx_image.h>
 
 #include <opus/opus.h>
-
-#include <mkvmuxer/mkvmuxer.h>
-#include <mkvmuxer/mkvwriter.h>
 
 #include <condition_variable>
 #include <cstdint>
@@ -42,27 +40,16 @@ public:
     std::string backend() const override { return backend_; }
 
 private:
-    // libwebm requires globally monotonic timestamps, but interleaved video
-    // and audio production naturally goes out of order (video PTS jumps by
-    // 1/fps while audio PTS jumps by 20 ms). Buffer all packets and sort
-    // before muxing during finish().
-    struct PendingPacket {
-        uint64_t pts_ns;
-        uint64_t trackId;
-        bool isKey;
-        int64_t discardPaddingNs;
-        std::vector<uint8_t> data;
-    };
-
     void setErr(const std::string& s) { lastErr_ = s; }
 
-    // Frame queuing & WebM muxing (webm_encoder.cpp).
+    // Frame queuing and the file (webm_encoder.cpp).
     bool queueFrame(const uint8_t* src, int srcStride, size_t row, int rows);
-    bool addVideoTrack(std::string* err);
-    void enqueuePacket(uint64_t pts_ns, uint64_t trackId, bool isKey,
+    WriterTrack videoTrack() const;
+    void enqueuePacket(uint64_t pts_ns, uint32_t trackId, bool isKey,
                        const uint8_t* buf, size_t len,
                        int64_t discardPaddingNs = 0);
-    bool flushPending();
+    // Sorts what is pending and writes that no later than `until`.
+    void writePending(int64_t until);
 
     // Codec initialization, encoding & flushing (webm_encoder_codec.cpp).
     bool initVideoCodec(std::string* err);
@@ -94,11 +81,11 @@ private:
     uint64_t framesQueuedHw_ = 0;
     std::string backend_;
 
-    mkvmuxer::MkvWriter writer_;
-    mkvmuxer::Segment segment_;
+    std::vector<WriterTrack> writerTracks_;
+    std::unique_ptr<MediaWriter> writer_;
     bool writerOpen_ = false;
-    uint64_t videoTrackId_ = 0;
-    uint64_t audioTrackId_ = 0;
+    static constexpr uint32_t videoTrackId_ = 1;
+    static constexpr uint32_t audioTrackId_ = 2;
 
     OpusEncoder* opusEnc_ = nullptr;
     int audioPreSkip48k_ = 0;           // encoder lookahead, in 48 kHz samples
@@ -107,7 +94,9 @@ private:
     std::vector<float> audioPcmBuf_;    // interleaved staging for partial fills
     std::vector<uint8_t> audioOutBuf_;
 
-    std::vector<PendingPacket> pending_;
+    // A file's packets lie in the order of their times, and pictures and sound
+    // are made out of step: they wait here until the other track has come as far.
+    std::vector<MediaPacket> pending_;
     std::mutex packetMutex_;
     bool hasVideoWatermark_ = false;
     bool hasAudioWatermark_ = false;

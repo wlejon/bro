@@ -7,6 +7,8 @@
 #include "bronze_host/host_image.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
+#include "bronze_host/host_video_frame.h"
+#include "bronze_host/webgpu_bindings.h"
 #include "canvas/canvas_scene.h"
 #include "dom/element.h"
 #include "engine/engine.h"
@@ -107,6 +109,14 @@ PatternSource resolvePatternSource(Value srcIn) {
         if (!out.image) out.bad = true;
         return out;
     }
+    if (const HostVideoFrame* frame = hostVideoFrameOf(src)) {
+        out.image = frame->image();
+        if (!out.image) {
+            ev::throwValue(hostMakeDomError("InvalidStateError", "createPattern: the VideoFrame is closed"));
+            out.threw = true;
+        }
+        return out;
+    }
     if (const HostImage* img = hostImageOf(src)) {
         if (!img->complete) { out.bad = true; return out; }
         if (!img->ok || !img->rgba()) {
@@ -136,6 +146,13 @@ PatternSource resolvePatternSource(Value srcIn) {
                 ev::throwValue(hostMakeDomError("InvalidStateError",
                     "createPattern: the canvas has a zero width or height"));
                 out.threw = true;
+                return out;
+            }
+            if (el->webgpuContext()) {
+                std::vector<uint8_t> px;
+                int w = 0, h = 0;
+                if (readWebGPUCanvas(el, px, w, h)) out.image = imageFromRgba(px.data(), w, h);
+                if (!out.image) out.bad = true;
                 return out;
             }
             if (!el->canvasScene()) {

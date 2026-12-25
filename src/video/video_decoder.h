@@ -2,6 +2,7 @@
 
 #include "video/media_packet.h"
 #include "video/media_source.h"
+#include "util/device_picture.h"
 #include "util/yuv_to_rgb.h"
 #include <cstdint>
 #include <memory>
@@ -37,6 +38,9 @@ struct VideoFrame {
     // before the next decode call. Callers that hand frames to another
     // thread must copy into `storage` and repoint the plane pointers.
     std::shared_ptr<std::vector<uint8_t>> storage;
+
+    // From a decoder asked to keepOnDevice(): the picture on the GPU, and no planes.
+    std::shared_ptr<const util::DevicePicture> device;
 };
 
 class VideoDecoder {
@@ -73,6 +77,10 @@ public:
     // Signal to the encoder peer that a keyframe is needed to recover
     // from unreferenced frames after a loss burst.
     virtual bool needsKeyframe() const { return false; }
+
+    // Pictures made on the GPU may be handed out there (VideoFrame::device),
+    // for whoever draws them. Without this every frame has its planes.
+    virtual void keepOnDevice(bool keep) { (void)keep; }
 };
 
 // VP8/VP9 decoder via libvpx. Picks the codec iface from the first packet
@@ -102,8 +110,9 @@ void setChroma420(VideoFrame& out, const PlanarChroma& from, int depth, std::vec
 /// AV1, by dav1d. Null when it cannot start.
 std::unique_ptr<VideoDecoder> createAv1Decoder(const PictureColour& container);
 
-/// What decodes a file's track on this machine: libvpx for VP8 and VP9, dav1d
-/// for AV1, and for H.264 and H.265 the GPU, or macOS there. Null when nothing
+/// What decodes a file's track on this machine: for VP9 and AV1 the GPU where it
+/// takes the stream (hw/hardware_decoder.h), else libvpx and dav1d; libvpx for
+/// VP8; for H.264 and H.265 the GPU, or macOS there. Null when nothing
 /// here does. A container's backend gives the track's codecPrivate as the file has it (avcC, hvcC).
 std::unique_ptr<VideoDecoder> createVideoDecoder(const TrackInfo& track);
 

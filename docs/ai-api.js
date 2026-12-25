@@ -57,7 +57,7 @@
 //
 // Two optional pieces report themselves:
 //
-//   bro.ai.game.navMeshAvailable          // false without Recast/Detour
+//   bro.ai.game.navMeshAvailable          // false when it is built without
 //                                         // (-DBROGAMEAGENT_WITH_NAVMESH=ON)
 //   bro.ai.game.nn.available === false    // the tensor tower is compiled out,
 //   bro.ai.game.learn.available === false // which takes nn, learn and grid

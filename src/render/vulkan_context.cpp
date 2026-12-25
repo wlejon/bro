@@ -549,6 +549,8 @@ bool VulkanContext::createLogicalDevice() {
     vkGetPhysicalDeviceFeatures2(physicalDevice_, &have);
 
     vulkan13Features.subgroupSizeControl = have13.subgroupSizeControl;
+    // Workgroup sizes given by specialization constants (LocalSizeId).
+    vulkan13Features.maintenance4 = have13.maintenance4;
 
     VkPhysicalDeviceVulkan12Features vulkan12Features{};
     vulkan12Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
@@ -557,6 +559,7 @@ bool VulkanContext::createLogicalDevice() {
     vulkan12Features.storageBuffer8BitAccess = have12.storageBuffer8BitAccess;
     vulkan12Features.shaderBufferInt64Atomics = have12.shaderBufferInt64Atomics;
     vulkan12Features.shaderSharedInt64Atomics = have12.shaderSharedInt64Atomics;
+    vulkan12Features.shaderFloat16 = have12.shaderFloat16;
     // WebGL's EXT_texture_mirror_clamp_to_edge.
     vulkan12Features.samplerMirrorClampToEdge = have12.samplerMirrorClampToEdge;
     samplerMirrorClampToEdge_ = have12.samplerMirrorClampToEdge == VK_TRUE;
@@ -565,6 +568,7 @@ bool VulkanContext::createLogicalDevice() {
     VkPhysicalDeviceVulkan11Features vulkan11Features{};
     vulkan11Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
     vulkan11Features.storageBuffer16BitAccess = have11.storageBuffer16BitAccess;
+    vulkan11Features.uniformAndStorageBuffer16BitAccess = have11.uniformAndStorageBuffer16BitAccess;
     vulkan11Features.pNext = &vulkan12Features;
 
     VulkanComputeFeatures compute;
@@ -575,6 +579,8 @@ bool VulkanContext::createLogicalDevice() {
     compute.sharedInt64Atomics = have12.shaderSharedInt64Atomics == VK_TRUE;
     compute.shaderInt64 = deviceFeatures_.shaderInt64 == VK_TRUE;
     compute.shaderInt16 = deviceFeatures_.shaderInt16 == VK_TRUE;
+    compute.shaderFloat16 = have12.shaderFloat16 == VK_TRUE;
+    compute.uniformBuffer16Bit = have11.uniformAndStorageBuffer16BitAccess == VK_TRUE;
     {
         VkPhysicalDeviceDriverProperties driverProps{};
         driverProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
@@ -631,6 +637,14 @@ bool VulkanContext::createLogicalDevice() {
     deviceFeatures.independentBlend = available.independentBlend;
     deviceFeatures.shaderClipDistance = available.shaderClipDistance;
     deviceFeatures.pipelineStatisticsQuery = available.pipelineStatisticsQuery;
+    // WebGPU's cube arrays, per-sample shading, dual-source-blending,
+    // bgra8unorm-storage and primitive-index.
+    deviceFeatures.imageCubeArray = available.imageCubeArray;
+    deviceFeatures.sampleRateShading = available.sampleRateShading;
+    deviceFeatures.dualSrcBlend = available.dualSrcBlend;
+    deviceFeatures.shaderStorageImageWriteWithoutFormat = available.shaderStorageImageWriteWithoutFormat;
+    deviceFeatures.shaderStorageImageReadWithoutFormat = available.shaderStorageImageReadWithoutFormat;
+    deviceFeatures.geometryShader = available.geometryShader;
     // Required (deviceMeetsRequirements): the plants' indirect draws, the
     // land's rg32f fill.
     deviceFeatures.drawIndirectFirstInstance = VK_TRUE;
@@ -844,6 +858,17 @@ bool VulkanContext::createLogicalDevice() {
     }
 
     findVideoDecode(uniqueQueueFamilies, enabledExtensions);
+#ifdef VK_KHR_video_decode_vp9
+    VkPhysicalDeviceVideoDecodeVP9FeaturesKHR vp9Features{};
+    vp9Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VIDEO_DECODE_VP9_FEATURES_KHR;
+    if (videoDecode_.codecs & VK_VIDEO_CODEC_OPERATION_DECODE_VP9_BIT_KHR) {
+        probe(vp9Features);
+        if (!vp9Features.videoDecodeVP9) {
+            chain = vp9Features.pNext;
+            videoDecode_.codecs &= ~VkVideoCodecOperationFlagsKHR(VK_VIDEO_CODEC_OPERATION_DECODE_VP9_BIT_KHR);
+        }
+    }
+#endif
     if (videoDecode_.family >= 0) {
         VkDeviceQueueCreateInfo q{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
         q.queueFamilyIndex = uint32_t(videoDecode_.family);

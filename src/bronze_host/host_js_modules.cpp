@@ -26,14 +26,22 @@
 #include "bronze_host/host_web_globals.h"
 #include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_brokit.h"
+#include "bronze_host/host_cache_storage.h"
 #include "bronze_host/host_compartment.h"
+#include "bronze_host/host_element_internals.h"
+#include "bronze_host/host_html_interfaces.h"
 #include "bronze_host/host_extensions.h"
 #include "bronze_host/host_global_kinds.h"
 #include "bronze_host/host_natives.h"
 #include "bronze_host/host_permissions.h"
+#include "bronze_host/host_scheduler.h"
+#include "bronze_host/host_service_worker.h"
+#include "bronze_host/host_shared_worker.h"
+#include "bronze_host/host_web_locks.h"
 #include "bronze_host/native_creature.h"
 #include "bronze_host/native_scene_internal.h"
 #include "bronze_host/webgl_internal.h"
+#include "bronze_host/webgpu_bindings.h"
 #include "embed/embed.h"
 
 #include <memory>
@@ -45,6 +53,8 @@
 
 extern "C" void bro_observers_main();
 extern "C" void bro_cssom_main();
+extern "C" void bro_dom_extras_main();
+extern "C" void bro_xpath_main();
 extern "C" void bro_font_face_main();
 extern "C" void bro_interface_tags_main();
 extern "C" void bro_attr_main();
@@ -115,6 +125,15 @@ void installCssomModule() {
                              "CSSStyleRule", "CSSGroupingRule", "CSSConditionRule", "CSSMediaRule",
                              "CSSSupportsRule", "CSSKeyframesRule", "CSSKeyframeRule", "CSSFontFaceRule",
                              "CSSImportRule", "CSSStyleDeclaration", "MediaList"})
+        adoptGlobalProperty(name);
+}
+
+void installDomExtrasModule() {
+    installDomExtrasHooks();
+    bronze::embed::runEntry(bro_dom_extras_main);
+    bronze::embed::runEntry(bro_xpath_main);
+    for (const char* name : {"AbstractRange", "StaticRange", "Highlight", "HighlightRegistry", "CaretPosition",
+                             "EyeDropper", "XPathEvaluator", "XPathExpression", "XPathResult"})
         adoptGlobalProperty(name);
 }
 
@@ -398,6 +417,10 @@ void ensureWebGLGlobals() {
     if (ModuleGroup* g = findGroup("webgl")) runGroup(*g);
 }
 
+void ensureWebGPUGlobals() {
+    if (ModuleGroup* g = findGroup("webgpu")) runGroup(*g);
+}
+
 void ensureMeshApi() {
     if (ModuleGroup* g = findGroup("mesh")) runGroup(*g);
 }
@@ -520,6 +543,43 @@ void deferWorkerPacks() {
     }
 }
 
+void deferWebWorkerModules(bool worker) {
+    const ev::Persistent navigator(ev::globalValue("navigator").value);
+    {
+        ModuleGroup& g = newGroup("caches", &installCacheStorageModule);
+        for (const char* name : {"caches", "Cache", "CacheStorage"}) deferGlobal(g, name);
+    }
+    {
+        ModuleGroup& g = newGroup("locks", &installWebLocksModule);
+        for (const char* name : {"Lock", "LockManager"}) deferGlobal(g, name);
+        deferMember(g, navigator.get(), "locks");
+    }
+    {
+        ModuleGroup& g = newGroup("scheduler", &installSchedulerModule);
+        for (const char* name : {"scheduler", "Scheduler", "TaskController", "TaskSignal", "TaskPriorityChangeEvent"})
+            deferGlobal(g, name);
+        if (!worker) {
+            deferGlobal(g, "Scheduling");
+            deferMember(g, navigator.get(), "scheduling");
+        }
+    }
+    if (worker) return;
+    {
+        ModuleGroup& g = newGroup("shared_worker", &installSharedWorkerModule);
+        deferGlobal(g, "SharedWorker");
+    }
+    {
+        ModuleGroup& g = newGroup("service_worker", &installServiceWorkerModule);
+        for (const char* name : {"ServiceWorker", "ServiceWorkerRegistration", "ServiceWorkerContainer"})
+            deferGlobal(g, name);
+        deferMember(g, navigator.get(), "serviceWorker");
+    }
+}
+
+void ensureServiceWorkerModule() {
+    if (ModuleGroup* g = findGroup("service_worker")) runGroup(*g);
+}
+
 void installDeferredModules() {
     const ev::Persistent bro(ev::globalValue("bro").value);
     engine::Engine* eng = activeExtensionEngine();
@@ -591,6 +651,12 @@ void installDeferredModules() {
         }
     }
 
+    {
+        ModuleGroup& g = newGroup("element_internals", &installElementInternalsModule);
+        for (const char* name : {"ElementInternals", "CustomStateSet"}) deferGlobal(g, name);
+        const ev::Persistent proto(htmlElementHostClass().prototype());
+        deferMember(g, proto.get(), "attachInternals");
+    }
     // bro.image.gpu (js/image_gpu.js) on the `bro.image` the roots built.
     {
         ModuleGroup& g = newGroup("image.gpu", &installImageGpuModule);
@@ -635,6 +701,7 @@ void installDeferredModules() {
     if (isPackAvailable(eng, "net")) {
         ModuleGroup& g = newGroup("net", [] { installPackRealm("net"); });
         for (const char* name : packGlobals("net")) deferGlobal(g, name);
+        for (const char* name : kRtcGlobals) deferGlobal(g, name);
         deferMember(g, bro.get(), "net");
     }
     {
@@ -647,6 +714,15 @@ void installDeferredModules() {
                                  "WebGLQuery"}) {
             deferGlobal(g, name);
         }
+    }
+    // navigator.gpu and the GPU* classes: the app's realm alone, as its
+    // devices are drawn with on the frame thread and shown by its canvases.
+    if (!inChildCompartment()) {
+        ModuleGroup& g = newGroup("webgpu", &installWebGPUGlobals);
+        for (const char* name : kWebGPUClassGlobals) deferGlobal(g, name);
+        for (const char* name : kWebGPUScriptGlobals) deferGlobal(g, name);
+        const ev::Persistent navigator(ev::globalValue("navigator").value);
+        deferMember(g, navigator.get(), "gpu");
     }
     {
         ModuleGroup& g = newGroup("mesh", &installMeshJsApi);
@@ -693,10 +769,10 @@ void installDeferredModules() {
                                  "PannerNode", "StereoPannerNode", "DelayNode",
                                  "DynamicsCompressorNode", "WaveShaperNode", "ConvolverNode",
                                  "ChannelSplitterNode", "ChannelMergerNode", "OfflineAudioContext",
-                                 "ConstantSourceNode", "IIRFilterNode",
+                                 "ConstantSourceNode", "IIRFilterNode", "AudioWorklet", "AudioWorkletNode",
                                  "OfflineAudioCompletionEvent", "PeriodicWave", "VoiceAllocator",
                                  "ModMatrix", "MidiInput", "MediaStream",
-                                 "MediaStreamAudioSourceNode", "Sequence", "SynthGraph",
+                                 "MediaStreamAudioSourceNode", "MediaStreamAudioDestinationNode", "Sequence", "SynthGraph",
                                  "VerifiedDspNode", "__nativeGetUserMedia"}) {
             deferGlobal(g, name);
         }

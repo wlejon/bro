@@ -12,6 +12,7 @@
 #include "bronze_host/host_runtime_bridge.h"
 #include "bronze_host/unread_options.h"
 #include "bronze_host/host_storage.h"
+#include "bronze_host/profile_capture.h"
 #include "bronze_host/slow_run.h"
 #include "util/crash_handler.h"
 #include "embed/embed_profiler.h"
@@ -29,6 +30,10 @@ int bro::runtime::runHeadlessMain(int argc, char* argv[]) {
 
     bro::engine::HeadlessHooks hooks;
     hooks.beforeEngine = [] { bro::bronze_host::startSlowRunWatch(); };
+    hooks.startProfile = &bro::bronze_host::startHeadlessProfile;
+    hooks.attachProfile = &bro::bronze_host::attachProfile;
+    hooks.finishProfile = &bro::bronze_host::finishHeadlessProfile;
+    hooks.compareProfiles = &bro::bronze_host::compareProfileFiles;
     hooks.beforeExit = [] {
         bro::bronze_host::endSlowRunWatch();
         bro::bronze_host::flushHostStorage();

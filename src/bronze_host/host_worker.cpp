@@ -6,7 +6,9 @@
 #include "bronze_host/host_class.h"
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_runtime.h"
+#include "bronze_host/host_service_worker.h"
 #include "bronze_host/host_web_globals.h"
+#include "bronze_host/host_worker_role.h"
 #include "engine/engine.h"
 #include "util/asset_mounts.h"
 #include "util/log.h"
@@ -131,7 +133,7 @@ void WorkerInstance::drainMessagesToMain() {
         bool done;
         ev::Persistent selfPin;
         DrainScope(WorkerInstance* inst, bool d)
-            : w(inst), done(d), selfPin(inst->self_.get()) {
+            : w(inst), done(d), selfPin(inst->page().self.get()) {
             ++w->drainDepth_;
         }
         ~DrainScope() {
@@ -147,14 +149,14 @@ void WorkerInstance::drainMessagesToMain() {
             ev::Persistent evt(makeWorkerErrorEvent(msg->errorMessage, msg->errorFilename,
                                                     msg->errorLineno));
 
-            if (ev::isFunction(onerror_.get())) {
-                ev::Persistent cbRoot(onerror_.get());
+            if (ev::isFunction(page_->onerror.get())) {
+                ev::Persistent cbRoot(page_->onerror.get());
                 Value event = evt.get();
                 ev::call(cbRoot.get(), ev::undefined(), std::span<const Value>(&event, 1));
             }
 
             std::vector<ev::Persistent> errorListeners;
-            for (const auto& entry : listeners_) {
+            for (const auto& entry : page_->listeners) {
                 if (entry.type == "error" && ev::isFunction(entry.fn.get())) {
                     errorListeners.emplace_back(entry.fn.get());
                 }
@@ -164,23 +166,24 @@ void WorkerInstance::drainMessagesToMain() {
                 ev::call(lfn.get(), ev::undefined(), std::span<const Value>(&event, 1));
             }
         } else {
-            ev::CallResult data = ev::catchThrow([&] { return deserializeMessage(*msg); });
+            std::vector<ev::Persistent> ports;
+            ev::CallResult data = ev::catchThrow([&] { return deserializeMessage(*msg, 0, &ports); });
             if (data.thrown) {
                 LOG_ERROR("[bronze:worker] dropping a message that does not deserialize: %s",
                           thrownValueText(data.value).c_str());
                 continue;
             }
             ev::Persistent dataRoot(data.value);
-            ev::Persistent evt(makeWorkerMessageEvent(dataRoot));
+            ev::Persistent evt(makeWorkerMessageEvent(dataRoot, ports));
 
-            if (ev::isFunction(onmessage_.get())) {
-                ev::Persistent cbRoot(onmessage_.get());
+            if (ev::isFunction(page_->onmessage.get())) {
+                ev::Persistent cbRoot(page_->onmessage.get());
                 Value event = evt.get();
                 ev::call(cbRoot.get(), ev::undefined(), std::span<const Value>(&event, 1));
             }
 
             std::vector<ev::Persistent> msgListeners;
-            for (const auto& entry : listeners_) {
+            for (const auto& entry : page_->listeners) {
                 if (entry.type == "message" && ev::isFunction(entry.fn.get())) {
                     msgListeners.emplace_back(entry.fn.get());
                 }
@@ -210,7 +213,12 @@ void drainWorkerMessages() {
     }
 }
 
+uint64_t nextWorkerId() { return s_workerIdSeq.fetch_add(1, std::memory_order_relaxed); }
+
 void terminateAllWorkers() {
+    // The shared and service workers' first: nothing starts one again.
+    closeServiceWorkers();
+    stopAllRoleWorkers();
     std::vector<WorkerInstance*> workers;
     {
         std::lock_guard<std::mutex> lock(s_workersMutex);
@@ -274,7 +282,7 @@ void installWorkerGlobals(engine::Engine& engine) {
                 const std::u8string u = full.u8string();
                 requirePathAccess(std::string(u.begin(), u.end()), false);
             }
-            uint64_t wid = s_workerIdSeq.fetch_add(1, std::memory_order_relaxed);
+            uint64_t wid = nextWorkerId();
             // An inline script is named as a file of the page's folder (it
             // has no path of its own), which is where its imports resolve.
             if (inlineUrl) script = "blob-worker-" + std::to_string(wid) + ".js";
@@ -292,6 +300,7 @@ void installWorkerGlobals(engine::Engine& engine) {
             auto* w = new WorkerInstance(script, base, &engine.assetMounts(), wid, std::move(inlineSource),
                                          moduleScript, workerAotDir, workerAppDir);
             w->setConfined(confined);
+            w->setOrigin(currentWebOrigin());
             {
                 std::lock_guard<std::mutex> lock(s_workersMutex);
                 s_activeWorkers.push_back(w);

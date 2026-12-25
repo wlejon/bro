@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -171,7 +172,21 @@ std::string computedProperty(dom::Element* el, const std::string& prop,
                              ShapedTextMetrics* metrics, const char* pseudo) {
     if (!el) return "";
     auto& style = pseudo ? el->pseudoStyle(pseudo) : el->computedStyle();
-    const htmlayout::layout::LayoutBox& usedBox = pseudo ? el->pseudoBox(pseudo) : el->layoutBox();
+    // ::first-letter and ::first-line have no box of their own but a place in
+    // the element's.
+    const int part = pseudo ? dom::Element::partOf(pseudo) : 0;
+    std::optional<htmlayout::layout::LayoutBox> partBox;
+    if (part) {
+        partBox.emplace();
+        for (const auto& p : el->layoutBox().partBoxes) {
+            if (p.part != part) continue;
+            partBox->contentRect = p.contentRect;
+            partBox->margin = p.margin;
+            partBox->padding = p.padding;
+            partBox->border = p.border;
+        }
+    }
+    const htmlayout::layout::LayoutBox& usedBox = part ? *partBox : pseudo ? el->pseudoBox(pseudo) : el->layoutBox();
     if (pseudo && prop == "content" && !el->hasPseudo(pseudo)) return "none";
     // A custom property an ancestor declared is not in this element's map; it
     // is in the set the element inherited by pointer (htmlayout ComputedStyle).
@@ -188,6 +203,8 @@ std::string computedProperty(dom::Element* el, const std::string& prop,
     auto it = style.find(prop);
     if (it != style.end()) {
         value = it->second;
+    } else if (part && !el->hasPseudo(pseudo) && htmlayout::css::isInherited(prop)) {
+        return computedProperty(el, prop, metrics, nullptr);   // no rule styles it: the element's own text
     } else {
         // Fall back to CSS initial value for known properties, then to the
         // initial values of the ones htmlayout keeps no default for.

@@ -17,17 +17,23 @@ namespace bro::dom {
 // ---------------------------------------------------------------------------
 
 double WebAnimation::activeDuration() const {
-    if (duration <= 0 || iterations <= 0) return 0;
-    return duration * iterations; // inf iterations → inf
+    const double each = times().duration;
+    if (each <= 0 || iterations <= 0) return 0;
+    return each * iterations; // inf iterations → inf
 }
 
 double WebAnimation::endTimeMs() const {
-    double end = delay + activeDuration() + endDelay;
+    const WebAnimTimes t = times();
+    double end = t.delay + activeDuration() + t.endDelay;
     return end > 0 ? end : 0;
 }
 
 std::optional<double> WebAnimation::currentTimeMs(double now) const {
     if (hasHoldTime) return holdTime;
+    if (timeline) {
+        if (!hasStartTime || !timeline->last().active) return std::nullopt;
+        now = timeline->last().percent;
+    }
     if (hasStartTime) return (now - startTime) * playbackRate;
     return std::nullopt;
 }
@@ -38,16 +44,19 @@ WebAnimPhase WebAnimation::phaseAt(double now, double& iteration, double& localT
     if (!ct) return WebAnimPhase::Idle;
     localTime = *ct;
     // Web Animations §4.6.
+    const WebAnimTimes t = times();
     const double active = activeDuration();
     const double end = endTimeMs();
-    const double beforeActive = std::max(std::min(delay, end), 0.0);
-    const double activeAfter = std::max(std::min(delay + active, end), 0.0);
+    const double beforeActive = std::max(std::min(t.delay, end), 0.0);
+    const double activeAfter = std::max(std::min(t.delay + active, end), 0.0);
     const bool backwards = playbackRate < 0;
-    if (localTime < beforeActive || (backwards && localTime == beforeActive))
+    const bool atLimit = atTimelineLimit();
+    const double slack = atLimit ? 1e-6 : 0.0;
+    if (localTime < beforeActive - slack || (!atLimit && backwards && localTime == beforeActive))
         return WebAnimPhase::Before;
-    if (localTime > activeAfter || (!backwards && localTime == activeAfter))
+    if (localTime > activeAfter + slack || (!atLimit && !backwards && localTime == activeAfter))
         return WebAnimPhase::After;
-    iteration = duration > 0 ? std::floor((localTime - delay) / duration) : 0.0;
+    iteration = t.duration > 0 ? std::floor((localTime - t.delay) / t.duration) : 0.0;
     if (std::isfinite(iterations) && iterations > 0)
         iteration = std::min(iteration, std::ceil(iterations) - 1.0);
     return WebAnimPhase::Active;
@@ -103,6 +112,7 @@ const WebAnimation* WebAnimationManager::find(uint64_t id) const {
 }
 
 void WebAnimationManager::eraseIndex(const WebAnimation& a) {
+    if (a.timeline) onTimeline_.erase(a.id);
     auto range = byElem_.equal_range(a.elem);
     for (auto it = range.first; it != range.second; ++it) {
         if (it->second == a.id) { byElem_.erase(it); break; }
@@ -186,6 +196,15 @@ void WebAnimationManager::applyPendingRate(WebAnimation& a, double now) {
 
 void WebAnimationManager::play(WebAnimation& a, double now) {
     applyPendingRate(a, now);
+    if (a.timeline) {
+        // On a progress timeline, playing is following it, from its range's
+        // start.
+        a.state = WebAnimState::Running;
+        a.autoAlignStart = true;
+        a.finishNotified = false;
+        syncToTimeline(a);
+        return;
+    }
     auto ctOpt = a.currentTimeMs(now);
     double ct = ctOpt.value_or(0);
     bool has = ctOpt.has_value();
@@ -239,6 +258,17 @@ void WebAnimationManager::finishOp(WebAnimation& a) {
         a.playbackRate = a.pendingRate;
     }
     double end = a.endTimeMs(); // caller ensured finite for forward rates
+    if (a.timeline) {
+        // The start time that puts it at its end here; it still follows the
+        // timeline from there.
+        a.state = WebAnimState::Running;
+        a.autoAlignStart = false;
+        a.startTime = a.timeline->last().percent - (a.playbackRate < 0 ? 0 : end) / a.playbackRate;
+        a.hasStartTime = true;
+        a.hasHoldTime = false;
+        a.finishNotified = true;
+        return;
+    }
     a.holdTime = a.playbackRate < 0 ? 0 : end;
     a.hasHoldTime = true;
     a.hasStartTime = false;
@@ -253,6 +283,11 @@ void WebAnimationManager::finishOp(WebAnimation& a) {
 // answers the old rate until then, as Chromium's does.
 void WebAnimationManager::reverse(WebAnimation& a, double now) {
     const double rate = -(a.hasPendingRate ? a.pendingRate : a.playbackRate);
+    if (a.timeline) {
+        a.playbackRate = rate;
+        play(a, now);
+        return;
+    }
     auto ctOpt = a.currentTimeMs(now);
     double ct = ctOpt.value_or(0);
     const bool has = ctOpt.has_value();
@@ -272,7 +307,7 @@ void WebAnimationManager::reverse(WebAnimation& a, double now) {
 }
 
 void WebAnimationManager::updateRate(WebAnimation& a, double rate, double now) {
-    if (a.state != WebAnimState::Running) {
+    if (a.state != WebAnimState::Running || a.timeline) {
         setRate(a, rate, now);
         return;
     }
@@ -287,6 +322,10 @@ void WebAnimationManager::updateRate(WebAnimation& a, double rate, double now) {
 }
 
 void WebAnimationManager::seek(WebAnimation& a, double t, double now) {
+    if (a.timeline) {
+        setCurrentTime(a, t, now);
+        return;
+    }
     applyPendingRate(a, now);
     if (a.state == WebAnimState::Paused || !a.hasStartTime || a.playbackRate == 0) {
         a.holdTime = t;
@@ -339,6 +378,7 @@ void WebAnimationManager::timingChanged(WebAnimation& a, double now) {
 
 void WebAnimationManager::setStartTime(WebAnimation& a, double st, double now) {
     applyPendingRate(a, now);
+    a.autoAlignStart = false;
     a.startTime = st;
     a.hasStartTime = true;
     a.hasHoldTime = false;
@@ -347,6 +387,10 @@ void WebAnimationManager::setStartTime(WebAnimation& a, double st, double now) {
 
 void WebAnimationManager::setCurrentTime(WebAnimation& a, double ct, double now) {
     applyPendingRate(a, now);
+    if (a.timeline) {
+        now = a.timeline->last().percent;
+        a.autoAlignStart = false;
+    }
     // "Silently set the current time": a paused (or idle) animation keeps a
     // HOLD time — seeking it must not start the clock again. An idle one is
     // paused at the new time, as a seek on the web leaves it.
@@ -386,6 +430,20 @@ void WebAnimationManager::setRate(WebAnimation& a, double rate, double now) {
     // Setting playbackRate drops a pending rate; a held running animation
     // starts its clock now (below).
     a.hasPendingRate = false;
+    if (a.timeline) {
+        // Scrolling is not a clock that must not jump: the start time stays,
+        // and turning round swaps the ends.
+        if (!a.autoAlignStart && (rate < 0) != (a.playbackRate < 0)) a.startTime = a.endTimeMs() - a.startTime;
+        a.playbackRate = rate;
+        if (a.state == WebAnimState::Running && a.hasHoldTime && rate != 0) {
+            // It was held by a rate of 0.
+            a.startTime = a.timeline->last().percent - a.holdTime / rate;
+            a.hasStartTime = true;
+            a.hasHoldTime = false;
+        }
+        syncToTimeline(a);
+        return;
+    }
     auto ctOpt = a.currentTimeMs(now);
     a.playbackRate = rate;
     if (a.state == WebAnimState::Running && ctOpt) {
@@ -407,9 +465,11 @@ const char* WebAnimationManager::playState(const WebAnimation& a, double now) co
     if (a.state == WebAnimState::Paused) return "paused";
     if (a.state == WebAnimState::Finished) return "finished";
     auto ctOpt = a.currentTimeMs(now);
-    if (!ctOpt) return "idle";
+    if (!ctOpt) return a.timeline ? "running" : "idle";  // (its timeline has nothing to scroll now)
     double ct = *ctOpt;
     double end = a.endTimeMs();
+    if (a.timeline)
+        return (a.playbackRate > 0 && ct >= end - 1e-6) || (a.playbackRate < 0 && ct <= 1e-6) ? "finished" : "running";
     // Boundary crossed but tick() hasn't formalized it yet — report fresh.
     // By the effective rate: a pending one when it is set (a reversed
     // animation held at its end is running, not finished).
@@ -448,7 +508,8 @@ bool WebAnimationManager::tick(double now) {
             pendingReady_.push_back(a.id);
         }
 
-        if (a.state == WebAnimState::Running) {
+        // (One on a progress timeline moves with it: updateTimelines.)
+        if (a.state == WebAnimState::Running && !a.timeline) {
             if (auto ctOpt = a.currentTimeMs(now)) {
                 double ct = *ctOpt;
                 double end = a.endTimeMs();
@@ -468,7 +529,7 @@ bool WebAnimationManager::tick(double now) {
                     // One more re-resolve so the override either settles on the
                     // fill-forwards value or (fill:none) drops back to base —
                     // same settling markDirty the CSS managers issue.
-                    if (elem) {
+                    if (elem && !isViewTransitionPseudo(a.pseudo)) {
                         elem->markDirty();
                         finishedThisTick_.push_back({elem, a.nodeId, a.doc});
                     }
@@ -477,7 +538,7 @@ bool WebAnimationManager::tick(double now) {
                     // (CSS animations and transitions under display:none do
                     // not get here: display:none cancels them.)
                     anyActive = true;
-                    if (elem) activeThisTick_.push_back({elem, a.nodeId, a.doc});
+                    if (elem && !isViewTransitionPseudo(a.pseudo)) activeThisTick_.push_back({elem, a.nodeId, a.doc});
                 }
             }
         }
@@ -567,7 +628,7 @@ bool WebAnimationManager::hasActive(dom::Element* elem) const {
         if (rIt == records_.end()) continue;
         const WebAnimation& a = rIt->second;
         if (a.elem != elem || a.nodeId != elem->nodeId()) continue;
-        if (a.state == WebAnimState::Running) return true;
+        if (a.state == WebAnimState::Running && !a.timeline && !isViewTransitionPseudo(a.pseudo)) return true;
     }
     return false;
 }

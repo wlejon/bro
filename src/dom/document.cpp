@@ -8,6 +8,7 @@
 // (the restyle pass), document_gencontent.cpp (::before / ::after) and
 // document_nodes.cpp (node ownership, cloning, adoption, deferred free).
 
+#include "dom/anchor_follow.h"
 #include "dom/css_problems.h"
 #include "dom/document.h"
 #include "dom/range.h"
@@ -484,6 +485,14 @@ void Document::performLayout(float viewportWidth, float viewportHeight, htmlayou
         htmlayout::layout::layoutTree(layoutRoot_.get(), vp, metrics);
         layoutRoot_->syncBoxToElement();
     });
+
+    // The scroll clamps read the elements' boxes, which were the last layout's
+    // until the sync: a box held by an anchor may turn out to fit another way.
+    if (takeAnchoredBoxes(*this)) {
+        htmlayout::layout::layoutTree(layoutRoot_.get(), vp, metrics);
+        layoutRoot_->syncBoxToElement();
+        takeAnchoredBoxes(*this);
+    }
 }
 
 // @container rules match against the container's laid-out size, but styles

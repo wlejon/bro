@@ -45,6 +45,16 @@ private:
         ~Deeper() { --p.depth_; }
         Parser& p;
     };
+    // What a @diagnostic read while it lives is over ends where it does.
+    struct Ranged {
+        explicit Ranged(Parser& parser) : p(parser), from(parser.out_.scoped.size()) {}
+        ~Ranged() {
+            for (size_t i = from; i < p.out_.scoped.size(); ++i)
+                if (Span& over = p.out_.scoped[i].over; !over.end) over.end = p.last().end;
+        }
+        Parser& p;
+        size_t from;
+    };
 
     // --- tokens
     const Token& now() const { return out_.tokens[at_]; }
@@ -369,6 +379,7 @@ private:
         return m;
     }
     void function(Decl& d) {
+        Ranged ranged(*this);
         d.kind = Decl::Kind::Func;
         named(d, "a function");
         need("(");
@@ -389,7 +400,10 @@ private:
     // Those of a statement can only be @diagnostic.
     void attributesOf(const char* what) {
         const Attributes all = attributes();
-        for (const Attribute& a : all) checkStatementAttribute(a, what);
+        for (const Attribute& a : all) {
+            checkStatementAttribute(a, what);
+            out_.scoped.push_back({a, {a.span.begin, 0}});
+        }
     }
     static void checkStatementAttribute(const Attribute& a, const char* what) {
         if (a.name != "diagnostic") throw CompileError{a.span, "@" + std::string(a.name) + " is not an attribute of " + what};
@@ -436,6 +450,7 @@ private:
     // Null for an empty one.
     const SynStmt* statement() {
         Deeper deeper(*this);
+        Ranged ranged(*this);
         if (eat(";")) return nullptr;
         const bool attributed = is("@");
         if (attributed) attributesOf("a statement");
@@ -553,6 +568,7 @@ private:
         attributesOf("a switch's body");
         need("{");
         while (!is("}")) {
+            Ranged ranged(*this);
             SynCase c;
             c.span = now().span;
             if (eat("default")) {

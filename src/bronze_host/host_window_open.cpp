@@ -1,6 +1,7 @@
 #include "bronze_host/host_window_open.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_context.h"
+#include "bronze_host/host_event_classes.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_window_message.h"
 #include "bronze_host/host_globals_internal.h"
@@ -541,10 +542,9 @@ void fireHandleListeners(const std::vector<ev::Persistent>& listeners,
     }
 }
 
-// The { type, target } event object; the handle is rooted by the caller.
+// An Event at the handle, which the caller roots.
 ev::Persistent makeHandleEvent(const char* type, const ev::Persistent& handle) {
-    ObjectBuilder evObj;
-    evObj.set("type", ev::fromUtf8(type));
+    ObjectBuilder evObj(makeHostEvent("Event", type, ev::undefined()));
     evObj.set("target", handle.get());
     return ev::Persistent(evObj.get());
 }

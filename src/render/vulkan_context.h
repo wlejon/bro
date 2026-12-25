@@ -53,6 +53,8 @@ struct VulkanComputeFeatures {
     bool subgroupShuffle = false;
     uint32_t subgroupSize = 0;
     bool shaderSubgroupClock = false;     // VK_KHR_shader_clock: a profiled stage (scene.profileShaders) reads it
+    bool shaderFloat16 = false;           // WebGPU's shader-f16, with 16-bit storage and uniform buffers
+    bool uniformBuffer16Bit = false;
 };
 
 /// The queue family that decodes video (VK_KHR_video_decode_queue), and what it decodes.

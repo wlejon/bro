@@ -43,6 +43,16 @@ void Engine::Impl::recordAppLayers(render::CommandBuffer& outBuffer,
                              const std::unordered_set<dom::Element*>* promotedSet,
                              bool promotedOnly, ScrollLayerSet* scrollLayers) {
     if (!recordingRenderer_ || !drawTraversal_) return;
+    // A view transition draws the page whole, as one layer.
+    const bool transition = viewTransitions_ && viewTransitions_->showing();
+    if (transition) {
+        if (promotedOnly) {
+            outBuffer.clear();
+            return;
+        }
+        promotedSet = nullptr;
+        scrollLayers = nullptr;
+    }
     // Scroll layers for this pass (with the paint cache: off, a pass is the
     // plain whole record a test compares against). Every layer the pass does
     // not record again is dropped at its end.
@@ -95,7 +105,9 @@ void Engine::Impl::recordAppLayers(render::CommandBuffer& outBuffer,
     // layers at (0, insetTop). The traversal root offset is therefore just the
     // document scroll, and lastDrawPos_ / overlay anchors / layer-break quads
     // all land in content space automatically.
-    if (document_ && document_->documentElement()) {
+    if (transition) {
+        viewTransitions_->record(contentW, contentH, scrollY);
+    } else if (document_ && document_->documentElement()) {
         drawTraversal_->setBasePath(document_->basePath());
         auto walk = [&] {
             drawTraversal_->draw(document_->documentElement(),
@@ -160,7 +172,7 @@ void Engine::Impl::recordAppLayers(render::CommandBuffer& outBuffer,
 
 bool Engine::Impl::absorbLayerScroll(dom::Element* e, float scrollLeft, float scrollTop) {
     if (!e || !document_ || e->document() != document_.get() || !raster_.baseValid ||
-        !layout::DrawTraversal::paintCacheEnabled())
+        !layout::DrawTraversal::paintCacheEnabled() || (viewTransitions_ && viewTransitions_->showing()))
         return false;
     // What the base paints where a scroll inside it puts it: a selection
     // highlight or caret, the inspector's highlight, an overlay.

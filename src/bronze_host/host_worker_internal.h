@@ -2,7 +2,10 @@
 
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_class.h"
+#include "bronze_host/host_event_classes.h"
+#include "bronze_host/host_realm_link.h"
 #include "bronze_host/host_worker_msg.h"
+#include "bronze_host/host_worker_role.h"
 #include "eval/eval.h"
 #include "util/asset_mounts.h"
 
@@ -18,19 +21,18 @@
 namespace bro::bronze_host {
 
 inline Value makeWorkerErrorEvent(const std::string& message, const std::string& filename, int lineno) {
-    ObjectBuilder evt;
-    evt.set("type", ev::fromUtf8("error"));
-    evt.set("message", ev::fromUtf8(message));
-    evt.set("filename", ev::fromUtf8(filename));
-    evt.set("lineno", ev::fromDouble(lineno));
-    return evt.get();
+    ObjectBuilder init;
+    init.set("message", ev::fromUtf8(message));
+    init.set("filename", ev::fromUtf8(filename));
+    init.set("lineno", ev::fromDouble(lineno));
+    return makeHostEvent("ErrorEvent", "error", init.get());
 }
 
-inline Value makeWorkerMessageEvent(const ev::Persistent& data) {
-    ObjectBuilder evt;
-    evt.set("type", ev::fromUtf8("message"));
-    evt.set("data", data.get());
-    return evt.get();
+inline Value makeWorkerMessageEvent(const ev::Persistent& data, const std::vector<ev::Persistent>& ports) {
+    ObjectBuilder init;
+    init.set("data", data.get());
+    if (!ports.empty()) init.set("ports", hostArrayOf(ports.size(), [&](size_t i) -> Value { return ports[i].get(); }));
+    return makeHostEvent("MessageEvent", "message", init.get());
 }
 
 // `bro-headless --aot-build` builds a worker unit's module in a worker realm
@@ -102,16 +104,24 @@ public:
         if (workerThread_.joinable()) workerThread_.join();
     }
 
-    void terminate() {
+    // A shared or service worker's (host_worker_role.h), and whose storage it
+    // uses (host_realm_link.h): set before start().
+    void setRole(std::unique_ptr<WorkerRole> role) { role_ = std::move(role); }
+    void setOrigin(WebOrigin origin) { origin_ = std::move(origin); }
+
+    // Has the thread end, without waiting for it.
+    void requestStop() {
         terminated_.store(true, std::memory_order_release);
         {
             std::lock_guard<std::mutex> lock(compMutex_);
             if (compartment_) ev::requestCompartmentTerminate(compartment_, "Worker terminated");
         }
-        {
-            std::lock_guard<std::mutex> lock(toWorkerMutex_);
-            toWorkerCv_.notify_all();
-        }
+        std::lock_guard<std::mutex> lock(toWorkerMutex_);
+        toWorkerCv_.notify_all();
+    }
+
+    void terminate() {
+        requestStop();
         if (workerThread_.joinable()) {
             if (std::this_thread::get_id() != workerThread_.get_id()) {
                 workerThread_.join();
@@ -129,9 +139,9 @@ public:
             std::lock_guard<std::mutex> lock(toMainMutex_);
             toMainQueue_.clear();
         }
-        onmessage_.set(ev::undefined());
-        onerror_.set(ev::undefined());
-        listeners_.clear();
+        page().onmessage.set(ev::undefined());
+        page().onerror.set(ev::undefined());
+        page().listeners.clear();
         unpinWrapper();
     }
 
@@ -150,32 +160,33 @@ public:
     bool isDraining() const { return drainDepth_ > 0; }
     void markGcFreed() { gcFreed_ = true; }
 
-    void pinWrapper(Value wrapper) { self_.set(wrapper); }
-    void unpinWrapper() { self_.set(ev::undefined()); }
-    Value pinnedWrapper() const { return self_.get(); }
+    void pinWrapper(Value wrapper) { page().self.set(wrapper); }
+    void unpinWrapper() { page().self.set(ev::undefined()); }
+    Value pinnedWrapper() { return page().self.get(); }
 
-    void setOnMessage(Value cb) { onmessage_.set(cb); }
-    Value getOnMessage() const { return onmessage_.get(); }
-    void setOnError(Value cb) { onerror_.set(cb); }
-    Value getOnError() const { return onerror_.get(); }
+    void setOnMessage(Value cb) { page().onmessage.set(cb); }
+    Value getOnMessage() { return page().onmessage.get(); }
+    void setOnError(Value cb) { page().onerror.set(cb); }
+    Value getOnError() { return page().onerror.get(); }
 
     void addEventListener(const std::string& type, Value fn) {
         if (!ev::isFunction(fn)) return;
         ev::Persistent fnP(fn);
-        for (const auto& entry : listeners_) {
+        for (const auto& entry : page().listeners) {
             if (entry.type == type && ev::toBits(entry.fn.get()) == ev::toBits(fnP.get())) {
                 return;
             }
         }
-        listeners_.push_back({type, std::move(fnP)});
+        page().listeners.push_back({type, std::move(fnP)});
     }
 
     void removeEventListener(const std::string& type, Value fn) {
         if (!ev::isFunction(fn)) return;
         ev::Persistent fnP(fn);
-        for (auto it = listeners_.begin(); it != listeners_.end(); ++it) {
+        auto& listeners = page().listeners;
+        for (auto it = listeners.begin(); it != listeners.end(); ++it) {
             if (it->type == type && ev::toBits(it->fn.get()) == ev::toBits(fnP.get())) {
-                listeners_.erase(it);
+                listeners.erase(it);
                 return;
             }
         }
@@ -187,6 +198,20 @@ public:
     };
 
 private:
+    // The `Worker` object's side, in the realm of the page that made it. Made
+    // on first use, there: a role's worker, which no page has an object of,
+    // is made and freed on any thread and must hold no root.
+    struct PageSide {
+        ev::Persistent onmessage;
+        ev::Persistent onerror;
+        ev::Persistent self;
+        std::vector<Listener> listeners;
+    };
+    PageSide& page() {
+        if (!page_) page_ = std::make_unique<PageSide>();
+        return *page_;
+    }
+
     void threadFunc();
     static void wakeFromAtomics(void* arg);
 
@@ -217,13 +242,14 @@ private:
     std::mutex toMainMutex_;
     std::deque<std::unique_ptr<Message>> toMainQueue_;
 
-    ev::Persistent onmessage_;
-    ev::Persistent onerror_;
-    ev::Persistent self_;
-    std::vector<Listener> listeners_;
+    std::unique_ptr<PageSide> page_;
+    std::unique_ptr<WorkerRole> role_;
+    WebOrigin origin_;
     int drainDepth_ = 0;
     bool gcFreed_ = false;
 };
+
+uint64_t nextWorkerId();
 
 // The file a Worker or importScripts URL names: a file:// or bro://app/ URL's
 // path (percent-decoded, query and fragment dropped), or a path as given.

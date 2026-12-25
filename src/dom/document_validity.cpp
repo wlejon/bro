@@ -3,6 +3,7 @@
 
 #include "dom/document.h"
 #include "dom/element.h"
+#include "dom/element_internals.h"
 #include "dom/form_validity_hook.h"
 
 #include <string>
@@ -23,12 +24,13 @@ bool isTag(const Element* el, const char* upper) {
 bool isFormPart(const Element* el) {
     for (const char* t : {"INPUT", "SELECT", "TEXTAREA", "OPTION", "BUTTON", "FORM", "FIELDSET", "OUTPUT"})
         if (isTag(el, t)) return true;
-    return false;
+    return isFormAssociatedCustom(el);
 }
 
 // Whether anything under `el` is invalid, setting each on the way.
 void walk(Element* el) {
-    if (isTag(el, "INPUT") || isTag(el, "SELECT") || isTag(el, "TEXTAREA") || isTag(el, "BUTTON") || isTag(el, "OUTPUT")) {
+    if (isTag(el, "INPUT") || isTag(el, "SELECT") || isTag(el, "TEXTAREA") || isTag(el, "BUTTON") || isTag(el, "OUTPUT") ||
+        isFormAssociatedCustom(el)) {
         el->setValidity(s_hook(el));
     } else if (isTag(el, "FORM") || isTag(el, "FIELDSET")) {
         el->setValidity({1, 0});

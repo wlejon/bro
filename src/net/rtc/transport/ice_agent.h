@@ -41,7 +41,8 @@ struct IceCredentials {
 struct IceConfig {
     std::vector<NetAddress> hosts;  // this machine's, each with the socket's port, best first
     std::vector<IceServer> servers;
-    bool controlling = false;     // the one that offers, usually
+    IceCredentials local;         // as a description has told them; made here when empty
+    bool controlling = false;    // the one that offers, usually
     bool relayOnly = false;       // the peer never sees an address of ours
     bool allowLoopback = false;   // candidates on this machine
 };
@@ -75,7 +76,8 @@ public:
     void endOfRemote(Micros now);  // no more candidates will come
     /// New credentials and new candidates. The way there was serves until the
     /// new one is found. Both ends restart; setRemote() then says with whom.
-    void restart(Micros now);
+    /// `local` are the new credentials, when a description has told them.
+    void restart(Micros now, const IceCredentials* local = nullptr);
     void setControlling(bool controlling);
     /// False when there is no way to the peer now.
     bool send(ByteView data);

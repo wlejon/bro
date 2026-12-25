@@ -80,7 +80,8 @@ ScrollLayerVeto scanScrollLayerContent(dom::Element* root) {
             if (!getZIndex(s, z) && z < 0) { found = ScrollLayerVeto::Positioned; return; }
         }
         const dom::ControlKind kind = e->controlKind();
-        if (e->canvasScene() || e->webglContext() || e->kernelCanvas() || e->sceneGraph() || e->iframeDoc() ||
+        if (e->canvasScene() || e->webglContext() || e->kernelCanvas() || e->webgpuContext() ||
+            e->sceneGraph() || e->iframeDoc() ||
             kind == dom::ControlKind::Terminal || kind == dom::ControlKind::RemoteView) {
             found = ScrollLayerVeto::LayerContent;
             return;

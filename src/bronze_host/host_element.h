@@ -4,6 +4,7 @@
 // of it: style, dataset and classList, forms, validity, mutation, interaction
 // and geometry (host_element_*.cpp).
 
+#include "dom/pseudo_id.h"
 #include "embed/embed.h"
 #include "embed/embed_host_class.h"
 #include "embed/embed_object_builder.h"
@@ -16,6 +17,10 @@ class Document;
 class Element;
 struct AbsoluteRect;
 }  // namespace bro::dom
+
+namespace bro::layout {
+struct ValidityReport;
+}
 
 namespace bro::bronze_host {
 
@@ -98,7 +103,9 @@ Value describeTarget(dom::Element* el);
 // Style & dataset decomposition (host_element_style.cpp / dataset.cpp / forms.cpp)
 // ---------------------------------------------------------------------------
 Value makeStyleObject(HostNodeState* st);
-Value makeComputedStyleObject(HostNodeState* st, const char* pseudo = nullptr);
+/// `transition`: that ::view-transition pseudo-element's instead.
+Value makeComputedStyleObject(HostNodeState* st, const char* pseudo = nullptr,
+                              dom::PseudoId transition = dom::PseudoId::None);
 void decorateElementStyle(ObjectBuilder& b);
 
 Value makeDatasetObject(HostNodeState* st);
@@ -111,6 +118,8 @@ void decorateInputProto(ObjectBuilder& b);  // HTMLInputElement.prototype
 void decorateInputNumbers(ObjectBuilder& b);  // valueAsNumber and its kin (host_input_numbers.cpp)
 void decorateCanvasProto(ObjectBuilder& b);  // HTMLCanvasElement.prototype (dom_canvas.cpp)
 void decorateElementValidity(ObjectBuilder& b);
+// The ValidityState `validity` answers with.
+Value makeValidityObject(const layout::ValidityReport& report);
 void decorateElementMutate(ObjectBuilder& b);
 void decorateElementNamespacedAttributes(ObjectBuilder& b);  // host_element_attrs_ns.cpp
 void decorateElementInteraction(ObjectBuilder& b);

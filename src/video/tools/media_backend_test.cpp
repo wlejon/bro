@@ -218,8 +218,9 @@ int main() {
     std::printf("media backend registry\n");
 
     // The built-ins are present before anything registers, and nothing else is.
-    check(mediaBackends().size() == 3 && mediaBackends()[0].name == "webm" && mediaBackends()[1].name == "mp4" && mediaBackends()[2].name == "sound",
-          "the built-ins, webm, mp4 and sound, are registered by default");
+    check(mediaBackends().size() == 4 && mediaBackends()[0].name == "page stream" && mediaBackends()[1].name == "webm" &&
+              mediaBackends()[2].name == "mp4" && mediaBackends()[3].name == "sound",
+          "the built-ins, a page's stream, webm, mp4 and sound, are registered by default");
 
     // A backend that recognises nothing must not disturb the order or the
     // outcome.
@@ -228,10 +229,10 @@ int main() {
     declines.priority = 50;
     declines.open = [](const std::string&) -> std::unique_ptr<MediaSource> { return nullptr; };
     registerMediaBackend(declines);
-    check(mediaBackends().size() == 4, "another backend registered");
+    check(mediaBackends().size() == 5, "another backend registered");
     check(mediaBackends()[0].name == "declines-everything",
           "higher priority sorts first");
-    check(mediaBackends()[1].name == "webm", "built-in sorts after");
+    check(mediaBackends()[1].name == "page stream", "built-in sorts after");
 
     // A backend that opens the container but cannot decode its video track
     // must NOT claim the file — the pipeline has to keep looking. This is the

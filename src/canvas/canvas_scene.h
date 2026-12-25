@@ -10,9 +10,11 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace bro::canvas {
 
@@ -40,6 +42,10 @@ struct CanvasCmd {
     // the canvas worker replays glyphs and never touches a shaping cache that
     // belongs to another thread.
     render::TextBlobRef blob;
+    // What the blob was shaped from, and its clusters, where the glyphs alone
+    // do not say it (see drawing()).
+    std::string text;
+    std::vector<render::ShapedRun::ClusterInfo> clusters;
     gfx::ImageRef img;
     gfx::Rect src{}, dst{};
     gfx::Sampling samp;
@@ -369,6 +375,15 @@ public:
     /// the surface resizes or reset() runs. Null when there is no surface.
     gfx::ImageRef snapshotImage();
 
+    /// The canvas as the commands that make it, from transparent on: what a PDF
+    /// has instead of its pixels. Null when they are not known: parts of it
+    /// were erased or put as pixels, or there were too many. flush() first.
+    struct Drawing {
+        int width = 0, height = 0;
+        std::vector<CanvasCmd> commands;
+    };
+    std::optional<Drawing> drawing();
+
     // --- Reset ---
 
     /// ctx.reset(), and what setting canvas.width/height does: clear the
@@ -533,6 +548,9 @@ private:
     void drawList();
     void put(const CanvasCmd& cmd);
     void writePuts();
+    /// `cmd` was replayed: it goes to kept_, or starts it anew.
+    void keep(CanvasCmd&& cmd);
+    void forgetKept(bool whole);
     gfx::ImageRef drawable(const gfx::ImageRef& img) const;
     void applyFont();
     float adjustTextX(float x, float textWidth) const;
@@ -563,6 +581,12 @@ private:
     gfx::DisplayList list_;
     std::unique_ptr<gfx::Canvas> canvas_;
     std::vector<gfx::Gpu::Write> puts_;
+    // What was replayed since the canvas was last empty or painted over whole,
+    // for drawing(). Not whole: some of it is not known.
+    std::vector<CanvasCmd> kept_;
+    bool keptWhole_ = true;
+    std::unordered_set<uint64_t> keptImages_;
+    uint64_t keptPixels_ = 0;   // of those
     bool preferRaster_ = false;
     // The GPU refused a surface of this size (past the device's image limit):
     // the canvas stays in memory at it rather than asking again every frame.

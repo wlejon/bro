@@ -1,6 +1,7 @@
 #include "a11y/a11y_bridge.h"
 #include "dom/document.h"
 #include "dom/element.h"
+#include "dom/element_internals.h"
 #include "dom/element_geometry.h"
 #include "dom/node.h"
 #include "dom/accessibility.h"
@@ -135,8 +136,7 @@ void AccessibilityBridge::updateElementState(dom::Element* el, broa11y::Node* a1
     if (!el || !a11yNode) return;
     const std::string tag = lowerTag(el);
     const bool disabled =
-        el->hasAttribute("disabled") ||
-        (el->hasAttribute("aria-disabled") && el->getAttribute("aria-disabled") == "true");
+        el->hasAttribute("disabled") || dom::ariaValue(el, "aria-disabled") == "true";
     a11yNode->set_state(broa11y::State::Disabled, disabled);
 
     const bool contentEditable =
@@ -162,9 +162,7 @@ void AccessibilityBridge::updateElementState(dom::Element* el, broa11y::Node* a1
     a11yNode->set_state(broa11y::State::Focused, isFocused);
 
     bool checked = el->hasAttribute("checked");
-    if (el->hasAttribute("aria-checked")) {
-        checked = (el->getAttribute("aria-checked") == "true");
-    }
+    if (const std::string& aria = dom::ariaValue(el, "aria-checked"); !aria.empty()) checked = aria == "true";
     a11yNode->set_state(broa11y::State::Checked, checked);
 }
 
@@ -172,10 +170,7 @@ void AccessibilityBridge::syncElementSubtree(dom::Element* el, broa11y::NodeId p
                                              std::unordered_set<broa11y::NodeId>& visited) {
     if (!el) return;
 
-    if (el->hasAttribute("hidden") ||
-        (el->hasAttribute("aria-hidden") && el->getAttribute("aria-hidden") == "true")) {
-        return;
-    }
+    if (el->hasAttribute("hidden") || dom::ariaValue(el, "aria-hidden") == "true") return;
 
     const std::string tag = lowerTag(el);
     if (tag == "head" || tag == "script" || tag == "style" ||

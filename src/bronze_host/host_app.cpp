@@ -25,6 +25,7 @@
 #include "bronze_host/eval_jit.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_compartment.h"
+#include "bronze_host/host_event_classes.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/native_window.h"
@@ -341,8 +342,7 @@ bool instanceListening() {
 
 void deliverInstanceEvent(const HeldInstance& h) {
     HostAppState& st = appState();
-    ev::ObjectBuilder evObj;
-    evObj.set("type", "instance");
+    ev::ObjectBuilder evObj(makeHostEvent("Event", "instance", ev::undefined()));
     evObj.set("target", st.appObject ? st.appObject->get() : ev::undefined());
     ev::Persistent argvP(strings(h.argv));
     evObj.set("argv", argvP.get());

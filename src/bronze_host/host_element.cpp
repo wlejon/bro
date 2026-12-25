@@ -561,24 +561,19 @@ void decorateElementProto(ObjectBuilder& b) {
     b.def("toggleAttribute", 1, [](Value self_, std::span<const Value> a) {
         HostNodeState* st = nodeStateOf(self_);
         if (!st || !st->el || a.empty() || ev::isUndefined(a[0])) return ev::fromBool(false);
-        std::string name = ev::toUtf8(a[0]);
-        if (a.size() >= 2 && !ev::isUndefined(a[1])) {
-            bool force = ev::toBool(a[1]);
-            if (force) {
-                st->el->setAttribute(name, "");
-                return ev::fromBool(true);
-            } else {
-                st->el->removeAttribute(name);
-                return ev::fromBool(false);
-            }
-        }
-        if (st->el->hasAttribute(name)) {
-            st->el->removeAttribute(name);
-            return ev::fromBool(false);
-        } else {
+        const std::string name = ev::toUtf8(a[0]);
+        const bool had = st->el->hasAttribute(name);
+        const bool want = a.size() >= 2 && !ev::isUndefined(a[1]) ? ev::toBool(a[1]) : !had;
+        if (had == want) return ev::fromBool(want);
+        if (want) {
             st->el->setAttribute(name, "");
-            return ev::fromBool(true);
+            onCustomElementAttributeChanged(st->el, name, nullptr, "");
+        } else {
+            const std::string old = st->el->getAttribute(name);
+            st->el->removeAttribute(name);
+            onCustomElementAttributeChanged(st->el, name, old.c_str(), nullptr);
         }
+        return ev::fromBool(want);
     });
     b.def("getAttributeNames", 0, [](Value self_, std::span<const Value>) {
         HostNodeState* st = nodeStateOf(self_);

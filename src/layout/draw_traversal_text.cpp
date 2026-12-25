@@ -3,6 +3,8 @@
 // generated content, and the FontRef for an element's computed font.
 
 #include "layout/draw_traversal_internal.h"
+#include "layout/highlight_paint.h"
+#include "dom/anchor_follow.h"
 #include "dom/text_node.h"
 #include "css/font_features.h"
 
@@ -270,7 +272,30 @@ void DrawTraversal::drawText(dom::Node* textNode, dom::Element* parent,
         }
         if (ink.strokeWidth > 0) strokeText(renderer_, line, lx, ly, fontRef, ink);
 
-        drawTextDecorations(decorations, lx, ly, tm.width, ascent, descent);
+        const DecoratedText decorated{line, fontRef, letterSpacing, wordSpacing};
+        drawEmphasis(style, decorated, lx, ly, ascent, descent, color);
+        drawTextDecorations(decorations, lx, ly, tm.width, ascent, descent, &decorated);
+    };
+
+    // The lines of a text with custom highlights are gathered and painted
+    // together (highlight_paint.h). A line stands for bytes [from, to) of the data.
+    HighlightedText marks(maskText_ ? nullptr : tn, parent, viewportW_, viewportH_);
+    const auto place = [&](std::string_view line, float lx, float ly, float height, int from, int to) {
+        if (marks) marks.add(line, lx, ly, ly - ascent, height, from, to);
+        else drawLine(line, lx, ly);
+    };
+    const auto drawMarked = [&] {
+        if (!marks) return;
+        marks.draw(renderer_, fontRef, letterSpacing, wordSpacing,
+                   [&](std::string_view line, float lx, float ly, const bromath::Color* as) {
+                       const bromath::Color own = color;
+                       if (as) color = *as;
+                       drawLine(line, lx, ly);
+                       color = own;
+                   },
+                   [&](const std::vector<TextDecoration>& layers, float lx, float ly, float width) {
+                       drawTextDecorations(layers, lx, ly, width, ascent, descent);
+                   });
     };
 
     // Prefer the runs produced by the inline formatting context: one per
@@ -280,15 +305,30 @@ void DrawTraversal::drawText(dom::Node* textNode, dom::Element* parent,
     if (!runs.empty()) {
         std::string transform;
         if (ttIt != style.end()) transform = ttIt->second;
+        htmlayout::css::ComputedStyle partStyle;   // of the runs ::first-letter / ::first-line style
+        int partStyleOf = 0;
         for (const auto& run : runs) {
             if (run.text.empty()) continue;
-            std::string line = transform.empty()
+            float lx = offsetX + run.x;
+            if (run.part != 0) {
+                if (partStyleOf != run.part) {
+                    partStyle = partTextStyle(style, parent, run.part);
+                    partStyleOf = run.part;
+                }
+                drawPartRun(run, partStyle, parent, lx, offsetY + run.y);
+                continue;
+            }
+            // The rest of a word cut between two lines starts no word.
+            const std::string& source = tn->data();
+            const bool insideWord = run.srcStart > 0 && static_cast<size_t>(run.srcStart) < source.size() &&
+                                    !std::isspace(static_cast<unsigned char>(source[run.srcStart - 1]));
+            std::string line = transform.empty() || (insideWord && transform == "capitalize")
                 ? run.text
                 : applyTextTransform(run.text, transform);
-            float lx = offsetX + run.x;
             float ly = offsetY + run.y + ascent;
-            drawLine(line, lx, ly);
+            place(line, lx, ly, run.height, run.srcStart, run.srcEnd);
         }
+        drawMarked();
         return;
     }
 
@@ -308,14 +348,15 @@ void DrawTraversal::drawText(dom::Node* textNode, dom::Element* parent,
             if (nl == std::string::npos) nl = text.size();
             if (nl > start) {
                 std::string_view line(text.data() + start, nl - start);
-                drawLine(line, x, curY);
+                place(line, x, curY, lineH, static_cast<int>(start), static_cast<int>(nl));
             }
             curY += lineH;
             start = nl + 1;
         }
     } else {
-        drawLine(text, x, y);
+        place(text, x, y, lineH, 0, static_cast<int>(tn->data().size()));
     }
+    drawMarked();
 }
 
 void DrawTraversal::drawPseudo(dom::Element* host, const std::string& which,
@@ -324,6 +365,10 @@ void DrawTraversal::drawPseudo(dom::Element* host, const std::string& which,
     if (!host->hasPseudo(which)) return;
     auto& style = host->pseudoStyle(which);
     auto& pbox = host->pseudoBox(which);
+    if (dom::anchorHides(pbox)) return;
+    const dom::AbsolutePoint drawn = dom::anchorOffset(pbox);
+    offsetX += drawn.x;
+    offsetY += drawn.y;
 
     // Paint the pseudo box's decorations first — a generated-content box
     // renders like any element, and a `content: ""` box can still carry a
@@ -337,7 +382,8 @@ void DrawTraversal::drawPseudo(dom::Element* host, const std::string& which,
         render::Renderer* r;
         int count;
         ~Effects() { while (count-- > 0) r->restore(); }
-    } effects{renderer_, beginPseudoEffects(host, style, bx, by, bw, bh)};
+    } effects{renderer_, beginPseudoEffects(host, style, bx, by, bw, bh,
+                                             which == "before" ? dom::PseudoId::Before : dom::PseudoId::After)};
     {
         if (bw > 0.0f && bh > 0.0f && !maskText_) {
             auto visIt = style.find("visibility");
@@ -431,6 +477,10 @@ void DrawTraversal::drawPseudo(dom::Element* host, const std::string& which,
     for (const auto& run : pbox.textRuns) {
         if (run.text.empty()) continue;
         float lx = baseX + run.x;
+        if (run.part != 0) {
+            drawPartRun(run, partTextStyle(style, host, run.part), host, lx, baseY + run.y);
+            continue;
+        }
         float ly = baseY + run.y + ascent;
         for (auto s = textShadows.rbegin(); s != textShadows.rend(); ++s) {
             renderer_->drawTextEx(run.text, lx + s->dx, ly + s->dy, fontRef, s->color,
@@ -443,14 +493,61 @@ void DrawTraversal::drawPseudo(dom::Element* host, const std::string& which,
             renderer_->drawText(run.text, lx, ly, fontRef, color);
         }
         if (ink.strokeWidth > 0) strokeText(renderer_, run.text, lx, ly, fontRef, ink);
+        const DecoratedText decorated{run.text, fontRef, letterSpacing, wordSpacing};
+        drawEmphasis(style, decorated, lx, ly, ascent, fm.descent, color);
         if (!decorations.empty())
-            drawTextDecorations(decorations, lx, ly, renderer_->measureText(run.text, fontRef).width, ascent, fm.descent);
+            drawTextDecorations(decorations, lx, ly, renderer_->measureText(run.text, fontRef).width, ascent, fm.descent,
+                                &decorated);
     }
 }
 
 render::FontRef DrawTraversal::getFontRef(dom::Element* elem) {
-    auto& style = elem->computedStyle();
+    return styleFontRef(elem->computedStyle());
+}
 
+// A run ::first-letter or ::first-line styles, in the font and ink of `style`
+// (partTextStyle). `decorated` is the element whose decorations reach it.
+void DrawTraversal::drawPartRun(const htmlayout::layout::PlacedTextRun& run,
+                                const htmlayout::css::ComputedStyle& style,
+                                dom::Element* decorated, float x, float top) {
+    render::FontRef font = styleFontRef(style);
+    if (run.fontSize > 0) font.size = run.fontSize;
+    const auto metrics = renderer_->measureText(run.text, font);
+    const float baseline = top + std::round(metrics.ascent);
+    const auto value = [&](const char* prop) -> const std::string& {
+        static const std::string none;
+        const auto it = style.find(prop);
+        return it == style.end() ? none : it->second;
+    };
+    const auto spacing = [&](const char* prop) {
+        const std::string& v = value(prop);
+        return v.empty() || v == "normal" ? 0.0f
+                                          : htmlayout::layout::resolveLength(v, 0, font.size);
+    };
+    const DecoratedText text{run.text, font, spacing("letter-spacing"), spacing("word-spacing")};
+
+    bromath::Color color = cfromColor8({0, 0, 0, 255});
+    tryParseColor(value("color"), color);
+    const TextInk ink = textInk(style, color, maskText_);
+    if (!maskText_) {
+        const auto shadows = parseTextShadows(value("text-shadow"), ink.fill,
+                                              shadowLengthContext(decorated, style, viewportW_, viewportH_));
+        for (auto s = shadows.rbegin(); s != shadows.rend(); ++s)
+            renderer_->drawTextEx(run.text, x + s->dx, baseline + s->dy, font, s->color,
+                                  text.letterSpacing, s->blur, text.wordSpacing);
+    }
+    if (text.letterSpacing != 0 || text.wordSpacing != 0)
+        renderer_->drawTextEx(run.text, x, baseline, font, ink.fill, text.letterSpacing, 0.0f,
+                              text.wordSpacing);
+    else
+        renderer_->drawText(run.text, x, baseline, font, ink.fill);
+    if (ink.strokeWidth > 0) strokeText(renderer_, run.text, x, baseline, font, ink);
+    drawEmphasis(style, text, x, baseline, std::round(metrics.ascent), metrics.descent, ink.fill);
+    drawTextDecorations(textDecorations(&style, decorated, font.size), x, baseline, metrics.width,
+                        std::round(metrics.ascent), metrics.descent, &text);
+}
+
+render::FontRef DrawTraversal::styleFontRef(const htmlayout::css::ComputedStyle& style) {
     // Family: borrow the string from computedStyle. Quoted forms get unquoted
     // into a side string stashed on the element so the string_view stays
     // valid until the next style resolution.

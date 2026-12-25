@@ -48,14 +48,29 @@ ImageRef Image::video(const uint8_t* i420, int width, int height, const util::Yu
     return out;
 }
 
+ImageRef Image::video(std::shared_ptr<const util::DevicePicture> picture) {
+    if (!picture || picture->width() <= 0 || picture->height() <= 0) return nullptr;
+    std::shared_ptr<Image> out(new Image);
+    out->id_ = newId();
+    out->width_ = picture->width();
+    out->height_ = picture->height();
+    out->colour_ = picture->colour();
+    out->owner_ = picture;
+    out->device_ = std::move(picture);
+    return out;
+}
+
 const uint8_t* Image::converted() const {
     std::call_once(once_, [this] {
+        const std::vector<uint8_t> back = device_ ? device_->read() : std::vector<uint8_t>();
+        const uint8_t* const y = device_ ? (back.empty() ? nullptr : back.data()) : i420_;
+        if (!y) return;
         const int half = (width_ + 1) / 2;
         const int b = colour_.bytes();
-        const uint8_t* u = i420_ + size_t(width_) * size_t(height_) * size_t(b);
+        const uint8_t* u = y + size_t(width_) * size_t(height_) * size_t(b);
         const uint8_t* v = u + size_t(half) * size_t((height_ + 1) / 2) * size_t(b);
         rgba_ = std::make_unique_for_overwrite<uint8_t[]>(size_t(width_) * size_t(height_) * 4);
-        util::i420ToRgba(i420_, u, v, width_ * b, half * b, half * b, width_, height_, rgba_.get(), width_ * 4, colour_);
+        util::i420ToRgba(y, u, v, width_ * b, half * b, half * b, width_, height_, rgba_.get(), width_ * 4, colour_);
     });
     return rgba_.get();
 }

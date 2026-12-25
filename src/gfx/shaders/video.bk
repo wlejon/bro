@@ -1,16 +1,18 @@
 // A video's frame to colours (GpuCore::fromPlanes). Its planes come in one
 // texture of one channel: Y, below it U at the left and V at the right, each of
 // those at half the size, rounded up, and mixed smoothly between their samples.
+// A decoder's own come in two: Y, and U and V in the channels of the other.
 // What they mean is a util::YuvColour; util/yuv_to_rgb.cpp does the same on the
 // CPU, and says what becomes of HDR.
 
 struct Push {
     size: vec2<f32>,
-    kind: f32,    // matrix (0: BT.601, 1: BT.709, 2: BT.2020) + 4 * transfer (0: SDR, 1: PQ, 2: HLG) + 16: full range + 32: BT.2020's primaries
-    depth: f32,   // bits; more than eight are the low ones of sixteen
+    kind: f32,    // matrix (0: BT.601, 1: BT.709, 2: BT.2020) + 4 * transfer (0: SDR, 1: PQ, 2: HLG) + 16: full range + 32: BT.2020's primaries + 64: a decoder's planes
+    depth: f32,   // bits; more than eight are the low ones of sixteen, in a decoder's the high ones
 }
 
 @binding(1, 0) var planes: texture2d<vec4<f32>>;
+@binding(1, 1) var colours: texture2d<vec4<f32>>;   // a decoder's U and V
 
 const kWhite: f32 = 203.0;   // nits: SDR's white, and HDR's reference
 const kPeak: f32 = 1000.0;
@@ -25,6 +27,20 @@ fn chroma(at: vec2<f32>, half: vec2<f32>, corner: vec2<f32>) -> f32 {
     let b = planes.fetch(vec2<i32>(hi.x as i32, lo.y as i32), 0).x;
     let c = planes.fetch(vec2<i32>(lo.x as i32, hi.y as i32), 0).x;
     let d = planes.fetch(vec2<i32>(hi.x as i32, hi.y as i32), 0).x;
+    let top = a + (b - a) * k.x;
+    let bottom = c + (d - c) * k.x;
+    return top + (bottom - top) * k.y;
+}
+
+fn paired(at: vec2<f32>, half: vec2<f32>) -> vec4<f32> {
+    let p = floor(at);
+    let k = at - p;
+    let lo = clamp(p, vec2<f32>(0.0), half - vec2<f32>(1.0));
+    let hi = clamp(p + vec2<f32>(1.0), vec2<f32>(0.0), half - vec2<f32>(1.0));
+    let a = colours.fetch(vec2<i32>(lo.x as i32, lo.y as i32), 0);
+    let b = colours.fetch(vec2<i32>(hi.x as i32, lo.y as i32), 0);
+    let c = colours.fetch(vec2<i32>(lo.x as i32, hi.y as i32), 0);
+    let d = colours.fetch(vec2<i32>(hi.x as i32, hi.y as i32), 0);
     let top = a + (b - a) * k.x;
     let bottom = c + (d - c) * k.x;
     return top + (bottom - top) * k.y;
@@ -53,10 +69,11 @@ fn from_hlg(s: f32) -> f32 {
     let transfer = (kind >> 2) & 3;
     let full = (kind & 16) != 0;
     let wide = (kind & 32) != 0;
+    let apart = (kind & 64) != 0;
 
     // In steps of eight bits.
     let unit = exp2(push.depth - 8.0);
-    let steps = select(push.depth > 8.5, 65535.0 / unit, 255.0);
+    let steps = select(push.depth > 8.5, 65535.0 / select(apart, 256.0, unit), 255.0);
     let top = 256.0 - 1.0 / unit;
     let p = floor(frag_coord().xy);
     let half = floor((push.size + vec2<f32>(1.0)) * 0.5);
@@ -64,8 +81,15 @@ fn from_hlg(s: f32) -> f32 {
     let y = select(full, luma / top, (luma - 16.0) / 219.0);
     let at = (p + vec2<f32>(0.5)) * 0.5 - vec2<f32>(0.5);
     let range = select(full, top, 224.0);
-    let u = (chroma(at, half, vec2<f32>(0.0, push.size.y)) * steps - 128.0) / range;
-    let v = (chroma(at, half, vec2<f32>(half.x, push.size.y)) * steps - 128.0) / range;
+    var uv = vec2<f32>(0.0, 0.0);
+    if (apart) {
+        let both = paired(at, half);
+        uv = vec2<f32>(both.x, both.y);
+    } else {
+        uv = vec2<f32>(chroma(at, half, vec2<f32>(0.0, push.size.y)), chroma(at, half, vec2<f32>(half.x, push.size.y)));
+    }
+    let u = (uv.x * steps - 128.0) / range;
+    let v = (uv.y * steps - 128.0) / range;
 
     var rgb = vec3<f32>(y + 1.5748 * v, y - 0.187324 * u - 0.468124 * v, y + 1.8556 * u);
     if (matrix == 0) {
