@@ -1,7 +1,9 @@
 #include "gfx/cpu.h"
 
+#include "gfx/blend.h"
 #include "gfx/canvas.h"
 #include "gfx/filter_run.h"
+#include "util/parallel.h"
 
 #include <cstring>
 
@@ -82,16 +84,37 @@ private:
         c = c.intersect(to().at);
         if (c.empty()) return;
         const Shading shade(list_.fills[op.fill]);
-        line_.resize(size_t(c.bounds().width()));
-        for (int y = c.bounds().top; y < c.bounds().bottom; ++y) {
-            for (const Coverage::Run& r : c.row(y)) {
-                const uint8_t* a = r.at == Coverage::kSolid ? nullptr : c.alpha().data() + r.at;
-                span(to().pixel(r.x, y), int(r.len), a, op.blend, shade, r.x, y);
+        // One colour is so quickly laid that only a great deal of it is shared out.
+        bands(c, shade.flat() && op.blend == Blend::SrcOver ? 1 << 18 : 1 << 14, [&](int top, int bottom) {
+            std::vector<Px> line(size_t(c.bounds().width()));
+            for (int y = top; y < bottom; ++y) {
+                for (const Coverage::Run& r : c.row(y)) {
+                    const uint8_t* a = r.at == Coverage::kSolid ? nullptr : c.alpha().data() + r.at;
+                    span(to().pixel(r.x, y), int(r.len), a, op.blend, shade, r.x, y, line.data());
+                }
             }
-        }
+        });
     }
 
-    void span(uint8_t* d, int n, const uint8_t* cover, Blend mode, const Shading& shade, int x, int y) {
+    // fn(top, bottom) for all the rows of `c`, some at a time on each core,
+    // about `share` pixels to each.
+    template <typename Fn> static void bands(const Coverage& c, int share, Fn&& fn) {
+        const IRect& b = c.bounds();
+        const int rows = std::max(1, share / std::max(1, b.width()));
+        if (b.height() < 2 * rows) return fn(b.top, b.bottom);
+        util::parallelFor(size_t((b.height() + rows - 1) / rows), 1, [&](size_t k) {
+            const int top = b.top + int(k) * rows;
+            fn(top, std::min(b.bottom, top + rows));
+        });
+    }
+
+    static void span(uint8_t* d, int n, const uint8_t* cover, Blend mode, const Shading& shade, int x, int y, Px* line) {
+        if (shade.flat() && !cover && (mode == Blend::Clear || mode == Blend::Src)) {
+            uint8_t s[4] = {};
+            if (mode == Blend::Src) store(s, shade.color());
+            for (int k = 0; k < n; ++k) std::memcpy(d + 4 * k, s, 4);
+            return;
+        }
         if (shade.flat() && mode == Blend::SrcOver) {
             uint8_t s[4];
             const Px flat = shade.color();
@@ -107,10 +130,46 @@ private:
             }
             return;
         }
-        shade.row(x, y, n, line_.data());
-        for (int k = 0; k < n; ++k, d += 4) put(d, line_[size_t(k)], cover ? cover[k] / 255.0f : 1.0f, mode);
+        if (const uint8_t* s = cover ? nullptr : shade.bytes(x, y, n)) {
+            if (mode == Blend::Src) {
+                std::memcpy(d, s, size_t(n) * 4);
+                return;
+            }
+            if (mode == Blend::SrcOver) {
+                for (int k = 0; k < n; ++k, d += 4, s += 4) {
+                    if (s[3] == 255) std::memcpy(d, s, 4);
+                    else if (s[0] | s[1] | s[2] | s[3]) put<Blend::SrcOver>(d, load(s), 1);
+                }
+                return;
+            }
+        }
+        shade.row(x, y, n, line);
+        switch (mode) {
+            case Blend::SrcOver: return lay<Blend::SrcOver>(d, line, n, cover);
+            case Blend::Src: return lay<Blend::Src>(d, line, n, cover);
+            case Blend::SrcIn: return lay<Blend::SrcIn>(d, line, n, cover);
+            case Blend::DstIn: return lay<Blend::DstIn>(d, line, n, cover);
+            case Blend::DstOut: return lay<Blend::DstOut>(d, line, n, cover);
+            case Blend::Plus: return lay<Blend::Plus>(d, line, n, cover);
+            case Blend::Screen: return lay<Blend::Screen>(d, line, n, cover);
+            case Blend::Multiply: return lay<Blend::Multiply>(d, line, n, cover);
+            default:
+                for (int k = 0; k < n; ++k, d += 4) put(d, line[k], cover ? cover[k] / 255.0f : 1.0f, mode);
+        }
     }
 
+    // The modes that whole pictures are laid with, each a loop of its own.
+    template <Blend mode> static void lay(uint8_t* d, const Px* s, int n, const uint8_t* cover) {
+        if (cover) {
+            for (int k = 0; k < n; ++k, d += 4) put<mode>(d, s[k], cover[k] / 255.0f);
+        } else {
+            for (int k = 0; k < n; ++k, d += 4) put<mode>(d, s[k], 1);
+        }
+    }
+    template <Blend mode> static void put(uint8_t* d, const Px& s, float cover) {
+        const Px under = load(d), mixed = blendOf(mode, s, under);
+        store(d, cover >= 1 ? mixed : mix(under, mixed, cover));
+    }
     static void put(uint8_t* d, const Px& s, float cover, Blend mode) {
         const Px under = load(d);
         const Px mixed = blend(mode, s, under);
@@ -139,13 +198,15 @@ private:
 
     template <typename Fn> static void eachPixel(const Coverage& c, Fn&& fn) {
         if (c.empty()) return;
-        for (int y = c.bounds().top; y < c.bounds().bottom; ++y) {
-            for (const Coverage::Run& r : c.row(y)) {
-                for (int k = 0; k < int(r.len); ++k) {
-                    fn(r.x + k, y, r.at == Coverage::kSolid ? 1.0f : c.alpha()[r.at + size_t(k)] / 255.0f);
+        bands(c, 1 << 14, [&](int top, int bottom) {
+            for (int y = top; y < bottom; ++y) {
+                for (const Coverage::Run& r : c.row(y)) {
+                    for (int k = 0; k < int(r.len); ++k) {
+                        fn(r.x + k, y, r.at == Coverage::kSolid ? 1.0f : c.alpha()[r.at + size_t(k)] / 255.0f);
+                    }
                 }
             }
-        }
+        });
     }
 
     static Picture pictureOf(const Pixels& px, const IRect& r) {
@@ -201,7 +262,6 @@ private:
     const DisplayList& list_;
     std::vector<Target> targets_;
     std::vector<std::unique_ptr<Coverage>> clips_;
-    std::vector<Px> line_;
 };
 
 } // namespace

@@ -1,114 +1,13 @@
-#include "gfx/shade.h"
+#include "gfx/blend.h"
 
+#include <limits>
 #include <list>
 #include <mutex>
 #include <numbers>
 
 namespace bro::gfx {
 
-// ---- Blends (CSS Compositing 1) ------------------------------------------------
-
-namespace {
-
-float lum(const float* c) { return 0.3f * c[0] + 0.59f * c[1] + 0.11f * c[2]; }
-float sat(const float* c) { return std::max({c[0], c[1], c[2]}) - std::min({c[0], c[1], c[2]}); }
-
-void setSat(const float* c, float s, float* out) {
-    const float lo = std::min({c[0], c[1], c[2]}), hi = std::max({c[0], c[1], c[2]});
-    for (int k = 0; k < 3; ++k) out[k] = hi > lo ? (c[k] - lo) * s / (hi - lo) : 0;
-}
-
-// Of colours multiplied by `a`, brought back within it.
-void setLum(const float* c, float l, float a, float* out) {
-    const float d = l - lum(c);
-    for (int k = 0; k < 3; ++k) out[k] = c[k] + d;
-    const float lo = std::min({out[0], out[1], out[2]}), hi = std::max({out[0], out[1], out[2]});
-    for (int k = 0; k < 3; ++k) {
-        if (lo < 0 && l != lo) out[k] = l + (out[k] - l) * l / (l - lo);
-        if (hi > a && hi != l) out[k] = l + (out[k] - l) * (a - l) / (hi - l);
-        out[k] = std::max(out[k], 0.0f);
-    }
-}
-
-float softLight(float s, float d, float sa, float da) {
-    const float rest = s * (1 - da) + d * (1 - sa);
-    if (!(da > 0)) return rest;
-    const float b = d / da, k = 2 * s - sa;   // the backdrop's own colour; how far the source is from middle grey
-    const float to = 4 * b <= 1 ? ((16 * b - 12) * b + 4) * b : std::sqrt(b);
-    return rest + d * sa + da * k * (k <= 0 ? b * (1 - b) : to - b);
-}
-
-float separable(Blend mode, float s, float d, float sa, float da) {
-    switch (mode) {
-        case Blend::Screen: return s + d - s * d;
-        case Blend::Multiply: return s * (1 - da) + d * (1 - sa) + s * d;
-        case Blend::Overlay:
-            return s * (1 - da) + d * (1 - sa) + (2 * d <= da ? 2 * s * d : sa * da - 2 * (da - d) * (sa - s));
-        case Blend::HardLight:
-            return s * (1 - da) + d * (1 - sa) + (2 * s <= sa ? 2 * s * d : sa * da - 2 * (da - d) * (sa - s));
-        case Blend::Darken: return s + d - std::max(s * da, d * sa);
-        case Blend::Lighten: return s + d - std::min(s * da, d * sa);
-        case Blend::Difference: return s + d - 2 * std::min(s * da, d * sa);
-        case Blend::Exclusion: return s + d - 2 * s * d;
-        case Blend::ColorDodge: {
-            if (d == 0) return s * (1 - da);
-            const float k = sa - s;
-            if (k <= 0) return s + d * (1 - sa);
-            return sa * std::min(da, d * sa / k) + s * (1 - da) + d * (1 - sa);
-        }
-        case Blend::ColorBurn:
-            if (d >= da) return s * (1 - da) + d;
-            if (s <= 0) return d * (1 - sa);
-            return sa * std::max(0.0f, da - (da - d) * sa / s) + s * (1 - da) + d * (1 - sa);
-        case Blend::SoftLight: return softLight(s, d, sa, da);
-        default: return s;
-    }
-}
-
-} // namespace
-
-Px blend(Blend mode, const Px& s, const Px& d) {
-    switch (mode) {
-        case Blend::Clear: return {};
-        case Blend::Src: return s;
-        case Blend::Dst: return d;
-        case Blend::SrcOver: return s + d * (1 - s.a);
-        case Blend::DstOver: return d + s * (1 - d.a);
-        case Blend::SrcIn: return s * d.a;
-        case Blend::DstIn: return d * s.a;
-        case Blend::SrcOut: return s * (1 - d.a);
-        case Blend::DstOut: return d * (1 - s.a);
-        case Blend::SrcATop: return s * d.a + d * (1 - s.a);
-        case Blend::DstATop: return d * s.a + s * (1 - d.a);
-        case Blend::Xor: return s * (1 - d.a) + d * (1 - s.a);
-        case Blend::Plus: {
-            const Px p = s + d;
-            return {std::min(p.r, 1.0f), std::min(p.g, 1.0f), std::min(p.b, 1.0f), std::min(p.a, 1.0f)};
-        }
-        case Blend::Hue: case Blend::Saturation: case Blend::Color: case Blend::Luminosity: {
-            const float S[3] = {s.r, s.g, s.b}, D[3] = {d.r, d.g, d.b};
-            const float both = s.a * d.a;
-            const float sd[3] = {s.r * d.a, s.g * d.a, s.b * d.a}, ds[3] = {d.r * s.a, d.g * s.a, d.b * s.a};
-            float t[3], o[3];
-            if (mode == Blend::Hue) {
-                setSat(sd, sat(ds), t);
-                setLum(t, lum(ds), both, o);
-            } else if (mode == Blend::Saturation) {
-                setSat(ds, sat(sd), t);
-                setLum(t, lum(ds), both, o);
-            } else if (mode == Blend::Color) {
-                setLum(sd, lum(ds), both, o);
-            } else {
-                setLum(ds, lum(sd), both, o);
-            }
-            for (int k = 0; k < 3; ++k) o[k] += S[k] * (1 - d.a) + D[k] * (1 - s.a);
-            return {o[0], o[1], o[2], s.a + d.a - both};
-        }
-        default:
-            return {separable(mode, s.r, d.r, s.a, d.a), separable(mode, s.g, d.g, s.a, d.a),
-                    separable(mode, s.b, d.b, s.a, d.a), s.a + d.a - s.a * d.a};
-    }
-}
+Px blend(Blend mode, const Px& s, const Px& d) { return blendOf(mode, s, d); }
 
 // ---- Images made smaller ---------------------------------------------------------
 
@@ -230,32 +129,104 @@ Shading::Shading(const Fill& fill) : fill_(fill) {
     }
 }
 
+namespace {
+
+// Which of `n` texels stands at v; -1 where there is none.
+int place(Tile tile, int v, int n) {
+    switch (tile) {
+        case Tile::None: return v < 0 || v >= n ? -1 : v;
+        case Tile::Clamp: return std::clamp(v, 0, n - 1);
+        case Tile::Repeat: return ((v % n) + n) % n;
+        case Tile::Mirror: {
+            const int u = ((v % (2 * n)) + 2 * n) % (2 * n);
+            return u < n ? u : 2 * n - 1 - u;
+        }
+    }
+    return v;
+}
+
+Px read(const uint8_t* q, bool premultiplied) {
+    constexpr float k = 1 / 255.0f;
+    const Px p{q[0] * k, q[1] * k, q[2] * k, q[3] * k};
+    return premultiplied ? p : Px{p.r * p.a, p.g * p.a, p.b * p.a, p.a};
+}
+
+} // namespace
+
+// The first and last texel an image may be read at one way: what `within` leaves.
+std::pair<int, int> Shading::ends(bool down) const {
+    const Shader& s = *fill_.shader;
+    if (!s.within) return {std::numeric_limits<int>::min(), std::numeric_limits<int>::max()};
+    const Rect& w = *s.within;
+    const float k = down ? ky_ : kx_;
+    const int from = int(std::floor((down ? w.top : w.left) * k));
+    return {from, std::max(from, int(std::ceil((down ? w.bottom : w.right) * k)) - 1)};
+}
+
 Px Shading::texel(int x, int y) const {
     const Shader& s = *fill_.shader;
-    auto place = [](Tile tile, int v, int n) {
-        switch (tile) {
-            case Tile::None: return v < 0 || v >= n ? -1 : v;
-            case Tile::Clamp: return std::clamp(v, 0, n - 1);
-            case Tile::Repeat: return ((v % n) + n) % n;
-            case Tile::Mirror: {
-                const int u = ((v % (2 * n)) + 2 * n) % (2 * n);
-                return u < n ? u : 2 * n - 1 - u;
-            }
-        }
-        return v;
-    };
     if (s.within) {
-        const Rect& w = *s.within;
-        x = std::clamp(x, int(std::floor(w.left * kx_)), std::max(int(std::floor(w.left * kx_)), int(std::ceil(w.right * kx_)) - 1));
-        y = std::clamp(y, int(std::floor(w.top * ky_)), std::max(int(std::floor(w.top * ky_)), int(std::ceil(w.bottom * ky_)) - 1));
+        const auto [left, right] = ends(false);
+        const auto [top, bottom] = ends(true);
+        x = std::clamp(x, left, right);
+        y = std::clamp(y, top, bottom);
     }
     x = place(s.tileX, x, width_);
     y = place(s.tileY, y, height_);
     if (x < 0 || y < 0) return {};
-    const uint8_t* q = pixels_ + (size_t(y) * width_ + x) * 4;
-    constexpr float k = 1 / 255.0f;
-    const Px p{q[0] * k, q[1] * k, q[2] * k, q[3] * k};
-    return premultiplied_ ? p : Px{p.r * p.a, p.g * p.a, p.b * p.a, p.a};
+    return read(pixels_ + (size_t(y) * width_ + x) * 4, premultiplied_);
+}
+
+const uint8_t* Shading::bytes(int x, int y, int n) const {
+    if (flat_ || !pixels_ || !premultiplied_ || fill_.color.a != 1 || kx_ != 1 || ky_ != 1) return nullptr;
+    const Shader& s = *fill_.shader;
+    const Matrix& m = fill_.toShader;
+    if (!m.isTranslate() || s.sampling.filter == Sampling::Filter::Cubic) return nullptr;
+    if (m.e != std::floor(m.e) || m.f != std::floor(m.f) || !(std::fabs(m.e) < 1e6f && std::fabs(m.f) < 1e6f)) return nullptr;
+    const auto [left, right] = ends(false);
+    const auto [top, bottom] = ends(true);
+    const int u = x + int(m.e), v = y + int(m.f);
+    if (u < std::max(left, 0) || u + n - 1 > std::min(right, width_ - 1)) return nullptr;
+    if (v < std::max(top, 0) || v > std::min(bottom, height_ - 1)) return nullptr;
+    return pixels_ + (size_t(v) * width_ + u) * 4;
+}
+
+// An image whose rows lie along the drawing's: which two of its rows, and how
+// much of each, is the same for all of them, and most of their columns are inside.
+void Shading::along(int x, int y, int n, Px* out) const {
+    const Shader& s = *fill_.shader;
+    const Matrix& m = fill_.toShader;
+    const bool nearest = s.sampling.filter == Sampling::Filter::Nearest;
+    const float half = nearest ? 0 : 0.5f, alpha = fill_.color.a;
+    const float v = m.map(Point{x + 0.5f, y + 0.5f}).y * ky_ - half;
+    const auto [left, right] = ends(false);
+    const auto [top, bottom] = ends(true);
+    auto rowAt = [&, top = top, bottom = bottom](int at) -> const uint8_t* {
+        const int k = place(s.tileY, std::clamp(at, top, bottom), height_);
+        return k < 0 ? nullptr : pixels_ + size_t(k) * width_ * 4;
+    };
+    const int y0 = int(std::floor(v));
+    const float fy = nearest ? 0 : v - y0;
+    const uint8_t* const upper = rowAt(y0);
+    const uint8_t* const lower = fy > 0 ? rowAt(y0 + 1) : nullptr;
+    const int first = std::max(left, 0), last = std::min(right, width_ - 1);   // read without a rule
+    for (int k = 0; k < n; ++k) {
+        const float u = m.map(Point{x + k + 0.5f, y + 0.5f}).x * kx_ - half;
+        const int x0 = int(std::floor(u));
+        const float fx = nearest ? 0 : u - x0;
+        int c0 = x0, c1 = x0 + 1;
+        if (c0 < first || c1 > last) {
+            c0 = place(s.tileX, std::clamp(c0, left, right), width_);
+            c1 = place(s.tileX, std::clamp(c1, left, right), width_);
+        }
+        auto across = [&](const uint8_t* row) {
+            if (!row) return Px{};
+            const Px p = c0 < 0 ? Px{} : read(row + size_t(c0) * 4, premultiplied_);
+            return fx > 0 ? mix(p, c1 < 0 ? Px{} : read(row + size_t(c1) * 4, premultiplied_), fx) : p;
+        };
+        const Px p = fy > 0 ? mix(across(upper), across(lower), fy) : across(upper);
+        out[k] = alpha == 1 ? p : p * alpha;
+    }
 }
 
 Px Shading::sample(Point p) const {
@@ -345,6 +316,10 @@ void Shading::row(int x, int y, int n, Px* out) const {
     }
     const Matrix& m = fill_.toShader;
     const float alpha = fill_.color.a;
+    if (pixels_ && m.b == 0 && !m.perspective() && fill_.shader->sampling.filter != Sampling::Filter::Cubic) {
+        const Point p = m.map(Point{x + 0.5f, y + 0.5f}), q = m.map(Point{x + n - 0.5f, y + 0.5f});
+        if (std::fabs(p.x) < 1e8f && std::fabs(q.x) < 1e8f && std::fabs(p.y) < 1e8f) return along(x, y, n, out);
+    }
     for (int k = 0; k < n; ++k) {
         const Px p = at(m.map(Point{x + k + 0.5f, y + 0.5f}));
         out[k] = alpha == 1 ? p : p * alpha;

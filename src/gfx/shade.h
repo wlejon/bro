@@ -5,6 +5,7 @@
 
 #include "gfx/display_list.h"
 
+#include <utility>
 #include <vector>
 
 namespace bro::gfx {
@@ -29,8 +30,13 @@ public:
     Px color() const { return color_; }
     /// The colours at the centres of `n` pixels from (x, y).
     void row(int x, int y, int n, Px* out) const;
+    /// Those of an image laid down as it is, a whole pixel for a pixel: its own
+    /// bytes, multiplied by alpha. Null when it is laid any other way.
+    const uint8_t* bytes(int x, int y, int n) const;
 
 private:
+    void along(int x, int y, int n, Px* out) const;
+    std::pair<int, int> ends(bool down) const;
     Px at(Point p) const;
     Px gradient(float t) const;
     Px sample(Point p) const;
