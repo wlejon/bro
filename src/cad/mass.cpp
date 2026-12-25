@@ -1,8 +1,11 @@
 // Volume, area, centre and inertia by integrals over the exact faces, and the box.
 
 #include "cad/check.h"
+#include "util/parallel.h"
 
+#include <exception>
 #include <map>
+#include <mutex>
 #include <unordered_map>
 
 namespace bro::cad {
@@ -126,8 +129,9 @@ Mass massOf(const Body& b) {
             if (e.c.kind == CurveKind::Line || e.c.kind == CurveKind::Broken) continue;
             for (size_t i = 0; i + 1 < e.verts.size(); ++i) along[pairKey(e.verts[i], e.verts[i + 1])] = {&e.c, e.verts[i], e.ts[i], e.ts[i + 1]};
         }
-    Sum all;
-    for (size_t t = 0; t < b.tri.size(); ++t) {
+    const double scale = std::max(box.size(), 1e-6), little = 1e-13 * scale * scale * scale;
+    // Each triangle by itself, on all cores; added up in their order, so that it is the same each time.
+    const auto measured = [&](size_t t) -> Sum {
         const auto& v = b.tri[t];
         const uint32_t f = b.of[t];
         const Surface& s = *b.faces[f].s;
@@ -142,7 +146,8 @@ Mass massOf(const Body& b) {
         // On a spline the places of one triangle are looked for from its middle.
         const bool spline = curved && s.kind == SurfaceKind::Nurbs;
         const V2 mid = spline ? s.uv((q[0] + q[1] + q[2]) * (1.0 / 3)) : V2{};
-        const auto place = [&](double u, double w) {
+        // On a spline the search begins at `near`, which is left where it ended.
+        const auto place = [&](double u, double w, V2& near) {
             const double l[3] = {1 - u - w, u, w};
             V3 p = q[0] * l[0] + q[1] * l[1] + q[2] * l[2];
             if (!curved) return p;
@@ -155,13 +160,13 @@ Mass massOf(const Body& b) {
                 p += (side[i]->c->at(side[i]->t0 + (side[i]->t1 - side[i]->t0) * r) - lerp(q[i], q[j], at)) * k;
             }
             if (spline) {
-                const V2 at = s.n->nearest(p, mid);
-                return s.n->at(at.x, at.y);
+                near = s.n->nearest(p, near);
+                return s.n->at(near.x, near.y);
             }
             return s.flat() ? p : s.nearest(p);
         };
         const V3 flat = cross(q[1] - q[0], q[2] - q[0]);
-        if (len(flat) < 1e-16) continue;
+        if (len(flat) < 1e-16) return {};
         // Over a part of the triangle, `a` one of its corners and `e` and `g` from there to the others.
         const auto over = [&](V2 a, V2 e, V2 g) {
             Sum part;
@@ -169,10 +174,15 @@ Mass massOf(const Body& b) {
             for (const Point& k : points()) {
                 const V2 at = a + e * k.u + g * k.v;
                 V3 n = flat;
-                const V3 p = place(at.x, at.y);
+                V2 near = mid;
+                const V3 p = place(at.x, at.y, near);
                 if (curved) {
                     const double h = 1e-4;
-                    n = cross((place(at.x + h, at.y) - place(at.x - h, at.y)) * (0.5 / h), (place(at.x, at.y + h) - place(at.x, at.y - h)) * (0.5 / h));
+                    const auto by = [&](double du, double dw) {
+                        V2 here = near;
+                        return place(at.x + du, at.y + dw, here);
+                    };
+                    n = cross((by(h, 0) - by(-h, 0)) * (0.5 / h), (by(0, h) - by(0, -h)) * (0.5 / h));
                     if (!finite(n)) n = flat;
                 }
                 part.add(p - o, n * (k.w * share));
@@ -189,16 +199,31 @@ Mass massOf(const Body& b) {
             std::array<Sum, 4> part;
             Sum all4;
             for (size_t i = 0; i < 4; ++i) part[i] = over(four[i][0], four[i][1], four[i][2]), all4.plus(part[i]);
-            if (deep >= 6 || std::abs(all4.v - whole.v) < 1e-13 * b.scale() * b.scale() * b.scale()) return all4;
+            if (deep >= 6 || std::abs(all4.v - whole.v) < little) return all4;
             Sum r;
             for (size_t i = 0; i < 4; ++i) r.plus(self(self, four[i][0], four[i][1], four[i][2], part[i], deep + 1));
             return r;
         };
         if (curved && s.kind == SurfaceKind::Cone) one = finer(finer, {0, 0}, {1, 0}, {0, 1}, one, 0);
-        m.faceCentre[f] += one.middle;
-        m.faceArea[f] += one.a;
-        all.v += one.v, all.a += one.a, all.first += one.first;
-        all.xx += one.xx, all.yy += one.yy, all.zz += one.zz, all.xy += one.xy, all.yz += one.yz, all.zx += one.zx;
+        return one;
+    };
+    std::vector<Sum> each(b.tri.size());
+    std::exception_ptr wrong;
+    std::mutex told;
+    util::parallelFor(each.size(), 32, [&](size_t t) {
+        try {
+            each[t] = measured(t);
+        } catch (...) {
+            std::lock_guard<std::mutex> lock(told);
+            if (!wrong) wrong = std::current_exception();
+        }
+    });
+    if (wrong) std::rethrow_exception(wrong);
+    Sum all;
+    for (size_t t = 0; t < each.size(); ++t) {
+        all.plus(each[t]);
+        m.faceCentre[b.of[t]] += each[t].middle;
+        m.faceArea[b.of[t]] += each[t].a;
     }
     for (size_t f = 0; f < b.faces.size(); ++f)
         if (m.faceArea[f] > 0) m.faceCentre[f] = m.faceCentre[f] * (1 / m.faceArea[f]);
