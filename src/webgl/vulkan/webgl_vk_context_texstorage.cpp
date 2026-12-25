@@ -50,8 +50,11 @@ UnpackState WebGLVkContext::unpackState(const PixelSource& src) const {
         return state;
     }
     UnpackState state = unpack_;
-    state.flipY = unpackFlipY_ && !src.pbo;
-    state.premultiplyAlpha = unpackPremultiplyAlpha_ && !src.pbo && !src.premultiplied;
+    using Kind = SourcePixelKind;
+    const bool bitmap = src.kind == Kind::Bitmap || src.kind == Kind::StraightBitmap;
+    state.flipY = unpackFlipY_ && !src.pbo && !bitmap;
+    state.premultiplyAlpha =
+        src.kind == Kind::Bitmap || (src.kind == Kind::Image && unpackPremultiplyAlpha_ && !src.pbo);
     if (src.dom) {
         // A DOM source is its own image: UNPACK_ALIGNMENT and _ROW_LENGTH do
         // not apply, the skips select a sub-rectangle of it.
@@ -435,7 +438,7 @@ void WebGLVkContext::texSubImage3D(GLenum target, GLint level, GLint xoffset, GL
 
 void WebGLVkContext::texImage2DSource(GLenum target, GLint level, GLint internalformat, GLsizei width,
                                       GLsizei height, GLenum format, GLenum type, const uint8_t* rgba,
-                                      uint32_t srcWidth, uint32_t srcHeight, bool premultiplied) {
+                                      uint32_t srcWidth, uint32_t srcHeight, SourcePixelKind kind) {
     if (boundPixelUnpackBuffer_ != 0) {
         setSyntheticError(GL_INVALID_OPERATION);
         return;
@@ -446,8 +449,8 @@ void WebGLVkContext::texImage2DSource(GLenum target, GLint level, GLint internal
         return;
     }
     PixelSource src{rgba, srcBytes, GL_RGBA, GL_UNSIGNED_BYTE, true,
-                    srcWidth, srcHeight, false, false, premultiplied};
-    // The source's data is RGBA8 whatever format / type say; they choose the
+                    srcWidth, srcHeight, false, false, kind};
+// The source's data is RGBA8 whatever format / type say; they choose the
     // internal format and are validated as such.
     TexFormat tf;
     GLenum error = GL_NO_ERROR;
@@ -481,7 +484,7 @@ void WebGLVkContext::texImage2DSource(GLenum target, GLint level, GLint internal
 
 void WebGLVkContext::texSubImage2DSource(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width,
                                          GLsizei height, GLenum format, GLenum type, const uint8_t* rgba,
-                                         uint32_t srcWidth, uint32_t srcHeight, bool premultiplied) {
+                                         uint32_t srcWidth, uint32_t srcHeight, SourcePixelKind kind) {
     if (boundPixelUnpackBuffer_ != 0) {
         setSyntheticError(GL_INVALID_OPERATION);
         return;
@@ -503,8 +506,8 @@ void WebGLVkContext::texSubImage2DSource(GLenum target, GLint level, GLint xoffs
     }
     // The format check is done; the data itself is RGBA8.
     PixelSource src{rgba, srcBytes, GL_RGBA, GL_UNSIGNED_BYTE, true,
-                    srcWidth, srcHeight, false, false, premultiplied};
-    const TexLevel& lv = tex->levels[l];
+                    srcWidth, srcHeight, false, false, kind};
+const TexLevel& lv = tex->levels[l];
     if (!(lv.faces & (1u << faceOf(target))) || lv.format.isDepthOrStencil()) {
         setSyntheticError(GL_INVALID_OPERATION);
         return;

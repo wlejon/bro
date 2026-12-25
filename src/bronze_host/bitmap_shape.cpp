@@ -69,7 +69,7 @@ BitmapShape readBitmapShape(std::span<const bronze::Value> a) {
     const int way = oneOf(options, "imageOrientation", {"from-image", "flipY", "none"}, 0);
     s.flipY = way == 1;
     s.upright = way != 2;
-    oneOf(options, "premultiplyAlpha", {"none", "premultiply", "default"}, 2);
+    s.straight = oneOf(options, "premultiplyAlpha", {"none", "premultiply", "default"}, 2) == 0;
     oneOf(options, "colorSpaceConversion", {"none", "default"}, 1);
     s.width = resizeOf(options, "resizeWidth");
     s.height = resizeOf(options, "resizeHeight");

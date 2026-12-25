@@ -49,7 +49,7 @@ static void hostImageBitmapDtor(void* p) {
 }
 
 static Value makeBitmapValue(std::shared_ptr<const render::DecodedImage> px,
-                             gfx::PreloadRef upload = nullptr);
+                             gfx::PreloadRef upload = nullptr, bool straight = false);
 
 // The one place a bitmap is made. In the page realm a big bitmap starts its texture upload now —
 // staging written and copy submitted on the uploader thread — so the frame
@@ -59,8 +59,9 @@ static bool wantsEagerUpload(const render::DecodedImage& px) {
     return int64_t(px.width) * px.height >= gfx::kWorthPreloading;
 }
 
-static Value makeBitmapValue(std::shared_ptr<const render::DecodedImage> px, gfx::PreloadRef upload) {
+static Value makeBitmapValue(std::shared_ptr<const render::DecodedImage> px, gfx::PreloadRef upload, bool straight) {
     auto* bmp = new HostImageBitmap();
+    bmp->straight = straight;
     if (px && !px->rgba.empty() && px->width > 0 && px->height > 0) {
         bmp->width = px->width;
         bmp->height = px->height;
@@ -122,8 +123,8 @@ Value wrapHostImageBitmap(const uint8_t* rgba, int w, int h) {
 }
 
 Value wrapHostImageBitmap(std::shared_ptr<const render::DecodedImage> pixels,
-                          gfx::PreloadRef upload) {
-    return makeBitmapValue(std::move(pixels), std::move(upload));
+                          gfx::PreloadRef upload, bool straight) {
+    return makeBitmapValue(std::move(pixels), std::move(upload), straight);
 }
 
 gfx::PreloadRef startTransferUpload(const HostImageBitmap& bmp) {
@@ -410,9 +411,9 @@ static Value js_createImageBitmap(Value, std::span<const Value> a) {
             } else {
                 auto req = render::ImageStore::instance().submit(std::move(work));
                 auto held = std::make_shared<ev::Persistent>(promise.get());
-                whenHostDecodeSettles(req, [held, shared]() {
+                whenHostDecodeSettles(req, [held, shared, straight = shape.straight]() {
                     if (shared->pixels) {
-                        ev::Persistent bmpVal(makeBitmapValue(std::move(shared->pixels)));
+                        ev::Persistent bmpVal(makeBitmapValue(std::move(shared->pixels), nullptr, straight));
                         ev::resolvePromise(held->get(), bmpVal.get());
                     } else {
                         ev::Persistent errVal(hostMakeDomError("InvalidStateError",
@@ -458,7 +459,7 @@ static Value js_createImageBitmap(Value, std::span<const Value> a) {
 
     // By way of a promise that is kept already, so that this one is after the
     // caller's own turn, as a browser's.
-    ev::Persistent bmpVal(makeBitmapValue(std::move(result)));
+    ev::Persistent bmpVal(makeBitmapValue(std::move(result), nullptr, shape.straight));
     ev::Persistent kept(ev::createPromise());
     ev::resolvePromise(kept.get(), bmpVal.get());
     ev::resolvePromise(promise.get(), kept.get());
@@ -506,7 +507,7 @@ void registerImageClones() {
     bitmap.def("clone", 1, [](Value, std::span<const Value> a) -> Value {
         const HostImageBitmap* bmp = hostImageBitmapOf(argAt(a, 0));
         if (!bmp || bmp->closed) ev::throwValue(hostMakeDomError("DataCloneError", "structuredClone: the ImageBitmap is closed"));
-        return makeBitmapValue(bmp->pixels, bmp->upload);
+        return makeBitmapValue(bmp->pixels, bmp->upload, bmp->straight);
     });
     Value kind = bitmap.get();
     ev::call(add.get(), registry.get(), std::span<const Value>(&kind, 1));

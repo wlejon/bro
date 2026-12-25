@@ -194,9 +194,11 @@ public:
     // --- DOM-source uploads (webgl_client_textures.cpp) ---
     /// The pixels of a source that may change before the replay (a canvas
     /// snapshot, a video frame, ImageData), copied and counted.
-    rec::PixelRef copiedPixels(const uint8_t* rgba, uint32_t width, uint32_t height, bool premultiplied = false);
+    rec::PixelRef copiedPixels(const uint8_t* rgba, uint32_t width, uint32_t height,
+                               SourcePixelKind kind = SourcePixelKind::Image);
     /// The pixels of a decoded image, held, not copied.
-    static rec::PixelRef heldPixels(std::shared_ptr<const uint8_t> rgba, uint32_t width, uint32_t height);
+    static rec::PixelRef heldPixels(std::shared_ptr<const uint8_t> rgba, uint32_t width, uint32_t height,
+                                    SourcePixelKind kind = SourcePixelKind::Image);
     void texImage2DSource(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height,
                           GLenum format, GLenum type, rec::PixelRef pixels);
     void texSubImage2DSource(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width,
