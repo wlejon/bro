@@ -158,7 +158,7 @@ void captureScreenshot(Host& h, const CallPtr& c) {
     auto s = std::make_shared<Shot>();
     s->call = c;
     s->jpeg = format == "jpeg";
-    s->quality = std::clamp(static_cast<int>(c->num("quality", 80)), 1, 100);
+    s->quality = std::clamp(c->integer("quality", 80), 1, 100);
     if (const WindowPage* own = h.windowOf(c)) return captureWindow(h, *own, s);
     if (e.document()) e.flushLayoutForRead(e.document());
     s->scrolledFrom = e.viewportScrollY();

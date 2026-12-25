@@ -110,7 +110,7 @@ void startCast(Host& h, const CallPtr& c) {
     cast->conn = c->conn;
     cast->session = c->session;
     cast->jpeg = format == "jpeg";
-    cast->quality = std::clamp(static_cast<int>(c->num("quality", 80)), 1, 100);
+    cast->quality = std::clamp(c->integer("quality", 80), 1, 100);
     cast->maxWidth = std::max(0.0, c->num("maxWidth"));
     cast->maxHeight = std::max(0.0, c->num("maxHeight"));
     cast->everyMs = std::max(kLeastMs, c->num("everyNthFrame", 1) * 1000 / 60);

@@ -169,12 +169,15 @@ public:
             const bool table = display == "table" || display == "inline-table";
             const size_t at = f_.tables.size();
             if (table) f_.tables.push_back({top, bottom, {}, {}});
-            linesIn(el, box, inner);
+            std::vector<Flow::Span> lines = linesIn(el, box, inner);   // none in an inline box: those around it hold
+            const bool holds = !lines.empty();
+            if (holds) enterLines(lines);
             for (const dom::Node* child : el->composedChildNodes()) {
                 if (child->nodeType() == dom::NodeType::Element) element(static_cast<const dom::Element*>(child), inner);
                 else if (child->nodeType() == dom::NodeType::Text) text(static_cast<const dom::TextNode*>(child), inner);
             }
             if (table) tableParts(el, inner, f_.tables[at]);
+            if (holds) lineBoxes_ = std::move(lines);
             clipTop_ = clipTop;
             clipBottom_ = clipBottom;
         }
@@ -551,7 +554,7 @@ private:
         }
     }
 
-    void linesIn(const dom::Element* el, const htmlayout::layout::LayoutBox& box, float content) {
+    std::vector<Flow::Span> linesIn(const dom::Element* el, const htmlayout::layout::LayoutBox& box, float content) {
         auto lines = box.lineBoxes;
         if (view_ && !view_->gaps.empty() && !lines.empty()) {
             std::vector<float> gaps;
@@ -560,9 +563,13 @@ private:
                 std::erase_if(lines, [&](const auto& l) { return l.top <= y && y <= l.top + l.height; });
         }
         const size_t n = lines.size();
-        if (n == 0) return;
-        for (const auto& l : lines) line(content + l.top, content + l.top + l.height);
-        if (n < 2) return;
+        if (n == 0) return {};
+        std::vector<Flow::Span> spans;
+        for (const auto& l : lines) {
+            line(content + l.top, content + l.top + l.height);
+            spans.push_back({content + l.top, content + l.top + l.height});
+        }
+        if (n < 2) return spans;
         const size_t orphans = std::min(n, size_t(linesOf(el, "orphans")));
         const size_t widows = std::min(n, size_t(linesOf(el, "widows")));
         const auto keep = [&](size_t a, size_t b) {
@@ -570,12 +577,27 @@ private:
         };
         keep(0, orphans - 1);
         keep(n - widows, n - 1);
+        return spans;
+    }
+
+    // The lines the text to come stands in; `lines` is then what held before.
+    void enterLines(std::vector<Flow::Span>& lines) {
+        std::sort(lines.begin(), lines.end(), [](const Flow::Span& a, const Flow::Span& b) { return a.top < b.top; });
+        lineBoxes_.swap(lines);
+    }
+
+    // A line's box is what a page is cut by: the glyphs of many fonts stand out of
+    // it a little, into the lines above and below.
+    bool inLine(float top, float bottom) const {
+        const float middle = (top + bottom) / 2;
+        const auto after = std::upper_bound(lineBoxes_.begin(), lineBoxes_.end(), middle, [](float y, const Flow::Span& s) { return y < s.top; });
+        return after != lineBoxes_.begin() && middle <= std::prev(after)->bottom;
     }
 
     void text(const dom::TextNode* node, float content) {
         const auto& box = node->layoutBox();
         for (const auto& run : box.textRuns)
-            if (!run.text.empty()) line(content + run.y, content + run.y + run.height);
+            if (!run.text.empty() && !inLine(content + run.y, content + run.y + run.height)) line(content + run.y, content + run.y + run.height);
         if (box.textRuns.empty() && box.contentRect.height > 0 &&
             node->data().find_first_not_of(" \t\r\n") != std::string::npos)
             line(content + box.contentRect.y, content + box.contentRect.y + box.contentRect.height);
@@ -610,6 +632,7 @@ private:
     float clipTop_ = -1e30f, clipBottom_ = 1e30f;
     bool within_ = false;                  // a figure here has no other place to go to
     std::optional<Flow::Break> pending_;   // after what was just left
+    std::vector<Flow::Span> lineBoxes_;    // of the block we are in, from above to below
     std::vector<Flow::Span> glued_;
     std::vector<float> gluedBefore_;
     std::string name_;

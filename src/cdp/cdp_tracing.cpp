@@ -82,9 +82,9 @@ void readStream(Host& h, const CallPtr& c) {
     if (it == g_streams.end()) return h.fail(c, kInvalidParams, "Invalid stream handle");
     Stream& s = it->second;
     if (c->param("offset").isNumber())
-        s.at = std::min(s.bytes.size(), static_cast<size_t>(std::max(0.0, c->num("offset"))));
+        s.at = static_cast<size_t>(std::clamp(c->num("offset"), 0.0, double(s.bytes.size())));
     const double asked = c->num("size");
-    const size_t size = asked > 0 ? static_cast<size_t>(asked) : kPiece;
+    const size_t size = asked > 0 ? static_cast<size_t>(std::min(asked, double(s.bytes.size()) + 1)) : kPiece;
     const std::string_view data = s.binary ? std::string_view(s.bytes).substr(s.at, size) : piece(s.bytes, s.at, size);
     s.at += data.size();
     h.reply(c, object([&](JsonOut& j) {

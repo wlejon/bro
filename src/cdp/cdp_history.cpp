@@ -62,7 +62,7 @@ void goTo(Host& h, const CallPtr& c) {
     if (!doc || it == g_pages.end()) return h.fail(c, kServerError, "There is no page");
     historySync(page, doc);
     PageHistory& p = it->second;
-    const int id = static_cast<int>(c->num("entryId"));
+    const int id = c->integer("entryId");
     const auto entry = std::find_if(p.entries.begin(), p.entries.end(), [&](const Entry& e) { return e.id == id; });
     if (entry == p.entries.end()) return h.fail(c, kInvalidParams, "No entry with passed id");
     const size_t to = static_cast<size_t>(entry - p.entries.begin());

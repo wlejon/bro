@@ -25,7 +25,7 @@ namespace {
 constexpr int kAlt = 1, kCtrl = 2, kMeta = 4, kShift = 8;
 
 int modsOf(const CallPtr& c) {
-    const int m = static_cast<int>(c->num("modifiers"));
+    const int m = c->integer("modifiers");
     int out = 0;
     if (m & kAlt) out |= static_cast<int>(platform::kmod::LAlt);
     if (m & kCtrl) out |= static_cast<int>(platform::kmod::LCtrl);
@@ -254,7 +254,7 @@ void registerInputMethods(Host& h) {
         h.reply(c);
     });
     h.on("Input.imeSetComposition", [](Host& h, const CallPtr& c) {
-        const int from = static_cast<int>(c->num("selectionStart")), to = static_cast<int>(c->num("selectionEnd"));
+        const int from = c->integer("selectionStart"), to = c->integer("selectionEnd");
         if (const uint64_t window = windowOf(h, c)) h.engine().hostTextEditing(window, c->str("text"), from, to - from);
         else h.engine().handleTextEditing(c->str("text"), from, to - from);
         h.reply(c);
