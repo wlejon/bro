@@ -247,25 +247,25 @@ bronze::Value dynamicFunction(ev::DynamicFunctionKind kind, std::span<const bron
     return cached.get();
 }
 
-bronze::Value dynamicEval(bronze::Value source) {
-    if (!ev::isString(source)) return source;
+bronze::Value dynamicEval(bronze::Value source, const std::string& scope) {
     engine::Engine* activeEngine = hostContext().engine;
     if (!activeEngine) {
         return ev::throwError("eval: no active engine available");
     }
     const std::string code = trustedCodeText(ev::toUtf8(source), "eval");
 
-    // Text that only reads globals and their members needs no compile.
-    if (const auto value = evalReads(code)) return *value;
+    // Text that only reads globals and their members needs no compile, where
+    // no name around the call could be meant instead.
+    if (scope.empty() || scope.back() == ';') {
+        if (const auto value = evalReads(code)) return *value;
+    }
 
-    // One compile of the text as written. bronze's evaluator answers the
-    // completion value (the last statement that gave one), so there is no
-    // expression-first probe to make, and none is wanted: a probe that fails
-    // to parse `var x = 1` as an expression used to go through the reporting
-    // path, whose failure latch then failed the statement retry that had in
-    // fact succeeded. What the script threw is rethrown as the value it was,
-    // for the caller's catch.
-    auto res = evalScriptJitResult(*activeEngine, code, "<eval>");
+    // One compile of the text as written, in the scope of its caller. What it
+    // threw is rethrown as the value it was, for the caller's catch.
+    HostEvalScope evalScope;
+    bronze::eval::EvalOptions opts = scriptEvalOptions(*activeEngine, "<eval>", false, ScriptGoal::Module);
+    opts.evalCode = scope;
+    const ev::CallResult res = bronze::eval::evalScript(code, opts);
     if (res.thrown) return ev::throwValue(res.value);
     return res.value;
 }

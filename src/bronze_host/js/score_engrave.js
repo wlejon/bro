@@ -9,12 +9,15 @@ const K = globalThis.__bro_score;
 const { Fraction, ZERO, midiOf, diatonicOf, CLEFS, beatsOf } = K;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-const NARROW = new Set('iljtfrI.,;:!\'|()[] '.split('')), WIDE = new Set('mwMWQOGDHNU@%'.split(''));
+// Georgia's letters, in hundredths of its size: a page is laid out the same wherever it is made, whatever fonts are there.
+const WIDTHS = Object.fromEntries(('a50 b56 c45 d57 e48 f33 g51 h58 i29 j29 k54 l29 m88 n59 o54 p57 q56 r41 s43 t35 u58 v50 w74 x50 y49 z44 A67 B65 C64 D75 E65 F60 G73 H81 I39 J52 K69 '
+    + 'L60 M93 N77 O74 P61 Q74 R70 S56 T62 U76 V67 W98 X71 Y62 Z60 061 143 256 355 456 553 657 750 860 957 .27 ,27 ;31 :31 !33 \'22 |38 (38 )38 [38 ]38 -37 =64 %82 &71 /47 ?48 "41').split(' ').map((s) => [s[0], s.slice(1) / 100]));
+WIDTHS[' '] = 0.24;
 /** About how wide a text is in a serif face, in the unit of its size. */
 function textWidth(text, size, bold) {
     let w = 0;
-    for (const c of String(text)) w += NARROW.has(c) ? 0.3 : WIDE.has(c) ? 0.78 : c >= 'A' && c <= 'Z' ? 0.66 : c > '\u2e80' ? 1 : 0.48;
-    return w * size * (bold ? 1.08 : 1);
+    for (const c of String(text).normalize('NFD')) w += WIDTHS[c] ?? (c >= '\u0300' && c <= '\u036f' ? 0 : c > '\u2e80' ? 1 : 0.55);
+    return w * size * (bold ? 1.16 : 1);
 }
 
 const ACCIDENTAL = { '-2': 'accidentalDoubleFlat', '-1': 'accidentalFlat', 0: 'accidentalNatural', 1: 'accidentalSharp', 2: 'accidentalDoubleSharp' };

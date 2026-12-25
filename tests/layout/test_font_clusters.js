@@ -71,7 +71,16 @@ document.documentElement.lang = 'ja';
 const han = width('\u76F4\u9AA8');
 near(width('abc'), before, 'letters in a Japanese page');
 document.documentElement.lang = 'zh-TW';
-near(width('\u76F4\u9AA8'), han, 'ideographs are as wide in a Chinese one', 1);
+// (PingFang's are 1.02 em wide.)
+near(width('\u76F4\u9AA8'), han, 'ideographs are about as wide in a Chinese one', 2);
+
+// Families that macOS has only to download, asked for by name: the next is
+// taken, and nothing waits for a download.
+for (const name of ['Osaka', 'LiSong Pro', 'Apple LiGothic']) {
+  const asked = performance.now();
+  assert(width('abc', `font: 40px "${name}", Page`) > 0, `${name} or the next`);
+  assert(performance.now() - asked < 5000, `${name} is not waited for`);
+}
 document.documentElement.removeAttribute('lang');
 
 // Underlines: rows of the picture that are red along most of the text.

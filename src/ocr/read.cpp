@@ -28,6 +28,7 @@ constexpr float kRubbish = 0.6f;    // and of one in which nothing can be read
 struct Span {
     int line = 0;
     float x0 = 0, x1 = 0;   // in the picture's pixels
+    float left = -1e9f, right = 1e9f;   // halfway to those beside it: what is beyond is theirs
     Strip strip;
     Reading reading;
     std::vector<float> margins;
@@ -182,6 +183,10 @@ private:
                 else to = std::max(to, b.right);
             }
             if (to > from) add(from, to);
+            for (size_t k = 1; k < ofLine_[i].size(); ++k) {
+                Span &a = spans_[ofLine_[i][k - 1]], &b = spans_[ofLine_[i][k]];
+                a.right = b.left = (a.x1 + b.x0) / 2;
+            }
             // Thin letters are nowhere quite dark: how dark this line's get.
             std::vector<float> deep;
             for (int y = std::max(0, l.box.top); y < std::min(ink_.h, l.box.bottom); ++y)
@@ -208,7 +213,8 @@ private:
         out.cols = std::clamp(static_cast<int>(std::ceil((s.x1 - s.x0) / scale)) + 2 * kPad, 1, 4000);
         out.ink.resize(static_cast<size_t>(out.cols) * static_cast<size_t>(kRows));
         const float gain = gains_[static_cast<size_t>(s.line)] * how.gain;
-        const auto at = [&](int x, int y) { return x < 0 || y < 0 || x >= ink_.w || y >= ink_.h || !mine(x, y, s.line) ? 0.0f : ink_.at(x, y); };
+        const int left = std::max(0, static_cast<int>(std::max(s.left, 0.0f))), right = static_cast<int>(std::min(s.right, static_cast<float>(ink_.w)));
+        const auto at = [&](int x, int y) { return x < left || y < 0 || x >= right || y >= ink_.h || !mine(x, y, s.line) ? 0.0f : ink_.at(x, y); };
         const auto between = [&](float x, float y) {
             const float fx = std::floor(x - 0.5f), fy = std::floor(y - 0.5f), u = x - 0.5f - fx, v = y - 0.5f - fy;
             const int i = static_cast<int>(fx), j = static_cast<int>(fy);
