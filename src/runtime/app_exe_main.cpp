@@ -10,6 +10,7 @@
 
 #include "runtime/bro_entry.h"
 
+#include "bronze_host/native_builds.h"
 #include "engine/app_exe.h"
 #include "engine/app_manifest.h"
 #include "runtime/runtime_mains.h"
@@ -107,6 +108,7 @@ void report(const std::string& msg) {
 }  // namespace
 
 extern "C" BRO_API int bro_run_app(int argc, char** argv, const char* identity, size_t identityLen) {
+    bro::bronze_host::serveNativeBuilds(argc, argv);
     try {
     using namespace bro::engine;
     AppExeIdentity id;

@@ -46,6 +46,11 @@ extern "C" {
  * them. On Windows the command line is re-read from GetCommandLineW (argv is
  * in the ANSI code page there and cannot carry every path).
  *
+ * Each may start this executable again with the one argument
+ * --bro-build-native-module (docs/code-cache.md): a main() that reads its
+ * arguments before it calls one of these hands that one on untouched, or calls
+ * bro::bronze_host::serveNativeBuilds first.
+ *
  * (Named bro_run_* because bro_<name>_main is the entry symbol of bro's
  * build-time compiled JS modules, src/bronze_host/js/<name>.js.) */
 BRO_API int bro_run_windowed(int argc, char** argv);

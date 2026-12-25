@@ -12,6 +12,7 @@
 #include "bronze_host/host_script_log.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_brokit.h"
+#include "bronze_host/native_builds.h"
 #include "bronze_host/host_rejection_events.h"
 #include "dom/document.h"
 #include "engine/engine.h"
@@ -44,6 +45,10 @@
 #include <vector>
 
 namespace bro::bronze_host {
+
+void serveNativeBuilds(int argc, char** argv) {
+    bronze::eval::serveNativeBuilds(argc, argv, "--bro-build-native-module");
+}
 
 void stopBackgroundCompiles() {
     bronze::eval::stopBackgroundCompiles();

@@ -4,20 +4,24 @@
 
 #include "runtime/bro_entry.h"
 
+#include "bronze_host/native_builds.h"
 #include "engine/app_exe.h"
 #include "runtime/runtime_mains.h"
 
 extern "C" {
 
 BRO_API int bro_run_windowed(int argc, char** argv) {
+    bro::bronze_host::serveNativeBuilds(argc, argv);
     try { return bro::runtime::runWindowed(argc, argv, nullptr); } catch (...) { return 1; }
 }
 
 BRO_API int bro_run_headless(int argc, char** argv) {
+    bro::bronze_host::serveNativeBuilds(argc, argv);
     try { return bro::runtime::runHeadlessMain(argc, argv); } catch (...) { return 1; }
 }
 
 BRO_API int bro_run_server(int argc, char** argv) {
+    bro::bronze_host::serveNativeBuilds(argc, argv);
     try { return bro::runtime::runServerMain(argc, argv); } catch (...) { return 1; }
 }
 
