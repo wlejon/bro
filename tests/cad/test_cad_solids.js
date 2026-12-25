@@ -71,6 +71,21 @@ near(cube.scale(2).volume, 8000, 1e-6, 'scaled');
         }
         f.forEach((p, i) => { near(p.area, g[i].area, 1e-5, `${what}: a face's area`); for (let k = 0; k < 3; k++) near(p.center[k], g[i].center[k], 1e-6, `${what}: a face's centre`); });
     }
+    // Its edges are the ones it had, and it is worked on as before.
+    const pipe = c.cylinder(6, 40).add(c.cylinder(4, 30, { axis: 'x', at: [0, 0, 20] })), sweep = c.sweep(c.circle(2), [[0, 0, 0], [30, 0, 0], [30, 40, 0]], { bend: 10 });
+    for (const [q, name] of [[make(), 'block'], [pipe, 'pipe'], [sweep, 'bent pipe']]) {
+        const w = good(q.rotate([3, -1, 2], 77).move(120, -35, 8), `${name}, moved`), e = q.edges(), g = w.edges();
+        assert(e.length === g.length, `${name}: ${g.length} edges, not ${e.length}`);
+        e.forEach((p, i) => { assert(p.type === g[i].type, `${name}: an edge is a ${g[i].type}, not a ${p.type}`); near(g[i].length, p.length, 1e-6, `${name}: an edge's length`); });
+        near(good(w.subtract(w.move(1, 0, 0)), `${name}, cut`).volume, good(q.rotate([3, -1, 2], 77).subtract(q.rotate([3, -1, 2], 77).move(1, 0, 0)), `${name}, cut where it was`).volume, 1e-4, `${name}: cut`);
+    }
+    // Rounded all over: six flats, twelve edges and eight corners, however it is turned.
+    const line = (k) => k.type === 'line', round = 1000 - 8 * (1 - PI / 6) - 12 * 8 * (1 - PI / 4);
+    for (const [axis, by] of [['x', 0], ['x', 30], ['x', 77], [[1, 2, 3], 10], [[1, 2, 3], 45]]) {
+        const w = good(cube.rotate(axis, by).move(5, 6, 7).fillet(line, 1), `rounded, turned ${by}`);
+        assert(w.faces().length === 26, `rounded, turned ${by}: ${w.faces().length} faces, not 26`);
+        near(w.volume, round, 1e-5, `rounded, turned ${by}`);
+    }
     const back = from.move(3, 4, 5).move(-3, -4, -5);
     assert(from.sameAs(back) && back.sameAs(from) && from.sameAs(make()), 'the same, moved away and back, and made again');
     assert(!from.sameAs(along) && !from.sameAs(from.move(0.001, 0, 0)) && !from.sameAs(cube), 'not the same in another place, or another solid');

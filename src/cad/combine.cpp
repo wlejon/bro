@@ -11,7 +11,9 @@
 #endif
 
 #include <algorithm>
+#include <map>
 #include <numeric>
+#include <set>
 #include <unordered_map>
 
 namespace bro::cad {
@@ -22,11 +24,14 @@ namespace {
 
 // The boolean goes by exact places, and what was put on a face is off it by the
 // rounding of how the face was found: 4e-15 mm of air keep a boss from its block.
-// So a solid takes over the x, y and z of those before it where they are that near.
+// So a solid takes over the corners of those before it where they are that near,
+// however it is turned, and for its other corners the x, y and z.
 class Levels {
 public:
     explicit Levels(double scale) : near_(1e-10 * scale) {}
     void add(const Body& b) {
+        corners_.insert(corners_.end(), b.p.begin(), b.p.end());
+        std::sort(corners_.begin(), corners_.end(), [](const V3& p, const V3& q) { return p.x < q.x; });
         for (int k = 0; k < 3; ++k) {
             auto& l = at_[k];
             for (const V3& p : b.p) l.push_back(part(p, k));
@@ -35,10 +40,19 @@ public:
         }
     }
     void take(Body& b) const {
-        for (V3& p : b.p) p = {snapped(p.x, 0), snapped(p.y, 1), snapped(p.z, 2)};
+        for (V3& p : b.p)
+            if (!cornerAt(p)) p = {snapped(p.x, 0), snapped(p.y, 1), snapped(p.z, 2)};
     }
 
 private:
+    bool cornerAt(V3& p) const {
+        const V3 from = p;
+        double best = near_;
+        bool found = false;
+        for (auto it = std::lower_bound(corners_.begin(), corners_.end(), from.x - near_, [](const V3& q, double x) { return q.x < x; }); it != corners_.end() && it->x <= from.x + near_; ++it)
+            if (const double d = len(*it - from); d <= best) best = d, p = *it, found = true;
+        return found;
+    }
     static double part(const V3& p, int k) { return k == 0 ? p.x : k == 1 ? p.y : p.z; }
     double snapped(double v, int k) const {
         const auto& l = at_[k];
@@ -49,6 +63,7 @@ private:
         return best;
     }
     double near_;
+    std::vector<V3> corners_;   // by x
     std::vector<double> at_[3];
 };
 
@@ -129,6 +144,96 @@ void dropCrumbs(Body& b) {
     b.of.resize(to);
 }
 
+// Solids that stand end to end, the flat end of one the same as that of the other,
+// become one without a boolean: both ends go, and the rims are joined. To a boolean
+// such ends are two planes that cross all over by their rounding, and it leaves
+// slivers between them.
+void weld(std::vector<Body>& all, double scale) {
+    using Rim = std::vector<std::pair<uint32_t, uint32_t>>;
+    std::map<std::array<double, 3>, uint32_t> ids;
+    std::vector<std::vector<uint32_t>> id(all.size());
+    std::map<Rim, std::pair<size_t, uint32_t>> ends;   // whose they are: body and face
+    std::vector<std::vector<char>> gone(all.size());
+    std::vector<size_t> up(all.size());
+    std::iota(up.begin(), up.end(), size_t{0});
+    const auto root = [&](size_t i) {
+        while (up[i] != i) i = up[i] = up[up[i]];
+        return i;
+    };
+    bool any = false;
+    for (size_t i = 0; i < all.size(); ++i) {
+        const Body& b = all[i];
+        gone[i].assign(b.faces.size(), 0);
+        for (const V3& p : b.p) id[i].push_back(ids.try_emplace({p.x, p.y, p.z}, static_cast<uint32_t>(ids.size())).first->second);
+        std::vector<std::set<std::pair<uint32_t, uint32_t>>> open(b.faces.size());
+        for (size_t t = 0; t < b.tri.size(); ++t) {
+            const uint32_t f = b.of[t];
+            if (!b.faces[f].s->flat()) continue;
+            for (size_t k = 0; k < 3; ++k) {
+                const uint32_t u = id[i][b.tri[t][k]], v = id[i][b.tri[t][(k + 1) % 3]];
+                if (!open[f].erase({v, u})) open[f].insert({u, v});
+            }
+        }
+        for (uint32_t f = 0; f < open.size(); ++f) {
+            if (open[f].empty()) continue;
+            Rim back;
+            for (const auto& [u, v] : open[f]) back.push_back({v, u});
+            std::sort(back.begin(), back.end());
+            if (const auto it = ends.find(back); it != ends.end() && it->second.first != i) {
+                gone[i][f] = gone[it->second.first][it->second.second] = 1;
+                up[root(i)] = root(it->second.first);
+                ends.erase(it);
+                any = true;
+            } else {
+                ends.emplace(Rim(open[f].begin(), open[f].end()), std::pair{i, f});
+            }
+        }
+    }
+    if (!any) return;
+    std::map<size_t, std::vector<size_t>> groups;
+    for (size_t i = 0; i < all.size(); ++i) groups[root(i)].push_back(i);
+    std::vector<Body> out;
+    for (const auto& [first, of] : groups) {
+        // Those that are in one place somewhere else as well are for the boolean.
+        bool apart = true;
+        for (size_t i = 0; i < of.size() && apart; ++i)
+            for (size_t j = i + 1; j < of.size() && apart; ++j) {
+                const Body &a = all[of[i]], &b = all[of[j]];
+                if (a.box().meets(b.box(), -1e-9 * scale)) apart = std::abs((toManifold(a, 0) ^ toManifold(b, 0)).Volume()) < 1e-8 * scale * scale;
+            }
+        if (of.size() == 1 || !apart) {
+            for (const size_t i : of) out.push_back(std::move(all[i]));
+            continue;
+        }
+        Body one;
+        std::unordered_map<uint32_t, uint32_t> joined;   // the corners of the ends that went
+        for (const size_t i : of) {
+            const Body& b = all[i];
+            std::vector<char> atEnd(b.p.size(), 0);
+            for (size_t t = 0; t < b.tri.size(); ++t)
+                if (gone[i][b.of[t]])
+                    for (const uint32_t v : b.tri[t]) atEnd[v] = 1;
+            std::vector<uint32_t> to(b.p.size());
+            for (size_t v = 0; v < b.p.size(); ++v) {
+                to[v] = static_cast<uint32_t>(one.p.size());
+                if (atEnd[v]) to[v] = joined.try_emplace(id[i][v], to[v]).first->second;
+                if (to[v] == one.p.size()) one.p.push_back(b.p[v]);
+            }
+            const auto from = static_cast<uint32_t>(one.faces.size());
+            for (size_t t = 0; t < b.tri.size(); ++t) {
+                if (gone[i][b.of[t]]) continue;
+                one.tri.push_back({to[b.tri[t][0]], to[b.tri[t][1]], to[b.tri[t][2]]});
+                one.of.push_back(from + b.of[t]);
+            }
+            one.faces.insert(one.faces.end(), b.faces.begin(), b.faces.end());
+            one.threads.insert(one.threads.end(), b.threads.begin(), b.threads.end());
+            one.tol = std::max(one.tol, b.tol);
+        }
+        out.push_back(std::move(one));
+    }
+    all = std::move(out);
+}
+
 Body settleOutcome(Body out, const char* what) {
     dropCrumbs(out);
     if (out.tri.empty()) fail(std::string(what) + ": nothing is left");
@@ -182,9 +287,13 @@ Body unite(const std::vector<Body>& all) {
     double scale = 0;
     for (const Body& b : all) scale = std::max(scale, b.scale());
     Levels levels(scale);
-    for (Body b : all) {
+    std::vector<Body> each = all;
+    for (Body& b : each) {
         levels.take(b);
         levels.add(b);
+    }
+    weld(each, scale);
+    for (const Body& b : each) {
         out.tol = std::max(out.tol, b.tol);
         parts.push_back(toManifold(b, out.faces.size()));
         out.faces.insert(out.faces.end(), b.faces.begin(), b.faces.end());

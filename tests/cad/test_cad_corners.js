@@ -60,8 +60,12 @@ const attempt = (what, f) => {
         assert(false, `${what}: ${e && e.message}`);
     }
 };
-throws(() => cube.fillet('all', 2).shell(0.5), 'the faces no longer meet', 'a rounded cube is not hollowed');
-throws(() => cube.fillet('all', 2).shell(0.5, { outward: true }), 'the faces no longer meet', 'nor walled round');
+{
+    // `a` wide, rounded all over by `r`.
+    const rounded = (a, r) => a ** 3 - 8 * r ** 3 * (1 - Math.PI / 6) - 12 * (a - 2 * r) * r * r * (1 - Math.PI / 4), q = cube.fillet('all', 2);
+    attempt('a rounded cube, hollowed', () => near(good(q.shell(0.5), 'a rounded cube, hollowed').volume, rounded(10, 2) - rounded(9, 1.5), 1e-6, 'a rounded cube, hollowed'));
+    attempt('walled round', () => near(good(q.shell(0.5, { outward: true }), 'walled round').volume, rounded(11, 2.5) - rounded(10, 2), 1e-6, 'walled round'));
+}
 
 // Through three circles alike: a spline that is a cylinder.
 const tube = good(c.loft([0, 10, 20].map((offset) => ({ outline: c.circle(10), offset })), { name: 'tube' }), 'loft');
