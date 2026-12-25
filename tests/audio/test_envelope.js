@@ -1,23 +1,22 @@
 // ADSR envelope shape — measured via bus peak meter sampled at each stage.
 
 const ctx = new AudioContext();
-const osc = ctx.createOscillator();
-osc.type = 'sine';
-osc.frequency.value = 440;
-osc.attack.value  = 0.05;   // 50ms
-osc.decay.value   = 0.05;   // 50ms
-osc.sustain.value = 0.5;
-osc.release.value = 0.1;    // 100ms
-osc.connect(ctx.destination);
+const voice = ctx.createVoice();
+ctx.setVoiceWaveform(voice, 'sine');
+ctx.setVoiceFrequency(voice, 440);
+ctx.setVoiceAttack(voice, 0.05);
+ctx.setVoiceDecay(voice, 0.05);
+ctx.setVoiceSustain(voice, 0.5);
+ctx.setVoiceRelease(voice, 0.1);
 
-osc.start();
+ctx.startVoice(voice);
 sleep(20);
 const attackPeak  = ctx.getBusPeakL(0);   // attack ramping up
 sleep(40);
 const peakAfterAttack = ctx.getBusPeakL(0); // attack done, near max
 sleep(80);
 const sustainPeak = ctx.getBusPeakL(0);   // in sustain
-osc.stop();
+ctx.stopVoice(voice);
 sleep(60);
 const releaseMid  = ctx.getBusPeakL(0);   // release ramping down
 sleep(120);

@@ -1393,11 +1393,14 @@ declare class AudioContext {
   createClip(...args: any[]): any;
   createClipFromFile(...args: any[]): any;
   createClipFromFileAsync(...args: any[]): any;
+  createConstantSource(...args: any[]): any;
   createConvolver(...args: any[]): any;
   createDelay(...args: any[]): any;
   createDynamicsCompressor(...args: any[]): any;
   createGain(...args: any[]): any;
+  createIIRFilter(...args: any[]): any;
   createMediaElementSource(...args: any[]): any;
+  createMediaStreamDestination(...args: any[]): any;
   createMediaStreamSource(...args: any[]): any;
   createMidiInput(...args: any[]): any;
   createModMatrix(...args: any[]): any;
@@ -1693,11 +1696,8 @@ declare class AudioEmitter {
 }
 declare class AudioListener {
   constructor(...args: any[]);
-  setListenerOrientation(...args: any[]): any;
-  setListenerPosition(...args: any[]): any;
   setOrientation(...args: any[]): any;
   setPosition(...args: any[]): any;
-  setVelocity(...args: any[]): any;
   [key: string]: any;
 }
 declare class AudioNode {
@@ -2600,6 +2600,10 @@ declare class Match {
   step(...args: any[]): any;
   [key: string]: any;
 }
+declare class MediaElementAudioSourceNode {
+  constructor(...args: any[]);
+  [key: string]: any;
+}
 declare class MediaQueryList {
   constructor(...args: any[]);
   addEventListener(...args: any[]): any;
@@ -2613,6 +2617,10 @@ declare class MediaQueryListEvent {
   [key: string]: any;
 }
 declare class MediaStream {
+  constructor(...args: any[]);
+  [key: string]: any;
+}
+declare class MediaStreamAudioDestinationNode {
   constructor(...args: any[]);
   [key: string]: any;
 }
@@ -2788,8 +2796,6 @@ declare class OfflineAudioCompletionEvent {
 }
 declare class OfflineAudioContext {
   constructor(...args: any[]);
-  createConstantSource(...args: any[]): any;
-  createIIRFilter(...args: any[]): any;
   resume(...args: any[]): any;
   startRendering(...args: any[]): any;
   suspend(...args: any[]): any;

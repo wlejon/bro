@@ -6,101 +6,45 @@
  * The binding lives in broaudio (`../broaudio/src/api`) and is installed once
  * per realm on the main thread. It is NOT available inside a Worker.
  *
- * broaudio is not a node-graph renderer. It is a synth-voice + clip-player
- * engine with a fixed set of mix buses, each carrying a fixed effect chain
- * (4 filter slots, delay, compressor, chorus, reverb, 7-band EQ, distortion),
- * a master limiter and a 3D spatializer. The Web Audio classes are a thin
- * translation layer onto that engine, so read these rules before relying on
- * Web Audio semantics:
+ * An AudioContext is Web Audio's node graph, rendered on the audio thread in
+ * quanta of 128 frames by the same code an OfflineAudioContext renders with:
+ * the same graph gives the same samples in both. Nodes sound as far as they
+ * are connected to `destination`, and any number of any kind may be. a-rate
+ * params follow their automation frame by frame, audio may be connected to a
+ * param, channels are mixed up and down, and a cycle is allowed through a
+ * DelayNode (whose delay is then at least a quantum). What a script changes in
+ * one go is heard in one go, at a quantum's edge. Beyond Web Audio's rules:
  *
- * - ONE ENGINE. Every AudioContext drives the same process-wide engine.
- *   `currentTime` never restarts, `suspend()` on one context pauses all of
- *   them, and constructing a context un-pauses the engine.
- * - SOURCES PLAY WITHOUT BEING CONNECTED. An OscillatorNode is an engine
- *   voice and an AudioBufferSourceNode is a clip playback; both go straight
- *   to the master bus on `start()`, connected to `destination` or not.
- * - THE GRAPH'S SHAPE IS READ AT start(); ITS PARAMS STAY LIVE. `start()`
- *   walks the nodes downstream of the source once and records which
- *   GainNodes, StereoPannerNode and PannerNode lie on its path. Connecting or
- *   disconnecting nodes afterwards does not re-route a playing source. The
- *   params of the nodes it found do stay live: the source's gain is its own
- *   gain times every GainNode's gain on the path, its pan follows the
- *   StereoPannerNode, its 3D position follows the PannerNode's
- *   positionX/Y/Z, and its pitch follows its frequency (or playbackRate) and
- *   detune. A `.value` write or a scheduling call on any of those params
- *   reaches a source that is already playing. The PannerNode's distance
- *   settings (refDistance, maxDistance, rolloffFactor, distanceModel) are
- *   copied at `start()` only.
- * - LEVELS ARE WEB AUDIO'S. A source plays at the product of its gains: a
- *   sine at gain 1 reaches full scale, in both channels if it is mono. With a
- *   StereoPannerNode or PannerNode on its path a mono source is panned with
- *   equal power, so 3 dB lower in each channel at the centre. The engine's own
- *   voices and clips (`createVoice`, `playClip`) are always panned that way.
- *   Several full-scale sounds at once meet the limiter: leave them room.
- * - EFFECT NODES ARE MASTER-BUS EFFECTS. BiquadFilterNode owns one of the
- *   master bus's 4 filter slots, which is switched on only while the filter
- *   node itself is connected (`filter.connect(...)`). Connecting anything to
- *   or from a DelayNode, DynamicsCompressorNode, WaveShaperNode or
- *   ConvolverNode switches on the master bus's delay, compressor, distortion
- *   (soft clip) or algorithmic reverb at 100% wet, and `disconnect()`
- *   switches it off again. They filter the whole mix, not only their input.
- *   For an AudioBufferSourceNode the same nodes are ALSO applied offline to
- *   the buffer at `start()` (biquad, delay shift, the real WaveShaper curve,
- *   the real Convolver impulse, compressor), so a buffer source routed
- *   through them is processed twice.
- * - AUTOMATION RUNS ON THE CONTROL TICK, NOT PER SAMPLE. AudioParam keeps a
- *   Web Audio timeline (set / linear / exponential / target / curve). The
- *   binding evaluates it at `currentTime` and pushes the result to the
- *   engine when a param is set or scheduled, on every bro frame tick, and
- *   on each 128-frame quantum of `ctx.renderBlock()`. Between those points
- *   the engine holds the last value, so a ramp moves in steps at frame rate
- *   (in headless rendering, at the 128-frame quantum). A param reaches the
- *   engine only through something that uses it: a playing source whose path
- *   it lies on (see above), a BiquadFilterNode's slot, an oscillator's own
- *   envelope / pitch-bend params, or a DelayNode / DynamicsCompressorNode
- *   bound to the master bus (see those classes). Reading `.value` evaluates
- *   the timeline but pushes nothing. Automation never overwrites `.value`'s
- *   stored base, which is what a first ramp starts from.
- * - EVENTS ARRIVE ON THE FRAME TICK. The events are an
- *   AudioBufferSourceNode's or OscillatorNode's `ended` (the `onended` property and any
- *   `addEventListener('ended', ...)` listeners) and an AudioContext's
- *   `statechange` (`onstatechange`, listeners), queued when suspend(),
- *   resume() or close() changes `state`. They, and the automation
- *   above, are delivered on bro's frame tick: bro's engine frame pump runs
- *   the audio binding's tick (the same one that settles
- *   `createClipFromFileAsync` and delivers `bro.mic` chunks) once per frame,
- *   including while `bro.time` is paused. They are also delivered at the end
- *   of each `ctx.renderBlock()`. So `ended` fires on the first frame after
- *   the source stopped, not at the exact sample. Nodes and contexts carry
+ * - ONE ENGINE. The graphs of every context, and the engine's own voices and
+ *   clips, are mixed by one process-wide engine. `currentTime` never restarts,
+ *   `suspend()` on one context pauses all of them, and constructing a context
+ *   un-pauses the engine.
+ * - CONNECTING DOES NOT CLICK. A connection made or cut while it carries sound
+ *   is faded over one quantum (2.7 ms at 48 kHz). A source's own start and stop
+ *   are at the exact frame, as Web Audio has them: a tone stopped in the middle
+ *   of a cycle clicks, so ramp its gain down first.
+ * - AFTER THE GRAPH COMES THE MASTER BUS. `destination` is the engine's master
+ *   bus: `ctx.masterGain`, its effects (`setBus*` with bus 0) and the limiter,
+ *   which begins to turn down what comes near full scale. Leave several loud
+ *   sounds at once some room. A DynamicsCompressorNode, DelayNode,
+ *   ConvolverNode or BiquadFilterNode is only on its own path and has nothing to
+ *   do with the buses' effects.
+ * - EVENTS ARRIVE ON THE FRAME TICK. `ended` (an AudioScheduledSourceNode's:
+ *   `onended` and listeners) and an AudioContext's `statechange` are delivered
+ *   by bro's frame pump, once per frame, including while `bro.time` is paused,
+ *   and at the end of each `ctx.renderBlock()`: on the first frame after the
+ *   source ended, not at the exact sample. Nodes and contexts carry
  *   addEventListener / removeEventListener / dispatchEvent of their own; their
  *   prototypes do not chain to EventTarget.prototype. There is no
- *   AudioWorklet, ScriptProcessorNode or MediaElementSource.
- * - OFFLINEAUDIOCONTEXT IS A REAL GRAPH. None of the rules above apply to
- *   an OfflineAudioContext (below): its nodes take nothing from the engine,
- *   and it renders exactly what its connect() edges describe, in 128-frame
- *   quanta, as Web Audio defines it (channel up/down-mixing, a-rate and
- *   k-rate params with per-sample automation, audio connected to params,
- *   feedback through a DelayNode, Chromium's band-limited oscillator
- *   tables), so a render matches Chromium's to float precision. It also
- *   makes ConstantSourceNode and IIRFilterNode, which a live AudioContext
- *   does not.
- * - A PLAYING SOURCE IS KEPT. A started OscillatorNode, or
- *   AudioBufferSourceNode with a buffer, is held with the nodes after it, as
- *   Web Audio holds it, until the tick that sees it end and fires `onended`:
- *   a sound can be started and forgotten. After that, or if it was never
- *   started, it is collected as any object is, and a collected
- *   BiquadFilterNode releases its slot.
- * - UNDERSCORE PROPERTIES ARE INTERNAL. The binding keeps graph edges and
- *   callbacks as plain properties on the JS objects so the collector sees
- *   them: `_targets` (connect() destinations), `_listeners`
- *   (addEventListener), `_buffer` (a buffer source's or convolver's
- *   AudioBuffer), `_pan`, and on the synth helpers `_laneCbs` (Sequence lane
- *   callbacks), `_voiceSetup`, `_cc_<n>`, `_rawCb`, `_pitchBendCb`,
- *   `_connectedAllocator` and `_allocator`. They are not API: do not read,
- *   write or rely on them. Overwriting one does not reach the binding's
- *   memory safety: a `_targets` or `_listeners` array whose length is past
- *   2^20 is read as empty rather than walked. (getChannelData's views are no
- *   longer `_ch<n>` properties; they live on the buffer's native side.)
+ *   ScriptProcessorNode.
+ * - A PLAYING SOURCE IS KEPT, with the nodes after it, until it has ended: a
+ *   sound can be started and forgotten. What nothing reaches any more, a cycle
+ *   of nodes included, is collected.
+ * - UNDERSCORE PROPERTIES ARE INTERNAL. `_listeners` (addEventListener),
+ *   `_buffer` (a buffer source's or convolver's AudioBuffer), and on the synth
+ *   helpers `_laneCbs` (Sequence lane callbacks), `_voiceSetup`, `_cc_<n>`,
+ *   `_rawCb`, `_pitchBendCb`, `_connectedAllocator` and `_allocator` hold what
+ *   the collector must see. They are not API: do not read, write or rely on them.
  * - NUMBERS ARE CLAMPED, NOT WRAPPED. An integer argument or option
  *   (frame counts, channel counts, sample rates, ring sizes, preset ints,
  *   MIDI bytes, bus effect order) is truncated and saturated into the
@@ -112,10 +56,10 @@
  *   that cannot be allocated, is a RangeError, and a plain array (or
  *   array-like) of more than 2^26 numbers is refused where a Float32Array
  *   could be passed.
- * - Node constructors (`new GainNode()`, `new DelayNode(maxTime)`, ...) ignore
- *   a context argument and option dictionaries; the `ctx.create*` factories
- *   are the normal path. `new PeriodicWave(ctx, {real, imag})` and
- *   `new AudioBuffer({...})` are the exceptions that read their options.
+ * - Node constructors are Web Audio's: `new GainNode(ctx, { gain: 0.5 })`, the
+ *   first argument an AudioContext or OfflineAudioContext (TypeError
+ *   otherwise). Options may hold the node's params by name, its other
+ *   attributes, and channelCount, channelCountMode and channelInterpretation.
  *   `AudioNode`, `AudioParam` and `AudioDestinationNode` exist for
  *   `instanceof` and throw TypeError when constructed.
  * - TYPED ARRAYS ARE CHECKED. A parameter documented as Float32Array (or
@@ -128,9 +72,8 @@
  * directly, addressed by integer ids: voices (`createVoice`), clips
  * (`createClip*`, `playClip`), playbacks, streams, buses and their effects,
  * wavetables, presets and offline rendering, plus the synth helpers
- * VoiceAllocator, ModMatrix, MidiInput and Sequence. Anything the Web Audio
- * layer cannot express (live gain changes, moving a sound in 3D, per-bus
- * effects) is done there. That half is documented in `audio-engine-api.js`.
+ * VoiceAllocator, ModMatrix, MidiInput and Sequence. That half is documented in
+ * `audio-engine-api.js`.
  *
  * File paths (`decodeAudioFile`, `saveWav`, `exportRecordingToWav`) resolve
  * the way `fs.*` does: relative to the app directory, mount paths honoured.
@@ -144,7 +87,7 @@
  * `mic-api.js`; see also the "Microphone" section at the end of this file.
  *
  * @example
- *   // Web Audio style: a synth voice through a gain and a stereo panner
+ *   // An oscillator through a gain and a stereo panner
  *   const ctx = new AudioContext();
  *   const osc = ctx.createOscillator();
  *   const g = ctx.createGain();
@@ -156,8 +99,7 @@
  *   osc.connect(g).connect(pan).connect(ctx.destination);
  *   osc.start();
  *   osc.stop(ctx.currentTime + 1);
- *   // Live: the voice plays at osc.gain * g.gain, so this fades it to 0.03
- *   // over half a second, stepped on the frame tick.
+ *   g.gain.setValueAtTime(0.3, ctx.currentTime);
  *   g.gain.linearRampToValueAtTime(0.1, ctx.currentTime + 0.5);
  *
  * @example
@@ -186,9 +128,8 @@
  */
 
 /**
- * The third argument of `createPeriodicWave` / `new PeriodicWave(real, imag,
- * options)`. `new PeriodicWave(ctx, options)` takes `real` and `imag` in the
- * same object.
+ * The third argument of `createPeriodicWave`, and with `real` and `imag` in it
+ * the second of `new PeriodicWave(ctx, options)`.
  * @typedef {Object} PeriodicWaveOptions
  * @property {Float32Array|Array<number>} [real] -  `new PeriodicWave(ctx, options)` only.
  * @property {Float32Array|Array<number>} [imag] -  `new PeriodicWave(ctx, options)` only.
@@ -219,24 +160,30 @@
 /**
  * An automatable value. Every node param is one of these.
  *
- * Differences from Web Audio: the timeline reaches the engine when it is set
- * or scheduled and then on each control tick, not per sample (see the file
- * header); there is no `automationRate`; setting `.value` clears the whole
- * timeline; every value is clamped into [minValue, maxValue]. A ramp with no
- * earlier event starts from `.value`'s stored base at the call's
+ * The timeline is Web Audio's, followed frame by frame ('a-rate') or once a
+ * quantum ('k-rate'); audio connected to the param is added to it. Differs
+ * from Web Audio: setting `.value` clears the whole timeline; every value is
+ * clamped into [minValue, maxValue]; a curve that overlaps other events does
+ * not throw. A ramp with no earlier event starts from `.value` at the call's
  * `currentTime`.
  */
 class AudioParam {
 
   /**
-   * Reading returns the timeline evaluated at `currentTime` (the stored base
-   * when nothing is scheduled). It pushes nothing to the engine and does not
-   * write the evaluated value back, so the base a later ramp starts from is
-   * unchanged. Writing clears the timeline, sets the base and applies it to
-   * the engine at once.
+   * Reading returns the timeline evaluated at `currentTime` (the value set
+   * when nothing is scheduled; what is connected to the param is not in it).
+   * Writing clears the timeline and takes effect from the next quantum, as a
+   * step: to change a level that is heard, ramp it.
    * @type {number}
    */
   value;
+
+  /**
+   * 'a-rate' or 'k-rate'. InvalidStateError for setting 'a-rate' on a param
+   * that is always k-rate (AudioBufferSourceNode's, DynamicsCompressorNode's).
+   * @type {string}
+   */
+  automationRate;
 
   /** @readonly @type {number} */
   defaultValue;
@@ -310,38 +257,33 @@ class AudioParam {
 
 }
 
-/**
- * Base of every node class below. `connect`/`disconnect` record the graph
- * (read by a source's `start()`) and switch master-bus effects on and off as
- * the file header describes. Output/input indices are ignored.
- */
+/** Base of every node class below. */
 class AudioNode {
 
   /**
-   * Records `destination` and returns it, so calls chain. TypeError when
-   * `destination` is missing, undefined, or not an AudioNode or AudioParam.
-   * An AudioParam destination is recorded but has no effect (there is no
-   * audio-rate modulation). Side effects: a BiquadFilterNode's own connect()
-   * enables its filter slot (connecting something INTO the filter does not);
-   * a DelayNode / DynamicsCompressorNode / WaveShaperNode / ConvolverNode on
-   * either end enables the master delay (time = delayTime at `currentTime`,
-   * mix 1) / compressor (the node's params, converted as described under
-   * DynamicsCompressorNode) / distortion (soft clip, mix 1) / reverb (mix 1);
-   * a MediaStreamAudioSourceNode connected to an AnalyserNode sets its
-   * `source` to 1 (microphone).
+   * Connects `output` to a node's `input`, or to an AudioParam (whose value
+   * then has the sound added, mixed down to one channel). Any number of
+   * connections may meet at one input; the same one twice is one. Returns the
+   * destination node, so calls chain; undefined for a param. TypeError when
+   * `destination` is neither, InvalidAccessError when it is of another
+   * context, IndexSizeError for an output or input that is not there. It may
+   * be called while everything plays.
    * @param {AudioNode|AudioParam} destination
-   * @returns {AudioNode|AudioParam} destination
+   * @param {number} [output=0]
+   * @param {number} [input=0]  Nodes only.
+   * @returns {AudioNode|undefined} destination
    */
-  connect(destination) {}
+  connect(destination, output, input) {}
 
   /**
-   * With no argument, forgets every destination; with one, forgets that
-   * destination. Either way a BiquadFilterNode disables its slot and a
-   * Delay / Compressor / WaveShaper / Convolver node disables the matching
-   * master-bus effect (even if another such node is still connected).
-   * @param {AudioNode|AudioParam} [destination]
+   * Cuts connections: all of them with no argument, those of one output
+   * (`disconnect(1)`), or those to a node or param, narrowed by `output` and
+   * `input`. InvalidAccessError when there is no such connection.
+   * @param {AudioNode|AudioParam|number} [destination]
+   * @param {number} [output]
+   * @param {number} [input]
    */
-  disconnect(destination) {}
+  disconnect(destination, output, input) {}
 
   /**
    * An EventTarget subset. Adds a function listener for `type`; the same
@@ -349,10 +291,8 @@ class AudioNode {
    * before its first call. It is called with `this` = the node and the event
    * `{ type, target, currentTarget }`, after the `on<type>` property handler
    * and in the order listeners were added (the list is snapshotted when the
-   * event fires). The only event any node fires is an
-   * AudioBufferSourceNode's 'ended'. A non-string type or a non-function
-   * listener (including an object with `handleEvent`) is ignored; the
-   * capture option means nothing here. There is no `dispatchEvent`.
+   * event fires). A non-string type or a non-function listener (including an
+   * object with `handleEvent`) is ignored; the capture option means nothing here.
    * @param {string} type
    * @param {function(Object): void} listener
    * @param {{once: boolean}|boolean} [options]
@@ -366,207 +306,149 @@ class AudioNode {
    */
   removeEventListener(type, listener) {}
 
+  /** The context it was made with. @readonly @type {AudioContext|OfflineAudioContext} */
+  context;
+
   /** 0 for sources, the input count for a ChannelMergerNode, else 1. @readonly @type {number} */
   numberOfInputs;
 
-  /** 0 for the destination, the output count for a ChannelSplitterNode, else 1. @readonly @type {number} */
+  /** 0 for the destinations, the output count for a ChannelSplitterNode, else 1. @readonly @type {number} */
   numberOfOutputs;
 
-  /** 2 by default (a splitter its output count, a merger 1, an offline destination the context's channels).
-   *  1..32, else NotSupportedError. Mixing uses it in an OfflineAudioContext; live, it is informational. @type {number} */
+  /**
+   * How the inputs' channels are mixed, as Web Audio has it. 2 by default (a
+   * splitter its output count, a merger 1, an offline destination the
+   * context's channels). 1..32, else NotSupportedError; at most 2 on a panner,
+   * convolver or compressor, and fixed on a splitter or merger.
+   * @type {number}
+   */
   channelCount;
 
-  /** 'max', 'clamped-max' or 'explicit' (Web Audio's default per node kind). Mixing uses it offline. @type {string} */
+  /** 'max', 'clamped-max' or 'explicit' (Web Audio's default per node kind). @type {string} */
   channelCountMode;
 
-  /** 'speakers' or 'discrete' ('discrete' on a splitter). Mixing uses it offline. @type {string} */
+  /** 'speakers' or 'discrete' ('discrete' on a splitter). @type {string} */
   channelInterpretation;
 
 }
 
-/** `ctx.destination`: the master output. Not constructible. */
+/** `ctx.destination`: the way to the master bus. Not constructible. */
 class AudioDestinationNode extends AudioNode {
 
-  /** Always 2. @readonly @type {number} */
+  /** 2; an OfflineAudioContext's channels. @readonly @type {number} */
   maxChannelCount;
 
 }
 
 /**
- * A synth voice. Created voices are engine voices (`voiceId`), so the voice
- * API on AudioContext (`setVoiceBus`, `setVoiceSpatialPosition`, ... in
- * `audio-engine-api.js`) works on them too. Plays on `start()` whether or
- * not it is connected.
+ * A band-limited periodic wave (Chromium's tables). For noise, an envelope or a
+ * filter of its own, use an engine voice (`createVoice`, `audio-engine-api.js`)
+ * or a SynthGraph (`audio-synth-graph-api.js`).
  */
 class OscillatorNode extends AudioNode {
 
   /**
-   * 'sine' | 'square' | 'sawtooth' | 'triangle' | 'custom' (a PeriodicWave;
-   * also 'wavetable') | 'whitenoise' | 'pinknoise' | 'brownnoise'. Applied to
-   * the voice immediately. An unknown name plays as sine but reads back as
-   * written.
+   * 'sine' (default) | 'square' | 'sawtooth' | 'triangle'; 'custom' after
+   * setPeriodicWave (InvalidStateError when assigned). Other names are ignored.
    * @type {string}
    */
   type;
 
-  /** Hz, default 440, range 0..24000. Live. @readonly @type {AudioParam} */
+  /** Hz, a-rate, default 440, within half the sample rate. @readonly @type {AudioParam} */
   frequency;
 
-  /**
-   * Cents, default 0. Live: the voice plays at
-   * frequency * 2^(detune / 1200).
-   * @readonly @type {AudioParam}
-   */
+  /** Cents, a-rate, default 0: it plays at frequency * 2^(detune / 1200). @readonly @type {AudioParam} */
   detune;
 
   /**
-   * Not in Web Audio. Voice pan, -1..1, default 0. Live. Added to a
-   * StereoPannerNode's pan on the path, the sum clamped to -1..1.
-   * @readonly @type {AudioParam}
-   */
-  pan;
-
-  /** Not in Web Audio. Envelope attack, seconds (0..60, default 0.01). Live. @readonly @type {AudioParam} */
-  attack;
-
-  /** Not in Web Audio. Envelope decay, seconds (0..60, default 0.1). Live. @readonly @type {AudioParam} */
-  decay;
-
-  /** Not in Web Audio. Envelope sustain level (0..1, default 1). Live. @readonly @type {AudioParam} */
-  sustain;
-
-  /** Not in Web Audio. Envelope release, seconds (0..60, default 0.04). Live. @readonly @type {AudioParam} */
-  release;
-
-  /** Not in Web Audio. Semitones, -24..24, default 0. Live. @readonly @type {AudioParam} */
-  pitchBend;
-
-  /**
-   * Not in Web Audio. The voice's own gain, 0..10, default 1. Live. The
-   * voice plays at this gain multiplied by every GainNode's gain on its path
-   * (all of them, each live).
-   * @readonly @type {AudioParam}
-   */
-  gain;
-
-  /** Not in Web Audio. The engine voice id (-1 without an engine). @readonly @type {number} */
-  voiceId;
-
-  /**
-   * Called once the voice has sounded to its end, which is its `release` after
-   * `stop()`'s time; as AudioBufferSourceNode's `onended` otherwise.
+   * Called on the first frame tick after it has stopped; see AudioBufferSourceNode.
    * @type {function({type: string, target: OscillatorNode, currentTarget: OscillatorNode}): void|null}
    */
   onended;
 
   /**
-   * Starts the voice at `when` (engine seconds; default now). First walks the
-   * connected graph once: every GainNode's gain joins the voice's gain
-   * product, a StereoPannerNode's pan joins its pan, a PannerNode turns on
-   * spatialization (its position stays live; refDistance / maxDistance /
-   * rolloffFactor / distanceModel are copied now), and Delay / Compressor /
-   * WaveShaper / Convolver nodes enable their master-bus effect. A DelayNode
-   * or DynamicsCompressorNode reached this way is bound to the master bus,
-   * so its params stay live from then on. Throws Error on a second call and
-   * RangeError for a negative or NaN `when` (a rejected call does not count
-   * as the start).
-   * @param {number} [when]
+   * Starts at `when` (context seconds), at that frame; a time already past, or
+   * none, is now. InvalidStateError on a second call; RangeError for a negative
+   * or NaN `when` (a rejected call does not count as the start).
+   * @param {number} [when=0]
    */
   start(when) {}
 
   /**
-   * Releases the voice at `when` (engine seconds; default now), at that
-   * sample. A stop issued after `start()` always ends the note, even in the
-   * same tick with no audio rendered between them; a stop time before the
-   * start time means the voice never sounds. InvalidStateError (a
-   * DOMException) when the oscillator was never started; RangeError for a
-   * negative or NaN `when`. No `ended` event is fired for an oscillator.
-   * @param {number} [when]
+   * Stops at `when`, at that frame; again before then moves the stop. A stop
+   * before the start means it never sounds (it still ends). InvalidStateError
+   * when it was never started; RangeError for a negative or NaN `when`.
+   * @param {number} [when=0]
    */
   stop(when) {}
 
   /**
-   * Switches the voice to the wave's wavetable and `type` to 'custom'.
-   * TypeError for anything that is not a PeriodicWave.
+   * Plays `wave` and sets `type` to 'custom'. TypeError for anything that is
+   * not a PeriodicWave.
    * @param {PeriodicWave} wave
    */
   setPeriodicWave(wave) {}
 
 }
 
-/**
- * A gain on a source's path. Every source started with this node downstream
- * multiplies its gain by `gain`, live: `.value` writes and automation reach
- * the playing sources (see the file header). Several GainNodes on one path
- * multiply. A source started before the node was connected is not affected.
- */
+/** What comes in, times `gain`. */
 class GainNode extends AudioNode {
 
-  /** Default 1, unbounded. Live. @readonly @type {AudioParam} */
+  /** a-rate, default 1, unbounded. @readonly @type {AudioParam} */
   gain;
 
 }
 
 /**
- * A band-limited wavetable built from Fourier coefficients (cosine terms in
- * `real`, sine terms in `imag`, index 0 = DC) at the engine sample rate.
+ * A periodic wave of Fourier coefficients (cosine terms in `real`, sine terms
+ * in `imag`, index 0 = DC), band-limited when it plays.
  *
- * Two constructor forms: Web Audio's `new PeriodicWave(ctx, {real, imag,
- * disableNormalization})`, recognised by an AudioContext first argument, and
- * a positional `new PeriodicWave(real, imag, options)`. Each half is a
- * Float32Array or a plain array of numbers; a missing, undefined or null half
- * is empty, and anything else (another typed array, a detached one, an
- * ArrayBuffer) is a TypeError. Unlike Web Audio, the halves may differ in
- * length: the shorter is zero-padded. No properties or methods.
+ * Each half is a Float32Array or a plain array of numbers; a missing,
+ * undefined or null half is empty, and anything else (another typed array, a
+ * detached one, an ArrayBuffer) is a TypeError. Unlike Web Audio, the halves
+ * may differ in length: the shorter is zero-padded. Neither half given is a
+ * sine. No properties or methods.
  */
 class PeriodicWave {
 
   /**
-   * @param {AudioContext|Float32Array|Array<number>} [ctxOrReal]
-   * @param {PeriodicWaveOptions|Float32Array|Array<number>} [optionsOrImag]
-   * @param {PeriodicWaveOptions} [options]  Positional form only.
+   * @param {AudioContext|OfflineAudioContext} context
+   * @param {PeriodicWaveOptions} [options]
    */
-  constructor(ctxOrReal, optionsOrImag, options) {}
+  constructor(context, options) {}
 
 }
 
-/**
- * One of the master bus's 4 filter slots. Creating the node allocates the
- * slot (lowpass, 350 Hz, Q 1, 0 dB) but leaves it OFF, so creating a filter
- * does not change the sound. The filter node's own `connect()` switches the
- * slot on, and it then filters the whole mix; `disconnect()` switches it off
- * again. Throws Error("No filter slots available") when all 4 are taken;
- * garbage collection releases the slot. For per-bus or per-voice filtering
- * use the bus filter API or `setVoiceFilter*`.
- */
+/** Web Audio's biquad filter, on what is connected to it. Make as many as you like. */
 class BiquadFilterNode extends AudioNode {
 
   /**
    * 'lowpass' | 'highpass' | 'bandpass' | 'notch' | 'allpass' | 'peaking' |
-   * 'lowshelf' | 'highshelf'. Live; unknown names act as lowpass.
+   * 'lowshelf' | 'highshelf'. Other names are ignored.
    * @type {string}
    */
   type;
 
-  /**
-   * Hz, default 350. Live. The slot's cutoff is
-   * frequency * 2^(detune / 1200), which the engine clamps to 20..20000.
-   * @readonly @type {AudioParam}
-   */
+  /** Hz, a-rate, default 350, 0..half the sample rate. @readonly @type {AudioParam} */
   frequency;
 
-  /** Cents, default 0. Live: shifts the slot's cutoff, as above. @readonly @type {AudioParam} */
+  /** Cents, a-rate, default 0: the filter is at frequency * 2^(detune / 1200). @readonly @type {AudioParam} */
   detune;
 
-  /** Default 1 (the engine clamps to 0.1..30). Live. @readonly @type {AudioParam} */
+  /**
+   * a-rate, default 1. As Web Audio has it, in dB for 'lowpass' and 'highpass'
+   * (the resonance's height; -3 is flat), a ratio for the others; the shelves
+   * do not use it.
+   * @readonly @type {AudioParam}
+   */
   Q;
 
-  /** dB, default 0, -40..40 (peaking / shelf types). Live. @readonly @type {AudioParam} */
+  /** dB, a-rate, default 0 (peaking and shelf types). @readonly @type {AudioParam} */
   gain;
 
   /**
-   * RBJ-cookbook response of the params at `currentTime` (automation and
-   * detune included). `frequencyHz` is a Float32Array or a plain array of
+   * The response of the params at `currentTime` (automation and detune
+   * included). `frequencyHz` is a Float32Array or a plain array of
    * numbers; the two outputs must be Float32Arrays. TypeError otherwise,
    * including for a detached array. Writes min(lengths) entries.
    * @param {Float32Array|Array<number>} frequencyHz
@@ -578,49 +460,40 @@ class BiquadFilterNode extends AudioNode {
 }
 
 /**
- * Reads the latest samples of the engine's mono output, the microphone, or
- * both, and runs a Blackman-windowed FFT on demand. The float `get*` methods
- * take a Float32Array and the byte methods a Uint8Array; anything else
- * (no argument, a plain array, another element type, a detached array)
- * throws TypeError.
+ * Keeps the latest samples of what is connected to it, mixed down to one
+ * channel, and runs a Blackman-windowed FFT on demand; the sound goes on
+ * through it unchanged, and it hears it whether or not it is connected onward.
+ * With nothing connected to it, it reads the engine's whole output, after the
+ * limiter: every context's graph and the engine's own voices and clips.
  *
- * Differs from Web Audio: what it measures is picked by `source`, not by what
- * is connected to it. An AudioBufferSourceNode upstream writes its processed
- * buffer into the analyser once, at `start()`, and the analyser then reads
- * the tail of that buffer rather than the live output, until disconnected.
- * Otherwise (with `source` 0) it reads the engine's mono output mix. A live
- * source connected to it (an oscillator, directly or through other nodes)
- * therefore shows up, since sources play whether connected onward or not,
- * but so does everything else that is playing, and it shows up at its
- * mixed level.
+ * The float `get*` methods take a Float32Array and the byte methods a
+ * Uint8Array; anything else (no argument, a plain array, another element type,
+ * a detached array) throws TypeError.
  */
 class AnalyserNode extends AudioNode {
 
   /**
-   * Not in Web Audio. 0 = engine output (default), 1 = microphone ring
-   * (needs capture running: getUserMedia or bro.mic), 2 = both summed (the
-   * mic part only while `ctx.micMuted` is false). Other values read as 0.
+   * Not in Web Audio. 0 = what is connected (default), 1 = the engine's
+   * microphone ring (needs capture running: getUserMedia or bro.mic), 2 = both
+   * summed (the mic part only while `ctx.micMuted` is false). Other values
+   * read as 0.
    * @type {number}
    */
   source;
 
-  /**
-   * Power of two, 32..32768, default 2048; RangeError otherwise. The source
-   * rings hold 16384 samples, so 32768 repeats data.
-   * @type {number}
-   */
+  /** Power of two, 32..32768, default 2048; IndexSizeError otherwise. @type {number} */
   fftSize;
 
   /** fftSize / 2. @readonly @type {number} */
   frequencyBinCount;
 
-  /** Default -100. Maps dB to the byte range. @type {number} */
+  /** Default -100. Maps dB to the byte range. IndexSizeError unless under maxDecibels. @type {number} */
   minDecibels;
 
   /** Default -30. @type {number} */
   maxDecibels;
 
-  /** 0..1 (clamped), default 0.8. Shared by the float and byte frequency reads. @type {number} */
+  /** 0..1, default 0.8; IndexSizeError otherwise. @type {number} */
   smoothingTimeConstant;
 
   /** @param {Float32Array} array  Receives up to frequencyBinCount dB values. */
@@ -698,46 +571,30 @@ class AudioBuffer {
 }
 
 /**
- * Plays an AudioBuffer as an engine clip. `start()` interleaves the buffer,
- * applies the downstream graph to the samples (biquad at the slot's current
- * settings, DelayNode as a shift inside the buffer's length, ConvolverNode
- * with its impulse, WaveShaperNode curve, DynamicsCompressorNode, and feeds
- * any AnalyserNode), then plays the result. The gain product, stereo pan and
- * PannerNode position found on the way stay live (see the file header). As
- * for an oscillator, the walk also switches on the master-bus effect of
- * each Delay / Compressor / WaveShaper / Convolver node it reaches and binds
- * a Delay's or compressor's params to the bus live, so those nodes act
- * twice: offline on the buffer and live on the whole mix.
- * Plays whether or not it is connected. The buffer plays at its own
- * `sampleRate`, resampled to the context rate.
- *
- * While it plays, the binding holds the node (it is not collected), and
- * `playbackRate`, `detune`, `loop`, `loopStart` and `loopEnd` are live.
- *
- * Differs from Web Audio: the playback id is not exposed, so the engine's
- * setPlayback* methods cannot address it.
+ * Plays an AudioBuffer, at the buffer's own `sampleRate` resampled to the
+ * context's. The samples are taken at `start()`: later writes into the buffer
+ * are not heard. `playbackRate`, `detune`, `loop`, `loopStart` and `loopEnd`
+ * may be changed while it plays.
  */
 class AudioBufferSourceNode extends AudioNode {
 
   /**
-   * An AudioBuffer, or null (the initial value). Assigning null or undefined
-   * clears it; assigning anything that is not an AudioBuffer throws
-   * TypeError. Read at `start()`.
+   * An AudioBuffer, or null (the initial value); anything else throws
+   * TypeError. InvalidStateError for a second buffer: a source is given one
+   * once (null, and then another, is allowed). A source already started plays
+   * the buffer it is given then.
    * @type {AudioBuffer|null}
    */
   buffer;
 
-  /** Live while playing. @type {boolean} */
+  /** @type {boolean} */
   loop;
 
   /**
-   * Seconds into the buffer, default 0. With `loopEnd`, the loop window;
-   * live while playing (moving either end moves the playing window). The
+   * Seconds into the buffer, default 0. With `loopEnd`, the loop window. The
    * window applies only when 0 <= loopStart < loopEnd; each end is clamped to
    * the buffer's length. Otherwise (including the default loopEnd of 0) the
-   * whole buffer loops, and loopStart is not used. This is the actualLoopStart
-   * / actualLoopEnd rule of Web Audio's playback algorithm, and what Chrome
-   * and Firefox do.
+   * whole buffer loops, and loopStart is not used.
    * @type {number}
    */
   loopStart;
@@ -745,124 +602,114 @@ class AudioBufferSourceNode extends AudioNode {
   /** Seconds into the buffer, default 0. See loopStart. @type {number} */
   loopEnd;
 
-  /**
-   * Default 1, range 0..1024 (the engine clamps the resulting rate to
-   * 0.01..16). Live.
-   * @readonly @type {AudioParam}
-   */
+  /** k-rate, default 1; it plays at 0..1024 times (never backwards). @readonly @type {AudioParam} */
   playbackRate;
 
-  /**
-   * Cents, default 0. Live: the playback rate is
-   * playbackRate * 2^(detune / 1200), times the buffer-to-context rate ratio.
-   * @readonly @type {AudioParam}
-   */
+  /** Cents, k-rate, default 0: the rate is playbackRate * 2^(detune / 1200). @readonly @type {AudioParam} */
   detune;
 
   /**
-   * Called once the source ends: when the playback finishes (the buffer or
-   * `duration` runs out, which a loop without `duration` never does) or
-   * reaches its `stop()` time. It runs on bro's first frame tick after the
-   * end (or at the end of a `ctx.renderBlock()`), not on the audio thread.
-   * It is called with `this` = the node and one event
-   * `{ type: 'ended', target: node, currentTarget: node }`, before any
-   * `addEventListener('ended', ...)` listeners. A source that was never
-   * started, or started without a buffer (or with an empty one), never ends
-   * and never fires it.
+   * Called once the source ends: when the buffer or `duration` runs out (which
+   * a loop without `duration` never does) or its `stop()` time is reached. It
+   * runs on bro's first frame tick after the end (or at the end of a
+   * `ctx.renderBlock()`), not on the audio thread. It is called with `this` =
+   * the node and one event `{ type: 'ended', target: node, currentTarget: node }`,
+   * before any `addEventListener('ended', ...)` listeners. A source without a
+   * buffer plays nothing and ends when it is stopped.
    * @type {function({type: string, target: AudioBufferSourceNode, currentTarget: AudioBufferSourceNode}): void|null}
    */
   onended;
 
   /**
    * Web Audio's `start(when, offset, duration)`, all in seconds:
-   * `when` on the context clock (0, or any time already past, plays now;
-   * later times are scheduled sample-accurately on the audio clock),
-   * `offset` into the buffer (in buffer time, clamped to its length), and
-   * `duration` of buffer content to play before the source ends, counting
-   * content played across loop wraps (so it is measured in buffer time, not
-   * wall time when playbackRate is not 1). Without `duration` a
-   * non-looping source plays to the buffer's end and a looping one plays
-   * until stopped. RangeError when any argument is negative or NaN; Error on
-   * a second call. Does nothing audible without a buffer.
+   * `when` on the context clock, at that frame (0, or any time already past,
+   * is now), `offset` into the buffer (clamped to its length), and `duration`
+   * of buffer content to play before the source ends, counting content played
+   * across loop wraps (so it is measured in buffer time, not wall time when
+   * playbackRate is not 1). RangeError when any argument is negative or NaN;
+   * InvalidStateError on a second call.
    * @param {number} [when=0]
    * @param {number} [offset=0]
    * @param {number} [duration]
    */
   start(when, offset, duration) {}
 
-  /**
-   * Web Audio's `stop(when)`: `when` on the context clock. 0 (the default),
-   * or any time already past, stops at once; a later time stops
-   * sample-accurately on the audio clock, and calling again moves the stop.
-   * A stop at or before the scheduled start means the source never sounds
-   * (it still ends). InvalidStateError (a DOMException) when the source was
-   * never started; RangeError for a negative or NaN `when`. `ended` fires
-   * on the first frame tick after the playback has stopped.
-   * @param {number} [when=0]
-   */
+  /** As OscillatorNode's. @param {number} [when=0] */
   stop(when) {}
 
 }
 
+/** A constant (its `offset` param, automatable) from start() to stop(). */
+class ConstantSourceNode extends AudioNode {
+  /** a-rate, default 1. @readonly @type {AudioParam} */ offset;
+  /** As OscillatorNode's. @type {function(Object): void|null} */ onended;
+  /** @param {number} [when=0] */ start(when) {}
+  /** @param {number} [when=0] */ stop(when) {}
+}
+
+/** A general IIR filter (Web Audio's difference equation). `new IIRFilterNode(ctx, { feedforward, feedback })`. */
+class IIRFilterNode extends AudioNode {
+  /**
+   * @param {Float32Array} frequencyHz
+   * @param {Float32Array} magResponse
+   * @param {Float32Array} phaseResponse
+   */
+  getFrequencyResponse(frequencyHz, magResponse, phaseResponse) {}
+}
+
 /**
- * Spatializes a source started with it downstream. The position params are
- * live: `.value` writes, `setPosition()` and automation move a playing
- * source. The distance settings (refDistance, maxDistance, rolloffFactor,
- * distanceModel) are copied onto the source at `start()`; changing them
- * afterwards does not affect it. The engine uses its own head model
- * (`setHeadModel*`, or the `HRTF` of `setSpatialPanningModel`) whatever
- * `panningModel` says, and ignores orientation and the cone settings.
- *
- * In an OfflineAudioContext the node follows Web Audio, orientation, cone and
- * all. 'equalpower' pans by level alone. 'HRTF' is a head: each ear hears the
- * sound at its own time, the far one in a shadow that low sounds go round;
- * above and below move a notch, and what is behind is duller. No delay for
- * distance and no loss to the air: those are yours to add.
+ * Puts what is connected to it at a place, heard from `ctx.listener`, as Web
+ * Audio has it: distance, orientation and cone. 'equalpower' pans by level
+ * alone. 'HRTF' is a head: each ear hears the sound at its own time, the far
+ * one in a shadow that low sounds go round; above and below move a notch, and
+ * what is behind is duller. No Doppler, no delay for distance and no loss to
+ * the air: those are yours to add, or the engine's own for its voices and
+ * clips (`setVoiceSpatialPosition`, `setPlaybackPosition`).
  *
  * 
  *   // A sound 4 m off to the left, for headphones.
- *   const ctx = new OfflineAudioContext(2, 48000 * 3, 48000), from = ctx.createPanner();
+ *   const ctx = new AudioContext(), from = ctx.createPanner();
  *   from.panningModel = 'HRTF';
  *   from.setPosition(-4, 0, 0);
  *   from.connect(ctx.destination);
  */
 class PannerNode extends AudioNode {
 
-  /** 'equalpower' (default) | 'HRTF'. What it does offline is above; live it is stored only. Other values are ignored. @type {string} */
+  /** 'equalpower' (default) | 'HRTF'. Other values are ignored. @type {string} */
   panningModel;
 
   /** 'inverse' (default) | 'linear' | 'exponential'; other values are ignored. @type {string} */
   distanceModel;
 
-  /** Default 1. @type {number} */
+  /** Default 1. RangeError when negative. @type {number} */
   refDistance;
 
-  /** Default 10000. @type {number} */
+  /** Default 10000. RangeError unless positive. @type {number} */
   maxDistance;
 
-  /** Default 1. @type {number} */
+  /** Default 1. RangeError when negative. @type {number} */
   rolloffFactor;
 
-  /** Default 360. Stored only. @type {number} */
+  /** Degrees, default 360. @type {number} */
   coneInnerAngle;
 
-  /** Default 360. Stored only. @type {number} */
+  /** Degrees, default 360. @type {number} */
   coneOuterAngle;
 
-  /** Default 0. Stored only. @type {number} */
+  /** 0..1, default 0. InvalidStateError outside it. @type {number} */
   coneOuterGain;
 
-  /** Default 0. Live. @readonly @type {AudioParam} */
+  /** Default 0. @readonly @type {AudioParam} */
   positionX;
-  /** Default 0. Live. @readonly @type {AudioParam} */
+  /** Default 0. @readonly @type {AudioParam} */
   positionY;
-  /** Default 0. Live. @readonly @type {AudioParam} */
+  /** Default 0. @readonly @type {AudioParam} */
   positionZ;
-  /** Default 1. Stored only. @readonly @type {AudioParam} */
+  /** Default 1. @readonly @type {AudioParam} */
   orientationX;
-  /** Default 0. Stored only. @readonly @type {AudioParam} */
+  /** Default 0. @readonly @type {AudioParam} */
   orientationY;
-  /** Default 0. Stored only. @readonly @type {AudioParam} */
+  /** Default 0. @readonly @type {AudioParam} */
   orientationZ;
 
   /**
@@ -883,15 +730,11 @@ class PannerNode extends AudioNode {
 
 }
 
-/**
- * Pans a source started with it downstream left/right, live. For an
- * oscillator the pan is added to the voice's own `pan` param (the sum
- * clamped to -1..1).
- */
+/** Pans left/right with equal power, as Web Audio has it (a mono sound is 3 dB down in the centre). */
 class StereoPannerNode extends AudioNode {
 
   /**
-   * -1..1, default 0. Live. Set it through `pan.value`: assigning a number to
+   * a-rate, -1..1, default 0. Set it through `pan.value`: assigning a number to
    * `pan` itself replaces the param and has no effect.
    * @readonly @type {AudioParam}
    */
@@ -899,73 +742,45 @@ class StereoPannerNode extends AudioNode {
 
 }
 
-/**
- * Drives the master bus delay (see the file header). `delayTime` is applied
- * at `connect()` and when a source's `start()` (OscillatorNode or
- * AudioBufferSourceNode) reaches the node. That start also binds the node
- * to the master bus: from then on its `delayTime` is live (`.value` writes
- * and automation reach the bus). The engine clamps the time to
- * 0.001..2 s and uses its own feedback setting (`setDelayFeedback`).
- * For an AudioBufferSourceNode the buffer is also shifted by the delay at
- * `start()` (dropped past the buffer's end).
- */
+/** Delays what is connected to it. In a cycle the delay is at least a quantum (128 frames). */
 class DelayNode extends AudioNode {
 
   /**
-   * @param {number} [maxDelayTime=1]  Seconds; <= 0 means 1, capped at 180.
+   * NotSupportedError unless maxDelayTime is over 0 and under 180 seconds.
+   * @param {AudioContext|OfflineAudioContext} context
+   * @param {{maxDelayTime?: number, delayTime?: number}} [options]  maxDelayTime: default 1.
    */
-  constructor(maxDelayTime) {}
+  constructor(context, options) {}
 
-  /** Seconds, default 0, range 0..maxDelayTime. @readonly @type {AudioParam} */
+  /** Seconds, a-rate, default 0, 0..maxDelayTime. @readonly @type {AudioParam} */
   delayTime;
 
 }
 
-/**
- * Drives the master bus compressor (see the file header), and compresses an
- * AudioBufferSourceNode's samples at `start()` with the Web Audio parameter
- * meanings below. The params are applied to the bus at `connect()` and when
- * a source's `start()` (OscillatorNode or AudioBufferSourceNode) reaches the
- * node; that start also binds the node to the master bus, and from then on
- * threshold, ratio, attack and release are live (`.value` writes and
- * automation). The buffer-source pass uses the values at `start()` only.
- *
- * Unit conversion onto the bus: `threshold` dB becomes the bus's linear
- * level (10^(dB/20), so -24 dB is about 0.063); attack and release seconds
- * become milliseconds. The bus clamps attack to 0.1..100 ms, so an `attack`
- * above 0.1 s acts as 0.1 s on the bus (the buffer-source pass uses the
- * full value), and release to 1..1000 ms.
- */
+/** Web Audio's compressor (Chromium's curve, look-ahead of 6 ms and make-up gain), on what is connected to it. */
 class DynamicsCompressorNode extends AudioNode {
 
   /** dB, default -24, -100..0. @readonly @type {AudioParam} */
   threshold;
 
-  /** dB, default 30, 0..40. Buffer-source processing only: the bus has no knee. @readonly @type {AudioParam} */
+  /** dB, default 30, 0..40. @readonly @type {AudioParam} */
   knee;
 
   /** Default 12, 1..20. @readonly @type {AudioParam} */
   ratio;
 
-  /** Seconds, default 0.003, 0..1. The bus caps it at 0.1 s. @readonly @type {AudioParam} */
+  /** Seconds, default 0.003, 0..1. @readonly @type {AudioParam} */
   attack;
 
   /** Seconds, default 0.25, 0..1. @readonly @type {AudioParam} */
   release;
 
-  /**
-   * dB of gain reduction left by the last buffer-source pass (0 until one
-   * has run). It does not follow the live master compressor.
-   * @readonly @type {number}
-   */
+  /** dB (0 or below) it is turning the sound down by now. @readonly @type {number} */
   reduction;
 
 }
 
-/**
- * Drives the master bus distortion in soft-clip mode (see the file header).
- * `curve` is applied only to AudioBufferSourceNode samples at `start()`.
- */
+/** Shapes what is connected to it by `curve`, which spans -1..1; without one it passes it on. */
 class WaveShaperNode extends AudioNode {
 
   /**
@@ -976,55 +791,47 @@ class WaveShaperNode extends AudioNode {
    */
   curve;
 
-  /** 'none' (default) | '2x' | '4x'. Stored only; other values are ignored. @type {string} */
+  /** 'none' (default) | '2x' | '4x'; other values are ignored. @type {string} */
   oversample;
 
 }
 
-/**
- * Drives the master bus's algorithmic reverb (see the file header); the
- * impulse response is used only to convolve AudioBufferSourceNode samples at
- * `start()` (a mono source comes out stereo; more than 2 channels pass
- * through unconvolved).
- */
+/** Convolves what is connected to it with an impulse response, of any length, without added latency. */
 class ConvolverNode extends AudioNode {
 
   /**
-   * The impulse response, or null (the initial value). Assigning null or
-   * undefined clears it; anything that is not an AudioBuffer throws TypeError.
+   * The impulse response, or null (the initial value, which is silence): 1, 2
+   * or 4 channels, at the context's sample rate, else NotSupportedError.
+   * Its samples are taken when it is assigned. TypeError for anything that is
+   * not an AudioBuffer.
    * @type {AudioBuffer|null}
    */
   buffer;
 
-  /** Default true. @type {boolean} */
+  /** Default true. Read when `buffer` is assigned. @type {boolean} */
   normalize;
 
 }
 
-/**
- * Placeholder for graph compatibility: routes nothing, but the `start()`
- * graph walk passes through it to the nodes behind it.
- */
+/** One output per channel of what is connected to it, each mono. */
 class ChannelSplitterNode extends AudioNode {
 
-  /** @param {number} [numberOfOutputs=6]  Clamped to 1..32 (<= 0 means 6). */
-  constructor(numberOfOutputs) {}
-
-  /** @readonly @type {number} */
-  numberOfOutputs;
+  /**
+   * @param {AudioContext|OfflineAudioContext} context
+   * @param {{numberOfOutputs?: number}} [options]  1..32, default 6; IndexSizeError otherwise.
+   */
+  constructor(context, options) {}
 
 }
 
-/**
- * Placeholder for graph compatibility, like ChannelSplitterNode.
- */
+/** One channel per input, each mixed down to mono: `source.connect(merger, 0, channel)`. */
 class ChannelMergerNode extends AudioNode {
 
-  /** @param {number} [numberOfInputs=6]  Clamped to 1..32 (<= 0 means 6). */
-  constructor(numberOfInputs) {}
-
-  /** @readonly @type {number} */
-  numberOfInputs;
+  /**
+   * @param {AudioContext|OfflineAudioContext} context
+   * @param {{numberOfInputs?: number}} [options]  1..32, default 6; IndexSizeError otherwise.
+   */
+  constructor(context, options) {}
 
 }
 
@@ -1041,20 +848,28 @@ class MediaStream {
 }
 
 /**
- * The microphone as a graph node. It carries no audio through the graph: its
- * only effect is that connecting it to an AnalyserNode sets the analyser's
- * `source` to 1. Hearing the mic is `ctx.micMuted` / `micMonitorGain` /
- * `micBus`.
+ * The sound of a MediaStream: `getUserMedia`'s is the microphone (mono, a few
+ * quanta late), heard by the graph only, whatever `ctx.micMuted` says; the
+ * engine's own monitor of it is `ctx.micMuted` / `micMonitorGain` / `micBus`.
  */
-class MediaStreamAudioSourceNode extends AudioNode {}
+class MediaStreamAudioSourceNode extends AudioNode {
+  /** @readonly @type {MediaStream} */ mediaStream;
+}
+
+/** An <audio> or <video> element's sound: see `ctx.createMediaElementSource`. */
+class MediaElementAudioSourceNode extends AudioNode {}
+
+/** Where the graph becomes a stream: what is connected to it is the sound of `stream`, in stereo. */
+class MediaStreamAudioDestinationNode extends AudioNode {
+  /** @readonly @type {MediaStream} */ stream;
+}
 
 /**
- * The listener, `ctx.listener`: a plain object, not a class instance. The
- * methods set the engine's listener, which every spatialized voice and
- * playback is heard from.
- *
- * Differs from Web Audio: the position/forward/up AudioParams exist but are
- * not wired to the engine; use the methods.
+ * The listener, `ctx.listener`: a plain object, not a class instance. Every
+ * PannerNode of the context is heard from it, and so are the engine's
+ * spatialized voices and clips, whose listener it moves. (Move a listener bound
+ * to a scene's camera through the scene; a graph reads the engine's wherever
+ * this one was not set.)
  */
 class AudioListener {
 
@@ -1068,32 +883,23 @@ class AudioListener {
    */
   setOrientation(fx, fy, fz, ux, uy, uz) {}
 
-  /** Used for Doppler. @param {number} x @param {number} y @param {number} z */
-  setVelocity(x, y, z) {}
-
-  /** Same as setPosition. @param {number} x @param {number} y @param {number} z */
-  setListenerPosition(x, y, z) {}
-
-  /** Same as setOrientation. */
-  setListenerOrientation(fx, fy, fz, ux, uy, uz) {}
-
-  /** Default 0. Not wired. @readonly @type {AudioParam} */
+  /** Default 0. @readonly @type {AudioParam} */
   positionX;
-  /** Default 0. Not wired. @readonly @type {AudioParam} */
+  /** Default 0. @readonly @type {AudioParam} */
   positionY;
-  /** Default 0. Not wired. @readonly @type {AudioParam} */
+  /** Default 0. @readonly @type {AudioParam} */
   positionZ;
-  /** Default 0, -1..1. Not wired. @readonly @type {AudioParam} */
+  /** Default 0. @readonly @type {AudioParam} */
   forwardX;
-  /** Default 0, -1..1. Not wired. @readonly @type {AudioParam} */
+  /** Default 0. @readonly @type {AudioParam} */
   forwardY;
-  /** Default -1, -1..1. Not wired. @readonly @type {AudioParam} */
+  /** Default -1. @readonly @type {AudioParam} */
   forwardZ;
-  /** Default 0, -1..1. Not wired. @readonly @type {AudioParam} */
+  /** Default 0. @readonly @type {AudioParam} */
   upX;
-  /** Default 1, -1..1. Not wired. @readonly @type {AudioParam} */
+  /** Default 1. @readonly @type {AudioParam} */
   upY;
-  /** Default 0, -1..1. Not wired. @readonly @type {AudioParam} */
+  /** Default 0. @readonly @type {AudioParam} */
   upZ;
 
 }
@@ -1172,8 +978,8 @@ class AudioContext {
   resume() {}
 
   /**
-   * Stops and removes this context's oscillator voices, stops mic capture
-   * and recording, and pauses the engine.
+   * Takes this context's graph out of the mix. With the last open context it
+   * also stops mic capture and recording and pauses the engine.
    * @returns {Promise<void>}
    */
   close() {}
@@ -1183,7 +989,7 @@ class AudioContext {
   /** @returns {GainNode} */
   createGain() {}
 
-  /** Allocates an engine voice (sine, 440 Hz). @returns {OscillatorNode} */
+  /** @returns {OscillatorNode} */
   createOscillator() {}
 
   /**
@@ -1199,8 +1005,18 @@ class AudioContext {
    */
   createPeriodicWave(real, imag, options) {}
 
-  /** See BiquadFilterNode (throws when the 4 slots are taken). @returns {BiquadFilterNode} */
+  /** @returns {BiquadFilterNode} */
   createBiquadFilter() {}
+
+  /**
+   * @param {number[]|Float32Array} feedforward 1..20 coefficients, not all zero
+   * @param {number[]|Float32Array} feedback 1..20 coefficients, feedback[0] not zero
+   * @returns {IIRFilterNode}
+   */
+  createIIRFilter(feedforward, feedback) {}
+
+  /** @returns {ConstantSourceNode} */
+  createConstantSource() {}
 
   /** @returns {AnalyserNode} */
   createAnalyser() {}
@@ -1245,20 +1061,19 @@ class AudioContext {
   createChannelMerger(numberOfInputs) {}
 
   /**
-   * TypeError("Expected MediaStream argument") for anything that is not a
-   * MediaStream; undefined with no argument.
+   * TypeError for anything that is not a MediaStream.
    * @param {MediaStream} stream
    * @returns {MediaStreamAudioSourceNode}
    */
   createMediaStreamSource(stream) {}
 
+  /** @returns {MediaStreamAudioDestinationNode} */
+  createMediaStreamDestination() {}
+
   /**
-   * An <audio> or <video> element's sound as a node. From then on it is heard
-   * only as far as the graph leads to `destination`, at the element's volume
-   * times the GainNodes and StereoPannerNodes on the way. As for every live
-   * source, other effects on the way are the master bus's, and an analyser
-   * reads the output mix. TypeError for anything else, InvalidStateError for
-   * an element that has a node.
+   * An <audio> or <video> element's sound as a node, at the element's volume.
+   * From then on it is heard only through the graph. TypeError for anything
+   * else, InvalidStateError for an element that has a node.
    * @param {HTMLMediaElement} element
    * @returns {MediaElementAudioSourceNode}
    */
@@ -1367,9 +1182,8 @@ class AudioContext {
 
 /**
  * Renders a node graph as fast as it can into an AudioBuffer instead of
- * playing it. It has every `create*` factory of an AudioContext (and
- * `createBuffer`, `decodeAudioData`, `createPeriodicWave`), plus
- * `createConstantSource` and `createIIRFilter`; `destination`, `listener`
+ * playing it. It has every node factory of an AudioContext but the media
+ * ones, `createBuffer`, `decodeAudioData`, `createPeriodicWave`; `destination`, `listener`
  * (its params automate per quantum), addEventListener and friends,
  * `oncomplete` and `onstatechange`. The live-engine members (buses, clips,
  * voices, renderBlock) are not on it.
@@ -1417,38 +1231,11 @@ class OfflineAudioContext {
 
   /** Goes on after a suspend. InvalidStateError before startRendering or once closed. @returns {Promise<void>} */
   resume() {}
-
-  /** @returns {ConstantSourceNode} */
-  createConstantSource() {}
-
-  /**
-   * @param {number[]|Float32Array} feedforward 1..20 coefficients, not all zero
-   * @param {number[]|Float32Array} feedback 1..20 coefficients, feedback[0] not zero
-   * @returns {IIRFilterNode}
-   */
-  createIIRFilter(feedforward, feedback) {}
 }
 
 /** The `complete` event: `new OfflineAudioCompletionEvent(type, {renderedBuffer})`. */
 class OfflineAudioCompletionEvent {
   /** @readonly @type {AudioBuffer} */ renderedBuffer;
-}
-
-/** A constant (its `offset` param, automatable) from start() to stop(); offline only. */
-class ConstantSourceNode extends AudioNode {
-  /** a-rate, default 1. @readonly @type {AudioParam} */ offset;
-  /** @param {number} [when] */ start(when) {}
-  /** @param {number} [when] */ stop(when) {}
-}
-
-/** A general IIR filter (Web Audio's difference equation); offline only. */
-class IIRFilterNode extends AudioNode {
-  /**
-   * @param {Float32Array} frequencyHz
-   * @param {Float32Array} magResponse
-   * @param {Float32Array} phaseResponse
-   */
-  getFrequencyResponse(frequencyHz, magResponse, phaseResponse) {}
 }
 
 // ── Microphone ───────────────────────────────────────────────────────────────
@@ -1458,8 +1245,8 @@ class IIRFilterNode extends AudioNode {
  * for `ctx.createMediaStreamSource`. The constraints are ignored. Rejects
  * with Error("Failed to access microphone") when capture cannot start.
  *
- * Capture feeds the mic analysis ring (AnalyserNode `source` 1 / 2) and every
- * `bro.mic` tap. It is not heard unless `ctx.micMuted = false` (then at
+ * Capture feeds the graph through createMediaStreamSource, the mic analysis ring
+ * (AnalyserNode `source` 1 / 2) and every `bro.mic` tap. The engine does not play it unless `ctx.micMuted = false` (then at
  * `ctx.micMonitorGain`, on `ctx.micBus`). `ctx.close()` stops capture.
  * The same function is also the global `__nativeGetUserMedia`.
  *
@@ -1473,7 +1260,7 @@ class IIRFilterNode extends AudioNode {
  *   const ctx = new AudioContext();
  *   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
  *   const an = ctx.createAnalyser();
- *   ctx.createMediaStreamSource(stream).connect(an);   // an.source becomes 1
+ *   ctx.createMediaStreamSource(stream).connect(an);
  *   const buf = new Float32Array(an.fftSize);
  *   an.getFloatTimeDomainData(buf);
  *

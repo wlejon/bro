@@ -230,8 +230,9 @@ const convolver = ctx.createConvolver();
 say('convolver.normalizeDefault', convolver.normalize);
 convolver.normalize = false;
 say('convolver.normalizeSet', convolver.normalize);
-convolver.buffer = buffer;
-say('convolver.hasBuffer', convolver.buffer === buffer);
+const impulse = ctx.createBuffer(2, 480, ctx.sampleRate);
+convolver.buffer = impulse;
+say('convolver.hasBuffer', convolver.buffer === impulse);
 convolver.connect(ctx.destination);
 say('convolver.connect', true);
 

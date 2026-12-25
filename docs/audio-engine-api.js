@@ -130,7 +130,7 @@
  * `applyVoicePreset` take and `voicePresetFromJson` gives back. Every field
  * is optional on input; missing ones keep the default shown.
  * @typedef {Object} VoicePreset
- * @property {string} [waveform='sine'] -  Any waveform name (see OscillatorNode.type); a
+ * @property {string} [waveform='sine'] -  Any waveform name (see `setVoiceWaveform`); a
  *   wavetable voice reads back as 'custom'.
  * @property {number} [frequency=440]
  * @property {number} [gain=1]
@@ -957,8 +957,8 @@ class AudioContext {
   getStreamDuration(playbackId) {}
 
   // ── Voices ──────────────────────────────────────────────────────────────
-  // Raw engine voices (an OscillatorNode's voiceId is one too). Waveform
-  // names are OscillatorNode.type's.
+  // Raw engine voices. Waveform names: 'sine', 'square', 'sawtooth',
+  // 'triangle', 'whitenoise', 'pinknoise', 'brownnoise' and 'wavetable'.
 
   /** A new stopped voice. @returns {number} voice id */
   createVoice() {}
@@ -1378,7 +1378,7 @@ class AudioContext {
   // ── Master bus shortcuts ────────────────────────────────────────────────
   // Bus-0 versions of the bus effect setters, same units and ranges.
 
-  /** @returns {number} master filter slot, or -1 (the slots BiquadFilterNodes use) */
+  /** @returns {number} master filter slot, or -1 (of the master bus's 4) */
   allocateFilterSlot() {}
   /** @param {number} slot */
   releaseFilterSlot(slot) {}

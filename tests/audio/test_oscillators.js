@@ -1,4 +1,4 @@
-// Oscillator waveforms — verify each waveform produces non-silent output,
+// Waveforms — an OscillatorNode's and a voice's each produce non-silent output,
 // and pan affects stereo output (measured via bus L/R meters).
 
 const ctx = new AudioContext();
@@ -9,22 +9,35 @@ function rmsOf(buf) {
     return Math.sqrt(s / buf.length);
 }
 
-function recordWaveform(type) {
-    const osc = ctx.createOscillator();
-    osc.type = type;
-    osc.frequency.value = 440;
-    osc.connect(ctx.destination);
+function record(start, stop) {
     ctx.startRecording();
-    osc.start();
+    start();
     sleep(150);
-    osc.stop();
+    stop();
     sleep(30);
     return ctx.stopRecording();
 }
 
-const waveforms = ['sine', 'square', 'sawtooth', 'triangle', 'whitenoise', 'pinknoise', 'brownnoise'];
-for (const w of waveforms) {
-    const buf = recordWaveform(w);
+function recordOscillator(type) {
+    const osc = ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.value = 440;
+    osc.connect(ctx.destination);
+    return record(() => osc.start(), () => osc.stop());
+}
+
+function recordVoice(type) {
+    const v = ctx.createVoice();
+    ctx.setVoiceWaveform(v, type);
+    ctx.setVoiceFrequency(v, 440);
+    const heard = record(() => ctx.startVoice(v), () => ctx.stopVoice(v));
+    ctx.removeVoice(v);
+    return heard;
+}
+
+const oscillator = ['sine', 'square', 'sawtooth', 'triangle'], noise = ['whitenoise', 'pinknoise', 'brownnoise'];
+for (const w of [...oscillator, ...noise]) {
+    const buf = noise.includes(w) ? recordVoice(w) : recordOscillator(w);
     assert(buf && buf.length > 0, w + ' produced recording buffer');
     const rms = rmsOf(buf);
     console.log(w, 'rms:', rms, 'len:', buf.length);

@@ -571,11 +571,13 @@ class AudioContext {
   seedSynthEnergy(id, channel, energy) {}
 
   /**
-   * Hot-update parameter overrides on a live persistent synth voice without
-   * resetting resonator or filter state.
-   * @param {number} id
-   * @param {Object<string, number>} params
-   * @returns {boolean}
+   * Sets parameters of a voice while it plays, from its next block. The others
+   * keep their values, and its resonators and filters go on ringing. TypeError
+   * for a name the graph does not have, RangeError for a value outside the
+   * parameter's range, TypeError for a looping voice (rendered already).
+   * @param {number} id  from playSynth
+   * @param {Object<string, number>} params  names as in `graph.params`
+   * @returns {boolean}  false when `id` has ended or never was
    */
   reconfigureSynth(id, params) {}
 

@@ -1341,7 +1341,7 @@ class SceneNode {
    * world origin. While a scene's listener is bound to its camera
    * (SceneGraph.bindAudioListenerToCamera) the voice is also muffled when
    * scene geometry lies between camera and node. `handle` is a voice id
-   * (OscillatorNode.voiceId) with isVoice true; with isVoice false it is an
+   * (`ctx.createVoice()`) with isVoice true; with isVoice false it is an
    * engine playback handle. One emitter per node (attaching again replaces
    * it); the link ends when the node is destroyed. A negative handle is
    * ignored.
