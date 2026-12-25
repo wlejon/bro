@@ -431,9 +431,44 @@ void forged() {
     CHECK(cut > 5'000, "only %d of the rubbish peers were cut off", cut);
 }
 
+// A game's small messages both ways for a while, then a state of 13 KB: what the
+// small ones needed is not what the path carries, however unevenly they came.
+void stateAfterFrames(const char* name, const Path& path, double mostMs) {
+    std::vector<double> took;
+    for (uint64_t seed = 1; seed <= 40; ++seed) {
+        World w;
+        w.random.s = seed * 7919;
+        Bottleneck there{path}, back{path};
+        auto [a, b] = w.connect(there, back);
+        const Micros start = w.now, stateAt = start + 5'000'000;
+        Micros nextAt = start;
+        uint32_t number = 1'000'000;
+        bool sent = false;
+        double ms = 60'000;
+        w.run(start + 30'000'000, [&] {
+            if (w.now >= nextAt) {
+                nextAt += 16'667;
+                for (Link* end : {a, b}) end->send(message(number++, 150), {false, 1, true}, w.now);
+            }
+            if (!sent && w.now >= stateAt) sent = a->send(message(1, 13'440), {true, 0, true}, w.now);
+            while (a->receive()) {}
+            while (auto m = b->receive())
+                if (numberOf(*m, name) == 1) ms = static_cast<double>(w.now - stateAt) / 1000;
+            return ms < 60'000;
+        });
+        took.push_back(ms);
+    }
+    std::sort(took.begin(), took.end());
+    std::printf("%-22s a state among frames: %.0f ms, at most %.0f ms\n", name, took[took.size() / 2], took.back());
+    CHECK(took.back() <= mostMs, "%s", name);
+}
+
 }  // namespace
 
 int main() {
+    stateAfterFrames("fast internet", {.mbit = 100, .delay = 15'000}, 100);
+    stateAfterFrames("jitter", {.mbit = 100, .delay = 20'000, .jitter = 40'000}, 250);
+    stateAfterFrames("10% loss, jitter", {.mbit = 50, .delay = 20'000, .jitter = 40'000, .loss = 0.1}, 600);
     bulk("home network", {.mbit = 940, .delay = 150}, 0.85, 3);
     bulk("fast internet", {.mbit = 100, .delay = 15'000}, 0.88, 15);
     bulk("slow internet", {.mbit = 5, .delay = 30'000}, 0.85, 40);

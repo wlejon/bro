@@ -389,7 +389,7 @@ bool Match::receive(uint32_t peer, std::span<const uint8_t> bytes, uint64_t nowM
         const auto body = bytes.first(bytes.size() - kSum);
         if (tail.num(kSum) == sumOf(body)) {
             if (body[4] == kFrames) good = takeFrames(peer, it->second, body.subspan(5));
-            if (body[4] == kState && !cfg_.host) { takeState(peer, body.subspan(5)); good = true; }
+            if (body[4] == kState && !cfg_.host) good = takeState(peer, body.subspan(5));
         }
     }
     if (!good) ++refused_;
@@ -483,15 +483,15 @@ bool Match::takeFrames(uint32_t peer, Link& l, std::span<const uint8_t> body) {
 }
 
 /// Goes on from the host's settled state. This player's own inputs after it stand.
-void Match::takeState(uint32_t peer, std::span<const uint8_t> body) {
-    if (!need_) return;
+bool Match::takeState(uint32_t peer, std::span<const uint8_t> body) {
+    if (!need_) return true;  // one that was asked for twice
     Reader in{body};
     const uint32_t players = in.u8(), frame = in.u32();
     std::array<uint32_t, kMatchPlayers> real{};
     Inputs value{};
-    if (players != cfg_.players) return;
+    if (players != cfg_.players) return false;
     for (uint32_t p = 0; p < players; ++p) { real[p] = in.u32(); value[p] = static_cast<int32_t>(in.u32()); }
-    if (!in.ok || !game_->unpack(body.subspan(in.at), frame)) return;
+    if (!in.ok || !game_->unpack(body.subspan(in.at), frame)) return false;
 
     if (frame + 1 > rowBase_ + rows_.size()) { rows_.clear(); rowBase_ = frame + 1; }
     while (rowBase_ <= frame) { rows_.pop_front(); ++rowBase_; }
@@ -515,6 +515,7 @@ void Match::takeState(uint32_t peer, std::span<const uint8_t> body) {
     farBehind_ = 2 * std::max(cfg_.window, hostNow_ > frame ? hostNow_ - frame : 0);
     ++restored_;
     events_.push_back({MatchEvent::Restored, peer, frame});
+    return true;
 }
 
 }  // namespace bro::net
