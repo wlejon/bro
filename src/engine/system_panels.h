@@ -49,6 +49,9 @@ public:
     bool settingsVisible() const { return settingsVisible_; }
     void togglePerf();
     void toggleSettings();
+    /// Show the preferences at `panel` ("privacy"; "" for the one last shown).
+    /// False, and nothing shown, when there is no such panel.
+    bool openSettings(const std::string& panel);
     // Make `name` the shown panel of its group (a settings tab).
     void show(const std::string& name);
     const std::string& activePanel() const { return activePanel_; }

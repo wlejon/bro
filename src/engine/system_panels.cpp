@@ -347,6 +347,16 @@ void SystemPanels::toggleSettings() {
     LOG_INFO("System settings %s", settingsVisible_ ? "visible" : "hidden");
 }
 
+bool SystemPanels::openSettings(const std::string& panel) {
+    if (!panel.empty()) {
+        const std::string name = "settings/" + panel;
+        if (std::none_of(docs_.begin(), docs_.end(), [&](const auto& d) { return d.name == name; })) return false;
+        show(name);
+    }
+    if (!settingsVisible_) toggleSettings();
+    return true;
+}
+
 void SystemPanels::show(const std::string& name) {
     std::string targetGroup;
     for (auto& d : docs_) {

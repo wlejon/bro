@@ -189,6 +189,8 @@ private:
     // Capabilities granted at some point of this run: one refused now was
     // revoked, and says so.
     std::vector<std::string> everGranted_;
+    // Those whose question the control socket cancelled: refused for this run.
+    std::vector<std::string> cancelled_;
     // Canonical, comparable forms (canonicalPath below).
     std::vector<std::string> writeRoots_, readRoots_, picked_, protected_;
     std::unordered_set<std::string> derived_;  // grantDerivedRead's, canonical files

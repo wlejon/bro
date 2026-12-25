@@ -585,7 +585,7 @@ It is written automatically on every `bro.settings.set()` or `bro.settings.rebin
 
 ## Preferences modal
 
-The engine ships a standard Preferences dialog reachable in every app, menu bar or not, with **Ctrl+,** (**Cmd+,** on macOS; the page's keydown sees the chord first, and an app that cancels it keeps it for its own settings), and also via **Edit → Preferences** or any key an app binds to `system_toggle_settings` (unbound by default). It's a modal: backdrop click or **ESC** dismisses it.
+The engine ships a standard Preferences dialog reachable in every app, menu bar or not, with **Ctrl+,** (**Cmd+,** on macOS; the page's keydown sees the chord first, and an app that cancels it keeps it for its own settings), and also via **Edit → Preferences** or any key an app binds to `system_toggle_settings` (unbound by default). `bro.settings.openPreferences(panel)` shows it from a menu item or button of the app's own, at a panel by its file's name in `system/settings` (`"privacy"`), or without one at the panel last shown; it answers `false` when there is no such panel. An app that keeps Ctrl+, for itself owes its users such an item. It's a modal: backdrop click or **ESC** dismisses it.
 
 Default panels are `Video`, `Audio`, `Input`, `Reading`, `Appearance` and `Profiles`, covering the keys in the tables above. The Video panel has five tabs over the graphics and [video output](#video-output) keys:
 - **Display**: window size (a preset or exact width and height), windowed or fullscreen, resizable, vsync, a frame cap (presets or an exact rate), the background rate, and what the display and GPU offer.

@@ -40,6 +40,13 @@ using detail::u8str;
 
 namespace {
 
+// Where a person changes an answer they gave: the preferences' Privacy panel.
+#ifdef __APPLE__
+constexpr const char* kWhereToChange = "You can change it in Preferences, under Privacy (Cmd+, in most apps).";
+#else
+constexpr const char* kWhereToChange = "You can change it in Preferences, under Privacy (Ctrl+, in most apps).";
+#endif
+
 double epochMs() {
     return static_cast<double>(
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
@@ -193,6 +200,7 @@ void AppPermissions::configure(const PermissionsSetup& setup) {
     }
     applyStore(store, stamp);
     everGranted_.clear();
+    cancelled_.clear();
     lastUsed_.clear();
 
     home_ = homeDir().empty() ? std::string() : canonicalPath(homeDir());
@@ -286,6 +294,8 @@ AppPermissions::Judgement AppPermissions::judge(std::string_view cap) const {
     const bool revoked = contains(everGranted_, cap);
     if (it != decisions_.end() && it->second == Decision::Deny)
         return {GrantState::Denied, revoked ? "it was revoked while the app ran" : "it was denied"};
+    if (contains(cancelled_, cap))
+        return {GrantState::Denied, "its question was cancelled (the next launch asks again)"};
     return {GrantState::Undecided,
             revoked ? "it was revoked while the app ran (it asks again)" : "it has not been granted yet"};
 }
@@ -305,6 +315,9 @@ std::string AppPermissions::refusal(std::string_view cap, const std::string& wha
     std::string s = appName_ + " may not " + (c ? c->summary : "do that") + " (" + std::string(cap) +
                     "): " + reason;
     if (!what.empty()) s += ", so " + what + " is refused";
+    const auto decided = decisions_.find(std::string(cap));
+    if (!lockedDenied_ && decided != decisions_.end() && decided->second == Decision::Deny)
+        s += std::string(". ") + kWhereToChange;
     // Granted earlier in this run: the program's error is a PermissionRevoked.
     if (contains(everGranted_, cap)) return std::string(bronze::embed::kPermissionRevokedPrefix) + s;
     return s;
@@ -368,8 +381,9 @@ std::string AppPermissions::use(std::string_view cap, const std::string& what, b
     const Capability* c = findCapability(cap);
     const std::string question = appNameCopy + " wants to " + c->summary + ".\n\n" +
                                  (what.empty() ? std::string() : "Now: " + what + "\n\n") +
-                                 "Your answer is remembered.";
+                                 "Your answer is remembered. " + kWhereToChange;
     std::optional<bool> answer;
+    bool cancelled = false;   // closed from the control socket, not by the user
     const AskAnswer hosted = asker ? asker(cap, question, what) : AskAnswer::Unhandled;
     if (hosted == AskAnswer::Allow) answer = true;
     else if (hosted == AskAnswer::Deny) answer = false;
@@ -398,7 +412,10 @@ std::string AppPermissions::use(std::string_view cap, const std::string& what, b
             case platform::prompts::AskResult::Allow: answer = true; break;
             case platform::prompts::AskResult::Deny: answer = false; break;
             case platform::prompts::AskResult::NoAnswer: break;
-            case platform::prompts::AskResult::NoShell: answer = platform::Dialogs::askPermission(question); break;
+            case platform::prompts::AskResult::NoShell:
+                answer = platform::Dialogs::askPermission(question);
+                cancelled = !answer && platform::Dialogs::blockingCancelRequested();
+                break;
         }
     }
     lock.lock();
@@ -412,7 +429,9 @@ std::string AppPermissions::use(std::string_view cap, const std::string& what, b
         return refusal(cap, what, j.reason);
     }
     if (!answer) {
-        // Not a decision, so not kept: the next use asks again.
+        // Not a decision, so not kept: the next use asks again, but for a
+        // cancelled one, which would come back at every use: the next launch.
+        if (cancelled && !contains(cancelled_, cap)) cancelled_.emplace_back(cap);
         return refusal(cap, what, "nobody answered the prompt for it");
     }
     const Decision d = *answer ? Decision::Allow : Decision::Deny;

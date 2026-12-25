@@ -133,9 +133,9 @@ public:
 
     /// Ask the user whether the app may have a capability: Allow / Don't allow.
     /// nullopt when there is no answer: no message box could be shown, the
-    /// process was told to stop while it was up, or a headless run whose
-    /// script never chose one with setDialogAnswer() (an unanswered prompt is
-    /// a deny the caller does not keep).
+    /// process was told to stop or cancelBlocking() closed it, or a headless
+    /// run whose script never chose one with setDialogAnswer() (an unanswered
+    /// prompt is a deny the caller does not keep).
     static std::optional<bool> askPermission(const std::string& message);
 
     static void showAlert(const std::string& message);

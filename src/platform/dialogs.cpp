@@ -251,8 +251,8 @@ std::optional<bool> Dialogs::askPermission(const std::string& message) {
         return s_autoAccept;
     }
     const std::optional<bool> answer = blockingMessageBox(message, {"Allow", "Don't allow"});
-    // Closed because the process is stopping: the user decided nothing.
-    if (answer && !*answer && util::interrupted()) return std::nullopt;
+    // Closed by a stopping process or cancelBlocking(): the user decided nothing.
+    if (answer && !*answer && (util::interrupted() || blockingCancelRequested())) return std::nullopt;
     return answer;
 }
 

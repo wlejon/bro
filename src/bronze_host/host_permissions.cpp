@@ -33,6 +33,7 @@
 #include "bronze_host/host_extensions.h"
 #include "bronze_host/host_proxy.h"
 #include "bronze_host/host_runtime.h"
+#include "engine/agent_view.h"
 #include "engine/app_permissions.h"
 #include "engine/capabilities.h"
 #include "engine/engine.h"
@@ -480,7 +481,9 @@ void installAccessPolicy() {
         switch (r.kind) {
             case AccessKind::Read: return appPermissions().checkFs(subject, false, mayAsk);
             case AccessKind::Write: return appPermissions().checkFs(subject, true, mayAsk);
-            case AccessKind::Spawn: return appPermissions().use("spawn", "start " + subject, mayAsk);
+            // (A person reads it: the program and how it begins, not every option.)
+            case AccessKind::Spawn:
+                return appPermissions().use("spawn", "start " + engine::view::truncateUtf8(subject, 60), mayAsk);
             case AccessKind::Net: return appPermissions().use("net", "connect to " + subject, mayAsk);
             case AccessKind::Capture: return appPermissions().use("mic", subject, mayAsk);
             case AccessKind::Camera: return appPermissions().use("camera", subject, mayAsk);

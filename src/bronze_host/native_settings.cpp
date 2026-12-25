@@ -24,6 +24,7 @@
 #include "engine/engine.h"
 #include "engine/game_input.h"
 #include "engine/settings.h"
+#include "engine/system_panels.h"
 #include "platform/window.h"
 #include "util/model_dirs.h"
 
@@ -508,6 +509,12 @@ ev::Value settingsOnChangeFn(ev::Value /*self*/, std::span<const ev::Value> args
     return ev::undefined();
 }
 
+ev::Value settingsOpenPreferencesFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    const std::string panel = args.empty() || ev::isUndefined(args[0]) ? std::string() : ev::toUtf8(args[0]);
+    auto* eng = hostEngine();
+    return ev::fromBool(eng && eng->systemPanels().openSettings(panel));
+}
+
 }  // namespace
 
 void installSettingsApi(ev::Value broRoot) {
@@ -536,7 +543,8 @@ void installSettingsApi(ev::Value broRoot) {
         .fn<&settingsGetActions>("getActions")
         .fn<&settingsGetAppActions>("getAppActions")
         .fn<&settingsGetDisplayModes>("getDisplayModes")
-        .rawFn("onChange", 1, &settingsOnChangeFn);
+        .rawFn("onChange", 1, &settingsOnChangeFn)
+        .rawFn("openPreferences", 0, &settingsOpenPreferencesFn);
 }
 
 // The engine's observer fires INSIDE the setUser that made the change — which
