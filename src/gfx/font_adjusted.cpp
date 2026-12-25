@@ -44,6 +44,9 @@ public:
     bool mask(uint16_t g, float size, const Matrix& m, Point origin, Hint hint, GlyphMask& out) const override {
         return face_->mask(g, size, m, origin, hint, out);
     }
+    bool widerMask(uint16_t g, float size, float wider, const Matrix& m, Point origin, Hint hint, GlyphMask& out) const override {
+        return face_->widerMask(g, size, wider, m, origin, hint, out);
+    }
     bool drawsColor(uint16_t g) const override { return face_->drawsColor(g); }
 
 private:

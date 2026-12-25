@@ -87,17 +87,72 @@ Rect inkOf(const GlyphMask& m) {
 } // namespace
 
 Path bolder(const Path& p, float size) {
-    Stroke s;
-    s.width = boldness(size);
-    Path out = simplified(p);
-    // Where both cover, they add only if they wind the same way; fonts have
-    // their outlines either way round, and a stroke's follows a mirror.
-    float area = 0;
-    for (const Polyline& l : flatten(out, {}, s.width)) {
-        for (size_t k = 0; k < l.points.size(); ++k) area += cross(l.points[k], l.points[(k + 1) % l.points.size()]);
+    // Each point moves out along the corner it makes, so a contour stays one
+    // contour: stroked, it shows no line but its edge. A hole winds the other
+    // way, and closes by as much.
+    const Path from = simplified(p);
+    const std::span<const Point> all = from.points();
+    std::vector<std::span<const Point>> contours;
+    size_t start = 0, at = 0;
+    for (const Path::Verb v : from.verbs()) {
+        if (v == Path::Verb::Move && at > start) contours.push_back(all.subspan(start, at - start)), start = at;
+        at += v == Path::Verb::Close ? 0 : v == Path::Verb::Cubic ? 3 : v == Path::Verb::Quad ? 2 : 1;
     }
-    const Matrix mirror = Matrix::scale(1, area < 0 ? -1.0f : 1.0f);
-    return out.addPath(simplified(strokeOutline(p.transformed(mirror), s)), mirror);
+    if (at > start) contours.push_back(all.subspan(start, at - start));
+
+    // Fonts have their outlines either way round.
+    float area = 0;
+    for (const auto& c : contours) {
+        for (size_t k = 0; k < c.size(); ++k) area += cross(c[k] - c[0], c[(k + 1) % c.size()] - c[0]);
+    }
+    const float r = boldness(size) * 0.5f, out = area < 0 ? -r : r;
+
+    std::vector<Point> moved, q;
+    std::vector<size_t> which;   // of q's points, which each of the contour's is
+    for (const auto& c : contours) {
+        q.clear(), which.clear();
+        const float same = size * 1e-5f;
+        for (const Point& a : c) {
+            if (q.empty() || (a - q.back()).length() > same) q.push_back(a);
+            which.push_back(q.size() - 1);
+        }
+        if (q.size() > 1 && (q.back() - q.front()).length() <= same) {
+            for (size_t& k : which) k = k == q.size() - 1 ? 0 : k;
+            q.pop_back();
+        }
+        const size_t n = q.size();
+        std::vector<Point> to = q;
+        for (size_t k = 0; n > 2 && k < n; ++k) {
+            const Point in = q[k] - q[(k + n - 1) % n], on = q[(k + 1) % n] - q[k];
+            const float li = in.length(), lo = on.length();
+            const Point u = in * (1 / li), v = on * (1 / lo);
+            const float along = 1 + dot(u, v), turn = cross(u, v);
+            const Point side{u.y + v.y, -u.x - v.x};   // to the left of the way
+            if (along < 1.0f / 8) {   // nearly back the way it came: no longer a spike than Stroke's miter
+                if (const float l = side.length(); l > 1e-6f) to[k] = q[k] + side * (out / l);
+                continue;
+            }
+            float by = out / along;
+            // An inner corner goes no further than its shorter side is long.
+            const float reach = std::fabs(turn) * r, room = std::min(li, lo) * along;
+            if ((turn > 0) != (out > 0) && reach > room) by *= room / reach;
+            to[k] = q[k] + side * by;
+        }
+        for (const size_t k : which) moved.push_back(to[k]);
+    }
+
+    Path made;
+    const Point* next = moved.data();
+    for (const Path::Verb v : from.verbs()) {
+        switch (v) {
+            case Path::Verb::Move: made.moveTo(next[0]), next += 1; break;
+            case Path::Verb::Line: made.lineTo(next[0]), next += 1; break;
+            case Path::Verb::Quad: made.quadTo(next[0], next[1]), next += 2; break;
+            case Path::Verb::Cubic: made.cubicTo(next[0], next[1], next[2]), next += 3; break;
+            case Path::Verb::Close: made.close(); break;
+        }
+    }
+    return made;
 }
 
 Path Font::outline(uint16_t g) const {
@@ -339,7 +394,8 @@ std::unique_ptr<GlyphMask> Strike::make(uint16_t g, Point origin) const {
             return out;
         }
     }
-    if ((f.bold && !f.face->drawsColor(g)) || !f.face->mask(g, size_, rest_, origin, f.hint, *out)) {
+    if (!(f.bold && !f.face->drawsColor(g) ? f.face->widerMask(g, size_, boldness(size_), rest_, origin, f.hint, *out)
+                                           : f.face->mask(g, size_, rest_, origin, f.hint, *out))) {
         const bool upright = (rest_.b == 0 && rest_.c == 0) || (rest_.a == 0 && rest_.d == 0);
         const Path p = outlineAt(f, g, size_, upright ? f.hint : Hint::None);
         if (p.empty()) return nullptr;
