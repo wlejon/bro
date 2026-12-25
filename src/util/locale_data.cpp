@@ -221,6 +221,13 @@ void replaceAll(std::string& s, const std::string& from, const std::string& to) 
 // Drops a token a request left out, with the words joined to it.
 void dropToken(std::string& p, const char* token) {
     const std::string t = token;
+    // A day goes with its own mark: "April 5, 2026", "5. April 2026", "5 de abril".
+    if (t == "{d}") {
+        for (const char* around : {" {d},", "{d}. ", "{d} de "}) {
+            const size_t at = p.find(around);
+            if (at != std::string::npos) { p.erase(at, std::strlen(around)); return; }
+        }
+    }
     for (const char* around : {", {T}", " de {T}", " den {T}", "{T}年", "{T}년 ", "{T}日", "{T}일", " {T}", "{T} ", "{T}, ", "{T}"}) {
         std::string pat = around;
         replaceAll(pat, "{T}", t);

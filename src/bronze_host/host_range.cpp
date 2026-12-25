@@ -72,12 +72,13 @@ bro::dom::Element* nearestElementAncestor(dom::Node* node) {
     return nullptr;
 }
 
-bool fetchGeometryDeps(bro::dom::Document*& outDoc,
+bool fetchGeometryDeps(const bro::dom::Range& range, bro::dom::Document*& outDoc,
                        htmlayout::layout::TextMetrics*& outMetrics,
                        float& outOffsetY) {
     auto* engine = hostEngine();
     if (!engine) return false;
-    outDoc = engine->document();
+    // The document of what is selected: a frame's is laid out by itself.
+    outDoc = range.document() ? range.document() : engine->document();
     if (!outDoc) return false;
     outMetrics = engine->textMetrics();
     if (!outMetrics) return false;
@@ -87,7 +88,7 @@ bool fetchGeometryDeps(bro::dom::Document*& outDoc,
     // does NOT go on. Client coordinates start below the menu bar — that is
     // where element rects and mouse clientY already start — so adding
     // contentTop() put every range rect one menu bar too low.
-    outOffsetY = -engine->viewportScrollY();
+    outOffsetY = outDoc == engine->document() ? -engine->viewportScrollY() : 0.0f;
     return true;
 }
 
@@ -322,7 +323,7 @@ std::vector<bro::dom::AbsoluteRect> rangeClientRects(bro::dom::Range* r) {
     bro::dom::Document* doc = nullptr;
     htmlayout::layout::TextMetrics* metrics = nullptr;
     float offY = 0.0f;
-    if (!r || !r->startContainer() || !fetchGeometryDeps(doc, metrics, offY)) return out;
+    if (!r || !r->startContainer() || !fetchGeometryDeps(*r, doc, metrics, offY)) return out;
 
     if (!r->collapsed()) {
         std::vector<dom::Element*> whole;
