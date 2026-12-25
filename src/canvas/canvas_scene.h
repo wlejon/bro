@@ -585,6 +585,9 @@ private:
     // One replay loop for both the inline and the worker path.
     void replayCommands(std::vector<CanvasCmd>& cmds);
     void replayOne(CanvasCmd& cmd);
+    // As replayOne, in a layer of its own when the composite operation also
+    // changes what lies outside the shape (source-in, copy and their like).
+    void replayDraw(CanvasCmd& cmd);
     // Replay `cmd` into a layer `filter` is applied to, opened under the
     // identity matrix so the filter's lengths are canvas pixels.
     void replayThroughFilter(CanvasCmd& cmd, const gfx::FilterRef& filter);

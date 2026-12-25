@@ -248,6 +248,36 @@ void CanvasScene::replayOne(CanvasCmd& cmd) {
     }
 }
 
+void CanvasScene::replayDraw(CanvasCmd& cmd) {
+    gfx::Canvas& c = *canvas_;
+    const gfx::Matrix& m = c.matrix();
+    // Over all of the canvas there is nothing outside the shape.
+    const auto covers = [&](const gfx::Rect& r) {
+        return m.keepsRects() && m.map(r.sorted()).contains(gfx::Rect::of({0, 0, surfWidth_, surfHeight_}));
+    };
+    bool layered = false;
+    switch (cmd.type) {
+    case CanvasCmd::kFillRect:
+        layered = cmd.paint.stroke || !covers(gfx::Rect::xywh(cmd.p[0], cmd.p[1], cmd.p[2], cmd.p[3]));
+        break;
+    case CanvasCmd::kDrawImage: layered = !covers(cmd.dst); break;
+    case CanvasCmd::kStrokeRect: case CanvasCmd::kStrokePath: case CanvasCmd::kFillPath:
+    case CanvasCmd::kFillText: case CanvasCmd::kStrokeText:
+        layered = true;
+        break;
+    default: break;
+    }
+    if (!layered || !gfx::erases(cmd.paint.blend)) return replayOne(cmd);
+    // These operators change what is outside the shape too, all over the clip,
+    // which a layer put back with them does.
+    gfx::Layer layer;
+    layer.blend = std::exchange(cmd.paint.blend, gfx::Blend::SrcOver);
+    c.saveLayer(layer);
+    replayOne(cmd);
+    c.restore();
+    cmd.paint.blend = layer.blend;
+}
+
 void CanvasScene::replayThroughFilter(CanvasCmd& cmd, const gfx::FilterRef& filter) {
     // The layer is opened under the identity matrix so the filter's lengths
     // (a blur radius, a shadow or drop-shadow offset) are canvas pixels and not
@@ -272,7 +302,7 @@ void CanvasScene::replayThroughFilter(CanvasCmd& cmd, const gfx::FilterRef& filt
 void CanvasScene::replayCommands(std::vector<CanvasCmd>& cmds) {
     for (CanvasCmd& cmd : cmds) {
         if (!cmd.filter && !cmd.shadow) {
-            replayOne(cmd);
+            replayDraw(cmd);
         } else {
             // The spec's drawing model: the shadow (of the filtered image, when
             // there is a filter) is composited first, with globalAlpha and the
@@ -287,7 +317,7 @@ void CanvasScene::replayCommands(std::vector<CanvasCmd>& cmds) {
                 const gfx::Paint was = cmd.paint;
                 cmd.paint.color.a *= cmd.layerAlpha;
                 cmd.paint.blend = cmd.layerBlend;
-                replayOne(cmd);
+                replayDraw(cmd);
                 cmd.paint = was;
             }
         }
