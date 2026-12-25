@@ -18,16 +18,24 @@ namespace bro::cdp {
 namespace {
 
 void createTarget(Host& h, const CallPtr& c) {
-    if (const std::string context = c->str("browserContextId"); !context.empty() && context != h.browserContext())
-        return h.fail(c, kInvalidParams, "Failed to find browser context with id " + context);
     engine::Engine& e = h.engine();
-    std::string url = c->str("url");
+    std::string url = c->str("url"), context = c->str("browserContextId");
     engine::WindowHostOptions options;
-    if (url.empty() || url.rfind("about:blank", 0) == 0) {
+    if (context == h.browserContext()) context.clear();
+    if (!context.empty()) {
+        const std::string* folder = contextFolder(context);
+        if (!folder) return h.fail(c, kInvalidParams, "Failed to find browser context with id " + context);
+        options.storageFolder = *folder;
+    }
+    if (url.empty()) url = "about:blank";
+    if (const char* why = windowPageUrl(h, url))
+        return h.fail(c, kServerError, std::string("bro opens pages of the app only: ") + why);
+    if (url.rfind("about:blank", 0) == 0) {
         options.src = "about:blank";
+    } else if (url.rfind("data:", 0) == 0) {
+        options.src = url;
+        options.dataPages = true;
     } else {
-        if (const char* why = appPageUrl(h, url))
-            return h.fail(c, kServerError, std::string("bro opens pages of the app only: ") + why);
         const size_t rest = url.find_first_of("?#");
         options.src = e.pathForAppUrl(url) + (rest == std::string::npos ? std::string() : url.substr(rest));
     }
@@ -45,6 +53,7 @@ void createTarget(Host& h, const CallPtr& c) {
     w.id = Host::newId();
     w.tab = Host::newId();
     w.window = window;
+    w.context = context;
     w.asked = c;
     h.windows().push_back(std::move(w));
     settleWindows(h);
@@ -78,6 +87,7 @@ void Host::pollWindows() {
     for (const WindowPage& w : windows_)
         if (!engine_->windowHosts().byId(w.window)) gone.push_back(w.id);
     for (const std::string& id : gone) windowForget(id);
+    sweepContexts(*this);
 }
 
 void registerWindowMethods(Host& h) { h.on("Target.createTarget", createTarget); }

@@ -9,7 +9,8 @@
 //   kNullRegistry     none, until one is initialized on it
 //   anything above    a scoped one (`new CustomElementRegistry()`)
 //
-// What a <template> holds has none either. Its elements carry kWindowRegistry
+// What a <template> holds has none either, nor a copy of it (Node::templateCopy)
+// until that is put in a tree or adopted. Its elements carry kWindowRegistry
 // (inTemplateContent tells them apart), so they are the window's as soon as
 // they are moved out.
 

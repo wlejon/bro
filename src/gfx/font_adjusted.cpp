@@ -15,6 +15,7 @@ public:
         unitsPerEm_ = face_->unitsPerEm();
         sizeAdjust_ = face_->sizeAdjust() * how_.size;
         features_ = how_.features.empty() ? face_->features() : how_.features;
+        palette_ = how_.palette.plain() ? face_->palette() : how_.palette;
     }
 
     uint16_t glyph(char32_t c) const override {

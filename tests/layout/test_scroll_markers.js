@@ -55,6 +55,30 @@ eq(s.scrollTop, 200, 'the third');
 eq(target && target.id, 'i3', 'its element is the target');
 eq(marker(2), GREEN, 'current');
 
+// The marker has the focus: an arrow goes to the next one, round the end.
+const key = (name) => { keyDown(name); keyUp(name); flush(); };
+key('ArrowRight');
+eq(s.scrollTop, 0, 'round to the first');
+key('ArrowRight');
+eq(s.scrollTop, 100, 'and on');
+s.scrollTop = 200;
+
+// A counter in the text: wider for the one that counts to 111.
+const counts = document.createElement('style');
+counts.textContent = `
+  #s { counter-reset: n 109; }
+  #s > div { counter-increment: n; }
+  #s::scroll-marker-group { display: block; width: fit-content; height: auto; font: 20px monospace; }
+  #s > div::scroll-marker { content: counter(n); display: block; width: auto; }
+  #s.one > div::scroll-marker { content: "110"; }`;
+document.head.appendChild(counts);
+const width = () => getComputedStyle(s, '::scroll-marker-group').width;
+const counted = width();
+s.className = 'one';
+eq(counted, width(), 'three digits');
+assert(parseFloat(counted) > 20, `counted: ${counted}`);
+counts.remove();
+
 // Buttons.
 s.className = 'buttons';
 eq(end(), 150, 'a button after the scroller');

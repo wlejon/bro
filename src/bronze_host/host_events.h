@@ -120,6 +120,11 @@ void silenceAttributeHandler(dom::Element* el, const std::string& type);
 // Whether the user agent's own dispatch of `type` at a window reads and calls
 // window.on<type> itself (host_event_handlers.cpp).
 bool windowDispatchReads(const std::string& type);
+// Whether a <body>'s handler of `type` is its window's, and the end of the one
+// script set there, which a `<body on...>` written takes the place of
+// (host_event_handlers.cpp).
+bool windowReflects(const std::string& type);
+void dropWindowHandler(dom::Document* doc, const std::string& type);
 // `location` and `history` on the window, registered as globals
 // (host_location.cpp).
 void installLocationAndHistory(ObjectBuilder& window);
@@ -131,11 +136,13 @@ std::string documentUrl(dom::Document* doc);
 std::string documentBaseUrl(dom::Document* doc);
 // The document's session history, for a tool that shows it or moves in it
 // (src/cdp). An entry keeps its serial when it is replaced; a new one has a new
-// one (host_location.cpp).
+// one. The id is another one after a replacement too (host_history.cpp).
 struct DocumentHistory {
     struct Entry {
         uint64_t serial = 0;
         std::string url;
+        uint64_t id = 0;
+        bool sameDocument = true;  // false: going there loads a page
     };
     std::vector<Entry> entries;
     size_t index = 0;

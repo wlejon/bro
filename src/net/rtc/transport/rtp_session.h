@@ -37,6 +37,9 @@ struct RtpReceiveStats {
     uint64_t reports = 0;
     uint32_t sentPackets = 0, sentBytes = 0;
     int64_t reportedAt = 0;  // by the peer's clock, in Unix time
+    // To the peer and back, where it answers the times we send.
+    Micros rtt = 0, rttInAll = 0;
+    uint64_t rtts = 0;
 };
 
 class RtpSession {
@@ -118,6 +121,8 @@ private:
     void start(In& in, int64_t sequence);
     bool count(In& in, uint32_t ssrc, int64_t sequence, Micros now);
     void take(const ReportBlock& block, Micros now);
+    void take(const ReceiverTimeAnswer& answer, Micros now);
+    std::optional<Micros> roundTrip(uint32_t last, uint32_t since, Micros now) const;
     void ask(Micros now);
     void report(Micros now);
     std::vector<ReportBlock> blocks(Micros now);
@@ -132,6 +137,11 @@ private:
     std::map<uint8_t, Payload> payloads_;
     std::map<uint32_t, Out> out_;
     std::map<uint32_t, In> in_;
+    struct Asked {
+        uint32_t last;  // the middle of the time the peer told
+        Micros at;
+    };
+    std::map<uint32_t, Asked> asked_;  // to be answered with the next report
     uint32_t receiverSsrc_;  // for reports, while nothing is sent
     Micros reportAt_ = 0;
     Micros rtt_ = 100'000;

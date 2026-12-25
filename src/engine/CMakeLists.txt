@@ -70,6 +70,7 @@ add_library(bro_engine STATIC
     edit_inline.cpp
     edit_blocks.cpp
     edit_commands.cpp
+    edit_transfer.cpp
     caret_moves.cpp
     caret_keys.cpp
     input_keyboard.cpp
@@ -137,6 +138,7 @@ add_library(bro_engine STATIC
     input_datalist.cpp
     title_tooltip.cpp
     input_title_tooltip.cpp
+    interest_invokers.cpp
     color_picker_overlay.cpp
     date_picker_overlay.cpp
     control_picker.cpp

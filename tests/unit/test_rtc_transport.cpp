@@ -363,6 +363,11 @@ void formats() {
         PROMISE("formats", items && items->size() == 2 && std::get<Nack>((*items)[1]).sequences == std::vector<uint16_t>({5, 6, 21, 22, 65535, 0}),
                 "a NACK reads otherwise than it was written");
     }
+    const ByteBuffer times = writeRtcp({ReceiverTime{9, 0x1122334455667788}, ReceiverTimeAnswer{9, 10, 11, 12}});
+    const auto read = parseRtcp(times);
+    PROMISE("formats", read && read->size() == 2 && std::get<ReceiverTime>((*read)[0]).ntp == 0x1122334455667788, "a time reads otherwise");
+    const auto& answer = std::get<ReceiverTimeAnswer>((*read)[1]);
+    PROMISE("formats", answer.ssrc == 9 && answer.to == 10 && answer.last == 11 && answer.since == 12, "its answer reads otherwise");
 }
 
 void joins() {
@@ -464,6 +469,10 @@ void media() {
     const auto got = b.rtp->receiveStats(ssrc);
     PROMISE("media", sent && got && sent->packets == kCount && sent->resent > 0 && got->nacked > 0, "nothing was sent again");
     PROMISE("media", sent->rtt > 15 * kMs && sent->rtt < 60 * kMs, "a round trip of " + std::to_string(sent->rtt));
+    // b sends nothing, and knows it by the answers to the times it tells.
+    PROMISE("media", got->rtts > 0 && got->rtt > 15 * kMs && got->rtt < 60 * kMs,
+            std::to_string(got->rtts) + " answers, a round trip of " + std::to_string(got->rtt));
+    PROMISE("media", got->rttInAll > static_cast<Micros>(got->rtts) * 15 * kMs, "the round trips do not add up");
     const auto when = b.rtp->capturedAt(ssrc, 5000);
     PROMISE("media", when && std::abs(*when - 1'700'000'000 * kSec) < 60 * kSec, "the peer's clock is read wrong");
 }

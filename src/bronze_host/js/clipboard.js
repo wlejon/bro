@@ -9,11 +9,13 @@
 //                                 (platform::Clipboard::setData); false when
 //                                 the OS refused the write
 //   __readItems()                 [type, ArrayBuffer, type, ArrayBuffer, ...]:
-//                                 "text/plain" when there is text, "image/png"
-//                                 when there is an image (any format the OS
-//                                 holds it in, re-encoded as PNG)
+//                                 "text/plain" when there is text, "text/html"
+//                                 when there is markup (as it was put there;
+//                                 read() sanitizes it), "image/png" when there
+//                                 is an image (any format the OS holds it in,
+//                                 re-encoded as PNG)
 //
-// Types are what Chromium supports on the web: "text/plain" and "image/png".
+// Types are "text/plain", "text/html" and "image/png".
 // One item per write, as in every browser; a second is NotAllowedError.
 // See docs/clipboard-api.js.
 //
@@ -30,7 +32,30 @@
     const clip = nav ? nav.clipboard : undefined;
     if (!clip || typeof clip.__writeItems !== 'function') return;
 
-    const SUPPORTED = ['text/plain', 'image/png'];
+    const SUPPORTED = ['text/plain', 'text/html', 'image/png'];
+
+    // A MIME type, or a page's own format: "web " and one.
+    const MIME = /^(web )?[!#$%&'*+.^_`|~0-9A-Za-z-]+\/[!#$%&'*+.^_`|~0-9A-Za-z-]+[ \t]*(;.*)?$/;
+
+    // Markup from the clipboard as a page may put it in itself: parsed where
+    // nothing loads or runs, without its scripts, handlers and what fetches a
+    // resource for the whole document. Markup can come out of a second parse as
+    // something else, so it is gone through again until it comes out as it went
+    // in; what never does is given as its text.
+    const PASTED = { sanitizer: { comments: false, removeElements: ['base', 'link', 'meta'] } };
+    function sanitized(html) {
+        const holder = g.document.implementation.createHTMLDocument('').createElement('div');
+        for (let i = 0; i < 8; ++i) {
+            holder.setHTML(html, PASTED);
+            const out = holder.innerHTML;
+            if (out === html) return out;
+            html = out;
+        }
+        holder.textContent = holder.textContent;
+        return holder.innerHTML;
+    }
+
+    const decode = (buffer) => new g.TextDecoder().decode(buffer);
 
     function domError(name, message) {
         const D = g.DOMException;
@@ -65,6 +90,11 @@
                 throw new TypeError("Failed to construct 'ClipboardItem': " +
                                     'Empty dictionary argument');
             }
+            for (const k of keys) {
+                if (!MIME.test(k)) {
+                    throw new TypeError("Failed to construct 'ClipboardItem': '" + k + "' is not a MIME type");
+                }
+            }
             const map = new Map();
             for (const k of keys) map.set(k, items[k]);
             let style = 'unspecified';
@@ -88,6 +118,10 @@
         getType(type) {
             const s = state.get(this);
             const t = String(type);
+            if (!MIME.test(t)) {
+                return Promise.reject(new TypeError(
+                    "Failed to execute 'getType' on 'ClipboardItem': '" + t + "' is not a MIME type"));
+            }
             if (!s || !s.map.has(t)) {
                 return Promise.reject(domError('NotFoundError',
                     "Failed to execute 'getType' on 'ClipboardItem': The type '" +
@@ -137,7 +171,9 @@
             }
             for (const t of item.types) {
                 const blob = await item.getType(t);
-                const buffer = await blob.arrayBuffer();
+                let buffer = await blob.arrayBuffer();
+                // (UTF-8 from here on, whatever it was.)
+                if (t === 'text/html') buffer = new g.TextEncoder().encode(decode(buffer)).buffer;
                 if (t === 'image/png' && !isPng(buffer)) {
                     throw domError('DataError', 'The image/png representation is not a PNG.');
                 }
@@ -150,12 +186,27 @@
         }
     }
 
-    async function read() {
+    // `options.unsanitized`: ['text/html'] for the markup as it was put there.
+    async function read(options) {
+        const raw = options === undefined || options === null ? undefined : options.unsanitized;
+        let asIs = false;
+        if (raw !== undefined) {
+            if (raw === null || typeof raw !== 'object' || typeof raw[Symbol.iterator] !== 'function') {
+                throw new TypeError("Failed to execute 'read' on 'Clipboard': unsanitized is not a sequence");
+            }
+            for (const t of raw) {
+                if (String(t) !== 'text/html') {
+                    throw domError('NotAllowedError', 'The unsanitized type ' + t + ' is not supported.');
+                }
+                asIs = true;
+            }
+        }
         const flat = clip.__readItems();
         const items = {};
         let n = 0;
         for (let i = 0; i + 1 < flat.length; i += 2) {
-            items[flat[i]] = new g.Blob([flat[i + 1]], { type: flat[i] });
+            const html = flat[i] === 'text/html' && !asIs;
+            items[flat[i]] = new g.Blob([html ? sanitized(decode(flat[i + 1])) : flat[i + 1]], { type: flat[i] });
             ++n;
         }
         return n ? [new ClipboardItem(items)] : [];

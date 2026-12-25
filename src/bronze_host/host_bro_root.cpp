@@ -216,6 +216,8 @@ void installBroRoots(engine::Engine& engine) {
     installPdfReadApi(bro->get());
     installPdfPrintApi(bro->get());
     installPdfCheckApi(bro->get());
+    installPdfPagesApi(bro->get());
+    installOcrApi(bro->get());
     installCameraApi(bro->get());
     installBroadcastApi(bro->get());
     installSettingsObserver(engine);
@@ -323,6 +325,7 @@ void installWorkerBroRoot() {
     installZipApi(bro->get());
     installPdfReadApi(bro->get());
     installPdfCheckApi(bro->get());
+    installOcrApi(bro->get());
     installDynamicsApi(bro->get());
     installCreatureFlesh(bro->get());
     setUnavailable("verify", "requires main-realm DOM and Engine access");

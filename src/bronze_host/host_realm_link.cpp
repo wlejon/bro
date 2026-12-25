@@ -201,10 +201,11 @@ WebOrigin currentWebOrigin() {
         return origin;
     }
     // An appview is an app of its own: its declared data folder, or a folder
-    // named for it inside its host's.
+    // named for it inside its host's (always there, in a page whose storage is
+    // apart from the app's).
     origin.appDir = c->appDir;
     const engine::AppRuntimeInfo& app = compartmentApp();
-    if (engine::scratchProfileHome().empty() && !app.manifest.id.empty() && !app.dirs.data.empty()) {
+    if (c->storageFolder.empty() && engine::scratchProfileHome().empty() &&!app.manifest.id.empty() && !app.dirs.data.empty()) {
         origin.folder = app.dirs.data;
     } else {
         const std::string host = hostStorageFolder(eng && !eng->appDir().empty() ? eng->appDir() : std::string("."));

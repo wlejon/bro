@@ -7,11 +7,13 @@
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_canvas2d.h"
 #include "bronze_host/host_globals_internal.h"
+#include "bronze_host/host_ocr.h"
 #include "bronze_host/host_pdf_internal.h"
 #include "canvas/canvas_scene.h"
 #include "gfx/cpu.h"
 #include "pdf/read/file.h"
 #include "pdf/read/info.h"
+#include "pdf/read/scan.h"
 #include "pdf/read/structure.h"
 #include "pdf/read/text.h"
 
@@ -331,6 +333,16 @@ Drawn drawPage(const OpenedRef& o, int page, const gfx::Rect& area, const DrawOp
     return out;
 }
 
+/// How far the lines on a page are turned, in degrees clockwise.
+static float skewOf(const OpenedRef& o, int page) {
+    const rd::Page& p = o->doc->pages()[static_cast<size_t>(page)];
+    DrawOptions how;
+    how.scale = 1600 / std::max({p.width(), p.height(), 1.0f});
+    how.annotations = false;
+    const Drawn d = drawPage(o, page, {0, 0, p.width(), p.height()}, how);
+    return rd::skewOf(*d.pixels, d.w, d.h);
+}
+
 Value renderPage(const PageRef& p, Value targetIn, Value opts, const gfx::Rect* region) {
     const ev::Persistent target(targetIn);
     const int first = placeOf(p);
@@ -355,8 +367,13 @@ Value renderPage(const PageRef& p, Value targetIn, Value opts, const gfx::Rect* 
         ev::throwRangeError("page.render: a picture is at most 16384 pixels either way and 128 million in all; choose another scale, or a region");
 
     // Reading the options may have run a script.
+    const bool straighten = flag(opts, "straighten", false), clean = flag(opts, "despeckle", false);
+    if (straighten || clean) how.transparent = false;
     const int number = placeOf(p);
+    const float skew = straighten ? skewOf(p.o, number) : 0;
     const Drawn drawn = drawPage(p.o, number, area, how);
+    if (clean) rd::despeckle(*drawn.pixels, drawn.w, drawn.h, how.scale);
+    if (skew != 0) rd::turn(*drawn.pixels, drawn.w, drawn.h, -skew);
     const auto& pixels = drawn.pixels;
     const int pw = drawn.w, ph = drawn.h;
     if (!ev::isObject(target.get())) {
@@ -489,6 +506,12 @@ Value pageValue(const OpenedRef& o, int index) {
             return l.get();
         });
     });
+    b.def("skew", 0, [p](Value, std::span<const Value>) -> Value {
+        const int n = placeOf(p);
+        // In twentieths of a degree, as it is measured.
+        return ev::fromDouble(std::round(static_cast<double>(skewOf(p.o, n)) * 20) / 20);
+    });
+    b.def("read", 1, [p](Value, std::span<const Value> a) -> Value { return readPage(p, argAt(a, 0)); });
     b.def("render", 2, [p](Value, std::span<const Value> a) -> Value { return renderPage(p, argAt(a, 0), argAt(a, 1), nullptr); });
     definePageEditing(b, p);
     return b.get();

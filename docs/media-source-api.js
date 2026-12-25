@@ -38,7 +38,11 @@
  *   - When the element is given something else the source is closed at once, its
  *     buffers gone; `sourceclose` follows. Another element then finds it empty.
  *
- * Pages only, not Workers.
+ * In a dedicated Worker it is the same, but for how an element gets it: the
+ * worker posts `source.handle`, a MediaSourceHandle, and the page makes that
+ * the element's `srcObject`. A URL made there is of no use to the page. (On the
+ * page `srcObject` also takes a MediaSource itself, or a Blob.) A worker's
+ * tracks are in its SourceBuffers' lists and, as other objects, in the element's.
  *
  * @example
  *   // --- A file in pieces --------------------------------------------------------
@@ -58,6 +62,14 @@
  * @example
  *   // --- One clip after another ----------------------------------------------------
  *   buffer.mode = 'sequence';       // each goes where the last ended
+ *
+ * @example
+ *   // --- Put together in a Worker ----------------------------------------------------
+ *   const source = new MediaSource();                      // in the worker
+ *   postMessage(source.handle, [source.handle]);
+ *   source.onsourceopen = () => { ... };
+ *
+ *   worker.onmessage = (e) => { video.srcObject = e.data; };   // on the page
  */
 
 /**
@@ -83,7 +95,8 @@ class MediaSource extends EventTarget {
    * In seconds: NaN before the first init segment, Infinity for a stream that
    * does not say. It grows with what is appended. Set it while the source is
    * open and no buffer is updating; not to before the start of a frame that is
-   * there (InvalidStateError: `remove()` them first).
+   * there (InvalidStateError: `remove()` them first). An element that is past
+   * the new end seeks to it.
    * @type {number}
    */
   duration;
@@ -140,13 +153,30 @@ class MediaSource extends EventTarget {
   static isTypeSupported(type) {}
 
   /**
-   * False: a Worker has no MediaSource.
+   * True.
    * @readonly
    * @type {boolean}
    */
   static canConstructInDedicatedWorker;
 
+  /**
+   * In a Worker alone: what a page's element plays it by. The same object each
+   * time.
+   * @readonly
+   * @type {MediaSourceHandle}
+   */
+  handle;
+
 }
+
+/**
+ * A Worker's MediaSource, as the page's `srcObject` takes it. Not
+ * constructible. It is posted in the transfer list, once: posting it without,
+ * again, or after an element had it is a DataCloneError. The first element it is
+ * given to plays it; others, and one it was given to after it was posted on,
+ * fail with MediaError code 4.
+ */
+class MediaSourceHandle {}
 
 /**
  * Takes the pieces of one stream. Not constructible.

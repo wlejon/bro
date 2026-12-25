@@ -91,6 +91,7 @@
 #include "dom/event_target.h"
 #include "css/parser.h"
 #include "util/log.h"
+#include "support/debug_script.h"  // bronze's
 #include <unordered_set>
 
 #include <algorithm>
@@ -173,6 +174,7 @@ void fireAnimationFrames() {
                 reportBronzeError("requestAnimationFrame", thrown.get());
             }
         });
+        ev::drainMicrotasks();  // its promise jobs come before the next callback
     }
     if (!waiting.empty()) {
         std::vector<RafEntry> carried;
@@ -228,14 +230,13 @@ void fireAnimationFrames() {
 //     brought to this frame's time and their events sent, as the web's
 //     "update animations and send events" step is (host_web_animations.h).
 //
-//  6. The microtask checkpoint. AFTER rAF, not before: an rAF callback is the
-//     main producer of promise jobs in a render loop — three.js's own
-//     `renderer.setAnimationLoop` body, every `await` an app puts in its frame
-//     function — and draining before it would leave every one of those jobs
-//     queued until the next frame. That is not merely late: each frame would
-//     run the PREVIOUS frame's continuations against this frame's state, and a
-//     rejection thrown in the last rAF before shutdown would never be reported
-//     at all, because quiescence would never be reached again.
+//     Every task, timer and rAF callback has its microtask checkpoint right
+//     after it, before the next one runs.
+//
+//  6. The microtask checkpoint of the frame, whatever queued the jobs, AFTER
+//     rAF: a job left here would run in the next frame, against that frame's
+//     state, and a rejection of the last frame before shutdown would never be
+//     reported at all.
 //
 //  6b. The observer pass — ResizeObserver, then IntersectionObserver
 //     (js/observers.js, over host_observer_hooks.cpp). After the checkpoint,
@@ -821,6 +822,8 @@ void resetGlobalExpandos() {
         const auto& baseList = hostContext().baselineGlobalProps;
         std::unordered_set<std::string> baseline(baseList.begin(), baseList.end());
         for (const auto& key : names) {
+            // The debugger's is bronze's, made once for the realm.
+            if (key == bronze::kDebuggerGlobal) continue;
             if (baseline.find(key) == baseline.end()) clearGlobalProp(key);
         }
     }

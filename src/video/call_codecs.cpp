@@ -13,6 +13,14 @@ namespace bro::video {
 
 namespace {
 
+std::unique_ptr<VideoDecoder> callDecoder(Codec codec) {
+    if (codec == Codec::VP8 || codec == Codec::VP9) return createVpxDecoder(codec, true);
+    if (codec == Codec::AV1) return createCallAv1Decoder();
+    TrackInfo track;
+    track.codec = codec;
+    return createVideoDecoder(track);
+}
+
 class CallPictures final : public CodecWork {
 public:
     CallPictures(Codec codec, std::function<void(PictureRef, int64_t)> picture, std::function<void()> lost)
@@ -20,7 +28,7 @@ public:
 
     bool run(CodecJob& job, const CodecSink& sink, std::string& error) override {
         if (job.kind != CodecJob::Kind::Chunk || (astray_ && !job.key)) return true;
-        if (!decoder_ && !(decoder_ = createVpxDecoder(codec_, true))) {
+        if (!decoder_ && !(decoder_ = callDecoder(codec_))) {
             error = "nothing here decodes this codec";
             return false;
         }
@@ -30,6 +38,9 @@ public:
         packet.pts = job.timestampUs * 1000;
         packet.data = std::make_shared<std::vector<uint8_t>>(std::move(job.bytes));
         astray_ = !decoder_->decode(packet) || decoder_->needsKeyframe();
+        // In a call pictures come in the order they are shown in: none is
+        // held back until a later one says so.
+        if (codec_ == Codec::H264) decoder_->drain();
         VideoFrame f;
         while (!sink.stopping() && decoder_->nextFrame(f))
             if (!astray_) picture_(pictureOfFrame(f), f.pts / 1000);

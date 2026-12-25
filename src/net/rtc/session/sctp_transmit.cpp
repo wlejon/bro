@@ -127,9 +127,10 @@ SctpAssociation::Append SctpAssociation::appendLost(ByteWriter& w, size_t& from,
     if (from == outstanding_.size()) return Append::Nothing;
     OutChunk& chunk = outstanding_[from];
     if (w.size() + chunk.wire > config_.mtu) return Append::NoRoom;
-    if (!pastWindow && (flight_ >= cwnd_ || !windowOpen(chunk.wire))) return Append::Nothing;
+    if (!pastWindow && (flight_ >= congestion_.window() || !windowOpen(chunk.wire))) return Append::Nothing;
     chunk.state = ChunkState::InFlight;
     chunk.sentAt = now;
+    chunk.path = congestion_.sent(flight_, now);
     chunk.floor = ackedTsn_ + outstanding_.size();
     chunk.missing = 0;
     ++chunk.sends;
@@ -140,7 +141,7 @@ SctpAssociation::Append SctpAssociation::appendLost(ByteWriter& w, size_t& from,
 }
 
 SctpAssociation::Append SctpAssociation::appendNew(ByteWriter& w, double now) {
-    if (outstanding_.size() >= kMaxOutstanding || flight_ >= cwnd_) return Append::Nothing;
+    if (outstanding_.size() >= kMaxOutstanding || flight_ >= congestion_.window()) return Append::Nothing;
     OutStream* const stream = nextStream(now);
     if (stream == nullptr || outstanding_.size() >= kMaxOutstanding) return Append::Nothing;
     const uint16_t id = midMessage_ ? *midMessage_ : ready_.begin()->second;
@@ -165,6 +166,7 @@ SctpAssociation::Append SctpAssociation::appendNew(ByteWriter& w, double now) {
     chunk.message = message.id;
     chunk.tsn = chunk.floor = ackedTsn_ + 1 + outstanding_.size();
     chunk.sentAt = now;
+    chunk.path = congestion_.sent(flight_, now);
     chunk.ppid = message.ppid;
     chunk.mid = message.unordered && !interleaved_ ? 0 : message.mid;
     chunk.fsn = message.fsn++;
@@ -196,7 +198,7 @@ void SctpAssociation::flush(double now) {
     if (mayTransmit()) {
         if (flight_ == 0 && now - lastDataAt_ > rto()) {
             // After a silence the path is not what it was.
-            cwnd_ = std::max(cwnd_ / 2, std::min(cwnd_, 4 * config_.mtu));
+            congestion_.rested();
             lastDataAt_ = now;
         }
         prepareReset(now);
@@ -244,6 +246,7 @@ void SctpAssociation::flush(double now) {
         packets_.push_back(finishPacket(w));
     }
     if (mayTransmit()) {
+        if (flight_ < congestion_.window()) congestion_.nothingMore(flight_);
         if (!outstanding_.empty() && dataTimer_ == kNever) dataTimer_ = now + rto();
         // The last message of a stream may just have gone out.
         if (!resetWanted_.empty() && !resetRequest_) {
@@ -272,6 +275,7 @@ void SctpAssociation::acked(OutChunk& chunk, double now) {
         newestAcked_ = chunk.tsn;
         // One sent twice does not say which of the two was answered.
         rttSample_ = chunk.sends == 1 ? now - chunk.sentAt : -1;
+        newestPath_ = chunk.path;
     }
 }
 
@@ -280,7 +284,6 @@ void SctpAssociation::onSack(const Sack& sack, bool withGaps, double now) {
     if (cumulative < ackedTsn_) return;                        // overtaken by a later one
     if (cumulative > ackedTsn_ + outstanding_.size()) return;  // of what was never sent
 
-    const size_t flightBefore = flight_;
     const bool advanced = cumulative > ackedTsn_;
     newlyAcked_ = 0;
     newestAcked_ = 0;
@@ -329,26 +332,10 @@ void SctpAssociation::onSack(const Sack& sack, bool withGaps, double now) {
     }
     if (advanced) backoff_ = 0;
 
-    if (advanced && recovering_ && ackedTsn_ >= recoverTo_) {
-        recovering_ = false;
-        partialAcked_ = 0;
-    }
-    if (advanced && !recovering_ && newlyAcked_ > 0) {
-        // Only a window that was used says anything about a larger one.
-        const bool used = flightBefore + config_.mtu >= cwnd_;
-        if (cwnd_ <= ssthresh_) {
-            if (used) cwnd_ += std::min(newlyAcked_, config_.mtu);
-        } else {
-            partialAcked_ += newlyAcked_;
-            if (partialAcked_ >= cwnd_) {
-                partialAcked_ -= cwnd_;
-                if (used) cwnd_ += config_.mtu;
-            }
-        }
-        if (flight_ == 0) partialAcked_ = 0;
-    }
+    if (advanced && recovering_ && ackedTsn_ >= recoverTo_) recovering_ = false;
 
     // A chunk is lost when three SACKs tell of later ones and not of it.
+    const size_t before = flight_;
     bool lostSome = false;
     for (size_t i = 0; i < std::min(reported, outstanding_.size()); ++i) {
         OutChunk& chunk = outstanding_[i];
@@ -362,12 +349,10 @@ void SctpAssociation::onSack(const Sack& sack, bool withGaps, double now) {
         if (!recovering_) {
             recovering_ = true;
             recoverTo_ = ackedTsn_ + outstanding_.size();
-            ssthresh_ = std::max(cwnd_ / 2, 4 * config_.mtu);
-            cwnd_ = ssthresh_;
-            partialAcked_ = 0;
         }
         fastPacket_ = true;
     }
+    congestion_.told({newlyAcked_, before - flight_, rttSample_ >= 0 ? &newestPath_ : nullptr, rttSample_}, now);
 
     updateForward(now);
     if (outstanding_.empty()) dataTimer_ = kNever;
@@ -378,9 +363,7 @@ void SctpAssociation::onRetransmitTimeout(double now) {
     dataTimer_ = kNever;
     if (outstanding_.empty()) return;
     if (failedOnceMore("the other end does not answer")) return;
-    ssthresh_ = std::max(cwnd_ / 2, 4 * config_.mtu);
-    cwnd_ = config_.mtu;
-    partialAcked_ = 0;
+    congestion_.timedOut();
     recovering_ = false;
     // Giving up on a message may add a chunk at the end, which is not in flight.
     for (size_t i = 0; i < outstanding_.size(); ++i) {

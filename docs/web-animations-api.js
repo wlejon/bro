@@ -337,7 +337,9 @@ el.getAnimations();        // Animation[] for this element (running/paused +
                            // class change just started is listed.
 document.getAnimations();  // the whole document: CSS transitions, then CSS
                            // animations, each by the tree order of their
-                           // elements, then script animations by creation
+                           // elements, then script animations by creation.
+                           // Without those in shadow trees:
+root.getAnimations();      // a ShadowRoot's own, in the same order
 
 // ── Interplay ────────────────────────────────────────────────────────────────
 //

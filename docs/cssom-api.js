@@ -89,10 +89,10 @@
  * filter, backdrop-filter, clip-path, mask, mix-blend-mode, `isolation:
  * isolate`, paint containment or a content-visibility. `backface-visibility:
  * hidden` leaves out a box turned away, by the transforms of its 3D rendering
- * context, though not the planes in one that keeps depth. `::before` and
- * `::after` lie in their element's plane, turned in it but not in depth, and
- * show from both sides. A canvas or a 3D scene composites over its bounding
- * rectangle, not turned.
+ * context, though not the planes in one that keeps depth. A `::before` or
+ * `::after` with a transform or a hidden back is a plane as a child is, though
+ * what is hit there is found by the element's own planes. A canvas or a 3D
+ * scene composites over its bounding rectangle, not turned.
  *
  * `details::details-content` styles the box round what a <details> shows besides
  * its summary: a block, `content-visibility: hidden` while closed. With
@@ -107,11 +107,12 @@
  * `::scroll-marker-group` box beside it, with an `item::scroll-marker` for each
  * element inside that gives one `content`: a click scrolls to the item, and the
  * marker of the item scrolled to is `:target-current` (those round it
- * `:target-before` and `:target-after`). In an element with
+ * `:target-before` and `:target-after`); the arrow keys go from one marker to
+ * the next. In an element with
  * `scroll-target-group: auto` the links to `#ids` match those too. Events on a
  * marker are the item's, on a button the scroller's. The page's own scroller has
- * no such boxes, their `content` takes strings and attr(), and they have no
- * transitions.
+ * no such boxes, their `content` takes strings, attr() and counters (a marker's
+ * from its scroller down), and they have no transitions.
  *
  * Leaving the top layer: with `transition: opacity .2s, display .2s
  * allow-discrete, overlay .2s allow-discrete` a dialog or popover stays shown,
@@ -145,10 +146,17 @@
  * - A character the first family lacks is looked for in the ones named after it,
  *   then in the system's fonts.
  * - `font-variant` with its longhands (`-ligatures`, `-caps`, `-numeric`,
- *   `-east-asian`, `-position`, `-alternates: historical-forms`) selects the
- *   font's own forms. Small capitals a font has none of are its capitals at 0.7
- *   of the size. `font-synthesis` (`-weight`, `-style`, `-small-caps`) turns off
- *   made bold, slant and small capitals.
+ *   `-east-asian`, `-position`, `-alternates`) selects the font's own forms; the
+ *   names in `font-variant-alternates: styleset(nice)` are those an
+ *   `@font-feature-values` rule gives the family. Small capitals a font has none
+ *   of are its capitals at 0.7 of the size. `font-synthesis` (`-weight`,
+ *   `-style`, `-small-caps`) turns off made bold, slant and small capitals.
+ * - `font-size-adjust: 0.5` (or `cap-height 0.7`, `ch-width`, `ic-width`,
+ *   `ic-height`, `from-font`) sizes each font so that its x-height is that much
+ *   of the font size, those a missing character is found in too.
+ * - `font-palette` (`light`, `dark`, or the `--name` of an
+ *   `@font-palette-values` rule for the family) picks the colours of a COLR
+ *   font. There is no `palette-mix()`.
  * - `new FontFace(family, source, descriptors)`: `source` a font file's
  *   bytes (ArrayBuffer or a view; loaded at once, `status` 'loaded' or 'error')
  *   or `url(...)`, read by `load()`. `loaded` is a Promise of the face, rejected

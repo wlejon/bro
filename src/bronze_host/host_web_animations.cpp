@@ -5,6 +5,7 @@
 #include "bronze_host/host_brokit.h"
 #include "bronze_host/host_class.h"
 #include "bronze_host/host_compartment.h"
+#include "bronze_host/host_document.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_node.h"
@@ -768,23 +769,28 @@ void decorateElementWebAnimations(ObjectBuilder& b) {
     });
 }
 
-void decorateDocumentWebAnimations(ObjectBuilder& b) {
+Value animationsIn(dom::Document* doc, const dom::ShadowRoot* root) {
+    engine::Engine* eng = hostEngine();
+    if (!eng || !doc) return makeEmptyArray();
+    eng->flushLayoutForRead(doc);
+    dom::WebAnimationManager& mgr = eng->webAnimationManagerFor(doc);
+    std::vector<uint64_t> ids = mgr.allAnimations(eng->clock().now());
+    // Of this tree's elements: one in a shadow tree is its root's to list.
+    std::erase_if(ids, [&](uint64_t id) {
+        const dom::WebAnimation* rec = mgr.find(id);
+        const dom::Element* on = rec ? mgr.resolveElement(*rec) : nullptr;
+        return !on || on->document() != doc || on->containingShadowRoot() != root;
+    });
+    return hostArrayOf(ids.size(), [&ids](size_t i) { return wrapAnimation(ids[i]); });
+}
+
+void decorateDocumentWebAnimations(ObjectBuilder& b, dom::Document* fixed) {
     b.accessor("timeline", [](Value, std::span<const Value>) {
         return documentTimelineValue();
     }, nullptr);
 
-    b.def("getAnimations", 0, [](Value, std::span<const Value>) {
-        engine::Engine* eng = hostEngine();
-        if (!eng) return makeEmptyArray();
-        // The animations of the document whose script asks (an iframe's, a
-        // window's, the app's).
-        dom::Document* doc = currentHostDocument();
-        if (!doc) doc = eng->document();
-        if (doc) eng->flushLayoutForRead(doc);
-        auto ids = eng->webAnimationManagerFor(doc).allAnimations(eng->clock().now());
-        return hostArrayOf(ids.size(), [&ids](size_t i) {
-            return wrapAnimation(ids[i]);
-        });
+    b.def("getAnimations", 0, [fixed](Value, std::span<const Value>) {
+        return animationsIn(documentFor(fixed), nullptr);
     });
 }
 

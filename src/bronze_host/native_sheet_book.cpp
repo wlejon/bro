@@ -704,10 +704,19 @@ void decorateBook(ObjectBuilder& p) {
             return ev::throwError("sheet '" + b.book.sheets[s]->name + "' is damaged: " + err);
         return ev::fromUtf8(rest);
     });
-    p.def("beginWrite", 0, [](Value self, std::span<const Value>) -> Value {
+    p.def("setLinks", 1, [](Value self, std::span<const Value> a) -> Value {  // how many other workbooks it names
+        bookOf(self).book.links = static_cast<uint32_t>(std::clamp(numAt(a, 0), 0.0, 65535.0));
+        return ev::undefined();
+    });
+    p.def("beginWrite", 1, [](Value self, std::span<const Value> a) -> Value {  // (the metadata of a formula that spills)
         HostBook& b = bookOf(self);
         b.writer = std::make_unique<SheetWriter>(b.book);
+        if (ev::isNumber(argAt(a, 0))) b.writer->dynamic = static_cast<uint32_t>(std::max(0.0, numAt(a, 0)));
         return ev::undefined();
+    });
+    p.def("spilled", 0, [](Value self, std::span<const Value>) -> Value {  // whether one was written, before the strings are
+        const HostBook& b = bookOf(self);
+        return ev::fromBool(b.writer && b.writer->spilled);
     });
     p.def("sheetPart", 3, [](Value self, std::span<const Value> a) -> Value {  // (sheet, before, after)
         HostBook& b = bookOf(self);

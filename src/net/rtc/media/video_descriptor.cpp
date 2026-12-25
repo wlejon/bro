@@ -1,5 +1,7 @@
 #include "net/rtc/media/video_descriptor.h"
 
+#include "net/rtc/media/video_units.h"
+
 #include <algorithm>
 
 namespace bro::net::rtc {
@@ -128,13 +130,48 @@ void addStructure(ByteBuffer& b, const FrameLayers& l) {
 
 std::optional<VideoDescriptor> VideoDescriptor::read(VideoPayload kind, ByteView payload) {
     if (payload.empty()) return std::nullopt;
-    return kind == VideoPayload::Vp8 ? readVp8(payload) : readVp9(payload);
+    switch (kind) {
+        case VideoPayload::Vp8: return readVp8(payload);
+        case VideoPayload::Vp9: return readVp9(payload);
+        case VideoPayload::H264: return readH264(payload);
+        case VideoPayload::Av1: return readAv1(payload);
+    }
+    return std::nullopt;
+}
+
+VideoPayload videoPayloadOf(const RtpCodec& codec) {
+    return codec.isNamed("VP9")    ? VideoPayload::Vp9
+           : codec.isNamed("H264") ? VideoPayload::H264
+           : codec.isNamed("AV1")  ? VideoPayload::Av1
+                                   : VideoPayload::Vp8;
+}
+
+const char* payloadName(VideoPayload kind) {
+    switch (kind) {
+        case VideoPayload::Vp8: break;
+        case VideoPayload::Vp9: return "VP9";
+        case VideoPayload::H264: return "H264";
+        case VideoPayload::Av1: return "AV1";
+    }
+    return "VP8";
+}
+
+ByteBuffer joinFrame(VideoPayload kind, const std::vector<ByteView>& pieces) {
+    if (kind == VideoPayload::H264) return joinH264(pieces);
+    if (kind == VideoPayload::Av1) return joinAv1(pieces);
+    ByteBuffer out;
+    size_t size = 0;
+    for (const ByteView p : pieces) size += p.size();
+    out.reserve(size);
+    for (const ByteView p : pieces) addBytes(out, p);
+    return out;
 }
 
 std::vector<ByteBuffer> packetizeFrame(VideoPayload kind, ByteView frame, bool key, const FrameLayers& layers,
                                        const PictureNumbers& numbers, size_t most) {
     std::vector<ByteBuffer> out;
-    if (frame.empty()) return out;
+    if (kind == VideoPayload::H264) return packetizeH264(frame, most);
+    if (frame.empty() || kind == VideoPayload::Av1) return out;
     const bool layered = layers.temporalCount > 1 || layers.spatialCount > 1;
     const bool structure = kind == VideoPayload::Vp9 && key && layers.spatial == 0 && layers.widths[0] != 0;
     const size_t header = (kind == VideoPayload::Vp8 ? 4 : 3) + (layered ? 2 : 0);

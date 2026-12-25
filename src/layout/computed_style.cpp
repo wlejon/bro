@@ -75,7 +75,6 @@ constexpr std::pair<const char*, const char*> kUntracked[] = {
     {"background-repeat", "repeat"}, {"background-size", "auto"},
     {"background-origin", "padding-box"}, {"background-clip", "border-box"},
     {"list-style-image", "none"}, {"text-emphasis-style", "none"}, {"font-kerning", "auto"},
-    {"font-size-adjust", "none"},
     {"column-width", "auto"}, {"column-count", "auto"}, {"outline-style", "none"},
     {"outline-width", "medium"}, {"transition-property", "all"}, {"transition-duration", "0s"},
     {"transition-timing-function", "ease"}, {"transition-delay", "0s"},
@@ -285,6 +284,7 @@ std::string longhandValue(dom::Element* el, const std::string& prop, ShapedTextM
         const bool container = display == "grid" || display == "inline-grid";
         return computedGridValue(prop, value, fontSize > 0 ? fontSize : 16.0f, container ? usedBox : kNoBox);
     }
+    if (std::string resolved; computedSvgValue(el, prop, value, style, pseudo, resolved)) return resolved;
     if (std::string resolved; computedTransform(el, prop, value, style, usedBox, pseudo, resolved)) return resolved;
     if (prop == "font-stretch") {
         const auto percent = htmlayout::css::fontStretchOf(value);
@@ -556,8 +556,21 @@ std::string longhandValue(dom::Element* el, const std::string& prop, ShapedTextM
     // `currentcolor` (the initial value of the border, outline, decoration and
     // rule colours) resolves to the element's own `color`, as Chrome reports it;
     // so does caret-color's `auto`.
-    if ((prop == "fill" || prop == "stroke") && !value.empty() && value != "none" && value.find("url(") == std::string::npos)
-        value = resolveColorToRgb(value);
+    if ((prop == "fill" || prop == "stroke") && !value.empty() && value != "none") {
+        // What comes after a url() is a colour too, or none.
+        size_t at = 0;
+        if (value.starts_with("url(")) {
+            const size_t quoted = value.size() > 4 && (value[4] == '"' || value[4] == '\'') ? value.find(value[4], 5) : 4;
+            const size_t close = quoted == std::string::npos ? std::string::npos : value.find(')', quoted);
+            at = close == std::string::npos ? close : value.find_first_not_of(' ', close + 1);
+        }
+        if (at != std::string::npos) {
+            std::string color = value.substr(at);
+            if (util::toLower(color) == "currentcolor")
+                if (const auto own = style.find("color"); own != style.end()) color = own->second;
+            if (color != "none") value = value.substr(0, at) + resolveColorToRgb(color);
+        }
+    }
     if (isColorProperty(prop)) {
         std::string lower = value;
         for (auto& ch : lower) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));

@@ -84,6 +84,16 @@ struct ConnectionConfig {
 const std::vector<RtpCodec>& rtcAudioCodecs();
 const std::vector<RtpCodec>& rtcVideoCodecs();
 const std::vector<HeaderExtension>& rtcHeaderExtensions();
+/// Those, and what only pictures have.
+const std::vector<HeaderExtension>& rtcVideoExtensions();
+
+/// What this machine can do besides VP8 and VP9.
+struct VideoAbilities {
+    bool h264 = false, h264Sends = false;   // decode it; and encode it, too
+    bool av1 = false;                       // decode it
+};
+/// Before the first connection, and on the thread that asks for the codecs.
+void setVideoAbilities(const VideoAbilities& can);
 
 class Connection {
 public:

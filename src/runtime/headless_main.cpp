@@ -35,13 +35,14 @@ int bro::runtime::runHeadlessMain(int argc, char* argv[]) {
     hooks.attachProfile = &bro::bronze_host::attachProfile;
     hooks.finishProfile = &bro::bronze_host::finishHeadlessProfile;
     hooks.compareProfiles = &bro::bronze_host::compareProfileFiles;
-    int devToolsPort = 0;  // runHeadless returns, or exits, before it goes
+    int devToolsPort = -1;  // none; runHeadless returns, or exits, before it goes
     hooks.requestDevTools = [&devToolsPort](const std::string& port) {
         if (!bro::cdp::parsePort(port, devToolsPort)) return false;
         bro::cdp::request();
         return true;
     };
-    hooks.serveDevTools = [&devToolsPort](bro::engine::Engine& engine) { return bro::cdp::start(engine, devToolsPort); };
+    hooks.requestDevToolsPipe = &bro::cdp::requestPipe;
+    hooks.serveDevTools =[&devToolsPort](bro::engine::Engine& engine) { return bro::cdp::start(engine, devToolsPort); };
     hooks.runForDevTools = [](bro::engine::Engine& engine) { bro::cdp::runUntilClosed(engine); };
     hooks.beforeExit = [] {
         bro::bronze_host::endSlowRunWatch();

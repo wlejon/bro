@@ -261,6 +261,7 @@ void Interpreter::form(const Object& o, const Object& resources, const gfx::Matr
     if (b.size() >= 4) {
         box = gfx::Rect{static_cast<float>(b[0]), static_cast<float>(b[1]), static_cast<float>(b[2]), static_cast<float>(b[3])}.sorted();
         if (canvas_) canvas_->clipRect(box);
+        recordClip(gfx::Path().addRect(box), s_.ctm);
     }
     // A transparency group is mixed with what is below as one thing.
     const bool grouped = drawing() && doc_.at(group, "S").isName("Transparency") &&
@@ -282,7 +283,9 @@ void Interpreter::form(const Object& o, const Object& resources, const gfx::Matr
             canvas_->setMatrix(view_ * s_.ctm);
             if (!box.empty()) layer.bounds = box;
             canvas_->saveLayer(layer);
+            recordGroup(layer.alpha, s_.blend);
             inside();
+            recordGroupEnd();
             canvas_->restore();
             s_ = outer;
         });

@@ -9,8 +9,8 @@
  * This says what there is, and where bro has something to say of its own.
  *
  * Where: the app's own page. A Worker, an iframe and an <appview> have no
- * `navigator.gpu`, and `offscreenCanvas.getContext('webgpu')` is null (the log
- * says so). Without a GPU (`bro-headless --no-gpu`) requestAdapter() answers null.
+ * `navigator.gpu`, and in a Worker `offscreenCanvas.getContext('webgpu')` is
+ * null (the log says so). Without a GPU (`bro-headless --no-gpu`) requestAdapter() answers null.
  *
  * Adapter: there is one, whatever `powerPreference` asks. `requestAdapter()`
  * answers null for `forceFallbackAdapter` unless the GPU is a software one.
@@ -36,6 +36,12 @@
  * until the canvas has been composited, so one that is not on the page keeps
  * the same texture. `toneMapping: { mode: 'extended' }` is taken, and
  * getConfiguration() answers 'standard', which is what is shown.
+ *
+ * An OffscreenCanvas of the page has the context too. Its picture is read back
+ * from the GPU for whatever takes it, the `<canvas>` it draws included
+ * (transferControlToOffscreen), so a `<canvas>`'s own context is the faster one.
+ * Its texture lasts until transferToImageBitmap(), or, of one that draws a
+ * `<canvas>`, until the frame ends.
  *
  * Speed: the calls of a pass (setPipeline, setBindGroup, draw) and writeBuffer
  * allocate nothing. The create*PipelineAsync calls compile on a thread of
@@ -398,7 +404,7 @@ class GPUComputePassEncoder {
 }
 
 /**
- * `canvas.getContext('webgpu')`. Its `canvas` is the element.
+ * `canvas.getContext('webgpu')`. Its `canvas` is the element or OffscreenCanvas.
  */
 class GPUCanvasContext {
 

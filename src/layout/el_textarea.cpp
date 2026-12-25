@@ -294,14 +294,15 @@ KeyHandleResult ElTextarea::handleKeyDown(dom::Element* el, int keycode, int mod
             r.dispatchInput = true;
             r.inputType = "deleteContentBackward";
         } else if (pos > 0) {
-            int prev = utf8Prev(val, pos);
+            const bool byWord = platform::deletesByWord(mod);
+            int prev = byWord ? wordDeleteEdge(val, pos, /*back=*/true) : utf8Prev(val, pos);
             r.inputData = val.substr(prev, pos - prev);
             val.erase(prev, pos - prev);
             setCursorPos(prev);
             dom::setEditText(el, val);
             r.dispatchInput = true;
-            r.inputType = "deleteContentBackward";
-            kind = TextUndoStack::Kind::Backspace;
+            r.inputType = byWord ? "deleteWordBackward" : "deleteContentBackward";
+            if (!byWord) kind = TextUndoStack::Kind::Backspace;
         }
         r.handled = true;
     } else if (keycode == platform::kc::Delete) {
@@ -311,13 +312,14 @@ KeyHandleResult ElTextarea::handleKeyDown(dom::Element* el, int keycode, int mod
             r.dispatchInput = true;
             r.inputType = "deleteContentForward";
         } else if (pos < len) {
-            int next = utf8Next(val, pos);
+            const bool byWord = platform::deletesByWord(mod);
+            int next = byWord ? wordDeleteEdge(val, pos, /*back=*/false) : utf8Next(val, pos);
             r.inputData = val.substr(pos, next - pos);
             val.erase(pos, next - pos);
             dom::setEditText(el, val);
             r.dispatchInput = true;
-            r.inputType = "deleteContentForward";
-            kind = TextUndoStack::Kind::DeleteForward;
+            r.inputType = byWord ? "deleteWordForward" : "deleteContentForward";
+            if (!byWord) kind = TextUndoStack::Kind::DeleteForward;
         }
         r.handled = true;
     } else if (keycode == platform::kc::Return || keycode == platform::kc::KpEnter) {

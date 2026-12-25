@@ -95,7 +95,7 @@ PseudoId viewTransitionPseudo(std::string_view text) {
     if (open == std::string_view::npos || text.back() != ')') return PseudoId::None;
     const std::string_view part = text.substr(0, open);
     if (part != "view-transition-group" && part != "view-transition-image-pair" &&
-        part != "view-transition-old" && part != "view-transition-new")
+        part != "view-transition-group-children" && part != "view-transition-old" && part != "view-transition-new")
         return PseudoId::None;
     std::string_view name = text.substr(open + 1, text.size() - open - 2);
     while (!name.empty() && name.front() == ' ') name.remove_prefix(1);

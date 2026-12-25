@@ -167,17 +167,11 @@ void installBrokitGlobals(engine::Engine& engine) {
     bk::setHostTaskPoster(postHostTask);
 
     util::setObjectURLResolver([](const std::string& url) -> std::shared_ptr<const util::ObjectURLData> {
-        bronze::Value blob = ev::undefined();
-        if (!bk::blobByObjectURL(url, &blob)) return nullptr;
-        const uint8_t* data = nullptr;
-        size_t len = 0;
-        std::string type;
-        bk::blobBytes(blob, &data, &len, &type);
+        // One made in a worker too; and any thread may ask.
+        const std::shared_ptr<const bk::BlobSnapshot> blob = bk::objectURLSnapshot(url);
+        if (!blob) return nullptr;
         auto out = std::make_shared<util::ObjectURLData>();
-        if (data && len > 0) {
-            out->bytes.assign(data, data + len);
-        }
-        out->type = std::move(type);
+        bk::readBlobSnapshot(*blob, out->bytes, out->type);
         return out;
     });
 

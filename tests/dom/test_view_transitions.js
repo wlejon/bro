@@ -108,6 +108,33 @@ assert(keptDone.name === '', 'for both');
 refuse(new Error('no'));
 assert(waitUntil(() => keptDone.name === 'resolved') && document.activeViewTransition === null, 'and then ends');
 
+// A group in another's (view-transition-group): placed by it, moved and
+// clipped with it.
+const box = document.createElement('div');
+box.id = 'box';
+box.innerHTML = '<div id="dot"></div>';
+const nesting = document.createElement('style');
+nesting.textContent = '#box { position: absolute; left: 0; top: 520px; width: 100px; height: 40px; view-transition-name: box; view-transition-group: contain; }' +
+    '#box.on { left: 200px; }' +
+    '#dot { position: absolute; left: 80px; top: 10px; width: 40px; height: 20px; background: rgb(255,0,0); view-transition-name: dot; }' +
+    '::view-transition-group-children(box) { overflow: clip; }';
+document.head.appendChild(nesting);
+document.body.appendChild(box);
+flush();
+const nested = document.startViewTransition(() => { box.className = 'on'; }), nestedReady = rejection(nested.ready);
+assert(waitUntil(() => nestedReady.name === 'resolved'), 'a nested one runs');
+for (const a of document.getAnimations()) { a.pause(); a.currentTime = 500; }
+flush();
+const places = (name) => (pseudo(name).transform.match(/-?[\d.]+/g) || []).slice(-2).map(Number);
+assert(near(places('group(box)'), [100, 20]) && near(places('group(dot)'), [80, 10]),
+       'one moves, the other stays in it: ' + places('group(box)') + ' / ' + places('group(dot)'));
+assert(near(rgb(190, 40), [255, 0, 0]), 'painted where the outer one is: ' + rgb(190, 40));
+assert(near(rgb(210, 40), [255, 255, 255]), 'and clipped by it: ' + rgb(210, 40));
+nested.skipTransition();
+box.remove();
+nesting.remove();
+flush();
+
 let threw = '';
 try { document.startViewTransition(5); } catch (e) { threw = e.name; }
 assert(threw === 'TypeError', threw);

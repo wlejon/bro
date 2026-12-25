@@ -131,6 +131,7 @@ void ElVideo::unload() {
 
 std::string ElVideo::sourceOf(const dom::Element* el) {
     if (!el) return "";
+    if (const ElVideo* v = el->videoControl(); v && !v->given_.empty()) return v->given_;
     if (el->hasAttribute("src")) return el->getAttribute("src");
     for (const dom::Node* kid : el->childNodes()) {
         const auto* source = kid->nodeType() == dom::NodeType::Element ? static_cast<const dom::Element*>(kid) : nullptr;
@@ -150,7 +151,7 @@ bool ElVideo::failLoad(const std::string& why) {
 }
 
 bool ElVideo::load(const std::string& path) {
-    if (live_) return true;  // srcObject wins over src
+    if (live_ || (!given_.empty() && path != given_)) return true;  // srcObject wins over src
     // The load algorithm starts over from HAVE_NOTHING: a source that fails
     // to open must not leave the previous file's readyState, duration and
     // size describing the element.

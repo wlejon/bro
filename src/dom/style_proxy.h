@@ -17,6 +17,11 @@ public:
     const std::string& cssText() const;
     void setCssText(const std::string& text);
 
+    // The `style` attribute: the text it was given for as long as no
+    // declaration has been changed since, then the declarations' own.
+    const std::string& attributeText() const { return asGiven_ ? given_ : cssText(); }
+    void setAttributeText(const std::string& text);
+
     bool empty() const { return properties_.empty(); }
     size_t size() const { return properties_.size(); }
     const StringFlatMap& properties() const { return properties_; }
@@ -32,10 +37,16 @@ private:
     void put(const std::string& name, const std::string& value);
     bool erase(const std::string& name);
     void noteIfForcedInherit(const std::string& name);
-    void invalidateCssText() { cssTextDirty_ = true; }
+    void parse(const std::string& text);
+    void invalidateCssText() {
+        cssTextDirty_ = true;
+        asGiven_ = false;
+    }
 
     StringFlatMap properties_;
     Element* owner_;
+    std::string given_;
+    bool asGiven_ = false;
     mutable std::string cssTextCache_;
     mutable bool cssTextDirty_ = true;
 };

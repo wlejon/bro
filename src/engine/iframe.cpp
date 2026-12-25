@@ -483,7 +483,10 @@ void Iframes::show(dom::Element* el, SubDocSource& source) {
 
     runSubDocScripts(ref, source, &engine, /*isChild=*/true);
 
-    finishSubDocLoad(ref, source, engine.renderer(), engine.audioEngineSource(), *engine.textMetrics());
+    // (Not for an app its own scripts already had stopped.)
+    engine.hostBridge().runAsDocument(engine, ref.document.get(), [&] {
+        finishSubDocLoad(ref, source, engine.renderer(), engine.audioEngineSource(), *engine.textMetrics());
+    });
 
     LOG_INFO("iframe: loaded sub-document '%s' (%dx%d, id=%llu)",
              source.appDir.c_str(), dp->boxW, dp->boxH,

@@ -22,6 +22,9 @@ class Element;
 /// The lower-case local tag name ("button", "input").
 std::string lowerTagName(const Element* el);
 
+/// Whether `el` is a MathML <math>, the whole of a formula.
+bool isFormula(const Element* el);
+
 /// The element's ARIA role, explicit or implicit; "" for none.
 std::string accessibleRole(const Element* el);
 

@@ -232,13 +232,15 @@
         });
     };
     const sqrefOf = (xml) => (/\ssqref="([^"]*)"/.exec(xml) || ['', ''])[1];
+    // Extensions without their newer rules of a kind that touch a range.
+    const without = (list, kind, ref) => list.map((x) => P.extRules(x, kind, (m) => touches((/sqref>([^<]*)</.exec(m) || ['', ''])[1], ref) ? '' : m)).filter((x) => x);
 
     const define = (members) => Object.defineProperties(Sheet.prototype, Object.getOwnPropertyDescriptors(members));
     define({
         highlight(ref, rule) {
             const area = P.needRef(ref);
             let last = 0;
-            for (const xml of this._rules) for (const m of xml.matchAll(/\spriority="(\d+)"/g)) last = Math.max(last, Number(m[1]));
+            for (const xml of [...this._rules, ...this._ext]) for (const m of xml.matchAll(/\spriority="(\d+)"/g)) last = Math.max(last, Number(m[1]));
             this._rules.push(el('conditionalFormatting', { sqref: P.areaName(area) }, ruleXml(this, area, rule, last + 1)));
             return this;
         },
@@ -252,6 +254,7 @@
         },
         clearHighlights(ref) {
             this._rules = this._rules.filter((xml) => !touches(sqrefOf(xml), ref));
+            this._ext = without(this._ext, 'conditionalFormatting', ref);
             return this;
         },
         validate(ref, rule) {
@@ -261,6 +264,7 @@
         get validations() { return this._validations.map((xml) => readValidation(xml, this)); },
         clearValidations(ref) {
             this._validations = this._validations.filter((xml) => !touches(sqrefOf(xml), ref));
+            this._ext = without(this._ext, 'dataValidation', ref);
             return this;
         },
     });

@@ -139,7 +139,7 @@ void settleWindows(Host& h) {
 
 std::string Host::targetInfo(const std::string& targetId) const {
     Session::Kind kind = Session::Kind::Page;
-    std::string title = title_, url = url_.empty() ? std::string("bro://app/") : url_;
+    std::string title = title_, url = url_.empty() ? std::string("bro://app/") : url_, context = browserContext_;
     if (targetId == browserId_) {
         kind = Session::Kind::Browser;
         title.clear();
@@ -152,6 +152,7 @@ std::string Host::targetInfo(const std::string& targetId) const {
         if (targetId == w.tab) kind = Session::Kind::Tab;
         title = w.title;
         url = w.url;
+        if (!w.context.empty()) context = w.context;
     }
     const bool browser = kind == Session::Kind::Browser;
     return object([&](JsonOut& j) {
@@ -160,7 +161,7 @@ std::string Host::targetInfo(const std::string& targetId) const {
         bool attached = false;
         for (const auto& s : sessions_) attached = attached || (s->targetId == targetId && !s->id.empty());
         j.key("attached").boolean(attached || browser).key("canAccessOpener").boolean(false);
-        if (!browser) j.key("browserContextId").string(browserContext_);
+        if (!browser) j.key("browserContextId").string(context);
     });
 }
 
@@ -219,6 +220,8 @@ void Host::windowForget(const std::string& pageId) {
     std::erase_if(frames_, [&](const Frame& f) { return f.target == pageId; });
     std::erase_if(newDocumentScripts, [&](const NewDocumentScript& s) { return s.target == pageId; });
     fetchAt.erase(pageId);
+    networkAt.erase(pageId);
+    emulationForget(pageId);
     historyForget(pageId);
     permissionsForget(pageId);
     std::erase_if(windows_, [&](const WindowPage& o) { return o.id == pageId; });
@@ -302,12 +305,12 @@ void Host::connectionClosed(uint64_t conn) {
         profilerClosed();
         bindings.clear();
         fetchAt.clear();
-        extraHeaders = "{}";
-        offline = false;
+        networkAt.clear();
         permissionsReset();
         tellAgents("reset", "{}");
         resetEmulation(*this);
     }
+    contextsDetached(*this, conn);
     syncAgents();
 }
 
@@ -413,13 +416,6 @@ void registerTargetMethods(Host& h) {
         if (c->has("targetId")) id = c->str("targetId");
         if (!kindOf(h, id, kind)) return h.fail(c, kInvalidParams, "No target with given id found");
         h.reply(c, "{\"targetInfo\":" + h.targetInfo(id) + "}");
-    });
-    h.on("Target.getBrowserContexts", [](Host& h, const CallPtr& c) {
-        // The page's own context is the default one, which this does not list.
-        h.reply(c, "{\"browserContextIds\":[],\"defaultBrowserContextId\":" + JsonOut::quoted(h.browserContext()) + "}");
-    });
-    h.on("Target.createBrowserContext", [](Host& h, const CallPtr& c) {
-        h.fail(c, kServerError, "bro runs one app in one context; there is no making another");
     });
     h.on("Target.setDiscoverTargets", [](Host& h, const CallPtr& c) {
         Session* s = h.sessionOf(c);

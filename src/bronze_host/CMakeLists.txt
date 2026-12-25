@@ -55,6 +55,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_canvas2d_font.cpp
     host_canvas2d_paths.cpp
     host_canvas2d_pixels.cpp
+    host_canvas2d_element.cpp
     host_canvas2d_settings.cpp
     host_canvas2d_matrix.cpp
     host_canvas_gradient.cpp
@@ -95,6 +96,8 @@ set(BRO_BRONZE_HOST_SOURCES
     host_events.cpp
     host_event_handlers.cpp
     host_location.cpp
+    host_history.cpp
+    host_fragment.cpp
     host_inserted_scripts.cpp
     host_global_kinds.cpp
     host_list_iteration.cpp
@@ -178,6 +181,9 @@ set(BRO_BRONZE_HOST_SOURCES
     host_app_badge.cpp
     host_element_internals.cpp
     host_scheduler.cpp
+    host_sanitizer.cpp
+    host_close_watcher.cpp
+    host_navigation.cpp
     host_performance_entries.cpp
     host_speech_synthesis.cpp
     host_form_controls.cpp
@@ -212,6 +218,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_view_transition.cpp
     host_geometry_hooks.cpp
     host_svg_dom_hooks.cpp
+    host_svg_export.cpp
     host_svg_interfaces.cpp
     host_document_node.cpp
     host_document_members.cpp
@@ -349,17 +356,20 @@ set(BRO_BRONZE_HOST_SOURCES
     host_media_source.cpp
     host_media_devices.cpp
     host_text_tracks.cpp
+    host_media_controls.cpp
     host_element_video.cpp
     host_element_terminal.cpp
     host_element_terminal_view.cpp
     host_media.cpp
     host_table_tensor.cpp
     host_table_ecs.cpp
+    host_ocr.cpp
     host_pdf_article.cpp
     host_pdf_edit.cpp
     host_pdf_read.cpp
     host_printing.cpp
     native_pdf_check.cpp
+    native_pdf_pages.cpp
     native_pdf_print.cpp
     native_audio.cpp
     native_audio_world.cpp
@@ -473,6 +483,7 @@ set(BRO_BRONZE_HOST_SOURCES
     ${bro_SOURCE_DIR}/src/cdp/agent_network_js.cpp
     ${bro_SOURCE_DIR}/src/cdp/agent_runtime_js.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_agent.cpp
+    ${bro_SOURCE_DIR}/src/cdp/cdp_contexts.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_debugger.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_dialogs.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_emulation.cpp
@@ -484,6 +495,7 @@ set(BRO_BRONZE_HOST_SOURCES
     ${bro_SOURCE_DIR}/src/cdp/cdp_network.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_page.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_permissions.cpp
+    ${bro_SOURCE_DIR}/src/cdp/cdp_pipe.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_print.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_profile.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_screencast.cpp
@@ -607,6 +619,7 @@ target_link_libraries(bro_bronze_host PUBLIC
     bromesh_api brothemes brothemes_api
     brosearch brosearch_api brodisplays brodisplays_api brocompositor brocompositor_api
     broa11y broa11y_api brocas::brocas bro_geo bro_linalg bro_cad bro_lottie
+    bro_ocr
 )
 # brokit's deflate, for src/office/archive_*.cpp.
 target_link_libraries(bro_bronze_host PRIVATE miniz)
@@ -714,6 +727,7 @@ else()
     bro_compile_js(geometry   bro_geometry_main)
     bro_compile_js(svg_dom    bro_svg_dom_main)
     bro_compile_js(svg_dom_elements bro_svg_dom_elements_main)
+    bro_compile_js(svg_export bro_svg_export_main)
     bro_compile_js(lottie     bro_lottie_main)
     bro_compile_js(lottie_write bro_lottie_write_main)
     bro_compile_js(lottie_record bro_lottie_record_main)
@@ -745,6 +759,9 @@ else()
     bro_compile_js(screen_orientation bro_screen_orientation_main)
     bro_compile_js(element_internals bro_element_internals_main)
     bro_compile_js(scheduler  bro_scheduler_main)
+    bro_compile_js(sanitizer  bro_sanitizer_main)
+    bro_compile_js(close_watcher bro_close_watcher_main)
+    bro_compile_js(navigation bro_navigation_main)
     bro_compile_js(performance_entries bro_performance_entries_main)
     bro_compile_js(speech_synthesis bro_speech_synthesis_main)
     bro_compile_js(trusted_types bro_trusted_types_main)
@@ -791,6 +808,7 @@ else()
     bro_compile_js(office_mail bro_office_mail_main)
     bro_compile_js(office_odp bro_office_odp_main)
     bro_compile_js(office_ppt bro_office_ppt_main)
+    bro_compile_js(calendar bro_calendar_main)
     bro_compile_js(score_model bro_score_model_main)
     bro_compile_js(score_text bro_score_text_main)
     bro_compile_js(score_abc bro_score_abc_main)
@@ -819,6 +837,7 @@ else()
     bro_compile_js(webvtt     bro_webvtt_main)
     bro_compile_js(text_tracks bro_text_tracks_main)
     bro_compile_js(cue_display bro_cue_display_main)
+    bro_compile_js(media_controls bro_media_controls_main)
     bro_compile_js(webgpu     bro_webgpu_main)
     bro_compile_js(devices    bro_devices_main)
     bro_compile_js(devices_ports bro_devices_ports_main)

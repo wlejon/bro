@@ -23,6 +23,7 @@ struct LayeredSettings {
     double fps = 30;
     int temporal = 1, spatial = 1;
     unsigned threads = 1;
+    bool isVp8() const { return codec == Codec::VP8; }
 };
 
 class CallEncoder {

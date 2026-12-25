@@ -5,6 +5,7 @@
 #include "bronze_host/eval.h"
 #include "bronze_host/eval_jit.h"
 #include "bronze_host/host_anchor_download.h"
+#include "bronze_host/host_close_watcher.h"
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_form_submission.h"
 #include "bronze_host/host_gc.h"
@@ -131,6 +132,7 @@ public:
     void drainMicrotasksIfPending() override {
         if (bronze::embed::microtasksPending()) bronze::embed::drainMicrotasks();
     }
+    void runQueuedTasks() override { bro::bronze_host::drainHostTasks(); }
     void unloadAppModules(std::vector<uint64_t>& handles) override {
         for (uint64_t handle : handles) {
             if (handle != 0) bronze::embed::unloadModule(handle);
@@ -214,6 +216,13 @@ public:
     void resetCustomControl(dom::Element* el) override { bro::bronze_host::resetCustomControl(el); }
     bool runButtonCommand(dom::Element* button) override { return bro::bronze_host::runButtonCommand(button); }
     void dismissPopovers(dom::Document* doc, dom::Element* pressed) override { bro::bronze_host::dismissPopovers(doc, pressed); }
+    dom::Element* interestTarget(dom::Element* invoker) override { return bro::bronze_host::interestTarget(invoker); }
+    bool showInterest(dom::Element* invoker) override { return bro::bronze_host::showInterest(invoker); }
+    bool loseInterest(dom::Element* invoker) override { return bro::bronze_host::loseInterest(invoker); }
+    bool hasCloseWatchers(dom::Document* doc) override { return bro::bronze_host::hasCloseWatchers(doc); }
+    bool askCloseWatchers(dom::Document* doc, bool aheadOfTopLayer) override {
+        return bro::bronze_host::askCloseWatchers(doc, aheadOfTopLayer);
+    }
     void hostFocusElement(dom::Element* el) override { bro::bronze_host::hostFocusElement(el); }
     bool runAnchorDownload(dom::Element* el) override { return bro::bronze_host::runAnchorDownload(el); }
     void hostFollowHyperlink(dom::Element* anchor) override { bro::bronze_host::hostFollowHyperlink(anchor); }

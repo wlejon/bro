@@ -1,6 +1,7 @@
 #pragma once
 // The few bytes before each piece of a picture: VP8 (RFC 7741) and VP9
-// (RFC 9628) payload descriptors, with the layers and what a picture needs.
+// (RFC 9628) payload descriptors, with the layers and what a picture needs;
+// and what H.264 and AV1 (video_units.h) tell without any.
 
 #include "net/rtc/media/media_types.h"
 #include "net/rtc/transport/wire.h"
@@ -34,9 +35,16 @@ struct PictureNumbers {
     uint8_t base = 0;
 };
 
+/// VP8 for a codec of another name.
+VideoPayload videoPayloadOf(const RtpCodec& codec);
+/// As descriptions have it: "VP8", "VP9", "H264", "AV1".
+const char* payloadName(VideoPayload kind);
+
 /// The payloads of one frame, in order, none over `most` bytes. The marker goes
-/// on the last of the last layer.
+/// on the last of the last layer. (None for AV1, which nothing here encodes.)
 std::vector<ByteBuffer> packetizeFrame(VideoPayload kind, ByteView frame, bool key, const FrameLayers& layers,
                                        const PictureNumbers& numbers, size_t most);
+/// A frame of its payloads without their descriptors, in order.
+ByteBuffer joinFrame(VideoPayload kind, const std::vector<ByteView>& pieces);
 
 }  // namespace bro::net::rtc

@@ -29,13 +29,53 @@
         const { type, label = 'Figure', separator = ': ', text, runs, ...rest } = b, words = textRuns(b);
         return { style: 'caption', ...rest, type: 'paragraph', runs: [{ text: label + ' ' }, { instr: 'SEQ ' + String(label).replace(/\s+/g, '_') + ' \\* ARABIC', text: String(number) }, ...(words.length ? [{ text: separator }, ...words] : [])] };
     };
-    // The numbers of the captions, what references to an id say, and what a list of
-    // figures lists.
-    const survey = (blocks) => {
+
+    // ---- headings with numbers ----
+
+    const NUMBERS = { 1: 'decimal', a: 'lowerLetter', A: 'upperLetter', i: 'lowerRoman', I: 'upperRoman' };
+    // What a document's `numbering` says of the six levels: { text, format, start, legal } or null.
+    const numberingOf = (given) => {
+        if (!given) return null;
+        const list = given === true ? Array.from({ length: 6 }, () => ({})) : given;
+        if (!Array.isArray(list)) throw new TypeError("doc: numbering is true, or what the numbers of each level of headings are: ['%1', '%1.%2']");
+        return Array.from({ length: 6 }, (_, i) => {
+            const x = list[i], o = typeof x === 'string' ? { text: x } : x;
+            if (!o || o.text === '') return null;
+            const format = String(o.format === undefined ? 1 : o.format), text = o.text === undefined ? Array.from({ length: i + 1 }, (_, k) => '%' + (k + 1)).join('.') : String(o.text);
+            if (!Object.hasOwn(NUMBERS, format)) throw new TypeError("doc: the numbers of headings are of the format 1, a, A, i or I, not '" + o.format + "'");
+            return { text, format, start: o.start === undefined ? 1 : Math.max(0, Math.floor(o.start)), legal: !!o.legal };
+        });
+    };
+    const ROMAN = [[1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']];
+    const numberIn = (n, format) => {
+        if (format === '1' || n < 1 || n > 3999) return String(n);
+        let out = '';
+        if (/a/i.test(format)) out = String.fromCharCode(97 + (n - 1) % 26).repeat(Math.floor((n - 1) / 26) + 1);
+        else for (const [value, sign] of ROMAN) for (; n >= value; n -= value) out += sign;
+        return /[AI]/.test(format) ? out.toUpperCase() : out;
+    };
+
+    // The numbers of the headings and the captions, what references to an id say, and
+    // what a list of figures lists.
+    const survey = (blocks, numbering) => {
         const counts = new Map(), numbers = new Map(), texts = new Map(), figures = [];
+        const levels = numberingOf(numbering), heads = new Map(), numbered = new Map(), at = [];
+        const count = (b) => {
+            const l = Math.max(1, Math.min(6, b.level || 1)) - 1, spec = levels && levels[l];
+            if (!spec || b.numbered === false) return;
+            at[l] = at[l] === undefined ? spec.start : at[l] + 1;
+            at.length = l + 1;
+            const text = spec.text.replace(/%([1-9])/g, (_, n) => {
+                const s = levels[n - 1];
+                return numberIn(at[n - 1] === undefined ? (s ? s.start : 1) : at[n - 1], spec.legal || !s ? '1' : s.format);
+            });
+            heads.set(b, text);
+            if (b.id !== undefined) numbered.set(String(b.id), text);
+        };
         const walk = (list) => {
             for (const b of list) {
                 if (!b || typeof b !== 'object') continue;
+                if (b.type === 'heading') count(b);
                 if (b.type === 'caption') {
                     const label = b.label || 'Figure', n = (counts.get(label) || 0) + 1;
                     counts.set(label, n);
@@ -60,16 +100,18 @@
             }
         };
         walk(blocks);
-        const said = (r) => r.text !== undefined ? String(r.text) : r.show === 'page' ? '1' : texts.get(String(r.ref)) || '';
-        return { numbers, figures, said, known: (id) => texts.has(String(id)), of: (label) => figures.filter((f) => f.label === (label || 'Figure')) };
+        const said = (r) => r.text !== undefined ? String(r.text) : r.show === 'page' ? '1' : (r.show === 'number' && numbered.get(String(r.ref))) || texts.get(String(r.ref)) || '';
+        return { numbers, figures, said, heads, numbered: (id) => numbered.has(String(id)), known: (id) => texts.has(String(id)), of: (label) => figures.filter((f) => f.label === (label || 'Figure')) };
     };
 
     // Blocks for a writer that has a word only for what `keep` names among 'math',
-    // 'check', 'ref', 'fields', 'comments', 'changes', 'section' and 'textbox'.
-    const settle = (blocks, keep = []) => {
-        const has = (k) => keep.includes(k), plan = survey(blocks);
+    // 'check', 'ref', 'fields', 'comments', 'changes', 'section', 'textbox' and 'chart'.
+    // The numbers that `numbering` gives headings become text, a chart a table.
+    const settle = (blocks, keep = [], numbering = undefined) => {
+        const has = (k) => keep.includes(k), plan = survey(blocks, numbering);
         const run = (r) => {
             if (!has('changes') && isGone(r)) return [];
+            if (r.chart !== undefined && !has('chart')) return [];
             const { comments, changes, instr, ref, show, ...o } = r;
             if (has('changes') && changes) o.changes = changesOf(r);
             if (has('comments') && comments) o.comments = comments;
@@ -88,7 +130,7 @@
             }
             if (ref !== undefined) {
                 o.text = plan.said(r);
-                if (has('ref')) Object.assign(o, { ref, ...(show ? { show } : {}) });
+                if (has('ref') && !(show === 'number' && plan.numbered(ref))) Object.assign(o, { ref, ...(show ? { show } : {}) });
                 else if (!o.link && plan.known(ref)) o.link = '#' + ref;
             }
             if (o.note !== undefined) o.note = runs(o.note);
@@ -98,11 +140,18 @@
         const text = (b) => {
             const { changes, text: words, ...o } = b;
             if (has('changes') && changes) o.changes = changesOf(b);
-            return [{ ...o, runs: runs(b.runs !== undefined ? b.runs : words) }];
+            const all = runsOf(b.runs !== undefined ? b.runs : words), charts = has('chart') ? [] : all.filter((r) => r.chart !== undefined && !isGone(r)), left = runs(all);
+            return [...(charts.length && !left.length ? [] : [{ ...o, runs: left }]), ...charts.map((r) => chartTable(r.chart))];
+        };
+        const heading = (b) => {
+            const { numbered, ...o } = b, n = plan.heads.get(b);
+            return text(n ? { ...o, text: undefined, runs: [{ text: n + ' ' }, ...textRuns(b)] } : o);
         };
         const one = (b) => {
             switch (b.type) {
-                case 'paragraph': case 'heading': return text(b);
+                case 'paragraph': return text(b);
+                case 'heading': return heading(b);
+                case 'chart': return text(chartPara(b));
                 case 'caption': return text(captionPara(b, plan.numbers.get(b) || 1));
                 case 'math': return text(mathPara(b));
                 case 'textbox': return has('textbox') ? [{ ...b, blocks: all(inBox(b)) }] : all(inBox(b));
@@ -146,6 +195,36 @@
         const { type, math, latex, ...rest } = b;
         return { align: 'center', ...rest, type: 'paragraph', runs: [{ ...(math !== undefined ? { math } : { latex }), display: true }] };
     };
+    const chartPara = (b) => {
+        const { type, chart, width, height, alt, ...rest } = b;
+        return { ...rest, type: 'paragraph', runs: [{ chart, width, height, alt }] };
+    };
+    // A chart that was read of a kind that is not written, as the nearest that is; one
+    // of several kinds as its first.
+    const NEAR = { radar: 'line', stock: 'line', surface: 'column', bubble: 'scatter', ofPie: 'pie' };
+    const nearChart = (chart) => {
+        if (!chart || typeof chart !== 'object') return chart;
+        const mixed = Array.isArray(chart.series) && chart.series.some((s) => s && s.type);
+        return { ...chart, ...(NEAR[chart.type] ? { type: NEAR[chart.type] } : {}), ...(mixed ? { series: chart.series.map((s) => ({ ...s, type: undefined })) } : {}) };
+    };
+    // A chart's numbers as a table: a column of categories and one for each series.
+    const chartTable = (chart) => {
+        const c = chart || {}, list = (v) => typeof v === 'string' || !v ? [] : Array.from(v), columns = [];
+        const said = (v) => v === null || v === undefined ? '' : v instanceof Date ? v.toISOString().slice(0, 10) : String(v);
+        if (Array.isArray(c.data)) {
+            const [head = [], ...rows] = c.data;
+            for (let i = 0; i < head.length; i++) columns.push([head[i], ...rows.map((r) => r[i])]);
+        } else {
+            if (c.categories) columns.push(['', ...list(c.categories)]);
+            for (const s of c.series || []) {
+                if (s.categories) columns.push(['', ...list(s.categories)]);
+                columns.push([s.name, ...list(s.values)]);
+            }
+        }
+        if (!columns.length) columns.push(['']);
+        const [header, ...rows] = Array.from({ length: Math.max(...columns.map((x) => x.length)) }, (_, r) => columns.map((x) => said(x[r])));
+        return { type: 'table', ...(c.title ? { caption: String(c.title) } : {}), rows: [{ header: true, cells: header }, ...rows.map((cells) => ({ cells }))] };
+    };
     const inBox = (b) => blocksOf(b.blocks !== undefined ? b.blocks : b.runs !== undefined ? b.runs : b.text);
     // { count, gap, line } of a section's columns.
     const columnsOf = (c) => {
@@ -161,6 +240,30 @@
     const stamp = (v) => {
         const d = v === undefined || v === null ? null : new Date(v);
         return d && !Number.isNaN(d.getTime()) ? d.toISOString().replace(/\.\d+Z$/, 'Z') : undefined;
+    };
+    const NO_NUMBER = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="0"/></w:numPr>';
+
+    // What a field gathers from the document: { kind, instr, levels, label }, or null.
+    const listingOf = (instr) => {
+        const code = instr.trim(), m = /^(TOC|INDEX|BIBLIOGRAPHY|ADDIN\s+ZOTERO_BIBL|ADDIN\s+EN\.REFLIST)(?=\s|$)/i.exec(code);
+        if (!m) return null;
+        const name = m[1].toUpperCase();
+        if (name === 'INDEX') return { kind: 'index', instr: code };
+        if (name !== 'TOC') return { kind: 'sources', instr: code };
+        const label = /\\[ca]\s+(?:"([^"]*)"|([^\s"\\]+))/i.exec(code), levels = /\\o\s+"?\s*\d\s*-\s*(\d)/i.exec(code);
+        if (!label) return { kind: 'contents', instr: code, ...(levels ? { levels: Number(levels[1]) } : {}) };
+        const of = label[1] !== undefined ? label[1] : label[2];
+        return { kind: TABLE.test(of) ? 'tables' : 'figures', instr: code, label: of };
+    };
+    const TABLE = /^(table|tab|tabelle|tableau|tabla|tabella|tabela|tabel|tabell|taulukko|tabulka|t\u00e1bl\u00e1zat|tablo|\u0442\u0430\u0431\u043b\u0438\u0446\u0430|\u8868|\u8868\u683c|\ud45c)$/i;
+    const instrFor = ({ kind, levels, label }) => {
+        switch (kind) {
+            case 'contents': return 'TOC \\o "1-' + Math.max(1, Math.min(9, levels || 3)) + '" \\h \\z \\u';
+            case 'figures': case 'tables': return 'TOC \\h \\z \\c "' + String(label || (kind === 'tables' ? 'Table' : 'Figure')).replace(/[\s"\\]+/g, '_') + '"';
+            case 'index': return 'INDEX \\c "1"';
+            case 'sources': return 'BIBLIOGRAPHY';
+        }
+        throw new TypeError("doc: a listing is of contents, figures, tables, index or sources, not '" + kind + "'");
     };
     const commentSig = (c) => sig([c.author, c.initials, c.date, c.text, c.runs, c.blocks]);
 
@@ -318,6 +421,66 @@
         // Where the bookmark of a caption ends: after its number, so that a reference says that much.
         labelEnd(runs) { return runs.findIndex((r) => r.instr && SEQ.test(r.instr)) + 1; },
 
+        // ---- the numbers of headings, listings and the language ----
+
+        // The levels of headings are those of one list, which their styles are in.
+        planNumbers() {
+            this.levels = numberingOf(this.options.numbering);
+            if (this.levels) this.headNum = this.numBase + this.nums.push({ a: this.abstracts.push(this.levels) - 1, level: 0, start: null });
+        },
+        // What the style of a level of headings says of it, or ''.
+        styleNumbers(level) {
+            return this.levels && this.levels[level - 1] ? el('w:numPr', {}, el('w:ilvl', { 'w:val': String(level - 1) }) + el('w:numId', { 'w:val': this.headNum })) : '';
+        },
+        // What a heading says of it itself.
+        headNumbers(b, level) { return b.numbered === false && this.levels && this.levels[level - 1] ? NO_NUMBER : ''; },
+        headingList(levels, id) {
+            return el('w:abstractNum', { 'w:abstractNumId': String(id) }, '<w:multiLevelType w:val="multilevel"/>' + Array.from({ length: 9 }, (_, l) => {
+                const s = levels[l], name = (tag, v) => el(tag, { 'w:val': String(v) });
+                if (!s) return el('w:lvl', { 'w:ilvl': String(l) }, '<w:start w:val="1"/><w:numFmt w:val="none"/><w:suff w:val="nothing"/><w:lvlText w:val=""/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="0" w:firstLine="0"/></w:pPr>');
+                // After a word ("Chapter 1") the text goes on; a number alone has the text beside it.
+                const worded = /\p{L}/u.test(s.text.replace(/%[1-9]/g, '')), room = 432 + 144 * l;
+                return el('w:lvl', { 'w:ilvl': String(l) }, [
+                    name('w:start', s.start), name('w:numFmt', NUMBERS[s.format]), name('w:pStyle', this.styleId('heading ' + (l + 1))), s.legal && '<w:isLgl/>', worded && '<w:suff w:val="space"/>', name('w:lvlText', s.text), '<w:lvlJc w:val="left"/>',
+                    el('w:pPr', {}, worded ? '<w:ind w:left="0" w:firstLine="0"/>' : el('w:ind', { 'w:left': room, 'w:hanging': room })),
+                ]);
+            }).join(''));
+        },
+        // The field around the lines of a listing: what goes in its first and in its last.
+        listingField(listing) {
+            const mark = (type) => '<w:r><w:fldChar w:fldCharType="' + type + '"/></w:r>', code = listing.instr || instrFor(listing);
+            return { begin: mark('begin') + '<w:r>' + textEl('w:instrText', ' ' + code + ' ') + '</w:r>' + mark('separate'), end: mark('end') };
+        },
+        languageXml() {
+            const { language } = this.options;
+            if (!language) return '';
+            if (!/^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/.test(language)) throw new TypeError("doc: a language is a tag like 'en-GB', not '" + language + "'");
+            return el('w:lang', { 'w:val': language, 'w:eastAsia': /^(zh|ja|ko)\b/i.test(language) ? language : undefined, 'w:bidi': /^(ar|he|fa|ur|yi)\b/i.test(language) ? language : undefined });
+        },
+        // Properties of runs with the language after the others.
+        spoken(rPr, lang = this.languageXml()) {
+            if (!lang) return rPr;
+            return rPr && !/^<w:rPr\s*\/>$/.test(rPr) ? rPr.replace(/<\/w:rPr>$/, () => lang + '</w:rPr>') : '<w:rPr>' + lang + '</w:rPr>';
+        },
+
+        // A chart in the text, with the workbook its numbers are in.
+        chart(r, width) {
+            void globalThis.bro.sheet;  // which is made at its first use
+            const { xml, book } = office.chartWith(nearChart(r.chart), r, 'doc'), pkg = this.pkg, px = (v, usual) => (v === undefined ? usual : points(v)) / 0.75;
+            let w = px(r.width, 432), h = px(r.height, w * 0.75 * 0.6);
+            if (!(w > 0 && h > 0)) throw new RangeError('doc: a chart has a width and a height');
+            if (w > width / 0.75) {
+                h *= width / 0.75 / w;
+                w = width / 0.75;
+            }
+            const part = pkg.add(pkg.free('word/charts/chart', '.xml'), xml, office.CHART), id = ++this.ids;
+            pkg.relate(part, 'package', pkg.add(pkg.free('word/embeddings/Microsoft_Excel_Sheet', '.xlsx'), book.toBytes(), office.BOOK), { id: 'rId1' });
+            return el('w:drawing', {}, el('wp:inline', { distT: '0', distB: '0', distL: '0', distR: '0' }, [
+                el('wp:extent', { cx: emu(w), cy: emu(h) }), '<wp:effectExtent l="0" t="0" r="0" b="0"/>', el('wp:docPr', { id, name: 'Chart ' + id, descr: r.alt }), '<wp:cNvGraphicFramePr/>',
+                el('a:graphic', {}, el('a:graphicData', { uri: NS.c }, el('c:chart', { 'xmlns:c': NS.c, 'r:id': this.relate('chart', part) }))),
+            ]));
+        },
+
         // ---- blocks of other kinds ----
 
         // The XML of a block that office_doc.js has no word for, or null.
@@ -329,6 +492,7 @@
                     return this.para(p, at);
                 }
                 case 'math': return this.para(mathPara(b), at);
+                case 'chart': return this.para(chartPara(b), at);
                 case 'figures': return this.figures(b, at);
                 case 'textbox': return this.textbox(b, at);
                 case 'columnBreak': return '<w:p><w:r><w:br w:type="column"/></w:r></w:p>';
@@ -384,7 +548,8 @@
                 parts.push([]);
                 this.sections.push({ block: b, page: b.page ? this.page(b.page) : this.sections[this.sections.length - 1].page, columns: b.columns, start: b.start || 'page' });
             }
-            this.survey = survey(blocks);
+            this.survey = survey(blocks, o.numbering);
+            this.planNumbers();
             this.listed = new Map();
             this.planComments();
             if (blocks.some((b) => b.type === 'toc')) for (const b of blocks) if (b.type === 'heading') this.contents.set(b, '_Toc' + (100000000 + this.contents.size));
@@ -500,5 +665,6 @@
 
     Object.assign(office.doc, {
         changesOf, isGone, isCheck, signOf, runKey, runSig, wordsOf, captionPara, survey, settle, columnsOf, stamp, changeOf, readComments, instrOf, STARTED, holds, mathPara, inBox,
+        chartPara, nearChart, numberingOf, listingOf, NUMBERS, NO_NUMBER,
     });
 })();

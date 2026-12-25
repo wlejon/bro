@@ -121,7 +121,7 @@ Node* Document::cloneNode(Node* src, bool deep) {
     // declaration block from StyleProxy, and only when the attribute is really
     // present, so an element with no style attribute doesn't grow one.
     if (srcEl->hasAttribute("style"))
-        clone->setAttribute("style", srcEl->style().cssText());
+        clone->setAttribute("style", srcEl->style().attributeText());
     copyNamespacedAttributes(srcEl, clone);
     cloneControlState(srcEl, clone);
 
@@ -297,6 +297,7 @@ void Document::adoptOne(Node* node, Document* src) {
 
 Node* Document::adoptNode(Node* node) {
     if (!node) return nullptr;
+    node->setTemplateCopy(false);
     Document* src = node->document();
     if (src) src->removeTopLevel(node);
     if (src == this) {

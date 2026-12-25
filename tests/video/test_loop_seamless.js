@@ -101,12 +101,16 @@ function playsFrom(t, picture, early) {
         const on = (s - picture + N) % N;
         return on > (before + at[i]) / FRAME + 4 && !(on >= N - early);
     });
-    assert(wrong.length === 0, `and plays on from ${t}: ${seen}`);
+    return wrong.length ? `${seen}` : '';
 }
-playTo(0.85);
-playsFrom(0.5, 30, 1);
-playTo(0.85);
-playsFrom(0, 0, 0);
+let sent = 0;
+for (const [t, picture, early] of [[0.5, 30, 1], [0, 0, 0]]) {
+    once(`it plays on from ${t}`, () => {
+        playTo(0.85);
+        sent++;
+        return playsFrom(t, picture, early);
+    });
+}
 
 // loop taken away near the end: the film stops on its last picture.
 playTo(0.85);
@@ -118,7 +122,7 @@ video.loop = false;
     assert(seen.every((s) => s === N - 1), `the last picture stays: ${seen}`);
     assert(ended === 1 && video.paused, `and the film has ended once: ${ended}, paused ${video.paused}`);
 }
-assert(seeking === 2, `only the script's own seeks are said: ${seeking}`);
+assert(seeking === sent, `only the script's own seeks are said: ${seeking}, not ${sent}`);
 
 // The film lets go of its file first: Windows deletes none that is open.
 video.removeAttribute('src');

@@ -26,8 +26,8 @@ namespace bro::render {
 class TextShapingEngine;
 class ShapedRun;
 struct TextBlob;
-struct CustomFontFace;
-using FontFaces = std::shared_ptr<const std::vector<CustomFontFace>>;
+struct FontFaceList;   // render/font_family.h
+using FontFaces = std::shared_ptr<const FontFaceList>;
 
 // Color is bromath::Color — linear-float RGBA in [0,1]. Per-namespace alias
 // would be a header-level `using` (banned). Spell `bromath::Color` everywhere

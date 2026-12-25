@@ -4,11 +4,20 @@
 #include <vector>
 #include <cstdint>
 
+namespace bro::dom {
+class Document;
+class ShadowRoot;
+}
+
 namespace bro::bronze_host {
 
 void installWebAnimationGlobals();
 void decorateElementWebAnimations(ObjectBuilder& b);
-void decorateDocumentWebAnimations(ObjectBuilder& b);
+// (Of the document object made for `fixed`, host_document.h.)
+void decorateDocumentWebAnimations(ObjectBuilder& b, dom::Document* fixed);
+// getAnimations() of a document, or of a shadow root in it: the relevant
+// animations of that tree's own elements, in composite order.
+Value animationsIn(dom::Document* doc, const dom::ShadowRoot* root);
 // Settle the promises of what a tick made ready, finished, cancelled or
 // removed, and queue the events of it.
 void deliverWebAnimationFinishEvents();

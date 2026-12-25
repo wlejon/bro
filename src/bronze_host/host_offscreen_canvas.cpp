@@ -3,7 +3,8 @@
 // Its 2D context is the page canvas's own (host_canvas2d.cpp) over a
 // CanvasScene it holds itself. On the page that draws with the engine's
 // renderer; in a worker there is none, and it draws in memory, on that thread.
-// Its WebGL contexts are host_offscreen_webgl.h's, on the GPU on both.
+// Its WebGL contexts are host_offscreen_webgl.h's, on the GPU on both; its
+// WebGPU one is a canvas's own (webgpu_canvas.cpp), on the page alone.
 //
 // canvas.transferControlToOffscreen() gives one that draws a canvas of the
 // page. The two share an OffscreenLink: at the end of each of its thread's
@@ -15,6 +16,7 @@
 
 #include "bronze_host/host_offscreen_webgl.h"
 #include "bronze_host/webgl_internal.h"
+#include "bronze_host/webgpu_bindings.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_canvas2d.h"
 #include "bronze_host/host_canvas_path2d.h"
@@ -28,6 +30,8 @@
 #include "dom/element.h"
 #include "dom/node_handle.h"
 #include "engine/engine.h"
+#include "gfx/paint.h"
+#include "webgpu/gpu/canvas_context.h"
 #include "util/log.h"
 #include "util/main_loop_wake.h"
 #include "util/string_utils.h"
@@ -68,6 +72,15 @@ std::vector<Shown>& shown() {
     return all;
 }
 
+// What a WebGPU one shows, read back from the GPU; transparent while it is blank.
+gfx::ImageRef webgpuPicture(webgpu::GPUCanvasContext& gpu) {
+    const size_t row = size_t{gpu.width()} * 4;
+    std::vector<uint8_t> px;
+    if (!gpu.readPixels(px)) px.assign(row * gpu.height(), 0);
+    return gfx::Image::copy(px.data(), static_cast<int>(gpu.width()), static_cast<int>(gpu.height()), row,
+                            /*premultiplied=*/true);
+}
+
 canvas::CanvasScene* sceneOf(HostOffscreenCanvas* oc) {
     if (!oc || oc->detached) return nullptr;
     if (!oc->scene) {
@@ -75,17 +88,35 @@ canvas::CanvasScene* sceneOf(HostOffscreenCanvas* oc) {
                                                             : std::make_shared<canvas::CanvasScene>(nullptr);
         oc->scene->setIntrinsicSize(oc->width, oc->height);
     }
-    if (oc->gl && oc->width > 0 && oc->height > 0) {
+    if ((oc->gl || oc->gpu) && oc->width > 0 && oc->height > 0) {
         oc->scene->reset();
-        oc->scene->putImage(offscreenWebGLPicture(*oc), nullptr);
+        oc->scene->putImage(oc->gl ? offscreenWebGLPicture(*oc) : webgpuPicture(*oc->gpu), nullptr);
     }
     return oc->scene.get();
+}
+
+// getContext('webgpu'). The WebGPU core runs on the page's thread alone.
+Value webgpuContextOf(HostOffscreenCanvas* oc, const ev::Persistent& canvas) {
+    if (oc->has2d || oc->gl) return ev::null();
+    if (oc->gpu) return ev::getProperty(canvas.get(), "__bro_gpu__");
+    if (!onHostImageMainThread()) {
+        LOG_WARN("OffscreenCanvas.getContext('webgpu') is null: a worker has no WebGPU");
+        return ev::null();
+    }
+    engine::Engine* eng = hostEngine();
+    render::VulkanContext* vk = eng ? eng->vulkanContext() : nullptr;
+    if (!vk || !mayDrawWithGpu()) return ev::null();
+    oc->gpu = std::make_shared<webgpu::GPUCanvasContext>(*vk, static_cast<uint32_t>(oc->width),
+                                                         static_cast<uint32_t>(oc->height));
+    const ev::Persistent ctx(makeWebGPUCanvasContext(oc->gpu, canvas.get()));
+    ev::setProperty(canvas.get(), "__bro_gpu__", ctx.get());
+    return ctx.get();
 }
 
 // getContext('webgl' or 'webgl2'), its attributes read.
 Value webglContextOf(HostOffscreenCanvas* oc, const ev::Persistent& canvas, int version,
                      const webgl::ContextAttributes& attributes) {
-    if (oc->has2d) return ev::null();
+    if (oc->has2d || oc->gpu) return ev::null();
     if (oc->gl) return oc->gl->context->version() == version ? ev::getProperty(canvas.get(), "__bro_gl__") : ev::null();
     const ev::Persistent ctx(makeOffscreenWebGL(*oc, canvas.get(), attributes, version));
     if (ev::isObject(ctx.get())) ev::setProperty(canvas.get(), "__bro_gl__", ctx.get());
@@ -142,11 +173,10 @@ void decorate(ObjectBuilder& b) {
         if (isWebGL && !contextAttributesOf(argAt(a, 1), attributes))
             return ev::throwTypeError("OffscreenCanvas.getContext: powerPreference is not a WebGLPowerPreference");
         if (oc->detached) return stateError("OffscreenCanvas.getContext: it was transferred to another thread");
-        if (type == "webgpu")
-            LOG_WARN("OffscreenCanvas.getContext('webgpu') is null: WebGPU draws to a <canvas> of the page, or to textures");
         ev::Persistent canvas(root.get());
+        if (type == "webgpu") return webgpuContextOf(oc, canvas);
         if (isWebGL) return webglContextOf(oc, canvas, type == "webgl" ? 1 : 2, attributes);
-        if (type != "2d" || oc->gl) return ev::null();
+        if (type != "2d" || oc->gl || oc->gpu) return ev::null();
         const Value existing = ev::getProperty(canvas.get(), "__bro_ctx2d__");
         if (ev::isObject(existing)) return existing;
         sceneOf(oc);
@@ -158,11 +188,16 @@ void decorate(ObjectBuilder& b) {
     b.def("transferToImageBitmap", 0, [](Value self, std::span<const Value>) -> Value {
         auto* oc = offscreenCanvasOf(self);
         if (!oc) return ev::throwTypeError("Illegal invocation");
-        if (oc->detached || !(oc->has2d || oc->gl)) return stateError("OffscreenCanvas.transferToImageBitmap: it has no context");
+        if (oc->detached || !(oc->has2d || oc->gl || oc->gpu)) return stateError("OffscreenCanvas.transferToImageBitmap: it has no context");
         std::vector<uint8_t> px;
         if (!pixelsOf(oc, px)) return stateError("OffscreenCanvas.transferToImageBitmap: it has no pixels");
         if (oc->gl) {
             endOffscreenWebGLFrame(*oc);
+            return wrapHostImageBitmap(px.data(), oc->width, oc->height);
+        }
+        if (oc->gpu) {
+            // Blank, and its texture expired.
+            oc->gpu->resize(oc->gpu->width(), oc->gpu->height());
             return wrapHostImageBitmap(px.data(), oc->width, oc->height);
         }
         // What it held is the bitmap's; the state of its context stays.
@@ -271,6 +306,7 @@ void HostOffscreenCanvas::resize(int w, int h) {
         webgl::WebGL2RenderingContext& c = *gl->context;
         c.resize(w > 0 ? w : c.canvasWidth(), h > 0 ? h : c.canvasHeight());
     }
+    if (gpu) gpu->resize(static_cast<uint32_t>(w), static_cast<uint32_t>(h));
     if (!scene) return;
     scene->setIntrinsicSize(w, h);
     scene->reset();
@@ -320,6 +356,7 @@ void installOffscreenCanvasHooks(engine::Engine& engine) {
 void releaseOffscreenCanvases() {
     eachWebGL([](HostOffscreenCanvas& oc) { retireOffscreenWebGL(std::move(oc.gl)); });
     releaseRetiredOffscreenWebGL();
+    for (HostOffscreenCanvas* oc : mine()) oc->gpu.reset();
 }
 
 void reportOffscreenThrow(Value thrown) {
@@ -341,7 +378,7 @@ Value wrapOffscreenCanvas(const OffscreenTransfer& t) {
 std::string takeOffscreenCanvas(Value v, OffscreenTransfer& out) {
     HostOffscreenCanvas* oc = offscreenCanvasOf(v);
     if (!oc || oc->detached) return "OffscreenCanvas was already transferred";
-    if (oc->has2d || oc->gl) return "OffscreenCanvas has a context: transfer it before getContext()";
+    if (oc->has2d || oc->gl || oc->gpu) return "OffscreenCanvas has a context: transfer it before getContext()";
     out = {std::move(oc->link), oc->width, oc->height};
     oc->link.reset();
     oc->scene.reset();
@@ -365,6 +402,12 @@ void commitOffscreenCanvases() {
         oc->scene->clearDirty();
         if (!img) continue;
         leave(*oc, std::move(img));
+        any = true;
+    }
+    for (HostOffscreenCanvas* oc : mine()) {
+        if (!oc->gpu || !oc->link || !oc->gpu->frameOpen() || oc->width <= 0 || oc->height <= 0) continue;
+        oc->gpu->frameEnd();
+        leave(*oc, webgpuPicture(*oc->gpu));
         any = true;
     }
     const bool worker = !onHostImageMainThread();

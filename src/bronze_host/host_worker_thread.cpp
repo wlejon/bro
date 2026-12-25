@@ -5,6 +5,7 @@
 #include "bronze_host/app_aot.h"
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_access.h"
+#include "bronze_host/host_compartment.h"
 #include "bronze_host/host_extensions.h"
 #include "bronze_host/eval.h"
 #include "bronze_host/eval_jit.h"
@@ -31,6 +32,7 @@
 #include "util/object_url.h"
 #include <api/api.h>
 #include "embed/embed_access.h"
+#include "embed/embed_error.h"
 #include "embed/embed_gc.h"
 
 #include <algorithm>
@@ -182,6 +184,7 @@ void WorkerInstance::threadFunc() {
     using BootClock = std::chrono::steady_clock;
     const BootClock::time_point bootStart = BootClock::now();
     BootClock::time_point bootMarks[4] = {bootStart, bootStart, bootStart, bootStart};
+    setThreadGrants(&grants_);
     seedWorker(workerId_);
     const ProfilerThreadScope profiled(scriptPath_);  // bro.profiler {threads: 'workers'}
     installImageBitmapGlobals();
@@ -255,7 +258,13 @@ void WorkerInstance::threadFunc() {
         if (!handled) tellOwner(msg, fn, line);
     };
     // Out of a handler or a listener.
-    auto reportThrown = [&](Value thrown) { dispatchWorkerError(thrownValueText(thrown), scriptPath_, 0, thrown); };
+    auto reportThrown = [&](Value value) {
+        ev::Persistent thrown(value);
+        const ev::ErrorPlace place = ev::placeOfError(thrown.get());
+        const std::string text = thrownValueText(thrown.get());
+        dispatchWorkerError(text, place.file.empty() ? scriptPath_ : place.file, static_cast<int>(place.line),
+                            thrown.get());
+    };
     setUncaughtSink(reportThrown);
 
     // WorkerGlobalScope's self is a readonly attribute (the window's is
@@ -341,7 +350,9 @@ void WorkerInstance::threadFunc() {
         brokit::api::addFsBasePath(workerBase);
         brokit::api::addFetchBasePath(workerBase);
         brokit::api::setRequireBasePath(std::filesystem::path(std::u8string(workerBase.begin(), workerBase.end())));
-        brokit::api::setIndexedDBPath(hostStorageFolder(workerBase));
+        // (An appview's: in a folder that is its own to write.)
+        brokit::api::setIndexedDBPath(grants_ && !origin_.folder.empty() ? origin_.folder
+                                                                         : hostStorageFolder(workerBase));
     }
     // The page's `bro://app/` URLs are the app folder's files here too
     // (pixi's worker fetches its textures by the page's absolute URLs).
@@ -657,26 +668,25 @@ void WorkerInstance::threadFunc() {
 
             if (res.thrown) {
                 std::string errStr;
-                int lineno = 0;
                 ev::Persistent thrown(res.value);
+                const ev::ErrorPlace place = ev::placeOfError(thrown.get());
                 if (thrown.get().isObject()) {
                     Value st = ev::getProperty(thrown.get(), "stack");
-                    if (!ev::isUndefined(st) && !ev::isNull(st)) {
+                    if (ev::isString(st)) {
                         errStr = ev::toUtf8(st);
                     } else {
                         Value msg = ev::getProperty(thrown.get(), "message");
-                        if (!ev::isUndefined(msg) && !ev::isNull(msg)) {
+                        if (ev::isString(msg)) {
                             errStr = ev::toUtf8(msg);
                         }
                     }
-                    Value ln = ev::getProperty(thrown.get(), "lineNumber");
-                    if (ev::isNumber(ln)) lineno = satCast<int>(ev::toDouble(ln));
                 }
                 if (errStr.empty()) {
                     errStr = thrownValueText(thrown.get());
                 }
                 LOG_ERROR("worker script execution failed for %s: %s", resolvedPath.string().c_str(), errStr.c_str());
-                dispatchWorkerError(errStr, resolvedPath.string(), lineno, thrown.get());
+                dispatchWorkerError(errStr, place.file.empty() ? resolvedPath.string() : place.file,
+                                    static_cast<int>(place.line), thrown.get());
                 if (role_) role_->scriptRan(false, errStr);
             } else if (role_) {
                 role_->scriptRan(true, std::string());
@@ -871,6 +881,7 @@ void WorkerInstance::threadFunc() {
     releaseOffscreenCanvases();
     shutdownWorkerCoreAndPackApis();
     brokit::api::uninstallFetch();
+    brokit::api::dropThreadObjectURLs();
     brokit::api::uninstallWebSocket();
     brokit::api::uninstallNet();
     brokit::api::uninstallFSWatch();

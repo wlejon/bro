@@ -22,9 +22,12 @@ struct FaceChanges {
     float ascent = -1, descent = -1, lineGap = -1;
     /// OpenType features it is shaped with unless the text asks otherwise ("liga=0,ss01=1").
     std::string features;
+    /// What its colour glyphs are drawn in.
+    Palette palette;
 
     bool none() const {
-        return characters.empty() && !as && size == 1 && ascent < 0 && descent < 0 && lineGap < 0 && features.empty();
+        return characters.empty() && !as && size == 1 && ascent < 0 && descent < 0 && lineGap < 0 && features.empty() &&
+               palette.plain();
     }
 };
 

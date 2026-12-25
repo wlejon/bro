@@ -19,8 +19,8 @@ void warnOfCssProblems(std::string (*callingLine)());
 void tellSheetProblem(const htmlayout::css::Stylesheet& sheet, const std::string& selector,
                       const htmlayout::css::Declaration& declaration);
 
-/// Looks at one of an element's own style. False when the value is none the
-/// property takes: the declaration is ignored, as in a sheet.
+/// Looks at one of an element's own style. False when there is no such
+/// property or the value is none it takes: the declaration is ignored.
 bool checkInlineDeclaration(const Element* element, const std::string& property, const std::string& value);
 
 }  // namespace bro::dom

@@ -532,6 +532,17 @@ bool sameCodec(const RtpCodec& a, const RtpCodec& b) {
     return true;
 }
 
+std::vector<RtpCodec> sendableCodecs(std::vector<RtpCodec> codecs) {
+    std::vector<uint8_t> received;
+    for (const RtpCodec& c : codecs)
+        if (c.receiveOnly) received.push_back(c.payloadType);
+    std::erase_if(codecs, [&](const RtpCodec& c) {
+        const std::optional<uint8_t> of = c.repeats();
+        return c.receiveOnly || (of && std::find(received.begin(), received.end(), *of) != received.end());
+    });
+    return codecs;
+}
+
 const char* mediaKindName(MediaKind kind) {
     switch (kind) {
         case MediaKind::Audio: return "audio";

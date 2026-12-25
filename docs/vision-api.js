@@ -1565,7 +1565,8 @@ ctx.putImageData(new ImageData(semRgba.data, semRgba.width, semRgba.height), 0, 
  * and the handle dispatches to it. `predict()` runs the loaded task;
  * `detect()` (hed / lineart / mlsd / openpose / segformer), `segment()` (sam /
  * segformer / birefnet), `depth()` and `pose()` run it when it is one of
- * theirs and throw otherwise. `ocr()` always throws - there is no OCR network.
+ * theirs and throw otherwise. `ocr()` always throws - there is no OCR
+ * network; bro.ocr reads printed text without one.
  * A type it does not know throws "unrecognized task type", and so does the
  * default: pass one.
  * @param {string} path

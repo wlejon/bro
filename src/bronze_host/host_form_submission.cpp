@@ -12,6 +12,7 @@
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_events.h"
+#include "bronze_host/host_navigation.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_template.h"
 #include "bronze_host/host_values.h"
@@ -125,7 +126,7 @@ void navigateTarget(dom::Document* from, const std::string& url, const std::stri
     if (!eng || !from) return;
     const std::string keyword = lowered(target);
     if (keyword.empty() || keyword == "_self") {
-        eng->navigateDocument(from, url);
+        navigateFromScript(from, url, false);
         return;
     }
     if (keyword == "_parent" || keyword == "_top") {

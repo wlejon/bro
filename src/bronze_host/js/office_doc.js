@@ -411,11 +411,12 @@
         return out.join('\n');
     };
     const toHTML = (content, options = {}) => {
-        const blocks = office.doc.settle(content && content.blocks ? content.blocks : blocksOf(content), ['math', 'check', 'section', 'textbox', ...(options.changes ? ['changes'] : [])]);
+        const said = content && content.blocks && !content.type ? content : {}, language = options.language || said.language;
+        const blocks = office.doc.settle(content && content.blocks ? content.blocks : blocksOf(content), ['math', 'check', 'section', 'textbox', ...(options.changes ? ['changes'] : [])], said.numbering);
         const body = sectioned(blocks, content && content.blocks ? content.columns : undefined, htmlBlock);
         if (!options.page) return body;
         const title = content && content.properties && content.properties.title || '';
-        return '<!DOCTYPE html>\n<html><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>table{border-collapse:collapse}td,th{border:1px solid #bbb;padding:4px 8px}</style></head>\n<body>\n' + body + '\n</body></html>\n';
+        return '<!DOCTYPE html>\n<html' + (language ? ' lang="' + esc(language) + '"' : '') + '><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>table{border-collapse:collapse}td,th{border:1px solid #bbb;padding:4px 8px}</style></head>\n<body>\n' + body + '\n</body></html>\n';
     };
     const plainText = (content) => {
         const one = (b) => {
@@ -425,7 +426,7 @@
             if (b.type === 'code') return b.text || '';
             return runsOf(b.runs !== undefined ? b.runs : b.text).map((r) => r.text || '').join('');
         };
-        return office.doc.settle(content && content.blocks ? content.blocks : blocksOf(content)).map(one).join('\n');
+        return office.doc.settle(content && content.blocks ? content.blocks : blocksOf(content), [], content && content.blocks && !content.type ? content.numbering : undefined).map(one).join('\n');
     };
 
     // ---- docx out ---------------------------------------------------------------------------
@@ -513,6 +514,8 @@
         // Where a run, row or cell came from, in the part now written.
         from() { return null; }
         listFrom() { return null; }
+        // The content control, or the field with settings, that a run is in there.
+        controlOf() { return null; }
         tableStyle(id) { return id; }
         style(name, look) {
             const key = styleKey(name), have = this.styles.get(key);
@@ -529,8 +532,14 @@
 
         runs(list, base, width) {
             let out = '';
-            const all = runsOf(list), done = new Set();
+            const all = runsOf(list), done = new Set(), controls = new Map(all.map((x) => [x, this.controlOf(x)]));
             for (const given of all) {
+                const control = controls.get(given);
+                if (control) {
+                    if (!done.has(control)) out += this.controlled(control, all.filter((x) => controls.get(x) === control), base, width);
+                    done.add(control);
+                    continue;
+                }
                 const r = { ...base, ...given }, o = this.from(given), put = (xml) => { out += this.commented(r, xml); };
                 if (o && o.node) {
                     if (done.has(o)) continue;
@@ -540,6 +549,7 @@
                         put(o.inRun ? this.linked(r.link, xml) : xml);
                         continue;
                     }
+                    if (o.node.name === 'w:sdt') this.unbound(o.tree.raw(o.node), given.text);
                 }
                 const same = o && !o.node && o.look === office.doc.runKey(given), special = this.special(r);
                 let body, style = !same && r.style && this.styleId(r.style, 'character');
@@ -554,6 +564,8 @@
                 }
                 if (r.image !== undefined) {
                     body = this.image(r, width);
+                } else if (r.chart !== undefined) {
+                    body = this.chart(r, width);
                 } else if (r.field) {
                     const name = { page: 'PAGE', pages: 'NUMPAGES', date: 'DATE' }[r.field];
                     if (!name) throw new TypeError("doc: a field is page, pages or date, not '" + r.field + "'");
@@ -565,7 +577,7 @@
                 }
                 if (r.code && !style && !same) style = this.styleId('Code', 'character');
                 if (r.link && !style && !same) style = this.styleId('Hyperlink', 'character');
-                const look = r.image !== undefined ? '' : same ? o.tree.raw(o.props) : this.looks(r, style);
+                const look = r.image !== undefined || r.chart !== undefined ? '' : same ? o.tree.raw(o.props) : this.looks(r, style);
                 put(this.linked(r.link, this.fielded(r, body || r.instr === undefined ? this.changed(r, el('w:r', {}, look + body)) : '')));
             }
             return out;
@@ -633,6 +645,7 @@
             this.edits = [];
             const listed = this.contents.get(b) || this.listed.get(b);
             if (listed) inner = this.mark(listed, inner);
+            if (at.field) inner = at.field[0] + inner + at.field[1];
             return el('w:p', {}, props + inner);
         }
         list(b, at) {
@@ -733,8 +746,8 @@
             const title = b.title ? this.para({ type: 'paragraph', runs: [{ text: b.title, bold: true, size: 14 }] }, at) : '';
             if (!lines.length) return title;
             return title + lines.map(([h, name], i) => {
-                const text = runsOf(h.runs !== undefined ? h.runs : h.text).map((r) => r.text || '').join('');
-                const link = el('w:hyperlink', { 'w:anchor': name, 'w:history': 1 }, el('w:r', {}, textEl('w:t', text)));
+                const text = runsOf(h.runs !== undefined ? h.runs : h.text).map((r) => r.text || '').join(''), number = this.survey.heads.get(h);
+                const link = el('w:hyperlink', { 'w:anchor': name, 'w:history': 1 }, el('w:r', {}, (number ? textEl('w:t', number) + '<w:tab/>' : '') + textEl('w:t', text)));
                 return el('w:p', {}, el('w:pPr', {}, val('w:pStyle', this.styleId('toc ' + Math.min(3, h.level || 1)))) + (i ? '' : begin) + link + (i === lines.length - 1 ? chars('end') : ''));
             }).join('');
         }
@@ -744,7 +757,7 @@
                 case 'heading': {
                     const level = b.level === undefined ? 1 : b.level;
                     if (!(level >= 1 && level <= 6)) throw new RangeError('doc: a heading is of level 1 to 6, not ' + level);
-                    return this.para(b, at, { style: this.styleId('heading ' + level) });
+                    return this.para(b, at, { style: this.styleId('heading ' + level), numbers: this.headNumbers(b, level) });
                 }
                 case 'list': return this.list(b, at);
                 case 'table': return this.table(b, at);
@@ -756,13 +769,21 @@
                 case 'toc': return this.toc(b, at);
             }
             const xml = this.other(b, at);
-            if (xml === null) throw new TypeError("doc: there is no block of type '" + b.type + "'; there are paragraph, heading, list, table, image, quote, code, rule, pageBreak, toc, caption, figures, math, textbox, section and columnBreak");
+            if (xml === null) throw new TypeError("doc: there is no block of type '" + b.type + "'; there are paragraph, heading, list, table, image, quote, code, rule, pageBreak, toc, caption, figures, math, chart, textbox, section and columnBreak");
             return xml;
         }
         blocks(list, at) {
-            let out = '';
+            let out = '', until = -1, field = null;  // the listing that goes on to list[until]
+            const listed = (b, as) => !!b && b.type === 'paragraph' && !!b.listing && (!as || sig(b.listing) === sig(as.listing));
             for (let i = 0; i < list.length;) {
-                const here = { ...at, first: undefined, ...(i ? {} : at.first) }, k = this.keep(list, i, here) || { count: 1 };
+                const here = { ...at, first: undefined, field: undefined, ...(i ? {} : at.first) };
+                if (i > until && listed(list[i])) {
+                    for (until = i; listed(list[until + 1], list[i]);) until++;
+                    // One whose lines are the file's own has its field already.
+                    field = list.slice(i, until + 1).some((b) => this.from(b)) ? null : this.listingField(list[i].listing);
+                    if (field) here.field = [field.begin, i === until ? field.end : ''];
+                } else if (field && i === until) here.field = ['', field.end];
+                const k = this.keep(list, i, here) || { count: 1 };
                 const xml = k.xml !== undefined ? k.xml : this.block(list[i], { ...here, origin: k.origin, edits: k.edits, sameLook: k.sameLook });
                 // Word joins tables that touch.
                 if (out.endsWith('</w:tbl>') && !k.lead && /^<w:tbl[\s>]/.test(xml)) out += '<w:p/>';
@@ -807,13 +828,13 @@
             return el('w:style', { 'w:type': 'paragraph', 'w:default': first ? 1 : undefined, 'w:customStyle': builtin ? undefined : 1, 'w:styleId': id }, [
                 val('w:name', level ? 'heading ' + level[1] : name), !first && val('w:basedOn', look.basedOn && look.basedOn !== name ? this.styleId(look.basedOn) : normal),
                 (level || name === 'Title') && val('w:next', normal), '<w:qFormat/>',
-                first ? '' : paragraphProperties(look, { outline: level ? Number(level[1]) - 1 : undefined }) + runProperties(look),
+                first ? '' : paragraphProperties(look, { outline: level ? Number(level[1]) - 1 : undefined, numbers: level && this.styleNumbers(Number(level[1])) }) + runProperties(look),
             ]);
         }
         stylesPart() {
             const normal = this.styles.get('normal').look, out = [...this.styles.values()].map((s) => this.styleXml(s));
             return HEAD + el('w:styles', xmlns('w'), [
-                el('w:docDefaults', {}, el('w:rPrDefault', {}, runProperties(normal) || '<w:rPr/>') + el('w:pPrDefault', {}, paragraphProperties(normal) || '<w:pPr/>')), ...out,
+                el('w:docDefaults', {}, el('w:rPrDefault', {}, this.spoken(runProperties(normal)) || '<w:rPr/>') + el('w:pPrDefault', {}, paragraphProperties(normal) || '<w:pPr/>')), ...out,
                 '<w:style w:type="character" w:default="1" w:styleId="DefaultParagraphFont"><w:name w:val="Default Paragraph Font"/><w:uiPriority w:val="1"/><w:semiHidden/><w:unhideWhenUsed/></w:style>',
                 '<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:uiPriority w:val="99"/><w:semiHidden/><w:unhideWhenUsed/><w:tblPr><w:tblInd w:w="0" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>',
                 '<w:style w:type="numbering" w:default="1" w:styleId="NoList"><w:name w:val="No List"/><w:uiPriority w:val="99"/><w:semiHidden/><w:unhideWhenUsed/></w:style>',
@@ -821,7 +842,7 @@
             ]);
         }
         numbering() {
-            const abstracts = this.abstracts.map((key, i) => el('w:abstractNum', { 'w:abstractNumId': String(this.abstractBase + i) }, '<w:multiLevelType w:val="hybridMultilevel"/>' + Array.from({ length: 9 }, (_, l) => {
+            const abstracts = this.abstracts.map((key, i) => typeof key === 'object' ? this.headingList(key, this.abstractBase + i) : el('w:abstractNum', { 'w:abstractNumId': String(this.abstractBase + i) }, '<w:multiLevelType w:val="hybridMultilevel"/>' + Array.from({ length: 9 }, (_, l) => {
                 const formats = FORMATS[key], bullet = key === 'bullet';
                 return el('w:lvl', { 'w:ilvl': String(l) }, [
                     '<w:start w:val="1"/>', val('w:numFmt', formats[l % formats.length]), key === 'box' && '<w:suff w:val="nothing"/>', val('w:lvlText', key === 'box' ? '' : bullet ? ['\u2022', '\u25E6', '\u25AA'][l % 3] : '%' + (l + 1) + '.'), '<w:lvlJc w:val="left"/>',

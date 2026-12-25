@@ -152,7 +152,11 @@ class Worker extends EventTarget {
    * backing memory directly across main and Worker threads without copying
    * (supporting `Atomics.wait`/`notify`/`waitAsync`); listing one in
    * `transfer` throws a DataCloneError, as does a function, a DOM node or
-   * anything else that cannot be cloned. Transferring an ImageBitmap moves its
+   * anything else that cannot be cloned. A Blob or a File arrives as one that
+   * shares its bytes, whatever their size (a file still on the disk is not
+   * read for it, and `path` stays behind); a confined worker cannot receive
+   * one. A blob: URL made in the page or in any worker is good in all of them
+   * until it is revoked or the page or worker that made it ends. Transferring an ImageBitmap moves its
    * pixels; a Mesh must be transferred (it moves by pointer). A MessagePort
    * must be transferred too: it keeps its other end wherever that is, and the
    * event's `ports` lists those that came.

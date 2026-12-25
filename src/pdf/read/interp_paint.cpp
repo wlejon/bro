@@ -4,6 +4,7 @@
 #include "pdf/read/image.h"
 #include "pdf/read/interp.h"
 #include "pdf/read/shading.h"
+#include "pdf/read/vectors.h"
 
 #include <algorithm>
 #include <cmath>
@@ -64,6 +65,64 @@ void Interpreter::setColour(Ink& ink, const std::vector<Object>& a, const Object
     ink.rgb = under->rgb(ink.c.data(), s_.how);
 }
 
+// ---- As shapes -------------------------------------------------------------
+
+void Interpreter::recordClip(const gfx::Path& p, const gfx::Matrix& toPoints) {
+    if (vectors_) s_.clip = vectors_->clip(p.transformed(toPoints), s_.clip);
+}
+
+int Interpreter::maskNumber() {
+    if (!s_.mask) return -1;
+    Mask& mask = *s_.mask;
+    if (mask.number >= 0) return mask.number;
+    const gfx::ImageRef image = maskImage(mask);
+    if (!image) return -1;
+    vectors_->masks.push_back({image, view_.inverse()});
+    return mask.number = static_cast<int>(vectors_->masks.size()) - 1;
+}
+
+void Interpreter::recordPath(const gfx::Path& p, const gfx::Paint& paint) {
+    if (!vectors_) return;
+    Vectors::Item item;
+    item.clip = s_.clip;
+    item.mask = maskNumber();
+    item.blend = s_.blend;
+    item.color = paint.color;
+    item.place = s_.ctm;
+    item.path = p;
+    item.stroke = paint.stroke;
+    if (item.stroke && s_.stroke.width > 0) item.stroke->width = s_.stroke.width;   // as thin as it is, not a pixel
+    item.shader = paint.shader;
+    vectors_->add(std::move(item));
+}
+
+void Interpreter::recordPicture(const gfx::ImageRef& image) {
+    if (!vectors_) return;
+    Vectors::Item item;
+    item.kind = Vectors::Item::Kind::Picture;
+    item.clip = s_.clip;
+    item.mask = maskNumber();
+    item.blend = s_.blend;
+    item.color.a = s_.fillAlpha;
+    item.place = s_.ctm * gfx::Matrix{1 / static_cast<float>(image->width()), 0, 0, -1 / static_cast<float>(image->height()), 0, 1};
+    item.image = image;
+    vectors_->add(std::move(item));
+}
+
+void Interpreter::recordGroup(float alpha, gfx::Blend blend) {
+    if (!vectors_) return;
+    Vectors::Item item;
+    item.clip = s_.clip;
+    item.mask = maskNumber();
+    item.blend = blend;
+    item.color.a = alpha;
+    vectors_->open(std::move(item));
+}
+
+void Interpreter::recordGroupEnd() {
+    if (vectors_) vectors_->close();
+}
+
 // ---- Paths -----------------------------------------------------------------
 
 void Interpreter::finishPath(bool fill, bool stroke, gfx::FillRule rule) {
@@ -88,6 +147,7 @@ void Interpreter::finishPath(bool fill, bool stroke, gfx::FillRule rule) {
     if (clip_) {
         gfx::Path p = path_;
         p.rule = *clip_;
+        recordClip(p, s_.ctm);
         if (canvas_) {
             if (p.empty()) canvas_->clipRect({0, 0, 0, 0});
             else canvas_->clipPath(p);
@@ -132,6 +192,7 @@ void Interpreter::paint(const gfx::Path& p, const Ink& ink, float alpha, const g
             if (s.background) {
                 gfx::Paint under = paint;
                 under.color = s.background->withAlpha(alpha);
+                recordPath(p, under);
                 masked([&](gfx::Blend b) {
                     under.blend = b;
                     canvas_->drawPath(p, under);
@@ -147,6 +208,7 @@ void Interpreter::paint(const gfx::Path& p, const Ink& ink, float alpha, const g
         }
     }
     if (!(paint.color.a > 0)) return;
+    recordPath(p, paint);
     masked([&](gfx::Blend b) {
         paint.blend = b;
         canvas_->drawPath(p, paint);
@@ -254,11 +316,13 @@ bool Interpreter::tiled(const gfx::Path& p, const Ink& ink, const Object& patter
     const Object resources = doc_.at(pattern, "Resources");
     const bool uncoloured = doc_.at(pattern, "PaintType").integer() == 2;
     const Ink outer = ink;
+    int within = -1;   // the clip of a cell that is drawn where it lies
     // The cell's contents, with the pattern's space moved by whole steps.
     const auto cell = [&](float x, float y) {
         pushState();
         State fresh;
         fresh.ctm = toPoints * gfx::Matrix::translate(x, y);
+        fresh.clip = within;
         if (uncoloured) {
             fresh.fill.rgb = fresh.line.rgb = outer.rgb.withAlpha(1);
             fresh.fill.space = fresh.line.space = ColorSpace::device(ColorSpace::Kind::Rgb);
@@ -270,6 +334,7 @@ bool Interpreter::tiled(const gfx::Path& p, const Ink& ink, const Object& patter
         Collected* const collected = std::exchange(collected_, nullptr);
         toCanvas();
         canvas_->clipRect(box);
+        recordClip(gfx::Path().addRect(box), s_.ctm);
         run(code, resources);
         collected_ = collected;
         fixedInk_ = fixed;
@@ -298,10 +363,13 @@ bool Interpreter::tiled(const gfx::Path& p, const Ink& ink, const Object& patter
             const gfx::Rect seen = back.map(gfx::Rect::of(canvas_->clipBounds()));
             const bool plain = layer.alpha >= 1 && blend == gfx::Blend::SrcOver;
             if (!plain) canvas_->saveLayer(layer);
+            recordGroup(layer.alpha, s_.blend);
+            if (vectors_) within = vectors_->clip(p.transformed(s_.ctm), s_.clip);
             int x[2], y[2];
             reach(seen, 40, x, y);
             for (int j = y[0]; j < y[1]; ++j)
                 for (int i = x[0]; i < x[1] && !doc_.budget.spent(); ++i) cell(static_cast<float>(i) * dx, static_cast<float>(j) * dy);
+            recordGroupEnd();
             canvas_->restoreToCount(depth);
         });
         return true;
@@ -342,6 +410,7 @@ void Interpreter::shade(const Object& shading, const Object& resources) {
     gfx::Paint paint;
     paint.shader = s.shader;
     paint.color.a = s_.fillAlpha;
+    if (vectors_) recordPath(gfx::Path().addRect(s.box ? *s.box : back.map(gfx::Rect::of(canvas_->clipBounds()))), paint);
     masked([&](gfx::Blend b) {
         paint.blend = b;
         const int depth = canvas_->save();
@@ -386,7 +455,8 @@ void Interpreter::image(const Object& o, const Object& resources) {
         }
     }
     if (!p.image) return;
-    const float w = static_cast<float>(p.image->width()), h = static_cast<float>(p.image->height());
+    recordPicture(p.image);
+    const float w =static_cast<float>(p.image->width()), h = static_cast<float>(p.image->height());
     gfx::Sampling sampling;
     sampling.mipmaps = wide < w || high < h;
     if (wide >= w * 2 && high >= h * 2) sampling.filter = p.smooth ? gfx::Sampling::Filter::Cubic : gfx::Sampling::Filter::Nearest;
@@ -402,7 +472,9 @@ void Interpreter::image(const Object& o, const Object& resources) {
             const State outer = s_;
             s_.mask = nullptr;
             s_.blend = gfx::Blend::SrcOver;
+            Vectors* const vectors = std::exchange(vectors_, nullptr);   // the stencil is there already
             fillPath(gfx::Path().addRect({0, 0, 1, 1}), Object());
+            vectors_ = vectors;
             s_ = outer;
             place();
             gfx::Layer keep;
@@ -521,7 +593,9 @@ gfx::ImageRef Interpreter::raster(int w, int h, const gfx::Matrix& view, const g
         gfx::Canvas* const outerCanvas = std::exchange(canvas_, &canvas);
         const gfx::Matrix outerView = std::exchange(view_, view), parent = parent_;
         const State outer = s_;
+        Vectors* const vectors = std::exchange(vectors_, nullptr);
         draw();
+        vectors_ = vectors;
         s_ = outer;
         parent_ = parent;
         view_ = outerView;

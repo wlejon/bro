@@ -393,8 +393,15 @@ private:
     // the caller for a file with no picture, which has none).
     std::atomic<uint64_t> epochsOver_{0};
     std::atomic<bool> looping_{false};
+    // The stretch whose seek ended for want of packets, with the target shown by
+    // what had come: a page's stream ends there for now. All that there is has
+    // been pushed, and shows until `soughtTo_`. Written by the worker.
+    std::atomic<uint64_t> soughtEpoch_{UINT64_MAX};
+    std::atomic<int64_t> soughtTo_{-1};
+    bool soughtIsHere() const;
 
     // Worker thread internal state
+    TimeNs workerReadTo_ = -1;   // where the packets read since the last seek end
     std::vector<Picture> workerPool_;
     std::deque<Picture> workerStaged_;
     // Set for the duration of performWorkerSeek. While it is set, decoded

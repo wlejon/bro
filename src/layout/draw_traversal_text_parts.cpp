@@ -151,7 +151,7 @@ htmlayout::css::ComputedStyle DrawTraversal::partTextStyle(const htmlayout::css:
         "font-family", "font-size", "font-weight", "font-style", "font-variant-numeric",
         "font-variant-ligatures", "font-variant-caps", "font-variant-east-asian", "font-variant-position",
         "font-variant-alternates", "font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps",
-        "font-stretch", "font-optical-sizing", "font-variation-settings",
+        "font-stretch", "font-optical-sizing", "font-variation-settings", "font-size-adjust", "font-palette",
         "math-depth", "text-autospace", "text-spacing-trim",
         "font-feature-settings", "font-kerning", "tab-size", "color", "text-shadow",
         "letter-spacing", "word-spacing", "-webkit-text-fill-color", "-webkit-text-stroke-width",

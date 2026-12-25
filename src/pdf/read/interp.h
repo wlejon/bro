@@ -62,6 +62,8 @@ struct Collected {
     std::vector<Mark> marks;
 };
 
+struct Vectors;   // vectors.h
+
 class Interpreter {
 public:
     /// `canvas` may be null (nothing is drawn), and so may `collected`. `view`
@@ -77,6 +79,9 @@ public:
     void overprint(bool shown) { overprint_ = shown; }
     /// Leaves the page's text out of what is drawn.
     void withoutText() { textless_ = true; }
+    /// Notes what is drawn as shapes and letters too. It takes a canvas, whose
+    /// pixels say how fine pictures are to be, and a `collected` for the letters.
+    void record(Vectors* vectors) { vectors_ = vectors; }
 
 private:
     struct Mask {
@@ -84,6 +89,7 @@ private:
         gfx::Matrix ctm;
         gfx::ImageRef image;
         bool made = false;
+        int number = -1;        // in Vectors::masks
     };
     struct Ink {
         ColorSpaceRef space = ColorSpace::device(ColorSpace::Kind::Gray);
@@ -104,6 +110,7 @@ private:
         Rendering how;
         bool overFill = false, overLine = false;   // it is printed over what is there
         int overMode = 0;
+        int clip = -1;          // in Vectors::clips
     };
     struct Marked {
         bool hides = false;
@@ -160,6 +167,13 @@ private:
     gfx::ImageRef maskImage(Mask& m);
     /// What `draw` draws, on a canvas of its own.
     gfx::ImageRef raster(int w, int h, const gfx::Matrix& view, const gfx::Color* under, const std::function<void()>& draw);
+    // For vectors_, each of which does nothing without them.
+    void recordClip(const gfx::Path& p, const gfx::Matrix& toPoints);
+    void recordPath(const gfx::Path& p, const gfx::Paint& paint);
+    void recordPicture(const gfx::ImageRef& image);
+    void recordGroup(float alpha, gfx::Blend blend);
+    void recordGroupEnd();
+    int maskNumber();
     void noteRules(const gfx::Path& p, bool stroked);
     /// Something other than text is drawn there, in points.
     void noteDrawn(const gfx::Rect& r);
@@ -191,6 +205,7 @@ private:
     bool layersRead_ = false;
     bool overprint_ = false;
     bool textless_ = false;
+    Vectors* vectors_ = nullptr;
     int stream_ = 0;            // the form being run, by its object
     int mark_ = -1;             // what is noted now is in: see Glyph::mark
 };

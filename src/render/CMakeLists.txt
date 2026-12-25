@@ -79,6 +79,7 @@ add_library(bro_render STATIC
     font_fallback.cpp
     font_family.cpp
     font_request.cpp
+    face_dress.cpp
     page_face.cpp
     small_caps.cpp
     system_fonts.cpp
@@ -89,6 +90,7 @@ add_library(bro_render STATIC
     filter_chain.cpp
     recording_renderer.cpp
     command_replayer.cpp
+    commands_on_canvas.cpp
     damage.cpp
     image_store.cpp
     image_source.cpp

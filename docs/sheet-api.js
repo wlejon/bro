@@ -23,9 +23,14 @@
  * out, moving charts, undo and evaluating a formula in docs/sheet-edit-api.js; .ods
  * and .xls files in docs/office-formats-api.js.
  *
- * An opened file keeps its styles, charts, pictures, comments, pivot tables and
- * conditional formats when it is saved. Macros are kept when it is saved as
- * .xlsm.
+ * An opened file keeps its styles, charts, pictures, comments and their threads,
+ * pivot tables, slicers, timelines, sparklines, validation and conditional formats
+ * when it is saved, those of newer Excels too; `highlights` and `validations` do not
+ * list rules only those have. Macros are kept when it is saved as .xlsm. A formula
+ * that names another workbook ([1]Rates!B2) stays with the value the file had; it is
+ * not worked out here. What a slicer needs is not taken away: removing the sheet, rows
+ * or columns of its pivot table throws. Rich text in a cell becomes plain, and form
+ * controls and embedded objects on a sheet are not kept.
  *
  * @example
  *   bro.sheet.write('sales.xlsx', [{ item: 'Tea', price: 3.5, count: 4 }, { item: 'Cake', price: 5, count: 2 }]);

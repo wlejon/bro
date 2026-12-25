@@ -54,6 +54,18 @@ c.call('Fetch.enable', { patterns: [{ urlPattern: '*/api*' }] });
     assert(got(id) === '200xhr', 'an XMLHttpRequest answered');
 }
 
+// ── a resource, loaded for the client ──────────────────────────────────────
+{
+    const { resource } = c.call('Network.loadNetworkResource', { url: 'style.css', options: { disableCache: false, includeCredentials: false } });
+    assert(resource.success && resource.httpStatusCode === 200, 'the sheet: ' + JSON.stringify(resource));
+    const part = c.call('IO.read', { handle: resource.stream });
+    const text = part.base64Encoded ? atob(part.data) : part.data;
+    assert(text === c.value('fetch("style.css").then((r) => r.text())'), 'its text');
+    c.call('IO.close', { handle: resource.stream });
+    const none = c.call('Network.loadNetworkResource', { url: 'http://127.0.0.1:9/none' }).resource;
+    assert(!none.success && none.netErrorName === 'net::ERR_FAILED' && !none.stream, 'one that is not there');
+}
+
 // ── not intercepted ────────────────────────────────────────────────────────
 c.call('Fetch.disable');
 {

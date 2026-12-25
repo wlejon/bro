@@ -5,6 +5,7 @@
 #include "layout/depth_order.h"
 #include "layout/draw_traversal_internal.h"
 #include "css/depth.h"
+#include "dom/anchor_follow.h"
 
 #include <algorithm>
 #include <functional>
@@ -91,6 +92,32 @@ Matrix3D DrawTraversal::ownMatrix(const StackingContext* sc) const {
                                     has3D);
 }
 
+DrawTraversal::PseudoPlace DrawTraversal::placeOfPseudo(dom::Element* host, const std::string& which, float offsetX,
+                                                        float offsetY) const {
+    PseudoPlace p;
+    const auto& style = host->pseudoStyle(which);
+    const auto& box = host->pseudoBox(which);
+    const dom::AbsolutePoint drawn = dom::anchorOffset(box);
+    p.x = offsetX + drawn.x + box.contentRect.x - box.padding.left - box.border.left;
+    p.y = offsetY + drawn.y + box.contentRect.y - box.padding.top - box.border.top;
+    p.w = box.fullWidth();
+    p.h = box.fullHeight();
+    const std::string transform =
+        boxTransform(host, style, p.w, p.h, which == "before" ? dom::PseudoId::Before : dom::PseudoId::After);
+    p.own = !transform.empty() || htmlayout::css::hidesBackface(style);
+    if (!p.own) return p;
+    const auto& around = host->computedStyle();
+    const auto it = around.find("perspective");
+    const float perspective = it == around.end() ? 0.0f : htmlayout::css::parsePerspective(it->second);
+    if (transform.empty() && perspective <= 0) return p;
+    const auto& hb = host->layoutBox();
+    bool has3D = false;
+    p.at = buildElementTransform4x4(style, transform, p.x, p.y, p.w, p.h, perspective,
+                                    offsetX - hb.padding.left - hb.border.left, offsetY - hb.padding.top - hb.border.top,
+                                    hb.fullWidth(), hb.fullHeight(), &around, has3D);
+    return p;
+}
+
 bool DrawTraversal::backHidden(const StackingContext* sc, const Matrix3D& m) {
     return htmlayout::css::hidesBackface(sc->root->computedStyle()) && htmlayout::css::facesAway(m);
 }
@@ -142,9 +169,28 @@ void DrawTraversal::collectDepth(StackingContext* sc, const Matrix3D& through, b
     if (shown)
         add(sc->root, sc->offsetX, sc->offsetY, [this, sc] {
             const bool wrapped = scRootSkipWrap_.insert(sc->root).second;
+            const dom::Element* outer = std::exchange(depthHost_, sc->root);
             drawElementContent(sc->root, sc->offsetX, sc->offsetY);
+            depthHost_ = outer;
             if (wrapped) scRootSkipWrap_.erase(sc->root);
         });
+    const auto pseudo = [&](const char* which) {
+        dom::Element* host = sc->root;
+        if (!host->hasPseudo(which)) return;
+        const auto& hostStyle = host->computedStyle();
+        if (const auto it = hostStyle.find("visibility"); it != hostStyle.end() && it->second == "hidden") return;
+        const auto& box = host->layoutBox();
+        const float x = box.contentRect.x + sc->offsetX, y = box.contentRect.y + sc->offsetY;
+        const PseudoPlace place = placeOfPseudo(host, which, x, y);
+        if (!place.own) return;   // painted with the element
+        const Matrix3D m = through * place.at;
+        if (htmlayout::css::hidesBackface(host->pseudoStyle(which)) && htmlayout::css::facesAway(m)) return;
+        out.push_back({{m, place.x, place.y, place.w, place.h}, nullptr, nullptr, [this, host, which, x, y] {
+                           const bool was = std::exchange(depthPseudo_, true);
+                           drawPseudo(host, which, x, y);
+                           depthPseudo_ = was;
+                       }});
+    };
     size_t next = 0;
     for (; next < contexts.size() && contexts[next]->zIndex < 0; ++next) child(contexts[next]);
     const auto entry = [&](const StackingContext::PositionedEntry& e) {
@@ -156,6 +202,7 @@ void DrawTraversal::collectDepth(StackingContext* sc, const Matrix3D& through, b
         });
     };
     for (const auto& e : sc->floatsNonSC) entry(e);
+    pseudo("before");   // the first child, and the last
     size_t placed = 0;
     for (; next < contexts.size() && contexts[next]->zIndex == 0; ++next) {
         for (; placed < sc->positionedNonSC.size() &&
@@ -164,6 +211,7 @@ void DrawTraversal::collectDepth(StackingContext* sc, const Matrix3D& through, b
         child(contexts[next]);
     }
     for (; placed < sc->positionedNonSC.size(); ++placed) entry(sc->positionedNonSC[placed]);
+    pseudo("after");
     for (; next < contexts.size(); ++next) child(contexts[next]);
 }
 

@@ -1,6 +1,7 @@
 // What js/media_play.js plays a MediaStream with, on `__bro_media`:
 //   playBegin(element), playEnd(element)    srcObject is set, and taken away
-//   playState(element)                      0: it shows no stream (any more), 1: paused, 2: playing
+//   playGiven(element, url)                 srcObject is what that blob: URL names here; "" takes it away
+//   playState(element)                0: it shows no stream (any more), 1: paused, 2: playing
 //   playTime(element, seconds, known, video, over)
 //                                           how far it is, whether it has had a track, has one with
 //                                           pictures now, and has none left
@@ -25,6 +26,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -115,7 +117,14 @@ void addPlayHooks(ObjectBuilder& b) {
         if (layout::ElVideo* v = mediaControlOf(argAt(a, 0), false)) v->endLive();
         return ev::undefined();
     });
-    b.def("playState", 1, [](Value, std::span<const Value> a) {
+    b.def("playGiven", 2, [](Value, std::span<const Value> a) {
+        const std::string url = ev::toUtf8(argAt(a, 1));
+        layout::ElVideo* v = mediaControlOf(argAt(a, 0), true);
+        if (!v) return ev::throwTypeError("srcObject: needs an <audio> or <video> element");
+        v->setGiven(url);
+        return ev::undefined();
+    });
+    b.def("playState", 1,[](Value, std::span<const Value> a) {
         const auto* live = liveOf(argAt(a, 0));
         return ev::fromDouble(!live ? 0 : live->playing ? 2 : 1);
     });

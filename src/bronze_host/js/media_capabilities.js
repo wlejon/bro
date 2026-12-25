@@ -15,7 +15,9 @@
     // Pixels a second for each core, up to so many of them.
     const DECODES = { vp8: [40e6, 4], vp9: [35e6, 8], av1: [30e6, 8] };
     const ENCODES = { vp8: [25e6, 4], vp9: [15e6, 8] };
-    const SPARE = 0.8;            // of the speed there is, what a video may need
+    // What any machine decodes, however slow a busy moment made it look: 720p at 30.
+    const ALWAYS = 1280 * 720 * 30;
+    const SPARE = 0.8;           // of the speed there is, what a video may need
     const MOST_ACROSS = 16384;    // of a picture decoded in software
     // What says by itself which codec is in it.
     const PLAIN = /^audio\/(mpeg|mp3|flac|x-flac|wav|x-wav|wave|vnd\.wave|opus)$/;
@@ -114,7 +116,8 @@
         }
         const each = DECODES[codec.name];
         if (!each || w > MOST_ACROSS || h > MOST_ACROSS) return NONE;
-        return { supported: true, smooth: need <= SPARE * (M.softwareSpeed(codec.name) || guess(each)), powerEfficient: false };
+        const speed = M.softwareSpeed(codec.name) || guess(each);
+        return { supported: true, smooth: need <= Math.max(ALWAYS, SPARE * speed), powerEfficient: false };
     }
 
     function encoding(codec, v) {

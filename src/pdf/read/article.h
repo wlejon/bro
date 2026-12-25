@@ -49,6 +49,9 @@ struct Article {
 };
 Article readArticle(Document& doc, const std::vector<int>& pages, const TextOfPage& textOf, const Styles& styles, bool useTags);
 
+/// One page by how it is set, whether or not it is a document's.
+Node articleOfPage(const PageOf& page, float width, const Styles& styles);
+
 /// `link` gives what a figure's picture is linked as.
 std::string markdown(const Node& root, const std::function<std::string(const Node& figure)>& link);
 

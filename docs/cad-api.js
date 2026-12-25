@@ -541,7 +541,8 @@ class CadAssembly {
   /**
    * Bodies and joints in a `bro.dynamics` world, in metres and kilograms, y up unless
    * `up` is 'z'. A part's shape is its convex hull, or `boxes` in the part's own
-   * coordinates. `bodies` and `joints` have more options by name.
+   * coordinates. The solver makes no hull thinner than 5 mm: such a part is the box
+   * about it. `bodies` and `joints` have more options by name.
    * @param {DynamicsWorld} world
    * @param {{fixed?: (string|Array<string>), up?: string, position?: CadPoint, friction?: number, scale?: number, boxes?: Object<string, Array<{center: CadPoint, size: CadPoint}>>, bodies?: Object, joints?: Object}} [options]
    * @returns {{bodies: Object<string, number>, joints: Object<string, number>}}

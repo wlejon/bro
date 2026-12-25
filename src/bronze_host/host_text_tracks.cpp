@@ -1,7 +1,7 @@
 // What js/text_tracks.js and js/cue_display.js have of the host, on `__bro_media`:
 //   trackUrl(track)               the URL a <track>'s src names
 //   tracksWaiting(element, on)    canplaythrough waits for a track that is loading
-//   cuesBegin(), cueRegion(...), cueAdd(...), cueRun(...), cuesEnd(element)
+//   cuesBegin(), cueRegion(...), cueAdd(...), cueBox(...), cueRun(...), cuesEnd(element)
 //                                 the cues an element shows now: each cue is followed by its runs of text
 // And what the DOM says of a <track> (Document::setTrackNotice), handed to
 // `tracksNoted` in a task: it is said in the middle of a change.
@@ -127,6 +127,16 @@ Value cueAdd(Value, std::span<const Value> a) {
     return ev::undefined();
 }
 
+Value cueBox(Value, std::span<const Value> a) {
+    if (!making() || making()->cues.empty()) return ev::undefined();
+    Cue& c = making()->cues.back();
+    c.balance = boolAt(a, 0);
+    c.outlineTimes = floatAt(a, 1);
+    c.outlinePx = floatAt(a, 2);
+    c.outline = colourAt(a, 3, c.outline);
+    return ev::undefined();
+}
+
 Value cueRun(Value, std::span<const Value> a) {
     if (!making() || making()->cues.empty()) return ev::undefined();
     layout::CueRun r;
@@ -178,6 +188,7 @@ void addTextTrackHooks(ObjectBuilder& b) {
     });
     b.def("cueRegion", 8, cueRegion);
     b.def("cueAdd", 16, cueAdd);
+    b.def("cueBox", 4, cueBox);
     b.def("cueRun", 15, cueRun);
     b.def("cuesEnd", 1, cuesEnd);
 }

@@ -561,8 +561,8 @@ bro.eye.watch = function(what) {};
  * @property {string|null} file  A `<style>` of the page is in the page's file; one a script made is `<style>` or `<style#id>`.
  * @property {number|null} line
  * @property {string} [lost]  Of one that was beaten, by what: `importance`, `origin`, `layer`, `inline` (the winner is
- *   in the style attribute), `specificity`, `order` (the winner comes later), `logical` (the winner is a logical
- *   property, `margin-inline-start`), or `invalid`: the property cannot take that value.
+ *   in the style attribute), `specificity`, `order` (the winner comes later), or `invalid`: the property cannot take
+ *   that value.
  */
 
 /**

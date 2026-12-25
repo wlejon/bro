@@ -20,7 +20,9 @@
 #include "platform/clipboard.h"
 #include "platform/win32/win32_backend.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace bro::platform::win32 {
@@ -83,6 +85,26 @@ std::string htmlFormat(const std::vector<uint8_t>& html) {
     };
     const size_t start = header(0, 0, 0, 0).size(), from = start + open.size(), to = from + html.size();
     return header(start, to + close.size(), from, to) + open + std::string(html.begin(), html.end()) + close;
+}
+
+// The markup of an "HTML Format" block: what its header says the fragment is,
+// else all that follows the header.
+std::vector<uint8_t> htmlFragment(const std::vector<uint8_t>& block) {
+    const std::string s(block.begin(), std::find(block.begin(), block.end(), uint8_t{0}));
+    const size_t markup = std::min(s.find('<'), s.size());
+    const auto offset = [&](const char* key) -> size_t {
+        const size_t at = s.find(key);
+        if (at == std::string::npos || at >= markup) return std::string::npos;
+        const char* digits = s.c_str() + at + std::strlen(key);
+        const long long v = std::strtoll(digits, nullptr, 10);
+        return v < 0 ? std::string::npos : static_cast<size_t>(v);
+    };
+    size_t from = offset("StartFragment:"), to = offset("EndFragment:");
+    if (from > to || to > s.size()) {
+        from = markup;
+        to = s.size();
+    }
+    return std::vector<uint8_t>(s.begin() + from, s.begin() + to);
 }
 
 // A PNG's length up to the end of its IEND chunk: GlobalSize rounds a block
@@ -215,6 +237,7 @@ std::string getText(bool* busy) {
 std::optional<std::vector<uint8_t>> getData(const std::string& mimeType, bool* busy) {
     if (busy) *busy = false;
     UINT format = 0;
+    bool wrappedHtml = false;
     if (mimeType == "image/png") {
         format = pngFormat();
         if (!IsClipboardFormatAvailable(format)) {
@@ -227,6 +250,10 @@ std::optional<std::vector<uint8_t>> getData(const std::string& mimeType, bool* b
             return std::nullopt;
     } else {
         format = RegisterClipboardFormatA(mimeType.c_str());
+        if (mimeType == "text/html" && !(format && IsClipboardFormatAvailable(format))) {
+            format = RegisterClipboardFormatW(L"HTML Format");
+            wrappedHtml = true;
+        }
         if (!format || !IsClipboardFormatAvailable(format)) return std::nullopt;
     }
     if (!openClipboard()) {
@@ -250,6 +277,7 @@ std::optional<std::vector<uint8_t>> getData(const std::string& mimeType, bool* b
     } else {
         out = globalBytes(format);
         if (out && mimeType == "image/png") out->resize(pngLength(out->data(), out->size()));
+        if (out && wrappedHtml) out = htmlFragment(*out);
     }
     CloseClipboard();
     return out;

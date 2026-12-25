@@ -205,8 +205,9 @@ std::string resolveUrl(const std::string& base, const std::string& rel) {
         std::replace(path.begin(), path.end(), '\\', '/');
         return removeDotSegments(urlOrigin(base) + "/" + path);
     }
-    if (rel[0] == '?' || rel[0] == '#')
-        return base.substr(0, base.find_first_of("?#")) + rel;
+    // A fragment alone keeps the base's query.
+    if (rel[0] == '#') return base.substr(0, base.find('#')) + rel;
+    if (rel[0] == '?') return base.substr(0, base.find_first_of("?#")) + rel;
     return removeDotSegments(urlDirectory(base) + rel);
 }
 

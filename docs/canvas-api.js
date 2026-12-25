@@ -58,8 +58,8 @@ class CanvasPattern {
  * drew by the end of each of its thread's turns shows at the page's next frame.
  *
  * On the page the 2D context draws with the engine's renderer; in a worker, in
- * memory on the worker's thread. The WebGL contexts are on the GPU on both. A
- * WebGL picture for the page, for `drawImage` or for a bitmap is read back from
+ * memory on the worker's thread. The WebGL contexts are on the GPU on both, and
+ * the page has a WebGPU one (webgpu-api.js). A WebGL or WebGPU picture for the page, for `drawImage` or for a bitmap is read back from
  * the GPU, so a `<canvas>`'s own context is the faster one for a scene that
  * fills the window.
  *
@@ -91,10 +91,10 @@ class OffscreenCanvas extends EventTarget {
   /**
    * The canvas's one context: the same object each time, null for another type
    * than the first. WebGL is null where nothing may draw with the GPU, in a
-   * confined worker and in a service worker.
-   * @param {'2d'|'webgl'|'webgl2'} type
+   * confined worker and in a service worker; WebGPU is null in every worker.
+   * @param {'2d'|'webgl'|'webgl2'|'webgpu'} type
    * @param {Object} [attributes]  as for `canvas.getContext`
-   * @returns {(CanvasRenderingContext2D|WebGLRenderingContext|WebGL2RenderingContext|null)}
+   * @returns {(CanvasRenderingContext2D|WebGLRenderingContext|WebGL2RenderingContext|GPUCanvasContext|null)}
    */
   getContext(type, attributes) {}
 
@@ -313,12 +313,18 @@ class CanvasRenderingContext2D {
    * drawImage; not clearRect or putImageData): "none" (the default) or a
    * space-separated list of blur(<length>), brightness(), contrast(),
    * grayscale(), invert(), opacity(), saturate(), sepia() (each a <number> or
-   * <percentage>), hue-rotate(<angle>) and drop-shadow(<color>? <dx> <dy>
-   * <blur>?). Lengths are canvas pixels and are not scaled by the current
+   * <percentage>), hue-rotate(<angle>), drop-shadow(<color>? <dx> <dy>
+   * <blur>?) and url(#id), an SVG <filter> of the canvas element's document.
+   * Lengths are canvas pixels and are not scaled by the current
    * transform. The filter runs before globalAlpha and
    * globalCompositeOperation, as the spec orders them. An invalid value
-   * (unknown function, negative amount, unitless non-zero length, url()) is
+   * (unknown function, negative amount, unitless non-zero length) is
    * ignored and the previous filter kept. Saved and restored with the state.
+   *
+   * A <filter> is read when `filter` is set: assign it again after changing
+   * the element. Its objectBoundingBox is the whole canvas. A url() that names
+   * nothing, or another document, does nothing, nor does one on an
+   * OffscreenCanvas.
    * @example
    *   ctx.filter = 'blur(4px) grayscale(1)';
    *   ctx.drawImage(photo, 0, 0);
@@ -706,8 +712,39 @@ class CanvasRenderingContext2D {
   drawImage(image, sx, sy, sw, sh, dx, dy, dw, dh) {}
 
   /**
+   * Draw an element of the page and everything in it (text, MathML, SVG,
+   * images, controls) as it is styled and laid out now, its border box's
+   * corner at (x, y). It is drawn as shapes and glyphs, not as a picture of
+   * them, so it stays sharp under `scale()`; the transform, the clip,
+   * globalAlpha, the composite operation, the filter and the shadow apply to
+   * it as a whole. A canvas in it is drawn as the picture it shows.
+   *
+   * It may be any rendered element, one out of sight too
+   * (`position: absolute; left: -9999px`). Its own opacity, filter, mask and
+   * clip-path are drawn; its own transform, blend mode and backdrop filter are
+   * not, nor is anything of its ancestors, nor scrollbars. The canvas does not
+   * follow later changes: draw it again. An image in it that has not loaded
+   * yet is missing.
+   *
+   * Throws an InvalidStateError for an element that is not rendered: out of
+   * the document, or with `display: none` or `contents`.
+   * @example
+   *   ctx.scale(3, 3);
+   *   ctx.drawElementImage(document.querySelector('math'), 10, 10);
+   * @param {Element} element
+   * @param {number} x
+   * @param {number} y
+   * @param {number} [width] With `height`: the size to draw its border box at,
+   *   in place of its own in CSS pixels.
+   * @param {number} [height]
+   */
+  drawElementImage(element, x, y, width, height) {}
+
+  /**
    * The settings getContext('2d', settings) was given, with the usual values
-   * for the others. The bitmap is 8-bit sRGB with alpha whatever they say;
+   * for the others. With `alpha: false` the bitmap is opaque: it starts black
+   * and is cleared to black, and nothing drawn makes it less than opaque. It is
+   * 8-bit sRGB whatever they say;
    * `colorSpace` is the one getImageData and createImageData answer in unless
    * told another.
    * @returns {{alpha:boolean, desynchronized:boolean, willReadFrequently:boolean, colorSpace:string, colorType:string}}

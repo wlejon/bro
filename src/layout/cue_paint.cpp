@@ -6,6 +6,7 @@
 #include <cmath>
 #include <iterator>
 #include <string_view>
+#include <utility>
 
 namespace bro::layout {
 
@@ -216,53 +217,80 @@ void CueOverlay::setLines(Renderer& r, Placed& p) const {
             addLine(r, p, text, from, to, runOf, levels, para.isRtlParagraph());
         };
 
-        size_t from = start, fits = start;   // the line begins at `from`, and may end at `fits`
-        float used = 0;
-        for (size_t at = start; cue.wrap && at < stop;) {
-            // What does not break: up to a space, or a character lines may break beside.
-            size_t end = at, content = at;
-            for (;;) {
-                const char32_t c = nextChar(text, end);
-                if (c != ' ' && c != '\t') content = end;
-                if (end >= stop) break;
-                size_t peek = end;
-                const char32_t next = nextChar(text, peek);
-                const int ruby = cue.runs[runOf[end - 1]].ruby;
-                if (ruby > 0 && cue.runs[runOf[end]].ruby == ruby) continue;
-                if (c == ' ' || c == '\t') {
-                    if (next != ' ' && next != '\t') break;
-                } else if (c == '-' && next != ' ' && !(next >= '0' && next <= '9')) {
-                    break;
-                } else if (next != ' ' && (isIdeograph(c) || isIdeograph(next)) && !isClosing(next) && !isOpening(c)) {
-                    break;
-                }
-            }
-            end = std::min(end, stop);
-            const float bare = width(at, content);
-            if (used + bare > p.extent + 0.5f && fits > from) {
-                add(from, fits);
-                from = fits;
-                used = 0;
-            }
-            if (bare > p.extent + 0.5f) {
-                // Longer than a line by itself: broken where it has to be.
-                size_t c = at;
-                while (c < content) {
-                    size_t after = c;
-                    nextChar(text, after);
-                    if (c > from && width(from, after) > p.extent + 0.5f) {
-                        add(from, c);
-                        from = c;
+        using Lines = std::vector<std::pair<size_t, size_t>>;
+        // The lines of at most `limit`, and whether a word had to be broken for it.
+        const auto wrapped = [&](float limit, bool& broken) {
+            Lines out;
+            broken = false;
+            size_t from = start, fits = start;   // the line begins at `from`, and may end at `fits`
+            float used = 0;
+            for (size_t at = start; cue.wrap && at < stop;) {
+                // What does not break: up to a space, or a character lines may break beside.
+                size_t end = at, content = at;
+                for (;;) {
+                    const char32_t c = nextChar(text, end);
+                    if (c != ' ' && c != '\t') content = end;
+                    if (end >= stop) break;
+                    size_t peek = end;
+                    const char32_t next = nextChar(text, peek);
+                    const int ruby = cue.runs[runOf[end - 1]].ruby;
+                    if (ruby > 0 && cue.runs[runOf[end]].ruby == ruby) continue;
+                    if (c == ' ' || c == '\t') {
+                        if (next != ' ' && next != '\t') break;
+                    } else if (c == '-' && next != ' ' && !(next >= '0' && next <= '9')) {
+                        break;
+                    } else if (next != ' ' && (isIdeograph(c) || isIdeograph(next)) && !isClosing(next) && !isOpening(c)) {
+                        break;
                     }
-                    c = after;
                 }
-                used = width(from, end);
-            } else {
-                used += content == end ? bare : width(at, end);
+                end = std::min(end, stop);
+                const float bare = width(at, content);
+                if (used + bare > limit + 0.5f && fits > from) {
+                    out.emplace_back(from, fits);
+                    from = fits;
+                    used = 0;
+                }
+                if (bare > limit + 0.5f) {
+                    // Longer than a line by itself: broken where it has to be.
+                    broken = true;
+                    size_t c = at;
+                    while (c < content) {
+                        size_t after = c;
+                        nextChar(text, after);
+                        if (c > from && width(from, after) > limit + 0.5f) {
+                            out.emplace_back(from, c);
+                            from = c;
+                        }
+                        c = after;
+                    }
+                    used = width(from, end);
+                } else {
+                    used += content == end ? bare : width(at, end);
+                }
+                at = fits = end;
             }
-            at = fits = end;
+            out.emplace_back(from, stop);
+            return out;
+        };
+
+        bool broken = false;
+        Lines lines = wrapped(p.extent, broken);
+        constexpr size_t kMostBalanced = 10;
+        if (cue.balance && !broken && lines.size() > 1 && lines.size() <= kMostBalanced) {
+            // The narrowest that takes no more lines.
+            float low = p.extent / static_cast<float>(lines.size() + 1), high = p.extent;
+            for (int i = 0; i < 8 && high - low > 1; ++i) {
+                const float middle = (low + high) / 2;
+                Lines tried = wrapped(middle, broken);
+                if (broken || tried.size() > lines.size()) {
+                    low = middle;
+                } else {
+                    high = middle;
+                    lines = std::move(tried);
+                }
+            }
         }
-        add(from, stop);
+        for (const auto& [from, to] : lines) add(from, to);
         start = stop + 1;
     }
 }
@@ -400,14 +428,16 @@ void CueOverlay::layOut(Renderer& r) {
     for (Placed& p : laid_) {
         if (p.cue->region >= 0) p.at -= regionFull[static_cast<size_t>(p.cue->region)];   // from the region's bottom
     }
+    startSlides(regionFull);
 
     // What was there stays; then the others, in their order.
     std::vector<Rect> taken;
+    if (covered_ > 0) taken.push_back({0, h_ - covered_, w_, covered_});
     const auto take = [&](const Placed& p) {
         const auto all = rects(p, p.at);
         taken.insert(taken.end(), all.begin(), all.end());
         const Cue& c = *p.cue;
-        placed_.push_back({c.serial, w_, h_, p.along, p.extent, p.thick, p.at, c.line, c.snapToLines});
+        placed_.push_back({c.serial, w_, h_, p.along, p.extent, p.thick, p.at, c.line, c.snapToLines, covered_});
     };
     std::vector<Placed*> fresh;
     for (Placed& p : laid_) {
@@ -416,7 +446,7 @@ void CueOverlay::layOut(Renderer& r) {
         const auto same = [](double a, double b) { return a == b || (std::isnan(a) && std::isnan(b)); };
         const auto old = std::find_if(kept_.begin(), kept_.end(), [&](const Kept& k) {
             return k.serial == c.serial && k.w == w_ && k.h == h_ && k.along == p.along && k.extent == p.extent &&
-                   k.thick == p.thick && k.snap == c.snapToLines && same(k.line, c.line);
+                   k.thick == p.thick && k.snap == c.snapToLines && same(k.line, c.line) && k.covered == covered_;
         });
         if (old == kept_.end()) {
             fresh.push_back(&p);
@@ -517,40 +547,97 @@ void CueOverlay::draw(Renderer& r, float x, float y, float width, float height) 
         box.h = std::min(static_cast<float>(region.lines), 100.0f) * line;
         box.x = static_cast<float>(region.viewX / 100) * w_ - static_cast<float>(region.anchorX / 100) * box.w;
         box.y = std::round(static_cast<float>(region.viewY / 100) * h_ - static_cast<float>(region.anchorY / 100) * box.h);
+        if (covered_ > 0) box.y = std::max(std::min(box.y, h_ - covered_ - box.h), 0.0f);
         if (region.back.a > 0) r.fillRect(box.x, box.y, box.w, box.h, region.back);
         boxes.push_back(box);
     }
 
     for (const Placed& p : laid_) {
-        const Cue& cue = *p.cue;
-        if (cue.region >= 0 && cue.region < static_cast<int>(boxes.size())) {
-            const Rect& box = boxes[static_cast<size_t>(cue.region)];
-            r.save();
-            r.setClip(box.x, box.y, box.w, box.h);
-            float at = box.y + box.h + p.at;
-            for (const Line& line : p.lines) {
-                drawLine(r, cue, line, box.x + p.along, at);
-                at += line.height;
-            }
-            r.restore();
-            continue;
-        }
-        const auto all = rects(p, p.at);
-        for (size_t i = 0; i < p.lines.size(); ++i) {
-            const Rect& at = all[i];
-            if (cue.vertical == Cue::Vertical::None) {
-                drawLine(r, cue, p.lines[i], at.x, at.y);
-                continue;
-            }
-            // A line on its side: it begins at the top, its upper edge to the right.
-            r.save();
-            r.translate(at.x + at.w, at.y);
-            r.rotate(90.0f);
-            drawLine(r, cue, p.lines[i], 0, 0);
-            r.restore();
-        }
+        // The outlines of a cue are over the grounds of all its lines.
+        drawCue(r, p, boxes, false);
+        if (p.cue->outlineTimes > 0 || p.cue->outlinePx > 0) drawCue(r, p, boxes, true);
     }
     r.restore();
+}
+
+void CueOverlay::drawCue(Renderer& r, const Placed& p, const std::vector<Rect>& boxes, bool outline) const {
+    const Cue& cue = *p.cue;
+    const auto draw = [&](const Line& line, float x, float y) {
+        if (outline) drawOutline(r, cue, line, x, y);
+        else drawLine(r, cue, line, x, y);
+    };
+    if (cue.region >= 0 && cue.region < static_cast<int>(boxes.size())) {
+        const auto region = static_cast<size_t>(cue.region);
+        const Rect& box = boxes[region];
+        r.save();
+        r.setClip(box.x, box.y, box.w, box.h);
+        float at = box.y + box.h + p.at;
+        if (region < slides_.size()) at += slideLeft(slides_[region]);
+        for (const Line& line : p.lines) {
+            draw(line, box.x + p.along, at);
+            at += line.height;
+        }
+        r.restore();
+        return;
+    }
+    const auto all = rects(p, p.at);
+    for (size_t i = 0; i < p.lines.size(); ++i) {
+        const Rect& at = all[i];
+        if (cue.vertical == Cue::Vertical::None) {
+            draw(p.lines[i], at.x, at.y);
+            continue;
+        }
+        // A line on its side: it begins at the top, its upper edge to the right.
+        r.save();
+        r.translate(at.x + at.w, at.y);
+        r.rotate(90.0f);
+        draw(p.lines[i], 0, 0);
+        r.restore();
+    }
+}
+
+void CueOverlay::drawOutline(Renderer& r, const Cue& cue, const Line& line, float x, float y) const {
+    if (line.pieces.empty() || cue.runs[0].hidden) return;
+    x += line.left;
+    const float t = cue.outlineTimes * h_ * 0.05f + cue.outlinePx;
+    const Color ink = faded(cue.outline, cue.runs[0].opacity);
+    r.fillRect(x - t, y - t, line.width + 2 * t, t, ink);
+    r.fillRect(x - t, y + line.height, line.width + 2 * t, t, ink);
+    r.fillRect(x - t, y, t, line.height, ink);
+    r.fillRect(x + line.width, y, t, line.height, ink);
+}
+
+// ---- regions that scroll ---------------------------------------------------
+
+float CueOverlay::slideLeft(const Slide& s) const {
+    constexpr double kSlide = 0.433;   // seconds, as WebVTT has it
+    const double gone = (now_ - s.from) / kSlide;
+    return !playing_ || gone < 0 || gone >= 1 ? 0.0f : s.by * static_cast<float>(1 - gone);
+}
+
+/// What a region with `scroll` has more of at its bottom than it had comes up from below. `full`: all its lines.
+void CueOverlay::startSlides(const std::vector<float>& full) {
+    slides_.assign(regions.size(), {});
+    for (size_t i = 0; i < regions.size(); ++i) {
+        if (!playing_ || !regions[i].scroll || full[i] <= 0) continue;
+        Slide s{full[i], now_};   // when nothing of it was there before
+        for (const Placed& p : laid_) {
+            if (p.cue->region != static_cast<int>(i)) continue;
+            const auto old = std::find_if(regionKept_.begin(), regionKept_.end(),
+                                          [&](const RegionKept& k) { return k.serial == p.cue->serial; });
+            if (old == regionKept_.end()) continue;
+            const float risen = old->at - p.at;
+            if (old->w != w_ || old->h != h_) s = {};
+            else if (risen > 0) s = {risen + slideLeft(old->slide), now_};
+            else s = old->slide;
+            break;
+        }
+        slides_[i] = s;
+    }
+    regionKept_.clear();
+    for (const Placed& p : laid_)
+        if (p.cue->region >= 0 && p.cue->region < static_cast<int>(slides_.size()))
+            regionKept_.push_back({p.cue->serial, w_, h_, p.at, slides_[static_cast<size_t>(p.cue->region)]});
 }
 
 }  // namespace bro::layout

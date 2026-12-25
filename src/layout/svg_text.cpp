@@ -41,13 +41,9 @@ int parseWeight(const std::string& w) {
 
 SvgFont resolveFont(const dom::Element* el) {
     SvgFont f;
-    std::string fam = styleOr(el, "font-family", "Arial");
-    // Take the first family in the list and strip quotes/whitespace.
-    if (auto comma = fam.find(','); comma != std::string::npos) fam = fam.substr(0, comma);
-    size_t a = fam.find_first_not_of(" \t\"'");
-    size_t b = fam.find_last_not_of(" \t\"'");
-    f.family = (a == std::string::npos) ? "Arial" : fam.substr(a, b - a + 1);
-    if (f.family.empty()) f.family = "Arial";
+    // (the whole list, which render::resolveFont goes through)
+    f.family = styleOr(el, "font-family", "Arial");
+    if (f.family.find_first_not_of(" \t\"',") == std::string::npos) f.family = "Arial";
     f.size = styleFloat(el, "font-size", 16.0f);
     f.weight = parseWeight(styleOr(el, "font-weight", "400"));
     std::string st = styleOr(el, "font-style", "normal");

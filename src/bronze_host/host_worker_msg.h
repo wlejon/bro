@@ -18,6 +18,9 @@ class TableSnapshot;
 namespace bronze::embed {
 struct SharedWasm;
 }
+namespace brokit::api {
+struct BlobSnapshot;
+}
 
 namespace bro::bronze_host {
 
@@ -79,6 +82,8 @@ struct Message {
     std::vector<std::shared_ptr<const brotable::TableSnapshot>> sharedSnapshots;
     // WebAssembly.Modules and shared WebAssembly.Memorys.
     std::vector<std::shared_ptr<const bronze::embed::SharedWasm>> sharedWasm;
+    // Blobs and Files, which share their bytes (or the file on the disk).
+    std::vector<std::shared_ptr<const brokit::api::BlobSnapshot>> blobs;
     bool isError = false;
     std::string errorMessage;
     std::string errorFilename;

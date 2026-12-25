@@ -104,7 +104,7 @@ int despeckle(std::vector<uint8_t>& rgba, int w, int h, float scale) {
     std::vector<uint8_t> dark(all);
     for (size_t i = 0; i < all; ++i) dark[i] = lightOf(rgba.data() + 4 * i) < ink ? 1 : 0;
 
-    const float small = std::max(1.0f, 1.1f * scale), apart = 5 * scale;   // a full stop of 10 points is about 1.2 across
+    const float dot = std::max(1.0f, 1.1f * scale), apart = 5 * scale;   // a full stop of 10 points is about 1.2 across
     const int cell = std::max(1, static_cast<int>(apart)), across = w / cell + 1, down = h / cell + 1;
     std::vector<uint8_t> written(static_cast<size_t>(across) * static_cast<size_t>(down));   // the cells with anything larger in them
     std::vector<size_t> open, spot, pixels;   // `pixels` of all the spots
@@ -122,7 +122,7 @@ int despeckle(std::vector<uint8_t>& rgba, int w, int h, float scale) {
             open.pop_back();
             const int x = static_cast<int>(at % static_cast<size_t>(w)), y = static_cast<int>(at / static_cast<size_t>(w));
             x0 = std::min(x0, x), y0 = std::min(y0, y), x1 = std::max(x1, x), y1 = std::max(y1, y);
-            large = large || static_cast<float>(x1 - x0 + 1) > small || static_cast<float>(y1 - y0 + 1) > small;
+            large = large || static_cast<float>(x1 - x0 + 1) > dot || static_cast<float>(y1 - y0 + 1) > dot;
             if (large) written[static_cast<size_t>(y / cell) * static_cast<size_t>(across) + static_cast<size_t>(x / cell)] = 1;
             else spot.push_back(at);
             for (int j = std::max(0, y - 1); j <= std::min(h - 1, y + 1); ++j)

@@ -152,6 +152,7 @@ void Node::appendChild(Node* child) {
     }
     Node* prev = children_.empty() ? nullptr : children_.back();
     child->parent_ = this;
+    child->templateCopy_ = false;
     children_.edit().push_back(child);
     // Live ranges: boundary points past the insertion index shift (DOM "insert").
     if (auto* doc = findDocument(this))
@@ -201,6 +202,7 @@ void Node::insertBefore(Node* newChild, Node* refChild) {
     if (it != children_.end()) {
         Node* prev = it == children_.begin() ? nullptr : *(it - 1);
         newChild->parent_ = this;
+        newChild->templateCopy_ = false;
         const int index = static_cast<int>(it - children_.begin());
         children_.edit().insert(it, newChild);
         if (auto* doc = findDocument(this)) doc->notifyChildInserted(this, index);

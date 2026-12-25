@@ -350,8 +350,29 @@ private:
     int deltaMode_ = 0; // DOM_DELTA_PIXEL
 };
 
+struct ClipboardFormats;
+
+// What an edit is about to change, for InputEvent.getTargetRanges(). Offsets
+// as the DOM has them: UTF-16 units in a text, a child index in an element.
+// The nodes are good until a listener has run; the event object is made
+// before the first one does.
+struct TargetRange {
+    Node* start = nullptr;
+    int startOffset = 0;
+    Node* end = nullptr;
+    int endOffset = 0;
+};
+
 class InputEvent : public Event {
 public:
+    const std::vector<TargetRange>& targetRanges() const { return targetRanges_; }
+    void setTargetRanges(std::vector<TargetRange> v) { targetRanges_ = std::move(v); }
+
+    // What a paste or drop into an editing host brings (`dataTransfer`); null
+    // for every other edit.
+    const std::shared_ptr<ClipboardFormats>& transfer() const { return transfer_; }
+    void setTransfer(std::shared_ptr<ClipboardFormats> v) { transfer_ = std::move(v); }
+
     InputEvent(const std::string& type, bool bubbles = true, bool cancelable = false);
     ~InputEvent() override = default;
 
@@ -367,6 +388,8 @@ private:
     std::string data_;
     std::string inputType_;
     bool isComposing_ = false;
+    std::vector<TargetRange> targetRanges_;
+    std::shared_ptr<ClipboardFormats> transfer_;
 };
 
 // `textInput`: the text a key typed, between its beforeinput and its input.

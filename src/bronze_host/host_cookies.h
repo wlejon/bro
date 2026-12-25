@@ -18,16 +18,18 @@ std::string documentCookies(const std::string& url);
 // What a cookie may not be is dropped without a word, as the web does.
 void setDocumentCookie(const std::string& url, const std::string& text);
 
-// The running document's origin's cookies, whatever their path: for a tool that
-// looks at them (src/cdp). Making one that is past its time takes it out.
+// The cookies of `origin` (WebOrigin::key()), whatever their path: for a tool
+// that looks at them (src/cdp). Making one that is past its time takes it out.
 struct CookieRecord {
     std::string name, value, path = "/";
     double expires = -1;  // ms since 1970; negative: with the run
     bool secure = false;
     std::string sameSite = "lax";
 };
-std::vector<CookieRecord> originCookies();
-void putOriginCookie(const CookieRecord& cookie);
+std::vector<CookieRecord> originCookies(const std::string& origin);
+void putOriginCookie(const std::string& origin, const CookieRecord& cookie);
+// Drops what is held of them: the origin's folder is going.
+void forgetCookieJar(const std::string& origin);
 
 // Enters js/cookie_store.js in the current realm, a document's.
 void installCookieStoreModule();

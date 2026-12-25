@@ -179,6 +179,27 @@ async function rejectsWith(promise, name, what) {
     assert(viaItem && viaItem.size === f.size, 'items[1].getAsFile() is the same file');
 }
 
+// ------------------------------------------------- markup, sanitized on read
+{
+    assert(ClipboardItem.supports('text/html'), 'supports text/html');
+    const html = '<p onclick="x()">Hello <b>World</b></p><script>x()</scr' + 'ipt><img src="https://example.invalid/a">';
+    await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }) })]);
+    const read = async (options) =>
+        (await (await navigator.clipboard.read(options))[0].getType('text/html')).text();
+    const clean = await read();
+    assert(clean === '<p>Hello <b>World</b></p><img src="https://example.invalid/a">', 'sanitized markup, got ' + clean);
+    assert(await read({ unsanitized: ['text/html'] }) === html, 'unsanitized gives it as it was');
+    await rejectsWith(navigator.clipboard.read({ unsanitized: null }), 'TypeError', 'unsanitized: null');
+    await rejectsWith(navigator.clipboard.read({ unsanitized: ['text/plain'] }), 'NotAllowedError', 'unsanitized text');
+
+    // Markup that a second parse would turn into an image with a handler.
+    await navigator.clipboard.write([new ClipboardItem({ 'text/html':
+        '<form><math><mtext></form><form><mglyph><xmp></math><img src=invalid onerror=fail()></xmp>' })]);
+    const holder = document.createElement('div');
+    holder.innerHTML = await read();
+    assert(holder.querySelector('[onerror]') === null, 'no handler comes back to life: ' + holder.innerHTML);
+}
+
 // --------------------------------------------- an empty clipboard reads []
 {
     assert(navigator.clipboard.__writeItems([], []), 'clear');

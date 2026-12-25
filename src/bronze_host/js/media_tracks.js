@@ -159,6 +159,10 @@
         });
     }
 
+    // (A worker has no TrackEvent.)
+    const trackEvent = (type, t) => (g.TrackEvent ? new g.TrackEvent(type, { track: t.object })
+        : Object.defineProperty(new Event(type), 'track', { value: t.object, enumerable: true }));
+
     // The lists made these tracks. `quiet`: they were there before anybody asked.
     function setTracks(group, all, quiet) {
         for (const picture of [false, true]) {
@@ -171,13 +175,13 @@
             for (const t of before) {
                 if (now.includes(t)) continue;
                 t.groups.delete(group);
-                later(() => fire(object, new g.TrackEvent('removetrack', { track: t.object })));
+                later(() => fire(object, trackEvent('removetrack', t)));
                 if (t.on) noteChange(group, picture);
             }
             for (const t of now) {
                 if (before.includes(t)) continue;
                 t.groups.add(group);
-                if (!quiet) later(() => fire(object, new g.TrackEvent('addtrack', { track: t.object })));
+                if (!quiet) later(() => fire(object, trackEvent('addtrack', t)));
             }
         }
     }
@@ -262,7 +266,8 @@
         return m.own;
     }
 
-    for (const [name, picture] of [['audioTracks', false], ['videoTracks', true]]) {
+    // (A worker has the tracks of its SourceBuffers, and no elements.)
+    for (const [name, picture] of g.HTMLMediaElement ? [['audioTracks', false], ['videoTracks', true]] : []) {
         Object.defineProperty(g.HTMLMediaElement.prototype, name, {
             enumerable: true,
             configurable: true,

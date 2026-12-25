@@ -235,10 +235,9 @@ void tell(const Cookie& c, bool gone, const std::string& url) {
 
 std::string runningUrl() { return documentUrl(currentHostDocument()); }
 
-// Puts `c` in the running document's jar, or takes out the one it stands for
-// when it is past its time.
-void store(Cookie c) {
-    const std::string origin = currentWebOrigin().key();
+// Puts `c` in the jar of `origin`, or takes out the one it stands for when it
+// is past its time.
+void store(Cookie c, const std::string& origin = currentWebOrigin().key()) {
     const double now = nowMs();
     if (c.expires != kSession) c.expires = std::min(c.expires, now + kLongestMs);
     const bool gone = c.expires <= now;
@@ -399,8 +398,12 @@ void setDocumentCookie(const std::string& url, const std::string& text) {
     store(std::move(c));
 }
 
-std::vector<CookieRecord> originCookies() {
-    const std::string origin = currentWebOrigin().key();
+void forgetCookieJar(const std::string& origin) {
+    std::lock_guard<std::mutex> lock(g_mu);
+    g_jars.erase(origin);
+}
+
+std::vector<CookieRecord> originCookies(const std::string& origin) {
     const double now = nowMs();
     std::vector<CookieRecord> out;
     std::lock_guard<std::mutex> lock(g_mu);
@@ -411,7 +414,7 @@ std::vector<CookieRecord> originCookies() {
     return out;
 }
 
-void putOriginCookie(const CookieRecord& cookie) {
+void putOriginCookie(const std::string& origin, const CookieRecord& cookie) {
     Cookie c;
     c.name = cookie.name;
     c.value = cookie.value;
@@ -419,7 +422,7 @@ void putOriginCookie(const CookieRecord& cookie) {
     if (cookie.expires >= 0) c.expires = cookie.expires;
     c.secure = cookie.secure;
     c.sameSite = cookie.sameSite;
-    store(std::move(c));
+    store(std::move(c), origin);
 }
 
 void forgetRealmCookies(const RealmLink& link) {

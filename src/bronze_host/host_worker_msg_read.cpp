@@ -15,6 +15,7 @@
 #include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_media_hooks.h"
 #include "bronze_host/host_video_frame.h"
+#include <api/api.h>
 #include <api/crypto_subtle_key.h>
 #include <brotable/api.h>
 #include "abi/bronze_abi.h"
@@ -49,7 +50,7 @@ bool makesObject(uint8_t tag) {
     case kMap: case kSet: case kError: case kDataView: case kTransferMesh:
     case kTableSnapshot: case kTransferTensor: case kTransferOffscreen:
     case kFileSystemHandle: case kMessagePort: case kSharedWasm: case kCryptoKey:
-    case kVideoFrame: case kMediaData: case kBoxed:
+    case kVideoFrame: case kMediaData: case kBoxed: case kBlob: case kSharedBlob:
         return true;
     default:
         return false;
@@ -298,6 +299,33 @@ Value ReaderState::tagged(uint8_t tag, size_t slot, int depth) {
         const Value made = brokit::api::cryptoKeyFromBytes(
             std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(key.data()), key.size()));
         return ev::isUndefined(made) ? ev::throwTypeError("postMessage: invalid CryptoKey") : made;
+    }
+    case kBlob: {
+        if (!r_.ok(1)) return ev::throwTypeError("postMessage: truncated Blob");
+        const bool isFile = r_.u8() != 0;
+        std::string type;
+        brokit::api::FileFacts facts;
+        if (!str(type)) return ev::throwTypeError("postMessage: truncated Blob");
+        if (isFile) {
+            if (!str(facts.name) || !r_.ok(8)) return ev::throwTypeError("postMessage: truncated File");
+            facts.lastModified = r_.f64();
+            if (!str(facts.webkitRelativePath)) return ev::throwTypeError("postMessage: truncated File");
+        }
+        if (!r_.ok(4)) return ev::throwTypeError("postMessage: truncated Blob");
+        const uint32_t len = r_.u32();
+        if (!r_.ok(len)) return ev::throwTypeError("postMessage: truncated Blob");
+        const std::span<const uint8_t> bytes(r_.ptr(len), len);
+        return isFile ? brokit::api::makeFile(bytes, type, facts) : brokit::api::makeBlob(bytes, type);
+    }
+    case kSharedBlob: {
+        if (!r_.ok(4)) return ev::throwTypeError("postMessage: truncated Blob index");
+        const uint32_t idx = r_.u32();
+        if (idx >= msg_.blobs.size()) return ev::throwTypeError("postMessage: invalid Blob index");
+        // A confined worker has no Blob class (host_confine.cpp).
+        const ev::GlobalValue web = ev::globalValue("__brokit_web");
+        if (!web.found || !ev::isObject(web.value) || !ev::isFunction(ev::getProperty(web.value, "blobClone")))
+            return ev::throwTypeError("postMessage: a confined worker cannot receive a Blob");
+        return brokit::api::blobOfSnapshot(*msg_.blobs[idx]);
     }
     case kMessagePort: {
         if (!r_.ok(4)) return ev::throwTypeError("postMessage: truncated port index");

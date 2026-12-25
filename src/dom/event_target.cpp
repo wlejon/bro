@@ -25,8 +25,9 @@ ListenerHandle NativeListenerList::add(const std::string& type, EventCallback cb
     e->type = type;
     e->cb = std::move(cb);
     e->opts = opts;
-    entries_.push_back(std::move(e));
-    return ListenerHandle{entries_.back()->id};
+    const ListenerHandle handle{e->id};
+    entries_.insert(opts.first ? entries_.begin() : entries_.end(), std::move(e));
+    return handle;
 }
 
 bool NativeListenerList::remove(ListenerHandle h) {

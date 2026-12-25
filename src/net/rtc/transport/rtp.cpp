@@ -19,6 +19,8 @@ constexpr uint8_t kSourceDescription = 202;
 constexpr uint8_t kGoodbye = 203;
 constexpr uint8_t kTransportFeedback = 205;
 constexpr uint8_t kPayloadFeedback = 206;
+constexpr uint8_t kExtendedReport = 207;
+constexpr uint8_t kTimeBlock = 4, kTimeAnswerBlock = 5;  // of an extended report
 
 constexpr size_t kMostItems = 64;
 constexpr size_t kMostNacked = 1024;
@@ -228,6 +230,24 @@ bool readFeedback(uint8_t type, size_t format, ByteView body, std::vector<RtcpIt
     return true;
 }
 
+bool readExtended(ByteView body, std::vector<RtcpItem>& items) {
+    if (body.size() < 4) return false;
+    const uint32_t from = get32(body.data());
+    for (size_t at = 4; at + 4 <= body.size() && items.size() < kMostItems;) {
+        const uint8_t kind = body[at];
+        const size_t size = size_t{get16(body.data() + at + 2)} * 4;
+        at += 4;
+        if (size > body.size() - at) return false;
+        const uint8_t* const p = body.data() + at;
+        if (kind == kTimeBlock && size >= 8) items.push_back(ReceiverTime{from, get64(p)});
+        if (kind == kTimeAnswerBlock)
+            for (size_t i = 0; i + 12 <= size && items.size() < kMostItems; i += 12)
+                items.push_back(ReceiverTimeAnswer{from, get32(p + i), get32(p + i + 4), get32(p + i + 8)});
+        at += size;
+    }
+    return true;
+}
+
 }  // namespace
 
 std::optional<std::vector<RtcpItem>> parseRtcp(ByteView p) {
@@ -278,6 +298,7 @@ std::optional<std::vector<RtcpItem>> parseRtcp(ByteView p) {
             }
             case kTransportFeedback:
             case kPayloadFeedback: good = readFeedback(type, count, body, items); break;
+            case kExtendedReport: good = readExtended(body, items); break;
             default: break;
         }
         if (!good) return std::nullopt;
@@ -332,6 +353,22 @@ ByteBuffer writeRtcp(const std::vector<RtcpItem>& items) {
                         add16(out, first);
                         add16(out, after);
                     }
+                } else if constexpr (std::is_same_v<T, ReceiverTime>) {
+                    at = begin(out, 0, kExtendedReport);
+                    add32(out, r.ssrc);
+                    add8(out, kTimeBlock);
+                    add8(out, 0);
+                    add16(out, 2);
+                    add64(out, r.ntp);
+                } else if constexpr (std::is_same_v<T, ReceiverTimeAnswer>) {
+                    at = begin(out, 0, kExtendedReport);
+                    add32(out, r.ssrc);
+                    add8(out, kTimeAnswerBlock);
+                    add8(out, 0);
+                    add16(out, 3);
+                    add32(out, r.to);
+                    add32(out, r.last);
+                    add32(out, r.since);
                 } else {
                     at = begin(out, 1, kPayloadFeedback);
                     add32(out, r.sender);

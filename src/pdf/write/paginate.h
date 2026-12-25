@@ -13,6 +13,8 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace bro::dom { class Element; }
@@ -69,6 +71,14 @@ struct Flow {
     std::map<const dom::Element*, std::string> labels;   // what bookmark-label says, where it is set
     float bottom = 0;             // where the last thing shown ends
     bool leftFirst = false;       // read from the right: the first page is a left one
+    std::vector<Span> gaps;       // on the screen: left out of all the above, by where they are there
+
+    /// Where on the screen what is at `y` begins: below the gaps before it.
+    float onScreen(float y) const;
+    /// And back: `y` of the screen without the gaps above it.
+    float withoutGaps(float y) const;
+
+    std::vector<float> lineReach, boxReach;   // how far down each of them and all before it go
 
     /// Whether anything begins and ends in [from, to].
     bool hasContent(float from, float to) const;
@@ -76,6 +86,38 @@ struct Flow {
 
 /// Of `root` and what is in it, whose parent's content box begins at `originY`.
 Flow flowOf(dom::Element* root, float originY = 0);
+
+/// What is known of the blocks right in an element, so that only those that
+/// have changed are gone through again.
+struct FlowCache {
+    struct Block {
+        uint64_t epoch = 0;       // of dom::Element::paintStamp: what is stamped later is another
+        uint32_t turn = 0;        // when it was last there
+        float top = 0;
+        Flow part;                // unsorted
+        std::vector<Flow::Span> glued;
+        std::vector<float> gluedBefore;
+    };
+    std::map<const dom::Element*, Block> blocks;
+    uint32_t turn = 0;
+};
+
+/// How a document laid out on the screen is taken.
+struct FlowView {
+    std::unordered_set<const dom::Element*> gaps;          // not counted, as if they had no height
+    std::unordered_map<const dom::Element*, float> notes;  // footnotes' calls, and how high each note is
+    FlowCache* cache = nullptr;
+};
+
+/// Of `root` as it is on the screen, its border box's top being 0 and whatever
+/// it is scrolled by left out.
+Flow screenFlowOf(dom::Element* root, const FlowView& view);
+
+/// Whether `el` is taken whole: a picture, a control, a frame.
+bool isWhole(const dom::Element* el);
+
+/// The side the break at `from`, where a run of pages begins, asks for.
+Side sideAt(const Flow& flow, float from);
 
 /// A part of the column on a page: [from, to] of it, put at `at` below the top
 /// of the page's content box.

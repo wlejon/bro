@@ -67,6 +67,25 @@ const kept = '[localStorage.getItem("k"), sessionStorage.getItem("k"), document.
     assert(b.value(asked, one.s) === 'failed' && b.value(asked, two.s) === 'answered', 'one is offline');
 }
 
+// ── a page of the client's own making ──────────────────────────────────────
+{
+    const { targetId } = b.call('Target.createTarget', { url: 'about:blank', browserContextId: two.browserContextId });
+    const s = b.events.find((e) => e.method === 'Target.attachedToTarget' && e.params.targetInfo.targetId === targetId).params.sessionId;
+    const url = 'data:text/html,<title>made</title><p id=p>a%20b</p><script>document.body.dataset.ran = 1</script>';
+    assert(!b.call('Page.navigate', { url }, s).errorText, 'a data: URL is a page');
+    until(() => b.value('document.title', s) === 'made', 'its document');
+    assert(b.value('document.querySelector("#p").textContent + document.body.dataset.ran', s) === 'a b1', 'its text and script');
+    assert(b.value('location.href', s) === url, 'at its URL: ' + b.value('location.href', s));
+    assert(b.value('location.protocol + document.cookie', s) === 'data:c=2', 'in its context');
+    assert(b.call('Page.getNavigationHistory', {}, s).entries.length === 2, 'in its history');
+    assert(b.call('Page.navigate', { url: 'data:application/zip,x' }, s).errorText, 'what is no page is refused');
+    // A page cannot do it: the web gives a data: page an origin of its own.
+    b.value('location.href = "data:text/html,<title>other</title>", 0', two.s);
+    b.value('new Promise((r) => setTimeout(r, 50))', two.s);
+    assert(b.value('document.title', two.s) === 'DevTools fixture', 'a page may not');
+    b.call('Target.closeTarget', { targetId });
+}
+
 // ── the end of them ────────────────────────────────────────────────────────
 {
     b.call('Target.disposeBrowserContext', { browserContextId: one.browserContextId });

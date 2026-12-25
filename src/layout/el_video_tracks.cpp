@@ -29,7 +29,17 @@ struct ElVideo::Opening {
 
 std::vector<ElVideo::Track> ElVideo::tracks() const {
     std::vector<Track> out;
-    if (!pipeline_ || stream_) return out;
+    if (stream_) {
+        bool had[2] = {false, false};
+        for (const bro::video::TrackInfo& t : stream_->tracks()) {
+            const bool picture = t.kind == bro::video::TrackKind::Video;
+            if (!picture && t.kind != bro::video::TrackKind::Audio) continue;
+            out.push_back({t.id, picture, !had[picture], t.language});
+            had[picture] = true;
+        }
+        return out;
+    }
+    if (!pipeline_) return out;
     for (const bro::video::TrackInfo& t : pipeline_->tracks()) {
         const bool picture = t.kind == bro::video::TrackKind::Video;
         if (!picture && t.kind != bro::video::TrackKind::Audio) continue;

@@ -31,6 +31,7 @@
 #include "layout/el_textarea.h"
 #include "layout/selection_geometry.h"
 #include "layout/shaped_text_metrics.h"
+#include "layout/svg_common.h"
 #include "layout/svg_geometry.h"
 
 #include <algorithm>
@@ -49,6 +50,7 @@ std::vector<dom::AbsoluteRect> clientRectsOf(dom::Element* el) {
     const std::string display = it != style.end() ? it->second : std::string();
     // No box, no rects (CSSOM).
     if (display == "none" || display == "contents") return out;
+    if (el->ns() == dom::Element::Namespace::SVG && layout::svgcommon::notRendered(el)) return out;
     // (A style without a display is an inline box's: `inline` is initial.)
     if ((display.empty() || display == "inline" || display == "ruby") && el->document() && eng->textMetrics()) {
         for (const auto& f : layout::inlineFragmentRects(el->document(), el,

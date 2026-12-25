@@ -6,6 +6,7 @@
 #include "layout/highlight_paint.h"
 #include "dom/anchor_follow.h"
 #include "dom/text_node.h"
+#include "css/depth.h"
 #include "css/font_features.h"
 #include "layout/text_case.h"
 
@@ -346,6 +347,14 @@ void DrawTraversal::drawPseudo(dom::Element* host, const std::string& which,
     auto& pbox = host->pseudoBox(which);
     if (dom::anchorHides(pbox)) return;
     const SubjectScope subject(*this, host, which);
+    if (!depthPseudo_ && (which == "before" || which == "after")) {
+        const bool oneSided = htmlayout::css::hidesBackface(style);
+        if (host == depthHost_ || oneSided) {
+            const PseudoPlace place = placeOfPseudo(host, which, offsetX, offsetY);
+            if (host == depthHost_ && place.own) return;   // a plane of its own (collectDepth)
+            if (oneSided && htmlayout::css::facesAway(place.at)) return;
+        }
+    }
     const dom::AbsolutePoint drawn = dom::anchorOffset(pbox);
     offsetX += drawn.x;
     offsetY += drawn.y;

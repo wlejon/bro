@@ -12,6 +12,7 @@
 #include <optional>
 #include <string>
 
+namespace bro::engine { class AppPermissions; }
 namespace bro::util { class AssetMounts; }
 
 namespace bro::bronze_host {
@@ -55,6 +56,7 @@ struct RoleWorkerScript {
     const util::AssetMounts* mounts = nullptr;
     bool module = false;
     bool gpu = false;        // WorkerInstance::setGpu
+    std::shared_ptr<engine::AppPermissions> grants;  // WorkerInstance::setGrants
 };
 
 // Starts the thread. The answer names it for stopRoleWorker. Any thread.

@@ -32,8 +32,10 @@ assert(onerrorCalls.length === 1, 'onerror ran for the timer throw, got ' + oner
 assert(onerrorCalls[0].message === 'Uncaught Error: boom-timer',
        'onerror message, got ' + JSON.stringify(onerrorCalls[0].message));
 assert(onerrorCalls[0].error === timerErr, 'onerror 5th argument is the thrown value');
-assert(onerrorCalls[0].filename === '', 'filename is a string');
-assert(onerrorCalls[0].lineno === 0 && onerrorCalls[0].colno === 0, 'line/col are numbers');
+assert(/test_window_error_events\.js$/.test(onerrorCalls[0].filename),
+       'filename is where the error was made, got ' + onerrorCalls[0].filename);
+assert(onerrorCalls[0].lineno === 27 && onerrorCalls[0].colno === 18,
+       'line and column, got ' + onerrorCalls[0].lineno + ':' + onerrorCalls[0].colno);
 assert(onerrorCalls[0].self === window, 'onerror is called with the window as this');
 
 assert(events.length === 1, 'error listener ran for the timer throw, got ' + events.length);
@@ -71,6 +73,8 @@ queueMicrotask(() => { throw 'a string'; });
 advanceTime(20);
 assert(events.length === 4, 'error listener ran for the microtask throw, got ' + events.length);
 assert(events[3].error === 'a string', 'a thrown primitive arrives as .error');
+assert(events[3].filename === '' && events[3].lineno === 0, 'and has no place');
+assert(events[2].lineno === 63, 'the listener error has its line, got ' + events[2].lineno);
 assert(events[3].message === 'Uncaught a string',
        'primitive message, got ' + JSON.stringify(events[3].message));
 

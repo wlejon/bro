@@ -28,6 +28,7 @@
 #include "engine/game_input.h"
 #include "engine/gizmo.h"
 #include "engine/inspector.h"
+#include "engine/interest_invokers.h"
 #include "engine/overlay.h"
 #include "engine/source_watcher.h"
 #include "engine/splash_status.h"
@@ -62,6 +63,8 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+
+namespace bro::dom { struct ClipboardFormats; }
 
 namespace bro::engine {
 
@@ -145,6 +148,7 @@ struct Engine::Impl {
     std::unique_ptr<GizmoManager> gizmo_;
     std::unique_ptr<OverlayManager> overlayMgr_;
     std::unique_ptr<TitleTooltip> titleTooltip_;
+    InterestInvokers interest_;
     std::unique_ptr<Settings> settings_;
     std::unique_ptr<broaudio::Engine> audioEngine_;
     std::unique_ptr<AudioTimeline> audioTimeline_;
@@ -289,6 +293,9 @@ struct Engine::Impl {
     bool compositionActive();
     void dispatchCompositionEvent(dom::Element* el, const char* type,
                                   const std::string& data);
+    // `beforeinput` of what the IME is about to put in `el`. False when a
+    // listener took `el` away.
+    bool tellComposition(dom::Element* el, const std::string& text);
     void commitActiveComposition();
     void updateTextInputArea();
     dom::TextNode* editableCompositionTarget();
@@ -299,8 +306,18 @@ struct Engine::Impl {
                                    dom::Element*& hostOut, bool cancel = false);
     bool editableCompositionCancel(dom::Element*& hostOut);
     bool editDeleteAtCaret(bool backward);
+    // The word before or after the caret of an editing host, or what is selected.
+    bool editDeleteWord(bool backward);
     bool editInsertLineBreak();
+    bool editInsertLineBreak(bool typed);
     bool editInsertParagraph();
+    bool editInsertParagraph(bool typed);
+    // Paste, cut and a drop of text (edit_transfer.cpp). False where nothing
+    // is edited; `formats` is the event's dataTransfer in an editing host.
+    bool editPaste(const std::string& text, const char* inputType,
+                   const std::shared_ptr<dom::ClipboardFormats>& formats);
+    bool editCut();
+    bool editDrop(dom::Element* target, const std::string& text, float x, float y);
     void editInsertPlain(dom::Element* host, const std::string& text);
     bool editFormat(const std::string& command, const std::string& value);
     bool editBlocks(const std::string& command, const std::string& value);
@@ -494,6 +511,9 @@ struct Engine::Impl {
     void tickTitleTooltip();
     void dismissTitleTooltip();
     double titleTooltipDueInMs() const;
+    dom::Element* restedOn();
+    void tickInterest();
+    double interestDueInMs() const;
     void applyCaptionSettings();
     void fireFrameCallbacks(double dtMs);
     dom::Element* liveElementOf(const SceneGraphEntry& entry) const;
@@ -526,6 +546,13 @@ struct Engine::Impl {
     void windowHostCommitComposition(WindowHost& h);
     void windowHostDispatchDrop(WindowHost& h, float x, float y,
                                 const std::vector<std::string>* paths, const std::string* text);
+    // Moves this window's focus to `el`, its caret to the end of its text.
+    void windowHostFocus(WindowHost& h, dom::Element* el);
+    // The control's part of a script's focus() or blur() in a window's document
+    // (Engine::handleProgrammaticFocus): the caller moves the focus itself.
+    void windowHostScriptFocus(WindowHost& h, dom::Element* oldEl, dom::Element* newEl);
+    // Dropped text goes into the text control under it.
+    void windowHostInsertDropped(WindowHost& h, dom::Element* el, const std::string& text, float x, float y);
     void windowHostRepaint(WindowHost& h);
     // A key bound to one of the engine's own actions (F8, the perf panel).
     // handleGlobalHotkey runs it, after the page's keydown, which may cancel it.

@@ -249,8 +249,7 @@ void CallMedia::toTap(Stream& s, const RtpCodec& codec, Encoding& e, EncodedFram
         if (frame.key && l.spatial == 0) {
             e.widths = l.widths;
             e.heights = l.heights;
-            const VideoPayload kind = codec.isNamed("VP9") ? VideoPayload::Vp9 : VideoPayload::Vp8;
-            if (const auto size = keyFrameSize(kind, frame.bytes)) {
+            if (const auto size = keyFrameSize(videoPayloadOf(codec), frame.bytes)) {
                 e.widths[0] = static_cast<uint16_t>(size->first);
                 e.heights[0] = static_cast<uint16_t>(size->second);
             }
@@ -268,7 +267,7 @@ void CallMedia::toTap(Stream& s, const RtpCodec& codec, Encoding& e, EncodedFram
 
 void CallMedia::queuePictures(Stream& s, const RtpCodec& codec, Encoding& e, const EncodedFrame& frame, uint32_t timestamp,
                               Micros now) {
-    const VideoPayload kind = codec.isNamed("VP9") ? VideoPayload::Vp9 : VideoPayload::Vp8;
+    const VideoPayload kind = videoPayloadOf(codec);
     const PictureNumbers numbers{frame.picture, frame.base};
     std::vector<ByteBuffer> pieces = packetizeFrame(kind, frame.bytes, frame.key, frame.layers, numbers, kMostPayload);
     const std::vector<EncodingSettings> settings = s.media.advice ? s.media.advice->encodings() : std::vector<EncodingSettings>(1);

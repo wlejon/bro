@@ -44,6 +44,7 @@ add_library(bro_video STATIC
     live_encoders.cpp
     codec_works.cpp
     call_codecs.cpp
+    call_h264.cpp
     call_sound_encoder.cpp
     layered_encoder.cpp
     recorder_work.cpp

@@ -54,6 +54,7 @@ extern "C" void bro_media_devices_main();
 extern "C" void bro_webvtt_main();
 extern "C" void bro_text_tracks_main();
 extern "C" void bro_cue_display_main();
+extern "C" void bro_media_controls_main();
 
 namespace bro::bronze_host {
 
@@ -445,6 +446,13 @@ void addCodecHooks(ObjectBuilder& b) {
     });
 }
 
+/// What js/media_source.js and js/media_tracks.js define, on the page and in a dedicated worker.
+void adoptMediaSource() {
+    for (const char* name : {"MediaSource", "MediaSourceHandle", "SourceBuffer", "SourceBufferList", "ManagedMediaSource",
+                             "ManagedSourceBuffer", "BufferedChangeEvent", "AudioTrack", "AudioTrackList", "VideoTrack", "VideoTrackList"})
+        adoptGlobalProperty(name);
+}
+
 }  // namespace
 
 ev::CallResult callMediaHook(const char* name, Value arg) {
@@ -475,18 +483,25 @@ void installWebCodecsModule() {
     render::registerImageCodecs();
     ObjectBuilder b;
     addCodecHooks(b);
+    const bool dedicated = onWorkerThread() && ev::globalValue("DedicatedWorkerGlobalScope").found;
     if (!onWorkerThread()) {
         addCaptureHooks(b);
         addDeviceHooks(b);
         addPlayHooks(b);
-        addMediaSourceHooks(b);
         addTextTrackHooks(b);
+        addMediaControlHooks(b);
     }
+    if (!onWorkerThread() || dedicated) addMediaSourceHooks(b);
     ev::registerGlobal("__bro_media", b.get());
     ev::runEntry(bro_webcodecs_data_main);
     ev::runEntry(bro_codecs_main);
     ev::runEntry(bro_image_decoder_main);
     ev::runEntry(bro_media_capabilities_main);
+    if (dedicated) {
+        ev::runEntry(bro_media_tracks_main);
+        ev::runEntry(bro_media_source_main);
+        adoptMediaSource();
+    }
     if (!onWorkerThread()) adoptGlobalProperty("VideoPlaybackQuality");
     for (const char* name : {"VideoColorSpace", "EncodedVideoChunk", "EncodedAudioChunk", "AudioData", "VideoDecoder",
                              "AudioDecoder", "AudioEncoder", "ImageDecoder", "ImageTrack", "ImageTrackList", "MediaCapabilities"})
@@ -503,13 +518,12 @@ void installMediaCaptureModule() {
     ev::runEntry(bro_webvtt_main);
     ev::runEntry(bro_text_tracks_main);
     ev::runEntry(bro_cue_display_main);
+    ev::runEntry(bro_media_controls_main);
     for (const char* name : {"MediaStreamTrack", "CanvasCaptureMediaStreamTrack", "MediaStreamTrackEvent",
-                             "MediaRecorder", "BlobEvent", "MediaSource", "SourceBuffer", "SourceBufferList",
-                             "ManagedMediaSource", "ManagedSourceBuffer", "BufferedChangeEvent",
-                             "AudioTrack", "AudioTrackList", "VideoTrack", "VideoTrackList",
-                             "MediaDevices", "MediaDeviceInfo", "InputDeviceInfo", "OverconstrainedError",
+                             "MediaRecorder", "BlobEvent", "MediaDevices", "MediaDeviceInfo", "InputDeviceInfo", "OverconstrainedError",
                              "TextTrack", "TextTrackList", "TextTrackCue", "TextTrackCueList", "VTTCue", "VTTRegion"})
         adoptGlobalProperty(name);
+    adoptMediaSource();
 
     static engine::Engine* s_hooked = nullptr;
     engine::Engine* eng = hostEngine();

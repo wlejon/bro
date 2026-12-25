@@ -3,6 +3,7 @@
 #include "dom/document.h"
 #include "dom/element.h"
 #include "layout/form_control.h"
+#include "layout/svg_common.h"
 #include "util/string_utils.h"
 
 #include <algorithm>
@@ -20,8 +21,9 @@ std::string styleOf(const dom::Element* el, const char* property) {
 bool inTabOrder(dom::Document& document, dom::Element* el, dom::Element* from) {
     if (el->hasAttribute("disabled") || styleOf(el, "visibility") == "hidden" || document.isInert(el)) return false;
     const std::string tag = util::toLower(el->tagName());
-    // Focus does not go into a frame, and there are no media controls to reach.
-    if (tag == "iframe" || tag == "appview" || tag == "audio" || tag == "video") return el->hasAttribute("tabindex") && layout::tabIndex(el) >= 0;
+    // Focus does not go into a frame; a player is one stop, if it has controls.
+    const bool player = (tag == "audio" || tag == "video") && !el->hasAttribute("controls");
+    if (tag == "iframe" || tag == "appview" || player) return el->hasAttribute("tabindex") && layout::tabIndex(el) >= 0;
     if (tag == "input" && util::toLower(el->getAttribute("type")) == "hidden") return false;
     if (tag == "remoteview") return true;
     if (el->hasAttribute("contenteditable") && !el->hasAttribute("tabindex")) return util::toLower(el->getAttribute("contenteditable")) != "false";
@@ -47,6 +49,8 @@ void walk(dom::Document& document, dom::Element* el, dom::Element* from, Walked&
         out.found = true;
     }
     if (el->hasAttribute("inert") || styleOf(el, "display") == "none" || styleOf(el, "-x-flow-collapse") == "collapse") return;
+    // Gradients, <defs> and their like are not drawn, nor what is in them.
+    if (el->ns() == dom::Element::Namespace::SVG && layout::svgcommon::isNonRendered(util::toLower(el->tagName()))) return;
     if (inTabOrder(document, el, from)) out.stops.push_back(el);
     el->forEachComposedChild([&](dom::Element* child) { walk(document, child, from, out); });
 }

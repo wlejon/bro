@@ -47,6 +47,9 @@ namespace {
 // through untouched: kebab-casing it would turn `--fooBar` into `--foo-bar`.
 std::string styleKeyToCss(const std::string& key) {
     if (key.size() >= 2 && key[0] == '-' && key[1] == '-') return key;
+    if (key == "cssFloat") return "float";
+    if (key.starts_with("webkit") && key.size() > 6 && std::isupper(static_cast<unsigned char>(key[6])))
+        return "-" + dom::StyleProxy::camelToKebab(key);
     return dom::StyleProxy::camelToKebab(key);
 }
 

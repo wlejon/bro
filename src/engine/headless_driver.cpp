@@ -197,6 +197,12 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
     // What makes this run repeatable (docs/headless.md "The same run again").
     std::string seedText = envText("BRO_SEED"), dateText = envText("BRO_DATE");
 
+    // Started as Chrome is, by a program that will drive it (Playwright,
+    // Puppeteer): with a command line of Chrome's.
+    bool asBrowser = false;
+    for (int i = 1; i < argc && strcmp(argv[i], "--") != 0; ++i)
+        asBrowser = asBrowser || strncmp(argv[i], "--remote-debugging-", 19) == 0;
+
     bool passThrough = false;
     for (int i = 1; i < argc; ++i) {
         if (passThrough) {
@@ -250,6 +256,11 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
                 "                  Serve the Chrome DevTools Protocol on 127.0.0.1:N (0: any\n"
                 "                  free port); without a script the page runs in real time\n"
                 "                  until it is closed (docs/devtools-protocol.md)\n"
+                "  --remote-debugging-pipe\n"
+                "                  The same over file descriptors 3 and 4, for the program\n"
+                "                  that starts this one. With either, --app=<dir> names the\n"
+                "                  app (or the current directory is one), --window-size=W,H\n"
+                "                  the viewport, and Chrome's other options are ignored\n"
                 "  --single-instance\n"
                 "                  Honour the app's \"singleInstance\": take its channel, or\n"
                 "                  hand `-- args` to the instance holding it and exit 0\n"
@@ -331,9 +342,29 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
                 return 1;
             }
             devTools = true;
+        } else if (strcmp(argv[i], "--remote-debugging-pipe") == 0) {
+            if (!hooks.requestDevToolsPipe || !hooks.serveDevTools || !hooks.runForDevTools ||
+                !hooks.requestDevToolsPipe()) {
+                fprintf(stderr, "Error: --remote-debugging-pipe is for a program that starts %s with file descriptors "
+                                "3 and 4 for it, as Playwright does\n", hooks.programName.c_str());
+                return 1;
+            }
+            devTools = true;
         } else if (strcmp(argv[i], "--grant") == 0 && i + 1 < argc) {
             // What this run's host grants the app outright (tests, development).
             appendGrantList(argv[++i], hostGrants);
+        } else if (strncmp(argv[i], "--grant=", 8) == 0) {
+            appendGrantList(argv[i] + 8, hostGrants);
+        } else if (asBrowser && strncmp(argv[i], "--app=", 6) == 0) {
+            appDir = argv[i] + 6;
+        } else if (asBrowser && strncmp(argv[i], "--window-size=", 14) == 0) {
+            int w = 0, h = 0;
+            if (std::sscanf(argv[i] + 14, "%d,%d", &w, &h) == 2 && w > 0 && h > 0) {
+                width = w;
+                height = h;
+            }
+        } else if (asBrowser && (argv[i][0] == '-' || strcmp(argv[i], "about:blank") == 0)) {
+            // Chrome's own, which its launchers always pass.
         } else if (appDir.empty()) {
             appDir = argv[i];
         } else if (scriptPath.empty() && argv[i][0] != '-') {
@@ -343,6 +374,16 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
         }
     }
 
+    if (appDir.empty() && asBrowser) {
+        // A folder that is an app, and never one of a program's own scripts.
+        std::error_code ec;
+        if (!std::filesystem::exists("bro.json", ec) && !std::filesystem::exists("index.html", ec)) {
+            fprintf(stderr, "Error: no app: pass --app=<directory> (Playwright's launch takes it in `args`), or start "
+                            "%s in the app's directory\n", hooks.programName.c_str());
+            return 1;
+        }
+        appDir = absolutize(".");
+    }
     if (appDir.empty()) {
         fprintf(stderr, "Error: no app directory specified\n");
         return 1;

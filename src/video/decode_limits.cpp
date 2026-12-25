@@ -113,6 +113,9 @@ DeviceLimits deviceLimits(Codec codec, int bitDepth) {
     out.minHeight = int(caps.minCodedExtent.height);
     out.maxWidth = int(caps.maxCodedExtent.width);
     out.maxHeight = int(caps.maxCodedExtent.height);
+    // A driver may leave the level at the lowest there is, whatever it takes:
+    // it is good for 30 of its largest pictures a second at least.
+    out.pixelsPerSecond = std::max(out.pixelsPerSecond, 30.0 * out.maxWidth * out.maxHeight);
 #endif
     return out;
 }

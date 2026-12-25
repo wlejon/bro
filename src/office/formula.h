@@ -26,6 +26,7 @@ struct Token {
     std::string text;  // a text's contents, a name, an operator, a structured reference's brackets
     std::string sheet;  // a reference's or a name's, unquoted
     bool onSheet = false;
+    bool external = false;  // in another workbook: [1]Rates!A1, which is not worked out
     size_t bodyFrom = 0;  // where a reference begins after its sheet
     // A reference's corners, and which of them a `$` holds in place.
     uint32_t r0 = 0, c0 = 0, r1 = 0, c1 = 0;
@@ -66,8 +67,8 @@ std::shared_ptr<const Expr> parseFormula(std::string_view text, std::string& err
 bool formulaNeedsArray(const Expr& e);
 
 std::string moveFormula(std::string_view text, int64_t rows, int64_t cols);
-/// Whether every sheet and table a formula names is the book's. One that is not
-/// makes Excel repair the file, so such a formula is written as its value.
+/// Whether every sheet and table a formula names is the book's, and every other
+/// workbook one it has a link to. One that is not makes Excel repair the file, so such a formula is written as its value.
 bool formulaFits(const Book& book, std::string_view text);
 /// References to sheet `from` name `to`, or become #REF! when `to` is empty.
 std::string renameFormulaSheet(std::string_view text, std::string_view from, std::string_view to);

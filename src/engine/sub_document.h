@@ -64,6 +64,12 @@ SubDocSource loadSubDocSource(const std::string& basePath, const std::string& sr
 SubDocSource srcdocSource(const std::string& basePath, const std::string& html, const util::AssetMounts* mounts);
 SubDocSource blankSource(const std::string& basePath);
 
+/// A data: URL as a page, based at `basePath`: what loadSubDocSource refuses a
+/// page, for a window whose opener may run what it likes in the app
+/// (WindowHostOptions::dataPages).
+SubDocSource dataSource(const std::string& basePath, const std::string& url, const util::AssetMounts* mounts,
+                        const char* what);
+
 /// Parse the loaded HTML into a fresh Document whose media context is the
 /// sub-doc's own box, its transitions and animations on `clock` (the engine's
 /// scaled clock), and the viewer's colour scheme and what they ask of pages.

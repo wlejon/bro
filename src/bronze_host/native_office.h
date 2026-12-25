@@ -22,6 +22,7 @@ void installSheetBook(ObjectBuilder& office);
 void installSheetModule();
 void installDocModule();
 void installSlidesModule();
+void installCalendarModule();
 
 // ---- shared by the three files -------------------------------------------------
 

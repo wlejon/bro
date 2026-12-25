@@ -268,9 +268,9 @@
     // ---- Document.parseHTMLUnsafe --------------------------------------------------
 
     if (g.Document) {
-        def(g.Document, 'parseHTMLUnsafe', function parseHTMLUnsafe(html) {
+        def(g.Document, 'parseHTMLUnsafe', function parseHTMLUnsafe(html, options) {
             if (arguments.length < 1) throw new TypeError("Failed to execute 'parseHTMLUnsafe' on 'Document': 1 argument required, but only 0 present.");
-            return host.parseHTMLUnsafe(String(html));
+            return host.parseHTMLUnsafe(html, options);
         });
     }
 

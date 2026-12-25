@@ -154,16 +154,40 @@ const std::vector<RtpCodec>& rtcAudioCodecs() {
     return codecs;
 }
 
-const std::vector<RtpCodec>& rtcVideoCodecs() {
-    static const std::vector<RtpCodec> codecs = {
-        codecOf(96, "VP8", 90000, 1, "", {"ccm fir", "nack", "nack pli", "transport-cc"}),
-        codecOf(97, "rtx", 90000, 1, "apt=96", {}),
-        codecOf(98, "VP9", 90000, 1, "profile-id=0", {"ccm fir", "nack", "nack pli", "transport-cc"}),
-        codecOf(99, "rtx", 90000, 1, "apt=98", {}),
-        codecOf(118, "flexfec-03", 90000, 1, "repair-window=10000000", {"transport-cc"}),
+namespace {
+
+std::vector<RtpCodec> videoCodecs(const VideoAbilities& can) {
+    std::vector<RtpCodec> out;
+    // Each with the payload type after it for its repeats.
+    const auto add = [&](uint8_t type, const char* name, const char* fmtp, bool sends) {
+        out.push_back(codecOf(type, name, 90000, 1, fmtp, {"ccm fir", "nack", "nack pli", "transport-cc"}));
+        out.back().receiveOnly = !sends;
+        out.push_back(codecOf(static_cast<uint8_t>(type + 1), "rtx", 90000, 1, "", {}));
+        out.back().fmtp = "apt=" + std::to_string(type);
     };
+    add(96, "VP8", "", true);
+    add(98, "VP9", "profile-id=0", true);
+    if (can.h264) {
+        // Constrained baseline, which is what is sent as any of them; baseline; main.
+        add(102, "H264", "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f", can.h264Sends);
+        add(104, "H264", "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f", can.h264Sends);
+        add(106, "H264", "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d001f", can.h264Sends);
+    }
+    if (can.av1) add(45, "AV1", "level-idx=5;profile=0;tier=0", false);
+    out.push_back(codecOf(118, "flexfec-03", 90000, 1, "repair-window=10000000", {"transport-cc"}));
+    return out;
+}
+
+std::vector<RtpCodec>& ownVideoCodecs() {
+    static std::vector<RtpCodec> codecs = videoCodecs({});
     return codecs;
 }
+
+}  // namespace
+
+void setVideoAbilities(const VideoAbilities& can) { ownVideoCodecs() = videoCodecs(can); }
+
+const std::vector<RtpCodec>& rtcVideoCodecs() { return ownVideoCodecs(); }
 
 const std::vector<HeaderExtension>& rtcHeaderExtensions() {
     static const std::vector<HeaderExtension> extensions = {
@@ -172,6 +196,15 @@ const std::vector<HeaderExtension>& rtcHeaderExtensions() {
         {4, kRidUri, Direction::SendRecv},
         {5, kRepairedRidUri, Direction::SendRecv},
     };
+    return extensions;
+}
+
+const std::vector<HeaderExtension>& rtcVideoExtensions() {
+    static const std::vector<HeaderExtension> extensions = [] {
+        std::vector<HeaderExtension> all = rtcHeaderExtensions();
+        all.push_back({8, kDependencyUri, Direction::RecvOnly});
+        return all;
+    }();
     return extensions;
 }
 
@@ -185,7 +218,8 @@ Connection::Connection(ConnectionConfig config)
     jsep.bundlePolicy = config_.bundlePolicy;
     jsep.audioCodecs = rtcAudioCodecs();
     jsep.videoCodecs = rtcVideoCodecs();
-    jsep.audioExtensions = jsep.videoExtensions = rtcHeaderExtensions();
+    jsep.audioExtensions = rtcHeaderExtensions();
+    jsep.videoExtensions = rtcVideoExtensions();
     if (config_.certificate) jsep.fingerprints = {toSession(config_.certificate->fingerprint())};
     jsep.maxMessageSize = kMostMessage;
     jsep_ = std::make_unique<JsepSession>(std::move(jsep));

@@ -334,7 +334,9 @@ public:
     bool isRightToLeft() const override { return dom::isRightToLeft(elem_); }
     uint64_t identity() const override { return elem_ ? elem_->nodeId() : 0; }
 
-    bool isTarget() const override { return false; } // no URL fragment tracking
+    bool isTarget() const override {
+        return elem_ && elem_->document() && elem_->document()->targetElement() == elem_;
+    }
 
     // :modal — a top-layer entry that blocks the rest of the document (a
     // dialog opened with showModal()).

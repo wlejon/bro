@@ -191,6 +191,19 @@
         Object.defineProperty(KeyboardEvent.prototype, 'DOM_KEY_LOCATION_' + LOCATIONS[i], desc);
     }
 
+    // Whether a listener at `at` may see `node`: not when it is in a shadow tree
+    // that `at` is outside of.
+    function seenFrom(at, node) {
+        const root = node && typeof node.getRootNode === 'function' ? node.getRootNode() : null;
+        if (!root || root.nodeType !== 11 || !root.host) return true;
+        for (let n = at; n && typeof n.getRootNode === 'function';) {
+            const top = n.getRootNode();
+            if (top === root) return true;
+            n = top.nodeType === 11 ? top.host : null;
+        }
+        return false;
+    }
+
     class InputEvent extends UIEvent {
         constructor(type, opts = undefined) {
             super(type, opts);
@@ -200,7 +213,21 @@
             this.dataTransfer = ref(opts, 'dataTransfer');
             if (opts && opts.targetRanges) hide(this, RANGES, Array.from(opts.targetRanges));
         }
-        getTargetRanges() { return this[RANGES] === undefined ? [] : this[RANGES].slice(); }
+        getTargetRanges() {
+            const at = this.currentTarget;
+            let ranges = this[RANGES];
+            if (ranges === undefined) {
+                // The engine's own event has the boundaries, for as long as it
+                // is dispatched: start node, offset, end node, offset.
+                const p = this._targetPoints;
+                if (p === undefined || !at) return [];
+                ranges = [new g.StaticRange({ startContainer: p[0], startOffset: p[1], endContainer: p[2], endOffset: p[3] })];
+                hide(this, RANGES, ranges);
+            } else if (this._targetPoints !== undefined && !at) {
+                return [];
+            }
+            return at ? ranges.filter((r) => seenFrom(at, r.startContainer) && seenFrom(at, r.endContainer)) : ranges.slice();
+        }
     }
 
     class FocusEvent extends UIEvent {
@@ -370,6 +397,13 @@
         }
     }
 
+    class InterestEvent extends Event {
+        constructor(type, opts) {
+            super(type, opts);
+            this.source = sourceOf(opts, 'InterestEvent');
+        }
+    }
+
     class SnapEvent extends Event {
         constructor(type, opts) {
             super(type, opts);
@@ -463,6 +497,7 @@
     g.SubmitEvent = SubmitEvent;
     g.ToggleEvent = ToggleEvent;
     g.CommandEvent = CommandEvent;
+    g.InterestEvent = InterestEvent;
     g.SnapEvent = SnapEvent;
     g.HashChangeEvent = HashChangeEvent;
     g.PopStateEvent = PopStateEvent;

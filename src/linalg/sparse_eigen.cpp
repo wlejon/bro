@@ -164,6 +164,21 @@ void lanczos(const Problem& P, const Map& op, bool bySize, const EigenOptions& o
         gemm(n, keep, size, 1, {V.a.data(), 1, n}, {S.a.data(), 1, size}, {X.a.data(), 1, n});
         if (end) {
             for (Index c = 0; c < keep; ++c) values.push_back(e.values[static_cast<size_t>(order[static_cast<size_t>(c)])]);
+            // What B does not see of a direction is not held to anything above, and its
+            // rounding error grows with each step by the ratio of T's entries. op makes
+            // that part anew from the part B sees (Nour-Omid, Parlett, Ericsson, Jensen).
+            if (bySize && P.b.n) {
+                Vec made(static_cast<size_t>(n)), weighed(static_cast<size_t>(n));
+                for (Index c = 0; c < keep; ++c) {
+                    if (values[static_cast<size_t>(c)] == 0) continue;
+                    op(X.col(c), made.data());
+                    // Of length one again: lanczosAll takes these out of what it looks through next.
+                    P.timesB(made.data(), weighed.data());
+                    const double length = std::sqrt(std::max(dot(n, made.data(), weighed.data()), 0.0));
+                    if (!(length > 0)) continue;
+                    for (Index i = 0; i < n; ++i) X(i, c) = made[static_cast<size_t>(i)] / length;
+                }
+            }
             vectors = std::move(X);
             return;
         }

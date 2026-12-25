@@ -25,6 +25,8 @@
  * A page that is a scan has no text of its own: `page.text()` is empty and
  * `page.pictures()` has one the size of the page. Some scans carry text drawn
  * invisibly behind the picture, which is read like any other (`word.hidden`).
+ * `page.read()` reads the letters off the picture itself (see bro.ocr for what
+ * that can and cannot do), and so does `pdf.read({ scan: true })`.
  *
  * Not read: the older Asian character maps by name (GBK-EUC-H, 90ms-RKSJ-H,
  * ...); the Identity and Unicode ones are.
@@ -249,6 +251,37 @@ bro.pdf.view = function (element, source, options) {};
  * @property {boolean} [tagged]  Of a document: it was told by the file's tags.
  * @property {function((HTMLCanvasElement|OffscreenCanvas|CanvasRenderingContext2D)=, Object=): (ImageData|{width: number, height: number, scale: number})} [render]
  *   Of a figure: draws it alone, as `PdfPage.render` does.
+ * @property {function(): string} [svg]  Of a figure: the same as an SVG file,
+ *   its shapes as paths, its text as text in the fonts' names (letters only its
+ *   font knows as outlines), its caption as the title.
+ * @property {function(): (PdfChart|null)} [chart]  Of a figure: the numbers a
+ *   plot was drawn from; null where there are no axes that can be read. It takes
+ *   one drawn as shapes, not a picture of one.
+ */
+
+/**
+ * A plot read back into numbers, from a figure's `chart()`. The labels and ticks
+ * of its axes give the scales, and its lines, marks and bars the values, as
+ * exactly as they are drawn. Of several plots in one figure it is the largest.
+ *
+ * @example
+ *   const [figure] = bro.pdf.open('paper.pdf').figures({ pages: [4] });
+ *   for (const s of figure.chart()?.series ?? []) console.log(s.name, s.points);
+ *
+ * @typedef {Object} PdfChart
+ * @property {PdfChartAxis} x
+ * @property {PdfChartAxis} y
+ * @property {Array<{name: string, type: 'line'|'points'|'bars', color: string, points: Array<Array<number|string>>}>} series
+ *   `points` are [x, y]; on an axis of names, the name. `name` is the legend's, or ''.
+ */
+
+/**
+ * @typedef {Object} PdfChartAxis
+ * @property {string} title  Or ''.
+ * @property {'linear'|'log'|'names'} scale
+ * @property {number} [from]  The lowest number written on it.
+ * @property {number} [to]  The highest.
+ * @property {string[]} [names]  Instead of numbers.
  */
 
 /**
@@ -365,6 +398,8 @@ class PdfDocument {
    * @param {'tree'|'markdown'} [options.as='tree']
    * @param {number[]} [options.pages]
    * @param {boolean} [options.tags=true]  Whether the file's tags are heeded.
+   * @param {boolean} [options.scan=false]  Pages that show no text of their own are read from their picture, some seconds each and five minutes in all; tags are not heeded then.
+   * @param {string} [options.lang='en']  With `scan`: as for bro.ocr.read.
    * @param {string} [options.figures]  With 'markdown': a folder that every figure is written to, as figure-1.png and on.
    * @returns {PdfNode|string}  For 'tree' the node of type 'document'.
    */
@@ -608,6 +643,24 @@ class PdfPage {
   links() {}
 
   /**
+   * How far the lines of a scan are turned, in degrees clockwise, up to 7 either
+   * way; 0 for a straight page and for one without lines to tell by. `render`
+   * takes it out with `straighten`.
+   * @returns {number}
+   */
+  skew() {}
+
+  /**
+   * All that the page says, in one: text, Markdown, words with how sure each is,
+   * lines and tables. A page without visible text is read from its picture.
+   * @param {Object} [options]
+   * @param {boolean} [options.scan]  True to read the picture though the page has text, false never to.
+   * @param {string} [options.lang='en']  As for bro.ocr.read.
+   * @returns {OcrResult}
+   */
+  read(options) {}
+
+  /**
    * Draws the page. A canvas (or an OffscreenCanvas) is made the size of the
    * picture; a 2D context is drawn on where its transform puts it; with
    * neither, the pixels are returned.
@@ -620,6 +673,8 @@ class PdfPage {
    * @param {boolean} [options.annotations=true]  Its annotations and form fields too.
    * @param {boolean} [options.transparent=false]  No white paper under it.
    * @param {boolean} [options.overprint]  Whether inks set to print over others let those show through, as on a press. Left out, in a document made for one (PDF/X).
+   * @param {boolean} [options.straighten=false]  Turned back by the page's `skew()`, about the picture's middle.
+   * @param {boolean} [options.despeckle=false]  Without the dark specks that stand by themselves, smaller than a full stop. Both draw on white paper.
    * @returns {ImageData|{width: number, height: number, scale: number}}
    */
   render(target, options) {}

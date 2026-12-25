@@ -70,6 +70,9 @@ void clearWindowName(uint64_t scopeId) {
 }
 
 void installWindowGlobal(engine::Engine* enginePtr) {
+    // Each answers for the window it is of, whichever realm asks
+    // (`frame.contentWindow.innerWidth` is the frame's).
+    const uint64_t home = currentCompartmentId();
     ev::GlobalValue gt = ev::globalValue("globalThis");
     ObjectBuilder b(gt.value);
     // The registrations define the global object's own properties too, so
@@ -88,8 +91,8 @@ void installWindowGlobal(engine::Engine* enginePtr) {
     b.accessor("isSecureContext", [](Value, std::span<const Value>) { return ev::fromBool(true); }, nullptr);
     b.accessor("crossOriginIsolated", [](Value, std::span<const Value>) { return ev::fromBool(false); }, nullptr);
     // window.length: the document's child navigables, its frames.
-    defineReplaceableAttribute(b, "length", [](Value, std::span<const Value>) {
-        dom::Document* doc = currentHostDocument();
+    defineReplaceableAttribute(b, "length", [home](Value, std::span<const Value>) {
+        dom::Document* doc = compartmentDocument(home);
         const size_t n = doc ? doc->querySelectorAll("iframe").size() : 0;
         return ev::fromDouble(static_cast<double>(n));
     });
@@ -108,32 +111,32 @@ void installWindowGlobal(engine::Engine* enginePtr) {
     }
 
     b.accessor("name",
-               [](Value, std::span<const Value>) {
+               [home](Value, std::span<const Value>) {
                    auto& names = windowNames();
-                   auto it = names.find(currentCompartmentId());
+                   auto it = names.find(home);
                    return ev::fromUtf8(it != names.end() ? it->second : "");
                },
-               [](Value, std::span<const Value> a) {
+               [home](Value, std::span<const Value> a) {
                    std::string s = ev::toUtf8(argAt(a, 0));
-                   windowNames()[currentCompartmentId()] = std::move(s);
+                   windowNames()[home] = std::move(s);
                    return ev::undefined();
                });
     // window.status: a string that shows nowhere, kept as it was set.
     b.accessor("status",
-               [](Value, std::span<const Value>) {
+               [home](Value, std::span<const Value>) {
                    auto& st = windowStatuses();
-                   auto it = st.find(currentCompartmentId());
+                   auto it = st.find(home);
                    return ev::fromUtf8(it != st.end() ? it->second : "");
                },
-               [](Value, std::span<const Value> a) {
-                   windowStatuses()[currentCompartmentId()] = ev::toUtf8(argAt(a, 0));
+               [home](Value, std::span<const Value> a) {
+                   windowStatuses()[home] = ev::toUtf8(argAt(a, 0));
                    return ev::undefined();
                });
 
     defineReplaceableAttribute(b, "devicePixelRatio",
-               [enginePtr](Value, std::span<const Value>) {
+               [enginePtr, home](Value, std::span<const Value>) {
                    // A secondary window reports the display it sits on.
-                   dom::Document* curDoc = currentHostDocument();
+                   dom::Document* curDoc = compartmentDocument(home);
                    if (curDoc && enginePtr) {
                        if (auto* wh = enginePtr->windowHosts().forDocument(curDoc))
                            return ev::fromDouble(wh->displayScale);
@@ -141,8 +144,8 @@ void installWindowGlobal(engine::Engine* enginePtr) {
                    return ev::fromDouble(enginePtr->displayScale());
                });
     defineReplaceableAttribute(b, "innerWidth",
-               [enginePtr](Value, std::span<const Value>) {
-                   dom::Document* curDoc = currentHostDocument();
+               [enginePtr, home](Value, std::span<const Value>) {
+                   dom::Document* curDoc = compartmentDocument(home);
                    if (curDoc && enginePtr) {
                        if (auto* wh = enginePtr->windowHosts().forDocument(curDoc)) {
                            return ev::fromDouble(wh->boxW);
@@ -154,8 +157,8 @@ void installWindowGlobal(engine::Engine* enginePtr) {
                    return ev::fromDouble(enginePtr ? enginePtr->contentWidth() : 0);
                });
     defineReplaceableAttribute(b, "innerHeight",
-               [enginePtr](Value, std::span<const Value>) {
-                   dom::Document* curDoc = currentHostDocument();
+               [enginePtr, home](Value, std::span<const Value>) {
+                   dom::Document* curDoc = compartmentDocument(home);
                    if (curDoc && enginePtr) {
                        if (auto* wh = enginePtr->windowHosts().forDocument(curDoc)) {
                            return ev::fromDouble(wh->boxH);
@@ -167,8 +170,8 @@ void installWindowGlobal(engine::Engine* enginePtr) {
                    return ev::fromDouble(enginePtr ? enginePtr->contentHeight() : 0);
                });
     defineReplaceableAttribute(b, "outerWidth",
-               [enginePtr](Value, std::span<const Value>) {
-                   dom::Document* curDoc = currentHostDocument();
+               [enginePtr, home](Value, std::span<const Value>) {
+                   dom::Document* curDoc = compartmentDocument(home);
                    if (curDoc && enginePtr) {
                        if (auto* wh = enginePtr->windowHosts().forDocument(curDoc)) {
                            return ev::fromDouble(wh->width);
@@ -180,8 +183,8 @@ void installWindowGlobal(engine::Engine* enginePtr) {
                    return ev::fromDouble(enginePtr ? enginePtr->viewportWidth() : 0);
                });
     defineReplaceableAttribute(b, "outerHeight",
-               [enginePtr](Value, std::span<const Value>) {
-                   dom::Document* curDoc = currentHostDocument();
+               [enginePtr, home](Value, std::span<const Value>) {
+                   dom::Document* curDoc = compartmentDocument(home);
                    if (curDoc && enginePtr) {
                        if (auto* wh = enginePtr->windowHosts().forDocument(curDoc)) {
                            return ev::fromDouble(wh->height);
@@ -198,8 +201,8 @@ void installWindowGlobal(engine::Engine* enginePtr) {
     defineReplaceableAttribute(b, "opener",
                                [](Value, std::span<const Value>) { return hostWindowOpener(); });
 
-    b.def("close", 0, [enginePtr](Value, std::span<const Value>) -> Value {
-        dom::Document* curDoc = currentHostDocument();
+    b.def("close", 0, [enginePtr, home](Value, std::span<const Value>) -> Value {
+        dom::Document* curDoc = compartmentDocument(home);
         if (curDoc && enginePtr) {
             if (auto* wh = enginePtr->windowHosts().forDocument(curDoc)) {
                 enginePtr->windowHosts().close(wh->id);
@@ -212,7 +215,6 @@ void installWindowGlobal(engine::Engine* enginePtr) {
 
     // The window's listeners are its realm's document's, whichever realm
     // registers them (`frame.contentWindow.addEventListener` is the frame's).
-    const uint64_t home = currentCompartmentId();
     installEventTarget(
         b,
         [home](Value) {
@@ -232,8 +234,8 @@ void installWindowGlobal(engine::Engine* enginePtr) {
     registerHostGlobal("localStorage", makeLocalStorageValue(), ev::GlobalKind::Readonly);
     registerHostGlobal("sessionStorage", makeSessionStorageValue(), ev::GlobalKind::Readonly);
 
-    b.def("getSelection", 0, [](Value, std::span<const Value>) {
-        dom::Document* doc = currentHostDocument();  // this window's
+    b.def("getSelection", 0, [home](Value, std::span<const Value>) {
+        dom::Document* doc = compartmentDocument(home);  // this window's
         if (!doc) return ev::null();
         return wrapSelection(doc->selection());
     });

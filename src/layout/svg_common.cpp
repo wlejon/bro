@@ -134,6 +134,15 @@ bool isNonRendered(const std::string& tag) {
     return tag.rfind("fe", 0) == 0; // feGaussianBlur, feOffset, ...
 }
 
+bool notRendered(const dom::Element* el) {
+    for (; el; el = el->parentElement()) {
+        if (el->ns() == dom::Element::Namespace::SVG && isNonRendered(lower(el->tagName()))) return true;
+        const auto it = el->computedStyle().find("display");
+        if (it != el->computedStyle().end() && it->second == "none") return true;
+    }
+    return false;
+}
+
 gfx::Matrix parseTransformList(const std::string& s) {
     gfx::Matrix total;
     const char* p = s.c_str();

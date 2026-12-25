@@ -33,10 +33,10 @@
         const dropped = new Set();
         const kept = [];
         for (const row of rows) {
-            if (row.mid !== undefined && t && (row.mid !== mid || row.type !== type)) dropped.add(row.id);
+            if (row.mid !== undefined && t && (row.mid !== mid || row.type !== type)) dropped.add(row.id).add(row.playoutId);
             else kept.push(row);
         }
-        const all = kept.filter((row) => !(row.localId && dropped.has(row.localId)));
+        const all = kept.filter((row) => !dropped.has(row.id) && !(row.localId && dropped.has(row.localId)));
         const sources = [];   // {mid, row}
         if (!p.closed && type !== 'inbound-rtp') {
             for (const each of t ? [t] : p.transceivers.values()) {

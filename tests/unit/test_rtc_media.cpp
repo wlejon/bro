@@ -3,6 +3,7 @@
 //   feedback   when packets came, there and back in few bytes
 //   repairs    FlexFEC, RED and RTX give the lost packet back as it was
 //   pictures   descriptors, and whole pictures in an order that can be decoded
+//   units      H.264 and AV1 in packets and out of them, and which needs which
 //   shares     who gets how much
 //   streams    a TURN server's messages over TCP, and over TLS with its certificate
 //
@@ -23,6 +24,7 @@
 #include "net/rtc/media/frame_buffer.h"
 #include "net/rtc/media/rtx.h"
 #include "net/rtc/media/twcc.h"
+#include "net/rtc/media/video_units.h"
 #include "net/rtc/transport/turn_stream.h"
 
 #include <openssl/bio.h>
@@ -272,6 +274,165 @@ void pictures() {
     }
 }
 
+// --- Pictures of units: H.264 and AV1 ---
+
+struct BitWriter {
+    ByteBuffer bytes;
+    size_t count = 0;
+    BitWriter& put(uint32_t value, int bits) {
+        for (int i = bits - 1; i >= 0; --i, ++count) {
+            if (count % 8 == 0) bytes.push_back(0);
+            bytes.back() = static_cast<uint8_t>(bytes.back() | (value >> i & 1) << (7 - count % 8));
+        }
+        return *this;
+    }
+};
+
+/// A unit with a start code before it, and nothing in it that looks like one.
+void addUnit(ByteBuffer& to, std::mt19937& random, uint8_t header, size_t size) {
+    wire::add32(to, 1);
+    wire::add8(to, header);
+    for (size_t i = 0; i < size; ++i) wire::add8(to, (random() & 0xFFu) | (i == 0 ? 0x81u : 1u));
+}
+
+ByteBuffer h264Picture(std::mt19937& random, bool key) {
+    ByteBuffer frame;
+    if (key) {
+        addUnit(frame, random, 0x67, 12);
+        addUnit(frame, random, 0x68, 4);
+    }
+    addUnit(frame, random, key ? 0x65 : 0x41, 2500);
+    return frame;
+}
+
+struct Seen {
+    std::vector<uint32_t> shown;
+    Micros asked = 0;
+    void until(FrameBuffer& buffer, uint32_t n) {
+        for (Micros t = Feed::at(n); t < Feed::at(n + 1); t += 1'000) {
+            while (const auto whole = buffer.next(t)) shown.push_back(whole->timestamp / 3000);
+            if (buffer.wantsKeyFrame(t) && n > 0 && !asked) asked = t;
+        }
+    }
+    std::ptrdiff_t between(uint32_t from, uint32_t to) const {
+        return std::count_if(shown.begin(), shown.end(), [&](uint32_t n) { return n >= from && n < to; });
+    }
+};
+
+void h264() {
+    std::mt19937 random(31);
+    for (const bool key : {true, false}) {
+        const ByteBuffer frame = h264Picture(random, key);
+        const std::vector<ByteBuffer> pieces = packetizeFrame(VideoPayload::H264, frame, key, {}, {}, 1100);
+        CHECK(pieces.size() == (key ? 4u : 3u));   // the parameter sets together, and a slice in three
+        for (size_t i = 0; i < pieces.size(); ++i) {
+            CHECK(pieces[i].size() <= 1100);
+            const auto d = VideoDescriptor::read(VideoPayload::H264, pieces[i]);
+            CHECK(d && d->start == (key && i == 0) && (i != 0 || key || d->perhaps));
+            if (i > 0) CHECK(d->key == key);
+        }
+        CHECK(joinFrame(VideoPayload::H264, std::vector<ByteView>(pieces.begin(), pieces.end())) == frame);
+    }
+    // Two packets of each picture change places. Of one the last is missing:
+    // nothing after it, until there is a key picture.
+    FrameBuffer buffer{VideoPayload::H264};
+    Seen seen;
+    uint16_t sequence = 65500;
+    for (uint32_t n = 0; n < 60; ++n) {
+        const std::vector<ByteBuffer> pieces =
+            packetizeFrame(VideoPayload::H264, h264Picture(random, n == 0 || n == 35), n == 0 || n == 35, {}, {}, 1100);
+        std::vector<RtpPacket> packets;
+        for (size_t i = 0; i < pieces.size(); ++i) {
+            RtpPacket p;
+            p.sequence = sequence++;
+            p.timestamp = n * 3000;
+            p.marker = i + 1 == pieces.size();
+            p.payload = pieces[i];
+            packets.push_back(p);
+        }
+        if (n == 20) packets.pop_back();
+        std::swap(packets[0], packets[1]);
+        for (const RtpPacket& p : packets) buffer.insert(p, Feed::at(n));
+        seen.until(buffer, n);
+    }
+    CHECK(std::is_sorted(seen.shown.begin(), seen.shown.end()));
+    CHECK(seen.between(0, 20) == 20 && seen.between(20, 35) == 0 && seen.between(35, 55) == 20);
+    CHECK(seen.asked > Feed::at(20) && seen.asked < Feed::at(35));
+}
+
+void av1() {
+    std::mt19937 random(33);
+    {
+        // A sequence of 1280x720, and a frame that goes on in a second packet.
+        BitWriter s;
+        s.put(0, 3).put(0, 1).put(0, 1).put(0, 1).put(0, 1).put(0, 5).put(0, 12).put(5, 5);
+        s.put(10, 4).put(9, 4).put(1279, 11).put(719, 10).put(0, 6);
+        const ByteBuffer body = some(random, 300);
+        ByteBuffer one, two;
+        wire::add8(one, 0x68);   // goes on, two units, a new sequence
+        wire::add8(one, static_cast<uint32_t>(s.bytes.size() + 1));
+        wire::add8(one, 0x08);
+        wire::addBytes(one, s.bytes);
+        wire::add8(one, 0x30);
+        wire::addBytes(one, ByteView(body).first(200));
+        wire::add8(two, 0x90);   // the rest of one
+        wire::addBytes(two, ByteView(body).subspan(200));
+        const auto first = VideoDescriptor::read(VideoPayload::Av1, one), second = VideoDescriptor::read(VideoPayload::Av1, two);
+        CHECK(first && first->start && first->key && second && !second->start && !second->perhaps);
+        ByteBuffer wanted;
+        wire::add16(wanted, 0x1200);
+        wire::add8(wanted, 0x0A);
+        wire::add8(wanted, static_cast<uint32_t>(s.bytes.size()));
+        wire::addBytes(wanted, s.bytes);
+        wire::add8(wanted, 0x32);
+        wire::add16(wanted, 0xAC02);   // 300
+        wire::addBytes(wanted, body);
+        const ByteBuffer whole = joinFrame(VideoPayload::Av1, {ByteView(one), ByteView(two)});
+        CHECK(whole == wanted);
+        CHECK((av1Size(whole) == std::pair<int, int>(1280, 720)));
+        for (size_t size = 0; size < one.size(); ++size) (void)joinFrame(VideoPayload::Av1, {ByteView(one).first(size)});
+        for (size_t size = 0; size < whole.size(); ++size) (void)av1Size(ByteView(whole).first(size));
+    }
+    // Two rates: each second picture is needed by none. Which needs which is
+    // only in the dependency descriptor.
+    for (const uint32_t missing : {13u, 12u}) {
+        FrameBuffer buffer{VideoPayload::Av1};
+        Seen seen;
+        for (uint32_t n = 0; n < 50; ++n) {
+            const bool key = n == 0 || n == 40;
+            BitWriter d;
+            d.put(3, 2).put(key ? 0 : n % 2 == 0 ? 1 : 2, 6).put((n + 65520) & 0xFFFF, 16);
+            if (key) {
+                d.put(0x10, 5).put(0, 6).put(1, 5);
+                d.put(0, 2).put(1, 2).put(3, 2);           // whole; of the lower rate; of the higher
+                d.put(0, 12);
+                d.put(0, 1).put(1, 1).put(1, 4).put(0, 1).put(1, 1).put(0, 4).put(0, 1);   // needs none, 2 before, 1 before
+                d.put(0, 1).put(0, 1);
+            }
+            ByteBuffer payload;
+            wire::add8(payload, key ? 0x18 : 0x10);
+            wire::add8(payload, 0x30);
+            wire::addBytes(payload, some(random, 50));
+            RtpPacket p;
+            p.sequence = static_cast<uint16_t>(65530 + n);
+            p.timestamp = n * 3000;
+            p.marker = true;
+            p.payload = payload;
+            p.dependencies = d.bytes;
+            if (n != missing) buffer.insert(p, Feed::at(n));
+            seen.until(buffer, n);
+        }
+        CHECK(std::is_sorted(seen.shown.begin(), seen.shown.end()));
+        if (missing == 13) CHECK(!seen.asked && seen.between(0, 13) == 13 && seen.between(13, 14) == 0 && seen.between(14, 45) == 31);
+        else CHECK(seen.asked && seen.between(0, 12) == 12 && seen.between(12, 40) == 0 && seen.between(40, 45) == 5);
+    }
+}
+
+void units() {
+    h264();
+    av1();
+}
+
 // --- Shares ---
 
 void shares() {
@@ -465,7 +626,8 @@ void streams() {
 
 int main(int argc, char** argv) {
     const std::vector<std::pair<std::string, void (*)()>> parts = {
-        {"feedback", feedback}, {"repairs", repairs}, {"pictures", pictures}, {"shares", shares}, {"streams", streams}};
+        {"feedback", feedback}, {"repairs", repairs}, {"pictures", pictures},
+        {"units", units}, {"shares", shares}, {"streams", streams}};
     bool any = false;
     for (const auto& [name, part] : parts) {
         if (argc > 1 && name != argv[1]) continue;

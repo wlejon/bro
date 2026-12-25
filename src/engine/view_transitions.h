@@ -107,10 +107,12 @@ private:
     using Vars = std::vector<std::pair<const char*, std::string>>;
     enum class Phase : uint8_t { None, Capture, Updating, Animating };
 
-    // Where a captured element's border box is in the viewport, as its
-    // group's width, height and transform.
+    // Where a captured element's border box is, as its group's width, height
+    // and transform. `m` takes a point of the box to the viewport, in the
+    // order of matrix().
     struct Placement {
         float w = 0, h = 0;
+        float m[6] = {1, 0, 0, 1, 0, 0};
         std::string transform = "matrix(1, 0, 0, 1, 0, 0)";
     };
     struct Picture {
@@ -120,7 +122,8 @@ private:
     struct Group {
         std::string name;
         std::string classes;  // " a b", as they follow the name
-        dom::PseudoId group{}, pair{}, oldId{}, newId{};
+        std::string outer;    // the group it is in (view-transition-group), "" for none
+        dom::PseudoId group{}, pair{}, inner{}, oldId{}, newId{};
         bool hasOld = false, hasNew = false;
         Picture before;
         Placement from;
@@ -141,6 +144,8 @@ private:
     void activate();
     void refresh(int w, int h, float scrollY);
     static Placement placementOf(dom::Element* root, dom::Element* el, float w, float h, float scrollY);
+    // `p` as seen from the box at `outer`.
+    static Placement within(const Placement& p, const Placement& outer);
     static void readOwn(Group& group, const dom::Element* el);
     // The pictures' names (empty: the page's own, when the root has none).
     // False, the transition skipped, when two of them have one name.

@@ -60,6 +60,8 @@ public:
     /// End the frame's drawing, and the image to composite: premultiplied, or
     /// opaque through its view. Empty while the canvas is blank.
     render::LayerImage frameEnd();
+    /// Whether a texture was handed out since the last frameEnd().
+    bool frameOpen() const { return current_ != nullptr; }
     const render::LayerImage& front() const { return front_; }
     /// Changes with each new front image.
     uint64_t generation() const { return generation_; }

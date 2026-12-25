@@ -19,7 +19,8 @@
  * What a format has no place for is left out. Tracked changes are written as accepted
  * everywhere but in a .docx. An .odt has comments with their replies, formulas, boxes to
  * tick, references, numbered captions, text boxes and sections with columns, both ways
- * (`boxes` of `read` is for it as well); a list of figures is its text. Elsewhere there
+ * (`boxes` of `read` is for it as well); a list of figures is its text. Charts are charts
+ * in .docx and .odt, and tables elsewhere. But for a .docx and an .odt there
  * are no comments, and references and captions are their text. HTML, Markdown, .epub and
  * .pdf have formulas and boxes to tick too. Markdown has a formula between dollar
  * signs, or two of them for one on its own line. An .ods has the cells, formulas, looks, pictures,

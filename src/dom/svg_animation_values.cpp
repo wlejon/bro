@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 
 namespace bro::dom {
 
@@ -311,30 +312,74 @@ std::vector<double> smilNumbers(std::string_view s) {
     return out;
 }
 
+bool smilOnlyNumbers(std::string_view s, std::vector<double>& out) {
+    out.clear();
+    size_t i = 0;
+    for (skipSeparators(s, i); i < s.size(); skipSeparators(s, i)) {
+        double v = 0;
+        if (!numberAt(s, i, v)) return false;
+        out.push_back(v);
+    }
+    return !out.empty();
+}
+
+bool smilLegal(const SmilValue& v, SmilType type, std::string_view attribute) {
+    if (v.numeric()) return true;
+    const std::string_view t = v.text;
+    const auto oneOf = [](std::string_view s, std::initializer_list<std::string_view> words) {
+        return std::any_of(words.begin(), words.end(), [s](std::string_view w) { return sameNoCase(s, w); });
+    };
+    if (type == SmilType::Path) return t.empty() || sameNoCase(t, "none");
+    if (type == SmilType::Color)
+        return t.find('(') != std::string_view::npos ||
+               oneOf(t, {"none", "currentcolor", "inherit", "initial", "unset", "context-fill", "context-stroke"});
+    if (type != SmilType::Any ||
+        !oneOf(attribute, {"x", "y", "width", "height", "cx", "cy", "r", "rx", "ry", "x1", "y1", "x2", "y2", "fx", "fy",
+                           "fr", "dx", "dy", "points", "viewbox", "offset", "startoffset", "textlength", "pathlength",
+                           "markerwidth", "markerheight", "refx", "refy", "stddeviation", "basefrequency", "numoctaves",
+                           "seed", "k1", "k2", "k3", "k4", "scale", "slope", "intercept", "amplitude", "exponent",
+                           "surfacescale", "diffuseconstant", "specularconstant", "specularexponent", "azimuth",
+                           "elevation", "z", "order", "kernelmatrix", "divisor", "bias", "targetx", "targety", "radius",
+                           "stroke-width", "stroke-miterlimit", "opacity", "fill-opacity", "stroke-opacity",
+                           "stop-opacity", "flood-opacity"}))
+        return true;
+    return t.find('(') != std::string_view::npos || oneOf(t, {"auto", "inherit", "initial", "unset"});
+}
+
 bool parseSmilClock(std::string_view raw, double& ms) {
     std::string_view s = smilTrim(raw);
     if (s.empty()) return false;
+    const auto digits = [](std::string_view d) {
+        return !d.empty() && std::all_of(d.begin(), d.end(), [](unsigned char c) { return std::isdigit(c) != 0; });
+    };
     if (s.find(':') != std::string_view::npos) {
-        // hh:mm:ss.fff or mm:ss.fff
-        double total = 0;
-        int parts = 0;
-        size_t i = 0;
-        for (;;) {
-            double v = 0;
-            if (i >= s.size() || !std::isdigit(static_cast<unsigned char>(s[i])) || !numberAt(s, i, v)) return false;
-            total = total * 60 + v;
-            ++parts;
-            if (i == s.size()) break;
-            if (s[i] != ':') return false;
-            ++i;
+        // hh:mm:ss.fff or mm:ss.fff: minutes and seconds in two digits each.
+        std::vector<std::string_view> parts;
+        for (size_t from = 0;;) {
+            const size_t colon = s.find(':', from);
+            parts.push_back(s.substr(from, colon == std::string_view::npos ? colon : colon - from));
+            if (colon == std::string_view::npos) break;
+            from = colon + 1;
         }
-        if (parts < 2 || parts > 3) return false;
+        if (parts.size() > 3) return false;
+        double total = 0;
+        for (size_t k = 0; k < parts.size(); ++k) {
+            std::string_view whole = parts[k];
+            if (const size_t dot = whole.find('.'); dot != std::string_view::npos) {
+                if (k + 1 != parts.size() || !digits(whole.substr(dot + 1))) return false;
+                whole = whole.substr(0, dot);
+            }
+            const double v = std::strtod(std::string(parts[k]).c_str(), nullptr);
+            const bool hours = k == 0 && parts.size() == 3;
+            if (!digits(whole) || (!hours && (whole.size() != 2 || v >= 60))) return false;
+            total = total * 60 + v;
+        }
         ms = total * 1000;
         return true;
     }
     size_t i = 0;
     double v = 0;
-    if (!numberAt(s, i, v)) return false;
+    if (!numberAt(s, i, v) || s[i - 1] == '.') return false;
     const std::string_view unit = s.substr(i);
     if (unit.empty() || unit == "s") ms = v * 1000;
     else if (unit == "ms") ms = v;

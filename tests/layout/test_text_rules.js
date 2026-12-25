@@ -89,10 +89,51 @@ assert(make('ab<b>cd</b> ef', 'text-transform:capitalize').innerText === 'Abcd E
     assert(a.bottom <= b.top + 1, `ruby above its base: ${a.bottom} and ${b.top}`);
     base.selectNodeContents(p.lastChild);
     assert(near(base.getBoundingClientRect().left, b.right), 'what follows the base is next to it');
+    const box = (id) => document.getElementById(id).getBoundingClientRect();
+    const after = () => {
+        base.selectNodeContents(document.getElementById('t').lastChild);
+        return base.getBoundingClientRect().left;
+    };
+    make('<ruby id=r>漢<rt id=a>annotation</rt></ruby>後', 'ruby-overhang:none', 'ja');
+    assert(near(after(), box('a').right), 'a wide annotation widens its base');
     make('<ruby id=r>漢<rt id=a>annotation</rt></ruby>後', '', 'ja');
-    const wide = document.getElementById('a').getBoundingClientRect();
-    base.selectNodeContents(document.getElementById('t').lastChild);
-    assert(near(base.getBoundingClientRect().left, wide.right), 'a wide annotation widens its base');
+    assert(near(after(), box('a').right - 5) && near(box('a').left, 0), `and stands over the text beside it: ${after()} and ${box('a').right}`);
+
+    // Two annotations, the first wider than its base, over both bases together.
+    const two = '<ruby id=r>漢<rt id=a>abcdef</rt>字<rt id=b>x</rt></ruby>';
+    make(two, 'ruby-merge:separate', 'ja');
+    const apart = box('r').width;
+    make(two, 'ruby-merge:merge', 'ja');
+    assert(box('r').width < apart - 1 && near(box('a').right, box('b').left), `ruby-merge: ${box('r').width} and ${apart}`);
+    assert(near(box('a').left + box('b').right, box('r').left + box('r').right), 'in the middle of the bases');
+
+    // Beside the base, its letters one under the other.
+    make('<ruby id=r>漢<rt id=a>ㄏㄢ</rt></ruby>後', 'ruby-position:inter-character', 'zh');
+    base.selectNodeContents(document.getElementById('r').firstChild);
+    const han = base.getBoundingClientRect();
+    assert(near(box('a').left, han.right) && box('a').height > box('a').width, `inter-character: ${box('a').width} by ${box('a').height}`);
+    assert(near(after(), box('a').right), 'what follows stands after it');
+}
+
+// The space at the ends of runs and of lines.
+{
+    const width = (html, css) => make(`<span id=s>${html}</span>`, css, 'ja') && document.getElementById('s').getBoundingClientRect().width;
+    const one = width('国a国', ''), three = width('国<b style="font-weight:400">a</b>国', '');
+    assert(near(one, three, 0.6), `text-autospace over elements: ${one} and ${three}`);
+    const shrunk = make('国国<b style="font-weight:400">a</b>', 'display:inline-block', 'ja').getBoundingClientRect();
+    assert(shrunk.height === 24, `and in the width a box takes for itself: ${shrunk.height}`);
+}
+
+// Lines of an inline-block, and what an indent adds to its width.
+{
+    let p = make('one two', 'display:inline-block;width:300px;text-align-last:right');
+    assert(near(rect(p, 4, 7).right, 300), 'text-align-last in an inline-block');
+    p = make('one two three', 'display:inline-block;width:90px;text-align:justify');
+    assert(near(rect(p, 4, 7).right, 90), 'justify in an inline-block: ' + rect(p, 4, 7).right);
+    const plain = make('one two', 'display:inline-block').getBoundingClientRect().width;
+    p = make('one two', 'display:inline-block;text-indent:40px');
+    assert(near(p.getBoundingClientRect().width, plain + 40) && p.getBoundingClientRect().height === 24 && near(rect(p, 0, 3).left, 40),
+        `text-indent in a width taken from the text: ${p.getBoundingClientRect().width} and ${plain}`);
 }
 
 // text-box-trim takes the leading off.

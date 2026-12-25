@@ -1,8 +1,10 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 namespace broaudio {
@@ -39,7 +41,18 @@ public:
     void close();
     bool closed();
 
+    /// What went to the speakers since the beginning, in seconds.
+    struct Played {
+        double seconds = 0;   // with what was made up
+        double waited = 0;    // from put() until it is heard, over all of them
+        double madeUp = 0;    // silence, where what comes next was late
+        uint64_t gaps = 0;    // times that was so
+    };
+    Played played();
+
 private:
+    void count(uint64_t underrun, double there, double seconds);
+
     void begin();
     void push(const float* stereo, size_t frames);
     void rest();
@@ -51,6 +64,8 @@ private:
     double lead_;        // frames there should be when more come
     double fill_ = 0;    // that there are, over the last half second
     bool running_ = false;
+    Played played_;
+    std::optional<uint64_t> starved_;   // frames, by the last put()
     int fadeIn_ = 0;
     int rate_ = 0;
     std::unique_ptr<broaudio::StreamResampler> resampler_;

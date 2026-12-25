@@ -79,7 +79,7 @@ near(s.volume, 250 * PI - 2 * PI * (quarter(1) * 5 - (5 / 6 - PI / 4)), 1e-3, "a
 s = good(c.box(40, 40, 5, { name: 'plate' }).add(c.cylinder(8, 20, { name: 'boss' })).fillet({ between: ['boss:side', 'plate:top'] }, 3), 'boss');
 near(s.face({ type: 'torus' }).tube, 3, 1e-9, "the torus's tube");
 // Round the top of a rounded plate: a chain of lines and arcs from one edge.
-s = good(c.extrude(c.rect(40, 20, { radius: 5 }), 6, { name: 'p' }).fillet({ between: ['p:top', 'p:front'] }, 2), 'chain');
+s = good(c.extrude(c.rect(40, 20, { radius: 5 }), 6, { name: 'p' }).fillet({ between: ['p:top', 'p:side:front'] }, 2), 'chain');
 assert(s.faces('fillet').length === 8, `the chain goes round: ${s.faces('fillet').length}`);
 throws(() => cube.fillet({ between: ['top', 'front'] }, 12), 'smaller', 'too large a fillet');
 

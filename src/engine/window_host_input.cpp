@@ -388,10 +388,11 @@ void Engine::Impl::windowHostAdvanceFocus(WindowHost& h, bool reverse) {
     if (!h.document) return;
     windowHostCommitComposition(h);
 
-    auto* activeEl = h.document->activeElement();
-    auto* nextEl = nextTabStop(*h.document, activeEl, reverse);
-    if (!nextEl) return;
+    if (auto* nextEl = nextTabStop(*h.document, h.document->activeElement(), reverse)) windowHostFocus(h, nextEl);
+}
 
+void Engine::Impl::windowHostFocus(WindowHost& h, dom::Element* nextEl) {
+    auto* activeEl = h.document->activeElement();
     if (auto* prevInput = getElInput(activeEl)) prevInput->setFocused(false);
     if (auto* prevTa = getElTextarea(activeEl)) prevTa->setFocused(false);
 
@@ -418,6 +419,41 @@ void Engine::Impl::windowHostAdvanceFocus(WindowHost& h, bool reverse) {
         safeStopTextInput(h.window.get());
     }
 
+    windowHostUpdateTextInputArea(h);
+    windowHostRepaint(h);
+}
+
+void Engine::Impl::windowHostScriptFocus(WindowHost& h, dom::Element* oldEl, dom::Element* newEl) {
+    if (!h.document) return;
+    // Handles: a listener of what is told here may remove and free either.
+    dom::ElementHandle was(h.document.get(), oldEl), next(h.document.get(), newEl);
+    windowHostCommitComposition(h);
+    if (dom::Element* el = was.get(); el && takeValueChange(el)) {
+        dom::Event changeEvt("change");
+        changeEvt.setIsTrusted(true);
+        windowHostDispatch(h, el, changeEvt);
+    }
+    if (!h.document) return;
+    if (auto* input = getElInput(was.get())) input->setFocused(false);
+    if (auto* ta = getElTextarea(was.get())) ta->setFocused(false);
+
+    dom::Element* el = next.get();
+    if (el) ensureReplacedElements(el);
+    armValueChange(el);
+    bool typing = false;
+    if (auto* input = getElInput(el)) {
+        input->setFocused(true);
+        typing = input->isTextType(el);
+        if (typing && input->selectionStart() == 0 && input->selectionEnd() == 0)
+            input->setCursorPos(static_cast<int>(dom::editText(el).size()));
+    } else if (auto* ta = getElTextarea(el)) {
+        ta->setFocused(true);
+        typing = true;
+        if (ta->selectionStart() == 0 && ta->selectionEnd() == 0)
+            ta->setCursorPos(static_cast<int>(dom::editText(el).size()));
+    }
+    if (typing) safeStartTextInput(h.window.get());
+    else safeStopTextInput(h.window.get());
     windowHostUpdateTextInputArea(h);
     windowHostRepaint(h);
 }
@@ -483,8 +519,9 @@ void Engine::hostKeyDown(uint64_t hostId, int keycode, int scancode, int mod,
         return;
     }
 
-    // Escape with a top layer: a close request to its topmost entry.
-    if (keycode == kc::Escape &&!h.document->topLayer().empty()) {
+    // Escape with a top layer or a close watcher: a close request to the newest.
+    if (keycode == kc::Escape &&
+        (!h.document->topLayer().empty() || hostRuntimeBridge().hasCloseWatchers(h.document.get()))) {
         auto evt = makeKeyboardEvent("keydown", keycode, scancode, mod, repeat);
         dom::Element* target = h.document->activeElement();
         if (!target) target = h.document->body();
@@ -741,13 +778,39 @@ void Engine::Impl::windowHostDispatchDrop(WindowHost& h, float x, float y,
     if (!target) target = h.document->body();
     if (!target) return;
 
+    const dom::ElementHandle keep(h.document.get(), target);
+    bool taken = false;
     for (const char* type : {"dragenter", "dragover", "drop"}) {
+        if (!keep.get()) return;
         dom::DragEvent evt(type, true, true);
         if (paths) for (const auto& p : *paths) evt.addFile(p);
         if (text) evt.setDataText(*text);
+        evt.setClientX(x);
+        evt.setClientY(y);
         evt.setIsTrusted(true);
         windowHostDispatch(h, target, evt);
+        taken = evt.defaultPrevented();
     }
+    if (text && !taken && keep.get()) windowHostInsertDropped(h, target, *text, x, y);
+}
+
+void Engine::Impl::windowHostInsertDropped(WindowHost& h, dom::Element* el, const std::string& text, float x,
+                                           float y) {
+    if (text.empty() || el->hasAttribute("disabled") || el->hasAttribute("readonly")) return;
+    if (auto* in = getElInput(el); in ? !in->isTextType(el) : !getElTextarea(el)) return;
+    const dom::ElementHandle keep(h.document.get(), el);
+    windowHostCommitComposition(h);
+    if (keep.get() && h.document->activeElement() != el) windowHostFocus(h, el);
+    if (!keep.get()) return;
+    if (auto* in = getElInput(el)) in->caretToPoint(x, y, /*extend=*/false);
+    else if (auto* ta = getElTextarea(el)) ta->caretToPoint(x, y, /*extend=*/false);
+    if (!editAllowed(el, "insertFromDrop", text) || h.document->activeElement() != el) return;
+    layout::KeyHandleResult r;
+    if (auto* in = getElInput(el)) r = in->pasteText(el, text);
+    else if (auto* ta = getElTextarea(el)) r = ta->pasteText(el, text);
+    if (!r.handled) return;
+    r.inputType = "insertFromDrop";
+    windowHostApplyKeyResult(h, el, r);
 }
 
 void Engine::hostDropFile(uint64_t hostId, const std::vector<std::string>& paths,

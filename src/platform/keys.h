@@ -226,4 +226,14 @@ inline bool hasPrimaryMod(int mod) {
 #endif
 }
 
+/// True when `mod` makes Backspace and Delete take a word: Option on macOS,
+/// Control everywhere else.
+inline bool deletesByWord(int mod) {
+#ifdef __APPLE__
+    return (mod & kmod::Alt) != 0;
+#else
+    return (mod & kmod::Ctrl) != 0;
+#endif
+}
+
 }  // namespace bro::platform

@@ -16,7 +16,8 @@ namespace {
 
 class Av1Decoder final : public VideoDecoder {
 public:
-    explicit Av1Decoder(const PictureColour& container) : container_(container) {}
+    explicit Av1Decoder(const PictureColour& container, bool lowLatency = false)
+        : container_(container), lowLatency_(lowLatency) {}
 
     ~Av1Decoder() override {
         drop();
@@ -27,6 +28,11 @@ public:
         Dav1dSettings s;
         dav1d_default_settings(&s);
         s.n_threads = static_cast<int>(std::clamp(std::thread::hardware_concurrency(), 1u, 16u));
+        if (lowLatency_) {
+            // Each picture comes out of the call that brought it.
+            s.max_frame_delay = 1;
+            s.n_threads = std::min(s.n_threads, 4);
+        }
         s.all_layers = 0;
         s.logger.callback = nullptr;
         return dav1d_open(&ctx_, &s) == 0;
@@ -121,6 +127,7 @@ private:
     }
 
     PictureColour container_;
+    bool lowLatency_ = false;
     Dav1dContext* ctx_ = nullptr;
     std::deque<Dav1dPicture> ready_;
     Dav1dPicture shown_{};      // the planes the last nextFrame gave
@@ -131,11 +138,20 @@ private:
 
 }  // namespace
 
-std::unique_ptr<VideoDecoder> createAv1Decoder(const PictureColour& container) {
-    auto d = std::make_unique<Av1Decoder>(container);
+namespace {
+std::unique_ptr<VideoDecoder> opened(std::unique_ptr<Av1Decoder> d) {
     if (d->open()) return d;
     LOG_ERROR("video: the AV1 decoder could not start");
     return nullptr;
+}
+}  // namespace
+
+std::unique_ptr<VideoDecoder> createAv1Decoder(const PictureColour& container) {
+    return opened(std::make_unique<Av1Decoder>(container));
+}
+
+std::unique_ptr<VideoDecoder> createCallAv1Decoder() {
+    return opened(std::make_unique<Av1Decoder>(PictureColour{}, /*lowLatency=*/true));
 }
 
 }  // namespace bro::video

@@ -3,6 +3,7 @@
 
 #include "cad/body.h"
 
+#include <cstdio>
 #include <map>
 #include <numeric>
 #include <set>
@@ -319,7 +320,7 @@ void finish(Body& b) {
     const double size = b.scale(), most = std::max(b.tol, 1e-9 * size);
     const auto around = b.facesOfVertex();
     std::vector<char> lost(b.p.size(), 0);
-    std::set<std::string> where;
+    std::map<std::string, std::string> where;  // between which faces, and the first such place
     for (size_t v = 0; v < b.p.size(); ++v) {
         std::vector<const Surface*> on;
         double room = 1e-5 * size + 10 * b.tol;
@@ -339,12 +340,15 @@ void finish(Body& b) {
         b.exact = false;
         std::string w;
         for (size_t i = 0; i < around[v].size() && i < 3; ++i) w += (i ? ", " : "") + called(b.faces[around[v][i]]);
-        if (where.size() < 4) where.insert(w);
+        if (where.size() >= 4 || where.count(w)) continue;
+        char at[160];
+        std::snprintf(at, sizeof at, " at %.4f, %.4f, %.4f (%.2g off %zu surfaces, moved by %.2g)", b.p[v].x, b.p[v].y, b.p[v].z, off, on.size(), len(x - b.p[v]));
+        where.emplace(w, at);
     }
     for (Edge& e : b.edges) curveOf(b, e, std::none_of(e.verts.begin(), e.verts.end(), [&](uint32_t v) { return lost[v] != 0; }));
     if (!b.exact) {
         b.why = "no exact corner or edge was found between ";
-        for (auto it = where.begin(); it != where.end(); ++it) b.why += (it == where.begin() ? "" : "; ") + *it;
+        for (auto it = where.begin(); it != where.end(); ++it) b.why += (it == where.begin() ? "" : "; ") + it->first + it->second;
     } else if (!agrees(b)) {
         b.exact = false;
         b.why = "the exact surfaces do not bound the solid that the mesh does";

@@ -6,13 +6,19 @@
 // (dom::Document::TopLayerEntry::popover), matches :popover-open, and holds
 // the element that had focus before it and the button that opened it. An
 // `auto` one goes away by itself: when another opens that is not inside it,
-// at a press outside it, and at Escape. `beforetoggle` comes before either
-// change (opening can be prevented) and `toggle` in a task after it.
+// at a press outside it, and at Escape. A `hint` goes the same ways, but when
+// it opens only other hints go. `beforetoggle` comes before either change
+// (opening can be prevented) and `toggle` in a task after it.
+//
+// Interest in what a button's or a link's interestfor names
+// (engine/interest_invokers.h) is an `interest` event there, and shows it when
+// it is a popover; losing it is `loseinterest`, and hides it.
 
 #include "bronze_host/host_popover.h"
 
 #include "bronze_host/host_attr_elements.h"
 #include "bronze_host/host_builder.h"
+#include "bronze_host/host_compartment.h"
 #include "bronze_host/host_document.h"
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_focus_delegate.h"
@@ -92,7 +98,7 @@ void hide(dom::Element* el, bool giveFocusBack, dom::Element* button = nullptr) 
     ev::Persistent wrapper(hostElementValue(el)), source(hostElementValue(button));
     dom::Document* doc = el->document();
     // The ones opened from inside it go first.
-    if (kindOf(el) == "auto") {
+    if (const std::string kind = kindOf(el); kind == "auto" || kind == "hint") {
         std::vector<dom::Element*> inner;
         for (const Entry& e : doc->topLayer())
             if (e.popover && e.element != el && kindOf(e.element) != "manual" && isWithin(el, e.element)) inner.push_back(e.element);
@@ -109,10 +115,15 @@ void hide(dom::Element* el, bool giveFocusBack, dom::Element* button = nullptr) 
     if (giveFocusBack && inside && back && doc->ownsNode(back)) hostFocusElement(back);
 }
 
-// Every auto (and hint) popover but those `keep` is inside.
-void hideOthers(dom::Document* doc, const dom::Element* keep, const dom::Element* keepToo, bool giveFocusBack) {
+// Every auto and hint popover (or `hintsOnly`) but those `keep` is inside.
+void hideOthers(dom::Document* doc, const dom::Element* keep, const dom::Element* keepToo, bool giveFocusBack,
+                bool hintsOnly = false) {
     std::vector<dom::Element*> open;
-    for (const Entry& e : doc->topLayer()) if (e.popover && kindOf(e.element) != "manual") open.push_back(e.element);
+    for (const Entry& e : doc->topLayer()) {
+        if (!e.popover) continue;
+        const std::string kind = kindOf(e.element);
+        if (hintsOnly ? kind == "hint" : kind != "manual") open.push_back(e.element);
+    }
     for (auto it = open.rbegin(); it != open.rend(); ++it) {
         if (!doc->ownsNode(*it) || !entryOf(*it)) continue;
         if ((keep && isWithin(*it, keep)) || (keepToo && isWithin(*it, keepToo))) continue;
@@ -130,7 +141,7 @@ std::string show(dom::Element* el, dom::Element* invoker) {
     dom::Document* doc = el->document();
     if (!fire(wrapper, source, "beforetoggle", true, true)) return {};
     if (!doc->ownsNode(el) || !dom::isConnected(el) || kindOf(el).empty() || entryOf(el)) return {};
-    if (kind != "manual") hideOthers(doc, el, invoker, false);
+    if (kind != "manual") hideOthers(doc, el, invoker, false, /*hintsOnly=*/kind == "hint");
     if (!doc->ownsNode(el) || entryOf(el)) return {};
     dom::Element* focused = doc->activeElement();
     doc->addPopover(el, invoker, focused == doc->body() ? nullptr : focused);
@@ -185,6 +196,22 @@ bool runCommand(dom::Element* button, dom::Element* target) {
     return true;
 }
 
+// An InterestEvent at what the invoker names. False when it was prevented. The
+// invoker and its wrapper live through it.
+bool fireInterest(dom::Element* invoker, const char* type) {
+    dom::Element* target = attrElement(invoker, "interestfor");
+    if (!target) return true;
+    const ev::Persistent source(hostElementValue(invoker)), keep(hostElementValue(target));
+    ObjectBuilder init;
+    init.set("cancelable", ev::fromBool(true));
+    init.set("source", source.get());
+    const ev::Persistent event(hostMakeEvent("InterestEvent", type, init.get()));
+    if (!ev::isObject(event.get())) return true;
+    EventTargetRef at;
+    at.el = target;
+    return ev::toBool(hostDispatchEvent(at, type, event.get(), /*trusted=*/true));
+}
+
 }  // namespace
 
 std::string buttonCommand(const dom::Element* button) {
@@ -219,6 +246,27 @@ void dismissPopovers(dom::Document* doc, dom::Element* pressed) {
             if (e.popover && e.invoker && doc->ownsNode(e.invoker) && contains(e.invoker, pressed)) opener = e.element;
         hideOthers(doc, pressed, opener, false);
     }
+    if (doc && (!pressed || doc->ownsNode(pressed))) dismissDialog(doc, pressed);
+}
+
+dom::Element* interestTarget(dom::Element* invoker) { return attrElement(invoker, "interestfor"); }
+
+bool showInterest(dom::Element* invoker) {
+    const CompartmentScope scope(invoker->document());
+    if (!scope.entered() || !fireInterest(invoker, "interest")) return false;
+    if (!dom::isConnected(invoker)) return false;
+    dom::Element* target = interestTarget(invoker);
+    if (target && !kindOf(target).empty() && !entryOf(target)) show(target, invoker);
+    return true;
+}
+
+bool loseInterest(dom::Element* invoker) {
+    const CompartmentScope scope(invoker->document());
+    if (!scope.entered()) return true;
+    if (!fireInterest(invoker, "loseinterest")) return false;
+    dom::Element* target = interestTarget(invoker);
+    if (target && entryOf(target)) hide(target, false, invoker);
+    return true;
 }
 
 bool popoverCloseRequest(dom::Element* el) {

@@ -3,11 +3,13 @@
 //   channels    everything reliable arrives once and in order over a link that
 //               drops, repeats, delays and damages packets; unreliable messages
 //               arrive whole or not at all; channels close at both ends
+//   bulk        a transfer fills a fast path, though some of it is lost
 //   shutdown    an association ends in good order with all it had to send sent
 //   hostile     damaged packets with a right checksum, and rubbish, harm nothing
 //   sdp         descriptions survive being written and read; bad ones are refused
 //   jsep        offers, answers, bundling, renegotiation, rollback and glare
 //   simulcast   which encodings both ends agree on, whoever asked for them
+//   codecs      those only received are not sent; H.264's level is agreed
 //
 //   bro_rtc_session_test [part [seed]]    a part by its name, or all of them
 
@@ -23,6 +25,7 @@
 #include <memory>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace bro::net::rtc;
@@ -46,6 +49,8 @@ struct LinkQuality {
     double damage = 0;
     double delay = 20;
     double jitter = 0;
+    double kbps = 0;      // 0: as much as one likes
+    double queue = 100;   // ms, before the narrow place; what finds it full is lost
 };
 
 struct Received {
@@ -91,6 +96,7 @@ struct World {
     LinkQuality link;
     double now = 1000;
     size_t packets = 0;
+    double freeAt[2] = {0, 0};
 
     World(uint32_t seed, LinkQuality quality, SctpConfig a = {}, SctpConfig b = {}) : rng(seed), link(quality) {
         SctpConfig configs[2] = {std::move(a), std::move(b)};
@@ -124,12 +130,18 @@ struct World {
     void put(int to, ByteSpan packet) {
         ++packets;
         CHECK(packet.size() <= 1180);
+        double out = now;
+        if (link.kbps > 0) {
+            const double from = std::max(freeAt[to], now);
+            if (from - now > link.queue) return;
+            freeAt[to] = out = from + static_cast<double>(packet.size()) * 8 / link.kbps;
+        }
         const int copies = chance(link.loss) ? 0 : chance(link.repeat) ? 2 : 1;
         for (int i = 0; i < copies; ++i) {
             Buffer bytes(packet.begin(), packet.end());
             if (chance(link.damage)) bytes[rng() % bytes.size()] ^= static_cast<uint8_t>(1u << (rng() % 8));
             const double late = std::uniform_real_distribution<double>(0, 1)(rng) * link.jitter;
-            flying.push_back({now + link.delay + late, to, std::move(bytes)});
+            flying.push_back({out + link.delay + late, to, std::move(bytes)});
         }
     }
 
@@ -298,6 +310,43 @@ void channels(uint32_t seed) {
     w.ends[0].transport->abort(w.now);
     CHECK(w.run(1000, [&] { return w.ends[1].disconnected; }) && w.ends[0].disconnected);
     CHECK(w.ends[1].channels[w.ends[1].named("again")].closed);
+}
+
+/// A transfer that never runs dry, over 50 Mbit/s, 40 ms there and back.
+void bulk(uint32_t seed) {
+    LinkQuality quality;
+    quality.kbps = 50'000;
+    quality.loss = seed == 0 ? 0 : 0.01;
+    World w(seed, quality);
+    ChannelInit init;
+    init.label = "bulk";
+    const ChannelHandle channel = w.ends[0].create(init, w.now);
+    w.connect();
+    size_t arrived = 0;
+    uint32_t next = 0;
+    double longest = 0;   // the round trip
+    const auto go = [&](double ms) {
+        const double end = w.now + ms;
+        while (w.now < end) {
+            while (w.ends[0].transport->bufferedAmount(channel) < 1024 * 1024)
+                CHECK(w.ends[0].transport->sendBinary(channel, payload(next++, 64 * 1024), w.now) == SendError::None);
+            w.run(5, [] { return false; });
+            longest = std::max(longest, w.ends[0].transport->association().roundTrip());
+            for (auto& [handle, c] : w.ends[1].channels) {
+                for (const Buffer& b : c.messages) arrived += b.size();
+                c.messages.clear();
+            }
+        }
+    };
+    go(1000);
+    const size_t first = std::exchange(arrived, 0);
+    longest = 0;
+    go(8000);
+    const double mbits = static_cast<double>(arrived) * 8 / 8000 / 1000;
+    std::printf("bulk    %.0f %% lost: %.1f of 50 Mbit/s, %.1f in the first second, a round trip of %.0f ms at most\n",
+                quality.loss * 100, mbits, static_cast<double>(first) * 8 / 1e6, longest);
+    CHECK(mbits > 40);
+    CHECK(longest < 100);
 }
 
 void goodEnd(uint32_t seed) {
@@ -595,14 +644,54 @@ void simulcast(uint32_t seed) {
     }
 }
 
+void codecs(uint32_t seed) {
+    std::mt19937 rng(seed);
+    const auto has = [](const std::vector<RtpCodec>& all, const char* name) {
+        return std::any_of(all.begin(), all.end(), [&](const RtpCodec& c) { return c.isNamed(name); });
+    };
+    JsepConfig config = jsepConfig(rng);
+    RtpCodec av1;
+    av1.payloadType = 45;
+    av1.name = "AV1";
+    av1.clockRate = 90000;
+    av1.receiveOnly = true;
+    config.videoCodecs.push_back(av1);
+    {
+        // What is only received is offered to be sent to us, and not sent.
+        JsepSession a(config), b(config);
+        a.addTrack(MediaKind::Video, "cam", {"s"});
+        b.addTrack(MediaKind::Video, "their cam", {"t"});
+        negotiate(a, b);
+        for (const JsepSession* s : {&a, &b}) {
+            const auto plan = s->media().at(0);
+            CHECK(has(plan.receiveCodecs, "AV1") && !has(plan.sendCodecs, "AV1") && has(plan.sendCodecs, "H264"));
+        }
+        JsepSession c(config);
+        c.addTransceiver(MediaKind::Video, Direction::SendOnly, "cam", {"s"}, {});
+        std::string text;
+        CHECK(!c.createOffer(false, text));
+        CHECK(text.find("AV1") == std::string::npos && text.find("H264") != std::string::npos);
+    }
+    {
+        // Without level-asymmetry-allowed the lower level of the two holds.
+        JsepConfig low = config, high = config;
+        low.videoCodecs[2].fmtp = "packetization-mode=1;profile-level-id=42e00d";
+        high.videoCodecs[2].fmtp = "packetization-mode=1;profile-level-id=42e01f";
+        JsepSession a(low), b(high);
+        a.addTrack(MediaKind::Video, "cam", {"s"});
+        negotiate(a, b);
+        CHECK(b.currentLocal()->sdp.find("profile-level-id=42e00d") != std::string::npos);
+    }
+}
+
 struct Part {
     const char* name;
     void (*run)(uint32_t seed);
     uint32_t seeds;
 };
 constexpr Part kParts[] = {
-    {"channels", channels, 12}, {"shutdown", goodEnd, 8}, {"hostile", hostile, 20}, {"sdp", sdp, 2}, {"jsep", jsep, 4},
-    {"simulcast", simulcast, 2}};
+    {"channels", channels, 12}, {"bulk", bulk, 3},{"shutdown", goodEnd, 8}, {"hostile", hostile, 20}, {"sdp", sdp, 2}, {"jsep", jsep, 4},
+    {"simulcast", simulcast, 2}, {"codecs", codecs, 1}};
 
 }  // namespace
 

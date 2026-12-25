@@ -115,7 +115,14 @@ void CallMedia::received(const RtpPacket& p, Micros now) {
     in.from = p.ssrc;
     in.codec = codec->name;
     if (in.fec) in.fec->packet(withoutNumber(current_, numberExtension_), p.sequence);
-    s->media.sink->packet(*codec, p, now);
+    const uint8_t id = s->media.extensions.dependency;
+    if (const auto dependencies = id ? p.extension(id) : std::nullopt) {
+        RtpPacket described = p;
+        described.dependencies = *dependencies;
+        s->media.sink->packet(*codec, described, now);
+    } else {
+        s->media.sink->packet(*codec, p, now);
+    }
     if (in.fec) giveRepaired(*s, now);
 }
 

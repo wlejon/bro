@@ -110,6 +110,24 @@ inline void wordBoundsAt(const std::string& s, int pos, int& lo, int& hi) {
     while (hi < n && classOf(static_cast<unsigned char>(s[hi])) == cls) ++hi;
 }
 
+// How far a delete by word goes from `pos`: over the spaces beside it, then one
+// run of word characters or of punctuation. A line break stops it, and is
+// taken alone when it is what stands there.
+inline int wordDeleteEdge(const std::string& s, int pos, bool back) {
+    const int n = static_cast<int>(s.size());
+    const int from = std::clamp(pos, 0, n);
+    const int step = back ? -1 : 1;
+    int i = from;
+    const auto more = [&] { return back ? i > 0 : i < n; };
+    const auto ch = [&] { return static_cast<unsigned char>(s[static_cast<size_t>(back ? i - 1 : i)]); };
+    while (more() && isSpaceChar(ch())) i += step;
+    if (!more()) return i;
+    if (ch() == '\n') return i == from ? i + step : i;
+    const bool word = isWordChar(ch());
+    while (more() && isWordChar(ch()) == word && !isSpaceChar(ch()) && ch() != '\n') i += step;
+    return i;
+}
+
 // A control's selection: `anchor` is the fixed end (pinned where the drag or
 // shift-extend began), `caret` is the moving end and doubles as the cursor.
 // Collapsed when the two coincide.

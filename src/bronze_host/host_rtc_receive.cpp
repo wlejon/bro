@@ -25,6 +25,16 @@ constexpr Micros kNoWake = std::numeric_limits<Micros>::max();
 constexpr size_t kMostCollected = 48000 * 2;   // samples: a second
 constexpr uint64_t kMostBehind = 45;           // pictures the decoder has not come to
 
+video::Codec decoderOf(VideoPayload kind) {
+    switch (kind) {
+        case VideoPayload::Vp8: break;
+        case VideoPayload::Vp9: return video::Codec::VP9;
+        case VideoPayload::H264: return video::Codec::H264;
+        case VideoPayload::Av1: return video::Codec::AV1;
+    }
+    return video::Codec::VP8;
+}
+
 class OpusPackets final : public broaudio::PacketDecoder {
 public:
     int decode(const uint8_t* packet, size_t size, float* out) override { return sound_ ? copy(sound_->decode(packet, size), out) : 0; }
@@ -238,6 +248,25 @@ void RtcSoundReceiver::stats(StatRow& row) const {
     row.add("totalSamplesDuration", d.seconds);
 }
 
+// Of the first that plays it, when there are several.
+std::optional<StatRow> RtcSoundReceiver::playout() const {
+    std::shared_ptr<layout::LiveSound> sound;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        for (size_t i = 0; i < sounds_.size() && !sound; ++i) sound = sounds_[i].lock();
+    }
+    if (!sound) return std::nullopt;
+    const layout::LiveSound::Played p = sound->played();
+    StatRow row{"media-playout", "", {}};
+    row.addText("kind", "audio");
+    row.add("synthesizedSamplesDuration", p.madeUp);
+    row.add("synthesizedSamplesEvents", static_cast<double>(p.gaps));
+    row.add("totalSamplesDuration", p.seconds);
+    row.add("totalSamplesCount", std::round(p.seconds * video::CallSound::kRate));
+    row.add("totalPlayoutDelay", p.waited * video::CallSound::kRate);
+    return row;
+}
+
 void RtcSoundReceiver::attach(const std::shared_ptr<layout::LiveSound>& sound) {
     const std::lock_guard<std::mutex> lock(mutex_);
     std::erase_if(sounds_, [](const auto& w) { return w.expired(); });
@@ -279,17 +308,16 @@ RtcPictureReceiver::RtcPictureReceiver(std::function<void()> wake) : shown_(std:
 RtcPictureReceiver::~RtcPictureReceiver() = default;
 
 void RtcPictureReceiver::packet(const RtpCodec& codec, const RtpPacket& packet, Micros now) {
-    const bool vp9 = codec.isNamed("VP9");
-    if (!vp9 && !codec.isNamed("VP8")) return;
+    const VideoPayload kind = videoPayloadOf(codec);
+    if (!codec.isNamed(payloadName(kind))) return;
     heard_.fetch_add(1, std::memory_order_relaxed);
     note(packet, now);
-    const VideoPayload kind = vp9 ? VideoPayload::Vp9 : VideoPayload::Vp8;
     if (kind_ != kind) {
         kind_ = kind;
         buffer_ = std::make_unique<FrameBuffer>(kind);
         buffer_->waitLonger(applied_);
         decoder_ = std::make_unique<video::CodecSession>(video::callPicturesWork(
-            vp9 ? video::Codec::VP9 : video::Codec::VP8,
+            decoderOf(kind),
             [shown = shown_](video::PictureRef picture, int64_t) {
                 {
                     const std::lock_guard<std::mutex> lock(shown->mutex);
@@ -324,7 +352,7 @@ void RtcPictureReceiver::toTap(FrameTap& tap, WholePicture whole, Micros now) {
     f.csrcs = csrcs_;
     f.timestamp = whole.timestamp;
     f.at = now;
-    f.frame.codec = *kind_ == VideoPayload::Vp9 ? "VP9" : "VP8";
+    f.frame.codec = payloadName(*kind_);
     f.frame.key = whole.key;
     f.frame.layers.temporal = whole.temporal;
     f.frame.bytes = std::move(whole.bytes);

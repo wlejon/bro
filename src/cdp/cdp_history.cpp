@@ -83,7 +83,7 @@ void goTo(Host& h, const CallPtr& c) {
         return;
     }
     const bool app = f->comp == 0;
-    if (!h.engine().navigateDocument(doc, url)) return h.fail(c, kServerError, "The page of that entry is gone");
+    if (!showPage(h, doc, url)) return h.fail(c, kServerError, "The page of that entry is gone");
     p.going = to;
     if (app) h.pageLeaving();
     h.reply(c);

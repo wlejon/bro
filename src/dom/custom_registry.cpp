@@ -86,7 +86,7 @@ bool inTemplateContent(const Node* node) {
             node = root->host();
         } else {
             const auto* el = dynamic_cast<const Element*>(node);
-            return el && el->isTemplateContent();
+            return node->templateCopy() || (el && el->isTemplateContent());
         }
     }
     return false;

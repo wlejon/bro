@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <optional>
 #include <sstream>
@@ -74,19 +75,61 @@ int linesOf(const dom::Element* el, std::string_view name) {
 
 class Walker {
 public:
-    Walker(Flow& flow, const dom::Element* root) : f_(flow), root_(root) {}
+    /// `view`: it is on the screen, and its border box's top is 0.
+    Walker(Flow& flow, const dom::Element* root, const FlowView* view = nullptr) : f_(flow), root_(root), view_(view) {
+        if (!view) return;
+        above_ = dom::absoluteBorderBox(root).y - (dom::elementClipsOverflow(root) ? root->scrollTopValue() : 0.0f);
+        if (view->cache) epoch_ = dom::Element::advancePaintEpoch();
+    }
 
     void element(const dom::Element* el, float originY) {
+        if (!view_ || !view_->cache || el->layoutParent() != root_ || view_->gaps.count(el) || view_->notes.count(el)) return walk(el, originY);
+        // A block right in the root, which leaves nothing behind for the next
+        // nor has anything from the one before, is as it was the last time.
+        FlowCache& cache = *view_->cache;
+        const float top = originY + el->layoutBox().contentRect.y;
+        if (!settled()) return walk(el, originY);
+        const auto called = [&](const Flow::Note& n) { return view_->notes.count(n.element) > 0; };
+        if (const auto known = cache.blocks.find(el); known != cache.blocks.end() && el->paintStamp() < known->second.epoch &&
+                                                      std::all_of(known->second.part.notes.begin(), known->second.part.notes.end(), called)) {
+            known->second.turn = cache.turn;
+            const size_t notes = f_.notes.size();
+            append(f_, known->second.part, top - known->second.top, Counts{});
+            for (size_t i = notes; i < f_.notes.size(); ++i) f_.notes[i].height = view_->notes.at(f_.notes[i].element);
+            shifted(glued_, known->second.glued, top - known->second.top, 0);
+            for (const float y : known->second.gluedBefore) gluedBefore_.push_back(y + top - known->second.top);
+            return;
+        }
+        const Counts before = counts();
+        const size_t glued = glued_.size(), gluedBefore = gluedBefore_.size();
+        walk(el, originY);
+        const Counts after = counts();
+        if (!settled() || after.sets != before.sets || after.names != before.names || after.labels != before.labels) {
+            cache.blocks.erase(el);
+            return;
+        }
+        FlowCache::Block& block = cache.blocks[el];
+        block = {};
+        block.epoch = epoch_;
+        block.turn = cache.turn;
+        block.top = top;
+        append(block.part, f_, 0, before);
+        shifted(block.glued, glued_, 0, glued);
+        block.gluedBefore.assign(gluedBefore_.begin() + std::ptrdiff_t(gluedBefore), gluedBefore_.end());
+    }
+
+    void walk(const dom::Element* el, float originY) {
         const Style& s = el->computedStyle();
         const auto& box = el->layoutBox();
         const std::string_view display = valueOf(s, "display"), position = valueOf(s, "position");
         if (display == "none" || box.clampHidden) return;
+        if (view_ && onScreenOnly(el, box, originY)) return;
         if (const std::string_view role = valueOf(s, dom::kPagedRole); !role.empty() && el != root_) return apart(el, role, originY);
         if (position == "fixed" && el != root_) return;
         if (el != root_ && dom::hasAnyTransform(s)) {
             const dom::AbsoluteRect r = dom::absoluteBorderBox(el);
-            add(f_.kept, r.y, r.y + r.height);
-            add(f_.boxes, r.y, r.y + r.height);
+            add(f_.kept, r.y - above_, r.y - above_ + r.height);
+            add(f_.boxes, r.y - above_, r.y - above_ + r.height);
             return;
         }
         const float content = originY + box.contentRect.y;
@@ -104,7 +147,7 @@ public:
             if (display == "table-row" || avoids(breakOf(s, "break-inside", "page-break-inside"))) add(f_.kept, top, bottom);
             const float clipTop = clipTop_, clipBottom = clipBottom_;
             float inner = content;
-            if (dom::elementClipsOverflow(el) && el->tagName() != "BODY" && el->tagName() != "HTML") {
+            if (dom::elementClipsOverflow(el) && el->tagName() != "BODY" && el->tagName() != "HTML" && !(view_ && el == root_)) {
                 clipTop_ = std::max(clipTop_, top);
                 clipBottom_ = std::min(clipBottom_, bottom);
                 inner -= el->scrollTopValue();
@@ -136,6 +179,7 @@ public:
     }
 
     void finish() {
+        if (!f_.gaps.empty()) close();
         const auto byTop = [](const Flow::Span& a, const Flow::Span& b) {
             return a.top != b.top ? a.top < b.top : a.bottom < b.bottom;
         };
@@ -158,8 +202,12 @@ public:
         std::sort(f_.pictures.begin(), f_.pictures.end(), byTop);
         std::stable_sort(f_.breaks.begin(), f_.breaks.end(),
                          [](const Flow::Break& a, const Flow::Break& b) { return a.cut < b.cut; });
-        for (const auto* list : {&f_.lines, &f_.boxes})
-            for (const Flow::Span& s : *list) f_.bottom = std::max(f_.bottom, s.bottom);
+        for (const auto& [list, reach] : {std::pair{&f_.lines, &f_.lineReach}, std::pair{&f_.boxes, &f_.boxReach}}) {
+            float most = -1e30f;
+            reach->clear();
+            for (const Flow::Span& s : *list) reach->push_back(most = std::max(most, s.bottom));
+            f_.bottom = std::max(f_.bottom, most);
+        }
         settle(f_.bottom - kEps);
 
         // A name nothing is printed under is none.
@@ -179,6 +227,111 @@ public:
     }
 
 private:
+    // ---- On the screen ----------------------------------------------------------
+
+    // How much there is of what blocks add to a flow.
+    struct Counts {
+        size_t lines = 0, pictures = 0, kept = 0, boxes = 0, tables = 0, breaks = 0, names = 0, sets = 0, notes = 0, gaps = 0, labels = 0;
+    };
+    Counts counts() const {
+        return {f_.lines.size(), f_.pictures.size(), f_.kept.size(), f_.boxes.size(), f_.tables.size(), f_.breaks.size(),
+                f_.names.size(), f_.sets.size(), f_.notes.size(), f_.gaps.size(), f_.labels.size()};
+    }
+    bool settled() const { return !pending_ && waiting_.empty() && name_.empty(); }
+
+    static void shifted(std::vector<Flow::Span>& to, const std::vector<Flow::Span>& from, float by, size_t first) {
+        for (size_t i = first; i < from.size(); ++i) to.push_back({from[i].top + by, from[i].bottom + by});
+    }
+    // What `from` has from `first` on, `by` lower.
+    static void append(Flow& to, const Flow& from, float by, const Counts& first) {
+        shifted(to.lines, from.lines, by, first.lines);
+        shifted(to.pictures, from.pictures, by, first.pictures);
+        shifted(to.kept, from.kept, by, first.kept);
+        shifted(to.boxes, from.boxes, by, first.boxes);
+        shifted(to.gaps, from.gaps, by, first.gaps);
+        for (size_t i = first.tables; i < from.tables.size(); ++i) {
+            const Flow::Table& t = from.tables[i];
+            to.tables.push_back({t.top + by, t.bottom + by, {t.head.top + by, t.head.bottom + by}, {t.foot.top + by, t.foot.bottom + by}});
+        }
+        for (size_t i = first.breaks; i < from.breaks.size(); ++i)
+            to.breaks.push_back({from.breaks[i].cut + by, from.breaks[i].start + by, from.breaks[i].side});
+        for (size_t i = first.notes; i < from.notes.size(); ++i) {
+            Flow::Note n = from.notes[i];
+            n.top += by;
+            n.bottom += by;
+            if (n.paragraph >= 0) n.paragraph += by;
+            to.notes.push_back(n);
+        }
+    }
+
+    // Gaps and the calls of footnotes, which are not gone into.
+    bool onScreenOnly(const dom::Element* el, const htmlayout::layout::LayoutBox& box, float originY) {
+        const float top = originY + box.contentRect.y - box.padding.top - box.border.top;
+        if (view_->gaps.count(el)) {
+            f_.gaps.push_back({top, top + box.fullHeight()});
+            return true;
+        }
+        const auto note = view_->notes.find(el);
+        if (note == view_->notes.end()) return false;
+        f_.notes.push_back({top, top + std::max(1.0f, box.fullHeight()), el, note->second, paragraphOf(el)});
+        return true;
+    }
+
+    // The middles of the gaps among the lines of `el`.
+    void gapsIn(const dom::Element* el, float content, std::vector<float>& out) const {
+        for (const dom::Node* child : el->composedChildNodes()) {
+            if (child->nodeType() != dom::NodeType::Element) continue;
+            const auto* c = static_cast<const dom::Element*>(child);
+            const auto& r = c->layoutBox().contentRect;
+            if (view_->gaps.count(c)) out.push_back(content + r.y + r.height / 2);
+            else if (valueOf(c->computedStyle(), "display") == "inline") gapsIn(c, content + r.y, out);
+        }
+    }
+
+    // Everything where it would be without the gaps.
+    void close() {
+        std::sort(f_.gaps.begin(), f_.gaps.end(), [](const Flow::Span& a, const Flow::Span& b) { return a.top < b.top; });
+        std::vector<float> before{0};     // how high the gaps before each are together
+        for (const Flow::Span& g : f_.gaps) before.push_back(before.back() + std::max(0.0f, g.bottom - g.top));
+        const auto firstFrom = [&](float y) {
+            return size_t(std::lower_bound(f_.gaps.begin(), f_.gaps.end(), y, [](const Flow::Span& g, float v) { return g.top < v; }) - f_.gaps.begin());
+        };
+        const auto move = [&](float& y) {
+            const size_t i = firstFrom(y);
+            y -= i == 0 ? 0.0f : before[i - 1] + std::min(y - f_.gaps[i - 1].top, before[i] - before[i - 1]);
+        };
+        // A line that has nothing but a gap is none.
+        std::erase_if(f_.lines, [&](const Flow::Span& s) {
+            const size_t i = firstFrom(s.top - 0.5f);
+            return i < f_.gaps.size() && f_.gaps[i].bottom <= s.bottom + 0.5f;
+        });
+        const auto moveAll = [&](std::vector<Flow::Span>& all) {
+            for (Flow::Span& s : all) move(s.top), move(s.bottom);
+            std::erase_if(all, [](const Flow::Span& s) { return s.bottom - s.top <= 0.01f; });
+        };
+        for (auto* all : {&f_.lines, &f_.pictures, &f_.kept, &f_.boxes, &glued_}) moveAll(*all);
+        for (float& y : gluedBefore_) move(y);
+        for (Flow::Table& t : f_.tables)
+            for (float* y : {&t.top, &t.bottom, &t.head.top, &t.head.bottom, &t.foot.top, &t.foot.bottom}) move(*y);
+        for (Flow::Break& b : f_.breaks) move(b.cut), move(b.start);
+        for (Flow::Name& n : f_.names) move(n.top);
+        for (Flow::Set& s : f_.sets) move(s.top);
+        for (Flow::Note& n : f_.notes) {
+            move(n.top), move(n.bottom);
+            if (n.paragraph >= 0) move(n.paragraph);
+        }
+    }
+
+    // Where the paragraph `el` is in begins, if it goes with the note.
+    float paragraphOf(const dom::Element* el) const {
+        if (valueOf(el->computedStyle(), "footnote-policy") != "block") return -1;
+        const dom::Element* in = el->layoutParent();
+        while (in && in != root_ && valueOf(in->computedStyle(), "display") == "inline") in = in->layoutParent();
+        return in ? std::max(0.0f, dom::absoluteBorderBox(in).y - above_) : -1;
+    }
+
+    // ---- The parts of a flow ------------------------------------------------------
+
     void add(std::vector<Flow::Span>& to, float top, float bottom) const {
         top = std::max(top, clipTop_);
         bottom = std::min(bottom, clipBottom_);
@@ -207,13 +360,7 @@ private:
             const auto& call = el->pseudoBox("footnote-call");
             const float top = originY + call.contentRect.y;
             const float height = std::max(0.0f, box.margin.top) + box.fullHeight() + std::max(0.0f, box.margin.bottom);
-            float paragraph = -1;
-            if (valueOf(el->computedStyle(), "footnote-policy") == "block") {
-                const dom::Element* in = el->layoutParent();
-                while (in && in != root_ && valueOf(in->computedStyle(), "display") == "inline") in = in->layoutParent();
-                if (in) paragraph = dom::absoluteBorderBox(in).y;
-            }
-            f_.notes.push_back({top, top + std::max(1.0f, call.contentRect.height), el, height, paragraph});
+            f_.notes.push_back({top, top + std::max(1.0f, call.contentRect.height), el, height, paragraphOf(el)});
             return;
         }
         Flow::Set set;
@@ -295,7 +442,13 @@ private:
     }
 
     void linesIn(const dom::Element* el, const htmlayout::layout::LayoutBox& box, float content) {
-        const auto& lines = box.lineBoxes;
+        auto lines = box.lineBoxes;
+        if (view_ && !view_->gaps.empty() && !lines.empty()) {
+            std::vector<float> gaps;
+            gapsIn(el, 0, gaps);
+            for (const float y : gaps)
+                std::erase_if(lines, [&](const auto& l) { return l.top <= y && y <= l.top + l.height; });
+        }
         const size_t n = lines.size();
         if (n == 0) return;
         for (const auto& l : lines) line(content + l.top, content + l.top + l.height);
@@ -341,6 +494,9 @@ private:
 
     Flow& f_;
     const dom::Element* root_;
+    const FlowView* view_ = nullptr;
+    float above_ = 0;                      // of the document, over what is 0 here
+    uint64_t epoch_ = 0;
     float clipTop_ = -1e30f, clipBottom_ = 1e30f;
     std::optional<Flow::Break> pending_;   // after what was just left
     std::vector<Flow::Span> glued_;
@@ -384,14 +540,11 @@ float cutAt(const Flow& flow, float at, float limit, float page) {
 // unless something goes on across it.
 std::optional<float> resumeAt(const Flow& flow, float cut) {
     float next = 1e30f;
-    for (const auto* list : {&flow.lines, &flow.boxes}) {
-        for (const Flow::Span& s : *list) {
-            if (s.top >= cut - kEps) {
-                next = std::min(next, s.top);
-                break;   // (in order)
-            }
-            if (s.bottom > cut + kEps) return cut;
-        }
+    for (const auto& [list, reach] : {std::pair{&flow.lines, &flow.lineReach}, std::pair{&flow.boxes, &flow.boxReach}}) {
+        const auto after = std::lower_bound(list->begin(), list->end(), cut - kEps, [](const Flow::Span& s, float y) { return s.top < y; });
+        const size_t before = size_t(after - list->begin());
+        if (before > 0 && (*reach)[before - 1] > cut + kEps) return cut;
+        if (after != list->end()) next = std::min(next, after->top);
     }
     if (next >= 1e30f) return std::nullopt;
     return std::max(cut, next);
@@ -408,18 +561,63 @@ bool Flow::hasContent(float from, float to) const {
     return false;
 }
 
+float Flow::onScreen(float y) const {
+    for (const Span& g : gaps)   // from above to below, each found where those before it put it
+        if (g.top <= y + 0.5f) y += std::max(0.0f, g.bottom - g.top);
+        else break;
+    return y;
+}
+
+float Flow::withoutGaps(float y) const {
+    float above = 0;
+    for (const Span& g : gaps) {
+        if (g.top >= y) break;
+        above += std::max(0.0f, std::min(y, g.bottom) - g.top);
+    }
+    return y - above;
+}
+
+bool isWhole(const dom::Element* el) { return isReplaced(el); }
+
+Side sideAt(const Flow& flow, float from) {
+    Side side = Side::Any;
+    for (const Flow::Break& b : flow.breaks)
+        if (std::abs(b.start - from) < 0.5f && b.side != Side::Any) side = b.side;
+    return side;
+}
+
+namespace {
+
+bool isLeftFirst(const dom::Element* root) {
+    const std::string_view mode = valueOf(root->computedStyle(), "writing-mode");
+    return mode == "vertical-rl" || mode == "sideways-rl" ||
+           (!mode.starts_with("vertical") && !mode.starts_with("sideways") && valueOf(root->computedStyle(), "direction") == "rtl");
+}
+
+} // namespace
+
 Flow flowOf(dom::Element* root, float originY) {
     Flow flow;
     if (root) {
         Walker walker(flow, root);
         walker.element(root, originY);
         walker.finish();
-        const std::string_view mode = valueOf(root->computedStyle(), "writing-mode");
-        flow.leftFirst = mode == "vertical-rl" || mode == "sideways-rl" ||
-                         (!mode.starts_with("vertical") && !mode.starts_with("sideways") && valueOf(root->computedStyle(), "direction") == "rtl");
+        flow.leftFirst = isLeftFirst(root);
     } else {
         flow.names.push_back({});
     }
+    return flow;
+}
+
+Flow screenFlowOf(dom::Element* root, const FlowView& view) {
+    Flow flow;
+    const auto& box = root->layoutBox();
+    if (view.cache) ++view.cache->turn;
+    Walker walker(flow, root, &view);
+    walker.element(root, box.padding.top + box.border.top - box.contentRect.y);
+    walker.finish();
+    flow.leftFirst = isLeftFirst(root);
+    if (view.cache) std::erase_if(view.cache->blocks, [&](const auto& b) { return b.second.turn != view.cache->turn; });
     return flow;
 }
 

@@ -83,6 +83,7 @@ public:
     void tick(net::Micros now) override;
     net::Micros wake() const override;
     void stats(net::rtc::StatRow& row) const override;
+    std::optional<net::rtc::StatRow> playout() const override;
     std::optional<Timing> timing() const override;
     void waitLonger(net::Micros extra) override;
 
@@ -96,13 +97,13 @@ private:
 
     struct Decoding;
     std::unique_ptr<Decoding> decoding_;   // the network thread's
-    std::mutex mutex_;                     // guards the rest
+    mutable std::mutex mutex_;             // guards the rest
     std::vector<std::weak_ptr<layout::LiveSound>> sounds_;
     bool collecting_ = false;
     std::vector<float> samples_;
 };
 
-/// VP8 or VP9 packets into pictures, decoded on a thread of their own. The
+/// VP8, VP9, H.264 or AV1 packets into pictures, decoded on a thread of their own. The
 /// page sees the last one.
 class RtcPictureReceiver final : public RtcReceiver {
 public:

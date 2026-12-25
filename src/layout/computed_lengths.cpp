@@ -1,5 +1,6 @@
 #include "layout/computed_lengths.h"
 
+#include "css/logical.h"
 #include "css/math_functions.h"
 #include "dom/element_geometry.h"
 #include "layout/formatting_context.h"
@@ -157,37 +158,8 @@ std::string computedAutoMinimum(const dom::Element* el, const ComputedStyle& sty
 }
 
 std::string physicalLonghand(std::string_view prop, const ComputedStyle& style) {
-    static constexpr std::pair<std::string_view, std::string_view> kSizes[] = {
-        {"inline-size", "width"},          {"block-size", "height"},
-        {"min-inline-size", "min-width"},  {"min-block-size", "min-height"},
-        {"max-inline-size", "max-width"},  {"max-block-size", "max-height"},
-    };
-    for (const auto& [logical, physical] : kSizes)
-        if (prop == logical) return std::string(physical);
-
-    if (!prop.starts_with("margin-") && !prop.starts_with("padding-") && !prop.starts_with("border-") &&
-        !prop.starts_with("inset-"))
-        return {};
-    // The computed style is laid out horizontally: only `direction` turns a side.
-    const bool rtl = styleOf(style, "direction") == "rtl";
-    const std::pair<std::string_view, std::string_view> sides[] = {
-        {"block-start", "top"},
-        {"block-end", "bottom"},
-        {"inline-start", rtl ? "right" : "left"},
-        {"inline-end", rtl ? "left" : "right"},
-    };
-    for (const auto& [logical, physical] : sides) {
-        const size_t at = prop.find(logical);
-        if (at == std::string_view::npos) continue;
-        const std::string_view before = prop.substr(0, at), after = prop.substr(at + logical.size());
-        // border-inline-start is a shorthand.
-        if (before == "border-" && after.empty()) return {};
-        std::string out = before == "inset-" ? std::string() : std::string(before);
-        out += physical;
-        out += after;
-        return out;
-    }
-    return {};
+    if (!htmlayout::css::isLogicalProperty(prop)) return {};
+    return htmlayout::css::physicalProperty(prop, htmlayout::css::flowSides(style));
 }
 
 }  // namespace bro::layout

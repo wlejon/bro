@@ -30,6 +30,7 @@
 #include "bronze_host/host_broadcast_channel.h"
 #include "bronze_host/host_brokit.h"
 #include "bronze_host/host_cache_storage.h"
+#include "bronze_host/host_close_watcher.h"
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_cookies.h"
 #include "bronze_host/host_devices.h"
@@ -38,11 +39,14 @@
 #include "bronze_host/host_extensions.h"
 #include "bronze_host/host_global_kinds.h"
 #include "bronze_host/host_natives.h"
+#include "bronze_host/host_navigation.h"
 #include "bronze_host/host_performance_entries.h"
 #include "bronze_host/host_permission_status.h"
 #include "bronze_host/host_permissions.h"
 #include "bronze_host/host_presence.h"
+#include "bronze_host/host_sanitizer.h"
 #include "bronze_host/host_scheduler.h"
+#include "bronze_host/host_shadow_dom.h"
 #include "bronze_host/host_speech_synthesis.h"
 #include "bronze_host/host_svg_dom_hooks.h"
 #include "bronze_host/host_trusted_types.h"
@@ -236,7 +240,7 @@ void installEventsModule() {
                              "WheelEvent", "PointerEvent", "DragEvent", "CompositionEvent",
                              "TextEvent", "BeforeUnloadEvent", "DeviceMotionEvent", "DeviceOrientationEvent",
                              "AnimationEvent", "AnimationPlaybackEvent", "TransitionEvent", "ClipboardEvent",
-                             "SubmitEvent", "ToggleEvent", "CommandEvent", "SnapEvent",
+                             "SubmitEvent", "ToggleEvent", "CommandEvent", "InterestEvent", "SnapEvent",
                              "HashChangeEvent", "PopStateEvent", "FormDataEvent", "StorageEvent",
                              "MediaQueryListEvent", "TrackEvent"}) {
         adoptGlobalProperty(name);
@@ -370,6 +374,7 @@ void deferOfficeModules(Value bro) {
     deferMember(newGroup("sheet", &installSheetModule), root.get(), "sheet");
     deferMember(newGroup("doc", &installDocModule), root.get(), "doc");
     deferMember(newGroup("slides", &installSlidesModule), root.get(), "slides");
+    deferMember(newGroup("calendar", &installCalendarModule), root.get(), "calendar");
 }
 
 }  // namespace
@@ -514,6 +519,7 @@ void installDeferredModules() {
     deferMember(newGroup("cad", &installCadModule), bro.get(), "cad");
     deferMember(newGroup("lottie", &installLottieModule), bro.get(), "lottie");
     deferMember(newGroup("score", &installScoreModule), bro.get(), "score");
+    deferMember(newGroup("svg", &installSvgExportModule), bro.get(), "svg");
     deferOfficeModules(bro.get());
     {
         ModuleGroup& g = newGroup("tensor", &installTensorJsApi);
@@ -592,6 +598,21 @@ void installDeferredModules() {
         for (const char* name : {"trustedTypes", "TrustedHTML", "TrustedScript", "TrustedScriptURL", "TrustedTypePolicy",
                                  "TrustedTypePolicyFactory", "SecurityPolicyViolationEvent"})
             deferGlobal(g, name);
+    }
+    {
+        ModuleGroup& g = newGroup("sanitizer", &installSanitizerModule);
+        for (const char* name : {"Sanitizer", "__bro_set_html"}) deferGlobal(g, name);
+        const ev::Persistent element(elementHostClass().prototype());
+        deferMember(g, element.get(), "setHTML");
+        const ev::Persistent shadow(shadowRootHostClass().prototype());
+        deferMember(g, shadow.get(), "setHTML");
+        const ev::Persistent document(documentHostClass().constructor());
+        deferMember(g, document.get(), "parseHTML");
+    }
+    deferGlobal(newGroup("close_watcher", &installCloseWatcherModule), "CloseWatcher");
+    {
+        ModuleGroup& g = newGroup("navigation", &installNavigationModule);
+        for (const char* name : kNavigationGlobals) deferGlobal(g, name);
     }
     // bro.image.gpu (js/image_gpu.js) on the `bro.image` the roots built.
     {

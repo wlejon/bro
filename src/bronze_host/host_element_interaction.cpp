@@ -19,6 +19,7 @@
 #include "dom/node_handle.h"
 #include "engine/engine.h"
 #include "layout/form_control.h"
+#include "layout/svg_common.h"
 
 #include <cstdlib>
 #include <string>
@@ -44,8 +45,13 @@ dom::Element* focusTargetOf(dom::Element* el) {
 }
 
 // A disabled control has no focus, nor has a form-associated custom element
-// without a tabindex.
+// without a tabindex, nor what an <svg> does not draw (a gradient, a shape in
+// <defs>).
 bool refusesFocus(const dom::Element* el) {
+    if (el && el->ns() == dom::Element::Namespace::SVG && el->document()) {
+        if (auto* eng = hostEngine()) eng->flushLayoutForRead(el->document());
+        if (layout::svgcommon::notRendered(el)) return true;
+    }
     if (dom::canBeDisabled(el) && !dom::isHtmlTag(el, "FIELDSET") && dom::isDisabledControl(el)) return true;
     return dom::isFormAssociatedCustom(el) && !el->hasAttribute("tabindex") && !el->hasAttribute("contenteditable");
 }

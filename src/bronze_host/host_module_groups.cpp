@@ -1,6 +1,7 @@
 #include "bronze_host/host_module_groups.h"
 
 #include "bronze_host/bronze_host.h"
+#include "bronze_host/host_class.h"
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_natives.h"
@@ -134,7 +135,21 @@ void deferMember(ModuleGroup& g, Value parentIn, const char* member) {
         },
         1));
     ev::deleteProperty(m.parent.get(), member);
-    m.parent.set(ev::defineAccessor(m.parent.get(), member, getter.get(), setter.get(), /*enumerable=*/true));
+    if (ev::isFunction(m.parent.get())) {
+        // (embed::defineAccessor takes plain objects only: a member of a
+        // constructor is Object.defineProperty's to make.)
+        const ev::Persistent objects(ev::globalValue("Object").value);
+        ObjectBuilder descriptor;
+        descriptor.set("get", getter.get());
+        descriptor.set("set", setter.get());
+        descriptor.set("enumerable", true);
+        descriptor.set("configurable", true);
+        const ev::Persistent keep(descriptor.get()), key(ev::fromUtf8(name));
+        const Value args[3] = {m.parent.get(), key.get(), keep.get()};
+        ev::call(ev::getProperty(objects.get(), "defineProperty"), objects.get(), std::span<const Value>(args, 3));
+    } else {
+        m.parent.set(ev::defineAccessor(m.parent.get(), member, getter.get(), setter.get(), /*enumerable=*/true));
+    }
     // Only top-level `bro.<ns>` names belong in `g.names` (checked by
     // markAvailableNamespaces); sub-properties and `__brokit_modules` entries
     // such as `require('net')` must not shadow `bro.net`.

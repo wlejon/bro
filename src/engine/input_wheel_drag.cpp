@@ -317,20 +317,22 @@ void Engine::handleDropText(const std::string& text, float x, float y) {
     if (!target) target = impl_->document_->body();
     if (!target) return;
 
-    dom::DragEvent enterEvt("dragenter", true, true);
-    enterEvt.setDataText(text);
-    enterEvt.setIsTrusted(true);
-    impl_->dispatchEvent(target, enterEvt);
-
-    dom::DragEvent overEvt("dragover", true, true);
-    overEvt.setDataText(text);
-    overEvt.setIsTrusted(true);
-    impl_->dispatchEvent(target, overEvt);
-
-    dom::DragEvent dropEvt("drop", true, true);
-    dropEvt.setDataText(text);
-    dropEvt.setIsTrusted(true);
-    impl_->dispatchEvent(target, dropEvt);
+    const float clientY = dropY - static_cast<float>(contentTop());
+    const dom::ElementHandle keep(impl_->document_.get(), target);
+    bool cancelled = false;
+    for (const char* type : { "dragenter", "dragover", "drop" }) {
+        target = keep.get();
+        if (!target) return;
+        dom::DragEvent evt(type, true, true);
+        evt.setDataText(text);
+        evt.setClientX(dropX);
+        evt.setClientY(clientY);
+        evt.setIsTrusted(true);
+        impl_->dispatchEvent(target, evt);
+        cancelled = evt.defaultPrevented();
+    }
+    // A drop the page left alone goes into the field it is on.
+    if (!cancelled && keep.get()) impl_->editDrop(keep.get(), text, dropX, clientY);
 }
 
 } // namespace bro::engine

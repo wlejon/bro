@@ -71,6 +71,7 @@ struct RtpCodec {
     uint32_t channels = 1;
     std::string fmtp;
     std::vector<std::string> feedback;  // "nack", "nack pli", "ccm fir", ...
+    bool receiveOnly = false;           // ours alone: nothing here can encode it
 
     /// A parameter of fmtp ("profile-level-id"), or nothing.
     std::optional<std::string> parameter(std::string_view key) const;
@@ -80,6 +81,8 @@ struct RtpCodec {
 };
 /// The same codec in the same configuration, whatever its payload type.
 bool sameCodec(const RtpCodec& a, const RtpCodec& b);
+/// Without those that are only received, and their repeats.
+std::vector<RtpCodec> sendableCodecs(std::vector<RtpCodec> codecs);
 
 struct HeaderExtension {
     uint16_t id = 0;

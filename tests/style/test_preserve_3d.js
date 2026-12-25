@@ -127,4 +127,44 @@ flush();
 assert(Math.abs(turned.getBoundingClientRect().width - 50) < 0.5,
     'flattened, each narrows it, got ' + turned.getBoundingClientRect().width);
 
+group.el.remove();
+left -= 200;
+
+// --- ::before and ::after ---------------------------------------------------------
+document.head.appendChild(document.createElement('style')).textContent = `
+  .sides::before, .sides::after { content: ""; position: absolute; left: 0; top: 0; width: 100px; height: 100px; }
+  .sides::before { background: red; transform: translateZ(10px); }
+  .sides::after { background: blue; transform: translateZ(-10px); }
+  .onesided::before, .onesided::after { backface-visibility: hidden; }
+  .onesided::before { transform: none; }
+  .onesided::after { transform: rotateY(180deg); }
+`;
+function paints(s, x, y, color, what) {
+    flush();
+    const px = getPixel(s.x + x, y), want = COLORS[color];
+    assert(Math.abs(px.r - want[0]) < 6 && Math.abs(px.g - want[1]) < 6 && Math.abs(px.b - want[2]) < 6,
+        `${what}: ${color} at ${x},${y}, got rgb(${px.r},${px.g},${px.b})`);
+}
+const sides = scene([], { cls: 'sides' });
+paints(sides, 100, 100, 'red', '::before, the nearer');
+sides.solid.style.transform = 'rotateY(180deg)';
+paints(sides, 100, 100, 'blue', '::after, the nearer from behind');
+sides.solid.style.transform = 'none';
+sides.solid.style.transformStyle = 'flat';
+paints(sides, 100, 100, 'blue', 'flat, the later');
+sides.solid.style.transformStyle = '';
+const between = sides.solid.appendChild(document.createElement('div'));
+between.style.cssText = 'background: lime; transform: translateZ(5px); height: 50px;';
+paints(sides, 100, 75, 'red', '::before is nearer than a child');
+between.style.transform = 'translateZ(15px)';
+paints(sides, 100, 75, 'lime', 'and the child than it');
+between.remove();
+sides.solid.classList.add('onesided');
+paints(sides, 100, 100, 'red', 'a card of ::before and ::after');
+sides.solid.style.transform = 'rotateY(180deg)';
+paints(sides, 100, 100, 'blue', 'turned over');
+sides.solid.style.transform = 'none';
+sides.solid.style.transformStyle = 'flat';
+paints(sides, 100, 100, 'red', 'flat, the one turned away is not painted');
+
 console.log('test_preserve_3d: OK');

@@ -11,6 +11,7 @@
 namespace bro::canvas { class CanvasScene; }
 namespace bro::dom { class Element; }
 namespace bro::engine { class Engine; }
+namespace bro::webgpu { class GPUCanvasContext; }
 
 namespace bro::bronze_host {
 
@@ -28,10 +29,11 @@ struct OffscreenWebGL;   // host_offscreen_webgl.h
 
 struct HostOffscreenCanvas {
     int width = 0, height = 0;
-    // What getContext('2d') draws on; or, of a WebGL one, its picture for
-    // whatever takes the canvas as an image.
+    // What getContext('2d') draws on; or, of a WebGL or WebGPU one, its picture
+    // for whatever takes the canvas as an image.
     std::shared_ptr<canvas::CanvasScene> scene;
     std::unique_ptr<OffscreenWebGL> gl;
+    std::shared_ptr<webgpu::GPUCanvasContext> gpu;   // on the page only
     std::shared_ptr<OffscreenLink> link;
     bool has2d = false;
     bool detached = false;                        // transferred away

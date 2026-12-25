@@ -245,6 +245,10 @@ struct AgentNatives {
             if (!bytes.empty()) ev::fillTypedArray(out.get(), std::span<const uint8_t>(bytes));
             return out.get();
         });
+        // stream(bytes): IO.read's handle of them.
+        define(native, "stream", 1, [](Value, std::span<const Value> a) -> Value {
+            return ev::fromUtf8(openStream(bytesAt(a, 0), true));
+        });
         // setFiles(input, "path\npath")
         define(native, "setFiles", 2, [](Value, std::span<const Value> a) -> Value {
             dom::Element* el = a.empty() ? nullptr : bh::hostElementOf(a[0]);
@@ -313,6 +317,7 @@ void Host::shutdown() {
     waitingAt_.clear();
     agents_.clear();
     nodeOwner_.clear();
+    contextsShutdown();
     engine_ = nullptr;
 }
 
@@ -432,11 +437,13 @@ void Host::syncAgents() {
     for (const auto& [comp, agent] : agents_) comps.push_back(comp);
     for (uint64_t comp : comps) {
         const std::string page = targetOf(comp);
+        const auto set = networkAt.find(page);
+        const PageNetwork net = set == networkAt.end() ? PageNetwork{} : set->second;
         tellAgent(comp, "configure", object([&](JsonOut& j) {
             j.key("runtime").boolean(enabledAt(page, "Runtime")).key("dom").boolean(enabledAt(page, "DOM"));
             j.key("css").boolean(enabledAt(page, "CSS")).key("network").boolean(enabledAt(page, "Network"));
             j.key("fetch").raw(fetchPatternsOf(page));
-            j.key("headers").raw(extraHeaders).key("offline").boolean(offline);
+            j.key("headers").raw(net.headers).key("offline").boolean(net.offline);
             j.key("geolocation").raw(geolocationOf(*this, page));
         }));
         syncPermissions(*this, comp);
@@ -634,6 +641,7 @@ void registerAgentMethods(Host& h) {
                "DOM.focus", "DOM.getBoxModel", "DOM.getContentQuads", "DOM.scrollIntoViewIfNeeded",
                "DOM.getNodeForLocation", "DOM.performSearch", "DOM.getSearchResults", "DOM.discardSearchResults",
                "DOM.setFileInputFiles", "DOM.pushNodesByBackendIdsToFrontend", "DOM.collectClassNamesFromSubtree"});
+    h.forward({"Network.loadNetworkResource"});
     h.forward({"CSS.getComputedStyleForNode", "CSS.getMatchedStylesForNode", "CSS.getInlineStylesForNode",
                "CSS.getStyleSheetText"});
     for (const char* name : {"Accessibility.getFullAXTree", "Accessibility.getRootAXNode",

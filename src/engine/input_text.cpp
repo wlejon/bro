@@ -223,6 +223,17 @@ void Engine::Impl::dispatchCompositionEvent(dom::Element* el, const char* type,
     dispatchEvent(el, evt);
 }
 
+bool Engine::Impl::tellComposition(dom::Element* el, const std::string& text) {
+    EditTold told;
+    told.composing = true;
+    dom::TargetRange preedit;
+    if (dom::TextNode* tn = editableCompositionTarget()) {
+        preedit = {tn, input_.editComp.start, tn, input_.editComp.start + input_.editComp.length};
+        told.target = &preedit;
+    }
+    return editAllowed(el, "insertCompositionText", text, told);
+}
+
 void Engine::Impl::updateTextInputArea() {
     if (!window_ || !document_) return;
     auto* activeEl = document_->activeElement();
@@ -274,7 +285,9 @@ void Engine::handleTextEditing(const std::string& text, int start,
     if (!inputOk && !taOk) {
         if (text.empty()) {
             if (!impl_->input_.editComp.active) return;
+            if (!impl_->editableCompositionTarget()) return;
             dom::Element* host = nullptr;
+            impl_->tellComposition(impl_->input_.editComp.host.get(), "");
             if (!impl_->editableCompositionCancel(host)) return;
             impl_->dispatchCompositionEvent(host, "compositionupdate", "");
             impl_->dispatchInputEvent(host, "", "insertCompositionText", true);
@@ -283,10 +296,21 @@ void Engine::handleTextEditing(const std::string& text, int start,
             bool wasComposing = false;
             std::string replacedSel;
             dom::Element* host = nullptr;
+            // The page hears of it before the text is there.
+            if (impl_->input_.editComp.active) {
+                if (!impl_->editableCompositionTarget()) return;
+                host = impl_->input_.editComp.host.get();
+            } else {
+                auto* sel = impl_->document_->selection();
+                host = sel && sel->rangeCount() > 0 ? editableHostOf(sel->focusNode()) : nullptr;
+                if (!host) return;
+                const dom::ElementHandle keep(impl_->document_.get(), host);
+                impl_->dispatchCompositionEvent(host, "compositionstart", sel->isCollapsed() ? "" : sel->toString());
+                host = keep.get();
+            }
+            impl_->tellComposition(host, text);
             if (!impl_->editableCompositionUpdate(text, start, wasComposing,
                                            replacedSel, host)) return;
-            if (!wasComposing)
-                impl_->dispatchCompositionEvent(host, "compositionstart", replacedSel);
             impl_->dispatchCompositionEvent(host, "compositionupdate", text);
             impl_->dispatchInputEvent(host, text, "insertCompositionText", true);
         }
@@ -296,9 +320,24 @@ void Engine::handleTextEditing(const std::string& text, int start,
         return;
     }
     const bool wasComposing = inputOk ? input->isComposing() : ta->isComposing();
+    // A number field takes no provisional text, nor does one that is locked.
+    if (!activeTextControlOf(impl_->document_.get()).editable ||
+        (inputOk && input->inputType(activeEl) == layout::ElInput::InputType::Number)) return;
+    if (text.empty() && !wasComposing) return;
+
+    // The page hears of it before the text is there. A listener may take the
+    // control away, make it anew or move the focus.
+    const dom::ElementHandle keep(impl_->document_.get(), activeEl);
+    if (!wasComposing)
+        impl_->dispatchCompositionEvent(activeEl, "compositionstart", inputOk ? input->selectedText() : ta->selectedText());
+    if (!impl_->tellComposition(keep.get(), text) || !impl_->document_) return;
+    activeEl = keep.get();
+    if (!activeEl || activeEl != impl_->document_->activeElement()) return;
+    input = getElInput(activeEl);
+    ta = getElTextarea(activeEl);
+    if (inputOk ? !input : !ta) return;
 
     if (text.empty()) {
-        if (!wasComposing) return;
         layout::KeyHandleResult r = inputOk ? input->compositionCancel(activeEl)
                                             : ta->compositionCancel(activeEl);
         if (!r.handled) return;
@@ -311,17 +350,11 @@ void Engine::handleTextEditing(const std::string& text, int start,
         return;
     }
 
-    std::string replacedSel;
-    if (!wasComposing)
-        replacedSel = inputOk ? input->selectedText() : ta->selectedText();
-
     layout::KeyHandleResult r =
         inputOk ? input->compositionUpdate(activeEl, text, start)
                 : ta->compositionUpdate(activeEl, text, start);
     if (!r.handled) return;
 
-    if (!wasComposing)
-        impl_->dispatchCompositionEvent(activeEl, "compositionstart", replacedSel);
     impl_->dispatchCompositionEvent(activeEl, "compositionupdate", text);
     impl_->dispatchInputEvent(activeEl, text, "insertCompositionText", true);
     impl_->markAppBaseDirty();
@@ -331,9 +364,22 @@ void Engine::handleTextEditing(const std::string& text, int start,
 
 void Engine::Impl::commitActiveComposition() {
     if (!document_) return;
+    if (!compositionActive()) return;
     auto* activeEl = document_->activeElement();
     layout::KeyHandleResult r;
     std::string data;
+    {
+        // Told first; a listener that ends the composition leaves nothing here.
+        const dom::ElementHandle keep(document_.get(), activeEl);
+        auto* input = getElInput(activeEl);
+        auto* ta = getElTextarea(activeEl);
+        if (input && input->isFocused() && input->isComposing()) tellComposition(activeEl, input->compositionText());
+        else if (ta && ta->isFocused() && ta->isComposing()) tellComposition(activeEl, ta->compositionText());
+        else if (editableCompositionTarget()) tellComposition(input_.editComp.host.get(), input_.editComp.preedit);
+        if (!document_) return;
+        activeEl = keep.get();
+        if (!activeEl) return;
+    }
     if (auto* input = getElInput(activeEl);
         input && input->isFocused() && input->isComposing()) {
         data = input->compositionText();
@@ -391,7 +437,19 @@ void Engine::handleTextInput(const std::string& text) {
 
     auto* activeEl = impl_->document_->activeElement();
 
-    {
+    if (impl_->compositionActive()) {
+        // Told first, of the text as it will stand.
+        const dom::ElementHandle keep(impl_->document_.get(), activeEl);
+        auto* control = getElInput(activeEl);
+        auto* area = getElTextarea(activeEl);
+        if ((control && control->isFocused() && control->isComposing()) || (area && area->isFocused() && area->isComposing()))
+            impl_->tellComposition(activeEl, text);
+        else if (impl_->editableCompositionTarget())
+            impl_->tellComposition(impl_->input_.editComp.host.get(), text);
+        if (!impl_->document_) return;
+        activeEl = keep.get();
+        if (!activeEl) return;
+
         layout::KeyHandleResult commit;
         if (auto* textarea = getElTextarea(activeEl);
             textarea && textarea->isFocused() && textarea->isComposing()) {
@@ -445,35 +503,7 @@ void Engine::simulatePaste(const std::string& text) {
     pasteEvt.setIsTrusted(true);
     impl_->dispatchEvent(target, pasteEvt);
 
-    if (!pasteEvt.defaultPrevented() && !text.empty() && activeEl) {
-        layout::KeyHandleResult r;
-        if (auto* input = getElInput(activeEl); input && input->isFocused()) {
-            r = input->pasteText(activeEl, text);
-        } else if (auto* textarea = getElTextarea(activeEl); textarea && textarea->isFocused()) {
-            r = textarea->pasteText(activeEl, text);
-        }
-        if (r.handled) {
-            impl_->applyKeyResult(activeEl, r);
-            impl_->uiDirty_ = true;
-            return;
-        }
-    }
-
-    if (pasteEvt.defaultPrevented() || text.empty()) return;
-    auto* sel = impl_->document_->selection();
-    if (!sel || sel->rangeCount() == 0) return;
-    auto* fn = sel->focusNode();
-    auto* host = fn ? editableHostOf(fn) : nullptr;
-    if (!host) return;
-    runEditableMutation(impl_->document_.get(), fn,
-        "insertFromPaste", text,
-        [&] {
-            EditUndoScope undo(impl_->editUndo_.get(), impl_->document_.get(), host, nullptr,
-                               DomUndoStack::Kind::Discrete);
-            impl_->editInsertPlain(host, text);
-            undo.commit();
-        });
-    impl_->uiDirty_ = true;
+    if (!pasteEvt.defaultPrevented()) impl_->editPaste(text, "insertFromPaste", pasteEvt.formats());
 }
 
 // The text a copy or cut answers with: its listener's, else the selection's.
@@ -535,13 +565,8 @@ std::string Engine::simulateCut(bool* stored) {
         }
     }
     auto* sel = impl_->document_->selection();
-    dom::Element* ceHost = nullptr;
-    dom::Node* ceFocus = nullptr;
-    if (!fromFormField && sel && sel->rangeCount() > 0 && !sel->isCollapsed()) {
-        ceFocus = sel->focusNode();
-        ceHost = ceFocus ? editableHostOf(ceFocus) : nullptr;
-        if (ceHost) text = sel->toString();
-    }
+    if (!fromFormField && sel && sel->rangeCount() > 0 && !sel->isCollapsed() && editableHostOf(sel->focusNode()))
+        text = sel->toString();
 
     dom::ClipboardEvent clipEvt("cut", true, true);
     clipEvt.setClipboardText(text);
@@ -555,38 +580,7 @@ std::string Engine::simulateCut(bool* stored) {
         if (!*stored) return std::string();
     }
 
-    if (!clipEvt.defaultPrevented() && !text.empty() && activeEl) {
-        bool cut = false;
-        if (auto* input = getElInput(activeEl)) {
-            cut = input->cutSelection(activeEl);
-        } else if (auto* textarea = getElTextarea(activeEl)) {
-            cut = textarea->cutSelection(activeEl);
-        }
-        if (cut) {
-            dom::InputEvent inputEvt("input", true, false);
-            inputEvt.setInputType("deleteByCut");
-            inputEvt.setIsTrusted(true);
-            impl_->dispatchEvent(activeEl, inputEvt);
-            if (activeEl->document()) activeEl->document()->markDirty();
-            impl_->uiDirty_ = true;
-        }
-    }
-
-    if (!clipEvt.defaultPrevented() && !text.empty() && ceHost) {
-        runEditableMutation(impl_->document_.get(), ceFocus,
-            "deleteByCut", "",
-            [&] {
-                EditUndoScope undo(impl_->editUndo_.get(), impl_->document_.get(), ceHost, nullptr,
-                                   DomUndoStack::Kind::Discrete);
-                auto* range = sel->getRangeAt(0);
-                if (!range) return;
-                dom::Node* after = nullptr; int afterOff = 0;
-                deleteRangeContents(impl_->document_.get(), *range, after, afterOff);
-                if (after) sel->collapse(after, afterOff);
-                undo.commit();
-            });
-        impl_->uiDirty_ = true;
-    }
+    if (!clipEvt.defaultPrevented() && !text.empty()) impl_->editCut();
 
     return copiedText(clipEvt, text);
 }

@@ -53,10 +53,17 @@ void FrameBuffer::insert(const RtpPacket& packet, Micros now) {
     }
     heard_ = true;
     const int64_t sequence = sequences_.take(packet.sequence);
-    const auto d = VideoDescriptor::read(kind_, packet.payload);
+    auto d = VideoDescriptor::read(kind_, packet.payload);
+    // Where a picture begins may only be seen when the packet before is there.
+    const auto lookAfter = [&] {
+        if (kind_ != VideoPayload::H264 && kind_ != VideoPayload::Av1) return;
+        for (auto& [timestamp, p] : pictures_)
+            if (!p.parts.empty() && p.parts.begin()->first == sequence + 1) look(timestamp, p, now);
+    };
     if (!d) {
         empty_.insert(sequence);
         if (empty_.size() > 256) empty_.erase(empty_.begin());
+        lookAfter();
         return;
     }
     const int64_t timestamp = timestamps_.take(packet.timestamp);
@@ -65,6 +72,7 @@ void FrameBuffer::insert(const RtpPacket& packet, Micros now) {
     Picture& p = it->second;
     if (fresh) p.firstAt = now;
     if (p.whole) return;
+    describe(packet, *d, p);
     if (d->picture) p.number = unwrap(numberSeen_, *d->picture, d->pictureBits);
     if (d->spatial.value_or(0) == 0) {
         if (d->base) p.base = unwrap(baseSeen_, *d->base, 8);
@@ -73,21 +81,18 @@ void FrameBuffer::insert(const RtpPacket& packet, Micros now) {
             p.layered = d->base.has_value();
         }
         p.sync = p.sync || d->sync;
-        p.key = p.key || (d->key && d->start);
+        p.key = p.key || d->key;
         if (!d->back.empty()) p.back = d->back;
     }
     Part part;
     // (Of the lowest layer: the others go on from the one below.)
     part.start = d->start && d->spatial.value_or(0) == 0;
+    part.perhaps = d->perhaps;
     part.marker = packet.marker;
     part.payload.assign(packet.payload.begin() + static_cast<std::ptrdiff_t>(d->size), packet.payload.end());
     if (!p.parts.try_emplace(sequence, std::move(part)).second) return;
-    p.whole = isWhole(p);
-    if (p.whole) {
-        p.wholeAt = now;
-        ++stats_.received;
-        measure(timestamp, now);
-    }
+    look(timestamp, p, now);
+    lookAfter();
     if (pictures_.size() > kMostPictures) {
         drop(pictures_.end());
         needKey_ = true;
@@ -95,8 +100,42 @@ void FrameBuffer::insert(const RtpPacket& packet, Micros now) {
 }
 
 bool FrameBuffer::isWhole(const Picture& p) const {
-    if (!p.parts.begin()->second.start || !p.parts.rbegin()->second.marker) return false;
-    return p.parts.rbegin()->first - p.parts.begin()->first + 1 == static_cast<int64_t>(p.parts.size());
+    const auto& [from, first] = *p.parts.begin();
+    if (!p.parts.rbegin()->second.marker) return false;
+    if (p.parts.rbegin()->first - from + 1 != static_cast<int64_t>(p.parts.size())) return false;
+    return first.start || (first.perhaps && endsBefore(from));
+}
+
+/// Whether the packet before this one is known to be of another picture, or of none.
+bool FrameBuffer::endsBefore(int64_t sequence) const {
+    const int64_t before = sequence - 1;
+    return empty_.contains(before) ||
+           std::any_of(given_.begin(), given_.end(), [&](const Given& g) { return g.lastSequence == before; }) ||
+           std::any_of(pictures_.begin(), pictures_.end(), [&](const auto& p) { return p.second.parts.contains(before); });
+}
+
+void FrameBuffer::look(int64_t timestamp, Picture& p, Micros now) {
+    if (p.whole || !isWhole(p)) return;
+    p.whole = true;
+    p.wholeAt = now;
+    ++stats_.received;
+    measure(timestamp, now);
+}
+
+/// What the dependency descriptor says, where the payload itself says little.
+void FrameBuffer::describe(const RtpPacket& packet, VideoDescriptor& d, Picture& p) {
+    if (packet.dependencies.empty() || (kind_ != VideoPayload::H264 && kind_ != VideoPayload::Av1)) return;
+    const std::optional<FrameDependency> f = dependencies_.read(packet.dependencies);
+    if (!f) return;
+    // (The lowest layer may be left out on the way: then another is the first.)
+    d.start = f->start && f->spatial == 0;
+    d.perhaps = f->start;
+    d.key = d.key || (f->structure && f->back.empty());
+    p.temporal = f->temporal;
+    const int64_t number = unwrap(frameSeen_, f->number, 16);
+    if (std::find(p.frames.begin(), p.frames.end(), number) != p.frames.end()) return;
+    p.frames.push_back(number);
+    for (const uint16_t back : f->back) p.needs.push_back(number - back);
 }
 
 void FrameBuffer::measure(int64_t timestamp, Micros now) {
@@ -148,6 +187,12 @@ bool FrameBuffer::ready(const Picture& p) const {
     if (p.key) return true;
     if (needKey_ || given_.empty()) return false;
     const Given& last = given_.back();
+    if (!p.frames.empty()) {
+        const auto has = [](const std::vector<int64_t>& all, int64_t n) { return std::find(all.begin(), all.end(), n) != all.end(); };
+        return std::all_of(p.needs.begin(), p.needs.end(), [&](int64_t n) {
+            return has(p.frames, n) || std::any_of(given_.begin(), given_.end(), [&](const Given& g) { return has(g.frames, n); });
+        });
+    }
     if (!p.back.empty() && p.number) {
         return std::all_of(p.back.begin(), p.back.end(), [&](uint8_t back) {
             return std::any_of(given_.begin(), given_.end(), [&](const Given& g) { return g.number == *p.number - back; });
@@ -186,12 +231,12 @@ WholePicture FrameBuffer::take(Pictures::iterator it, Micros now) {
     out.key = p.key;
     out.number = p.number;
     out.temporal = p.temporal;
-    out.layered = p.layered || !p.back.empty();
-    size_t size = 0;
-    for (const auto& [sequence, part] : p.parts) size += part.payload.size();
-    out.bytes.reserve(size);
-    for (const auto& [sequence, part] : p.parts) wire::addBytes(out.bytes, part.payload);
-    given_.push_back({it->first, p.number, p.base, p.temporal, p.parts.rbegin()->first});
+    out.layered = p.layered || !p.back.empty() || !p.frames.empty();
+    std::vector<ByteView> pieces;
+    pieces.reserve(p.parts.size());
+    for (const auto& [sequence, part] : p.parts) pieces.push_back(part.payload);
+    out.bytes = joinFrame(kind_, pieces);
+    given_.push_back({it->first, p.number, p.base, p.temporal, p.parts.rbegin()->first, p.frames});
     if (given_.size() > kGiven) given_.erase(given_.begin());
 
     ++stats_.given;

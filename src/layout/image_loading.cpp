@@ -65,6 +65,7 @@ std::vector<Watched>& watchedImages() {
     return list;
 }
 
+ImageLoadScope g_loadScope = nullptr;
 uint64_t g_lastSettled = 0;
 bool g_failed = false;   // a pending load failed before it began
 // (Read by a window's record too: a window's is never held.)
@@ -128,8 +129,12 @@ void beginLoad(dom::Element* el, const std::string& src, bool lazy) {
     }
 
     dom::Document* doc = el->document();
-    const render::ImageSource source =
-        render::resolveImageSource(src, doc ? doc->basePath() : std::string(), /*oriented=*/true);
+    render::ImageSource source;
+    const auto resolve = [&] {
+        source = render::resolveImageSource(src, doc ? doc->basePath() : std::string(), /*oriented=*/true);
+    };
+    if (!doc || !g_loadScope) resolve();
+    else if (!g_loadScope(doc, resolve)) source.error = "its app was stopped";
     if (lazy) {
         const auto cached = source.key.empty() ? nullptr : render::ImageStore::instance().find(source.key);
         if (!cached || !cached->ready()) {
@@ -205,6 +210,8 @@ bool isNear(const dom::Element* el) {
 }
 
 }  // namespace
+
+void setImageLoadScope(ImageLoadScope scope) { g_loadScope = scope; }
 
 void updateImageElement(dom::Element* el) {
     if (el) update(el, std::exchange(el->imageChoice().due, false), /*now=*/false);

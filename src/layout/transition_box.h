@@ -6,6 +6,7 @@
 // viewport; an old or new one is a replaced element showing a picture.
 
 #include "css/cascade.h"
+#include "dom/pseudo_id.h"
 #include "render/command_buffer.h"
 
 #include <memory>
@@ -14,6 +15,7 @@
 namespace bro::layout {
 
 struct TransitionBox {
+    dom::PseudoId pseudo = dom::PseudoId::None;
     htmlayout::css::ComputedStyle style;
     // ::view-transition-old() / -new(): what it shows, and where in that
     // recording the captured element's border box is. Null: a plain box.

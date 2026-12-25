@@ -11,6 +11,7 @@
  *   - It is who its `bro.json` says. `bro.app` inside it is its own (id, name,
  *     folders), and its grants are its own, settled from its manifest and the
  *     grant store, never this page's: the page's `files` does not pass to it.
+ *     They hold for its Workers and for the images its markup and styles name.
  *   - Nothing mutable crosses. The page reaches it by message
  *     (`contentWindow` is a window that carries `postMessage` and `closed`
  *     only; `contentDocument` is null), and the app reaches the page the same

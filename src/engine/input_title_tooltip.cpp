@@ -1,5 +1,6 @@
 // The engine's side of TitleTooltip: the title under the pointer each frame,
-// the inputs that dismiss it, and the idle loop's wait for it to show.
+// the inputs that dismiss it, and the idle loop's wait for it to show; and that
+// of InterestInvokers, which goes by the same pointer.
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
 #include "engine/overlay.h"
@@ -21,13 +22,25 @@ dom::Element* titleOwner(dom::Element* el) {
 
 }  // namespace
 
+// What the pointer is over while it is at rest on the page: not held down, not
+// locked, not under a menu or picker the page's input goes to.
+dom::Element* Engine::Impl::restedOn() {
+    if (!input_.pointerInWindow || input_.pressedButtons != 0 || input_.lockedElement.get()) return nullptr;
+    return overlayMgr_ && overlayMgr_->hasModal() ? nullptr : input_.hoveredElement.get();
+}
+
+void Engine::Impl::tickInterest() {
+    if (document_) interest_.update(document_.get(), restedOn(), clock_.now());
+}
+
+double Engine::Impl::interestDueInMs() const {
+    if (clock_.effectiveScale() <= 0.0) return kIdlePollMs;
+    return interest_.msUntilDue(clock_.now()) / clock_.effectiveScale();
+}
+
 void Engine::Impl::tickTitleTooltip() {
     if (!titleTooltip_) return;
-    dom::Element* owner = nullptr;
-    // Over the page, at rest on it: not held down, not locked, not under a
-    // menu or picker the page's input goes to.
-    if (input_.pointerInWindow && input_.pressedButtons == 0 && !input_.lockedElement.get() && !overlayMgr_->hasModal())
-        owner = titleOwner(input_.hoveredElement.get());
+    dom::Element* owner = titleOwner(restedOn());
     static const std::string kNone;
     const std::string& title = owner ? owner->getAttribute("title") : kNone;
     const float y = input_.lastMouseY - static_cast<float>(engine_.contentTop());

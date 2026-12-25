@@ -5,6 +5,7 @@ endif()
 
 add_library(bro_pdf_read STATIC
     article.cpp
+    chart.cpp
     cmap.cpp
     color.cpp
     compare.cpp
@@ -29,8 +30,10 @@ add_library(bro_pdf_read STATIC
     jpx_block.cpp
     object.cpp
     program.cpp
+    scan.cpp
     shading.cpp
     structure.cpp
+    svg.cpp
     tables.cpp
     tags.cpp
     text.cpp

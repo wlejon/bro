@@ -2,7 +2,7 @@
 // the frame shows (bro://app/<path>, with the query of its src), history's
 // pushState / replaceState changing it in place (location.search, href),
 // back / forward firing popstate with the entry's state, fragment
-// navigation firing hashchange, and navigation to another page of the app
+// navigation firing popstate and then hashchange, and navigation to another page of the app
 // loading that page in the frame.
 
 const el = document.createElement('iframe');
@@ -33,17 +33,20 @@ try { hist.pushState(null, '', 'https://example.com/'); } catch (e) { threw = e.
 assert(threw === 'SecurityError', 'pushState to another origin throws SecurityError, got ' + threw);
 
 hist.back();
-assert(loc.href === 'bro://app/location_child/?projectId=Other' && hist.state.n === 0, 'back() returns to the first entry');
+assert(hist.state.n === 1, 'back() goes once the script is done');
+assert(waitUntil(() => hist.state.n === 0) && loc.href === 'bro://app/location_child/?projectId=Other', 'back() returns to the first entry');
 hist.forward();
-assert(hist.state.n === 1, 'forward() to the second');
+assert(waitUntil(() => hist.state.n === 1), 'forward() to the second');
 const ev = cw.__events;
 assert(ev.length === 2 && ev[0].startsWith('popstate {"n":0}') && ev[1].startsWith('popstate {"n":1}'),
        'popstate fired with each entry\'s state, got ' + JSON.stringify(ev));
 
 loc.hash = 'here';
 assert(loc.hash === '#here' && hist.length === 3, 'a fragment navigation adds an entry, got ' + loc.href);
-assert(ev[2] === 'hashchange bro://app/location_child/two?x=1 -> bro://app/location_child/two?x=1#here',
-       'hashchange fired with the URLs, got ' + ev[2]);
+assert(ev.length === 3 && ev[2] === 'popstate null bro://app/location_child/two?x=1#here', 'popstate first, got ' + ev[2]);
+assert(waitUntil(() => ev.length === 4)
+       && ev[3] === 'hashchange bro://app/location_child/two?x=1 -> bro://app/location_child/two?x=1#here',
+       'hashchange fired with the URLs, got ' + ev[3]);
 
 // Another page of the app: the frame loads it.
 loc.href = 'sub/page.html?q=2';

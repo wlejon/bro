@@ -13,6 +13,7 @@
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_brokit.h"
 #include "bronze_host/host_rejection_events.h"
+#include "dom/document.h"
 #include "engine/engine.h"
 #include "engine/app_runtime.h"
 #include "engine/splash_status.h"
@@ -600,7 +601,10 @@ bool evalScriptJit(engine::Engine& engine, const std::string& code, const std::s
     }
 
     drainMicrotasksAndLocalFetches();
-    settleRejections();
+    // While the page loads, its rejections are told of in their turn among
+    // the queued tasks, before `load` (Engine::dispatchDocumentReadyEvents).
+    const dom::Document* page = engine.document();
+    if (!page || page->readyState() == "complete") settleRejections();
     std::fflush(stdout);
 
     if (hasTestFailure() || engine.hasTestFailure()) {

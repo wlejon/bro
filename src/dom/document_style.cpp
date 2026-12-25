@@ -53,32 +53,51 @@ void Document::setActiveElement(Element* el) {
     // that can name it could be the subject of (`.vlist:focus-visible
     // .vlist-row.cursor`: the cursor row, not every row). :focus-within
     // re-matches the ancestors, each scoped the same way.
-    const bool focusSiblingScope = cascade_.focusAffectsSiblings();
-    auto mark = [this, focusSiblingScope](Element* e) {
-        e->markStyleDirty();
-        if (cascade_.focusInvalidatesDescendants(e->tagName(), e->getAttribute("id"), e->getAttribute("class"))) {
-            e->markFocusScopeDirty();
-            if (focusSiblingScope && e->parentElement())
-                e->parentElement()->markFocusScopeDirty();
-        }
-    };
-    for (Element* e : {focusedElement_, el}) {
-        if (!e) continue;
-        mark(e);
-        // The hosts of the shadow trees it is in match :focus with it.
-        const bool within = cascade_.usesFocusWithin();
-        for (const ShadowRoot* root = e->containingShadowRoot(); root && root->host();
-             root = root->host()->containingShadowRoot()) {
-            mark(root->host());
-            if (within)
-                for (Element* a = root->host()->parentElement(); a; a = a->parentElement()) mark(a);
-        }
-        if (within)
-            for (Element* a = e->parentElement(); a; a = a->parentElement()) mark(a);
-        invalidateHasAround(e, /*includeSelf=*/false);  // :has(:focus)
-    }
+    markFocusAround(focusedElement_);
+    markFocusAround(el);
     focusedElement_ = el;
     focusVisible_ = el && (s_keyboardModality || isTextEntry(el));
+}
+
+Element* Document::targetElement() const { return static_cast<Element*>(resolveNode(target_, targetId_)); }
+
+void Document::setTargetElement(Element* el) {
+    Element* const was = targetElement();
+    if (was == el) return;
+    target_ = el;
+    targetId_ = el ? el->nodeId() : 0;
+    // Rules may reach from it into what it holds and to its siblings.
+    for (Element* e : {was, el}) {
+        if (!e) continue;
+        Element* parent = e->parentElement();
+        (parent ? parent : e)->markPaintDirty();
+        invalidateHasAround(e, /*includeSelf=*/false);
+    }
+}
+
+void Document::markFocusAround(Element* e) {
+    if (!e) return;
+    const bool focusSiblingScope = cascade_.focusAffectsSiblings();
+    auto mark = [this, focusSiblingScope](Element* m) {
+        m->markStyleDirty();
+        if (cascade_.focusInvalidatesDescendants(m->tagName(), m->getAttribute("id"), m->getAttribute("class"))) {
+            m->markFocusScopeDirty();
+            if (focusSiblingScope && m->parentElement())
+                m->parentElement()->markFocusScopeDirty();
+        }
+    };
+    mark(e);
+    // The hosts of the shadow trees it is in match :focus with it.
+    const bool within = cascade_.usesFocusWithin();
+    for (const ShadowRoot* root = e->containingShadowRoot(); root && root->host();
+         root = root->host()->containingShadowRoot()) {
+        mark(root->host());
+        if (within)
+            for (Element* a = root->host()->parentElement(); a; a = a->parentElement()) mark(a);
+    }
+    if (within)
+        for (Element* a = e->parentElement(); a; a = a->parentElement()) mark(a);
+    invalidateHasAround(e, /*includeSelf=*/false);  // :has(:focus)
 }
 
 void Document::invalidateHasAround(Element* from, bool includeSelf) {

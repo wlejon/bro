@@ -92,10 +92,11 @@ struct Compartment {
     std::string aotDir, aotExe;
     std::map<std::string, int> aotRunOrdinals;
     std::vector<ev::ModuleHandle> moduleHandles;
-    // Never null. Frames, windows and panels share the app's; an appview owns
-    // its own (ownPermissions).
+    // Never null. Frames, windows and panels share the app's; an appview has
+    // its own (ownPermissions), which its frames and Workers share. Null
+    // there: the process's.
     engine::AppPermissions* permissions = nullptr;
-    std::unique_ptr<engine::AppPermissions> ownPermissions;
+    std::shared_ptr<engine::AppPermissions> ownPermissions;
     // An appview's identity as bro.app shows it (its id, manifest, folders);
     // null shares the process's (engine::currentApp()).
     std::shared_ptr<const engine::AppRuntimeInfo> app;
@@ -132,6 +133,13 @@ Compartment& appCompartment();
 /// null; the app's when the realm is no compartment's (a Worker's thread).
 Compartment* currentCompartment();
 bool inChildCompartment();
+/// The grants of the running code when they are not the process's (an
+/// appview's, on the page thread or on a Worker's of its), else null: what a
+/// Worker it starts is judged by.
+std::shared_ptr<engine::AppPermissions> currentOwnGrants();
+/// A Worker's thread: what it is judged by from now on (null in it: the
+/// process's). `grants` outlives the thread.
+void setThreadGrants(const std::shared_ptr<engine::AppPermissions>* grants);
 /// Whether the running code's canvases may be drawn by the GPU
 /// (getContext('webgl' / 'webgpu' / 'scene' / 'kernel'), navigator.gpu): the
 /// app's own page, its frames and its windows. Not a system panel's, and not

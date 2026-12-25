@@ -53,6 +53,11 @@ std::string_view smilTrim(std::string_view s);
 std::vector<std::string> smilSplit(std::string_view s, char sep);
 /// Numbers separated by spaces or commas.
 std::vector<double> smilNumbers(std::string_view s);
+/// Those, of text that holds nothing else; false for any other.
+bool smilOnlyNumbers(std::string_view s, std::vector<double>& out);
+/// Whether an attribute (lower case) can be given `v`, parsed as `type`: an
+/// animation with a value it cannot does nothing.
+bool smilLegal(const SmilValue& v, SmilType type, std::string_view attribute);
 std::string smilNumber(double v);
 
 } // namespace bro::dom

@@ -2,6 +2,7 @@
 #include "dom/element.h"
 #include "dom/css_problems.h"
 #include "dom/document.h"
+#include "css/canonical_value.h"
 #include "css/properties.h"
 #include "css/text_values.h"
 #include "css/value_functions.h"
@@ -31,13 +32,13 @@ struct StyleAttrNoticeGuard {
         if (d && d->hasMutationObservers()) doc = d;
         if (!doc && !custom) return;
         had = el->hasAttribute("style");
-        oldValue = proxy.cssText();
+        oldValue = proxy.attributeText();
     }
     ~StyleAttrNoticeGuard() {
         if (!owner || (!doc && !custom)) return;
         static const std::string kStyleAttr("style");
         if (custom) {
-            const std::string now = style.cssText();
+            const std::string now = style.attributeText();
             owner->tellAttributeHook(kStyleAttr, had ? &oldValue : nullptr, &now);
         }
         if (!doc) return;
@@ -68,9 +69,10 @@ bool takeImportant(std::string& value) {
     return true;
 }
 
-// A text property's value as CSS writes it; another property's as it is.
+// A value as CSS writes it.
 std::string keptValue(const std::string& name, const std::string& value) {
-    if (!htmlayout::css::isTextProperty(name) || htmlayout::css::hasValueFunctions(value)) return value;
+    if (!htmlayout::css::isTextProperty(name)) return htmlayout::css::canonicalValue(name, value);
+    if (htmlayout::css::hasValueFunctions(value)) return value;
     std::string bare = value;
     const bool important = takeImportant(bare);
     std::optional<std::string> written = htmlayout::css::textValue(name, bare);
@@ -234,6 +236,17 @@ const std::string& StyleProxy::cssText() const {
 
 void StyleProxy::setCssText(const std::string& text) {
     StyleAttrNoticeGuard notice(owner_, *this);
+    parse(text);
+}
+
+void StyleProxy::setAttributeText(const std::string& text) {
+    StyleAttrNoticeGuard notice(owner_, *this);
+    parse(text);
+    given_ = text;
+    asGiven_ = true;
+}
+
+void StyleProxy::parse(const std::string& text) {
     properties_.clear();
     invalidateCssText();
 

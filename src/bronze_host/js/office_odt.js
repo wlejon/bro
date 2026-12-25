@@ -18,6 +18,15 @@
     const ODF_NAMES = Object.fromEntries(Object.entries(TITLES).map(([k, v]) => [styleKey(v), k]));
     const BULLETS = ['\u2022', '\u25e6', '\u25aa'], NUMBERS = { 1: ['1', 'a', 'i'], a: ['a'], A: ['A'], i: ['i'], I: ['I'] };
 
+    // 'en-GB' as the attributes of the usual style, and back.
+    const spokenIn = (tag) => {
+        const [language, ...rest] = String(tag || '').split('-'), country = rest.find((x) => /^([A-Za-z]{2}|\d{3})$/.test(x)) || 'none';
+        if (!language) return {};
+        const as = /^(zh|ja|ko)$/i.test(language) ? ['style:language-asian', 'style:country-asian'] : /^(ar|he|fa|ur|yi)$/i.test(language) ? ['style:language-complex', 'style:country-complex'] : null;
+        return { 'fo:language': language, 'fo:country': country, ...(as ? { [as[0]]: language, [as[1]]: country } : {}) };
+    };
+    const languageIn = ({ 'fo:language': language, 'fo:country': country }) => !language || /^(none|zxx)$/i.test(language) ? undefined : language + (country && country !== 'none' ? '-' + country : '');
+
     // ---- writing ---------------------------------------------------------------------------
 
     class TextWriter extends Odf.Writer {
@@ -60,6 +69,11 @@
                 const tall = /<(mfrac|munder|mover|munderover|mtable|mroot)[\s>]/.test(xml), name = this.object(HEAD + xml, 'application/vnd.oasis.opendocument.formula');
                 return el('draw:frame', { 'draw:name': 'Formula ' + ++this.count, 'text:anchor-type': 'as-char', 'svg:width': pt(Math.min(width, Math.max(10, 7 * long))), 'svg:height': pt(tall ? 32 : 14) },
                     el('draw:object', { 'xlink:href': './' + name, 'xlink:type': 'simple', 'xlink:show': 'embed', 'xlink:actuate': 'onLoad' }) + '<svg:desc>' + esc(office.math.toLatex(tree)) + '</svg:desc>');
+            }
+            if (r.chart !== undefined) {
+                const w = Math.min(width, r.width === undefined ? 432 : office.points(r.width)), h = (r.height === undefined ? 259.2 : office.points(r.height)) * w / (r.width === undefined ? 432 : office.points(r.width));
+                if (!(w > 0 && h > 0)) throw new RangeError('doc: a chart has a width and a height');
+                return Odf.chartFrame(this, { 'text:anchor-type': 'as-char', 'svg:width': pt(w), 'svg:height': pt(h) }, Odf.chartXml(Odf.chartOf(r.chart && r.chart.type && !Odf.hasChart(r.chart.type) ? office.doc.nearChart(r.chart) : r.chart), w, h, () => null, r), r.alt);
             }
             if (office.doc.isCheck(r)) return el('loext:content-control', { 'loext:checkbox': 'true', 'loext:checked': r.check ? 'true' : 'false', 'loext:checked-state': '\u2612', 'loext:unchecked-state': '\u2610' }, dress(r.check ? '\u2612' : '\u2610'));
             if (r.ref !== undefined && this.known(r.ref)) return dress(el('text:bookmark-ref', { 'text:reference-format': r.show === 'page' || r.show === 'number' ? r.show : 'text', 'text:ref-name': encode(r.ref) }, spaces(r.text || '')));
@@ -142,7 +156,7 @@
         namedStyles() {
             return [...this.named.values()].map(({ title, id, look }) => {
                 const level = /^Heading ([1-6])$/.exec(title), standard = title === 'Standard';
-                const text = el('style:text-properties', textAttrs(look)), attrs = { 'style:name': id, 'style:display-name': title };
+                const text = el('style:text-properties', { ...textAttrs(look), ...(standard ? spokenIn(this.o.language) : {}) }), attrs = { 'style:name': id, 'style:display-name': title };
                 if (look.character) return el('style:style', { ...attrs, 'style:family': 'text' }, text);
                 return el('style:style', {
                     ...attrs, 'style:family': 'paragraph', 'style:parent-style-name': standard ? undefined : look.basedOn ? this.id(look.basedOn) : 'Standard', 'style:next-style-name': level ? 'Standard' : undefined, 'style:default-outline-level': level ? level[1] : undefined, 'style:class': 'text',
@@ -298,7 +312,12 @@
         special(c, props, out) {
             const a = c.attrs;
             if (c.name === 'draw:frame' && kid(c, 'draw:object')) {
-                const root = Odf.objectOf(this.archive, c);
+                const root = Odf.objectOf(this.archive, c), read = root && Odf.readChart(root), chart = read && Odf.valuesOf(read);
+                if (chart) {
+                    const w = pts(a['svg:width']), h = pts(a['svg:height']), alt = textOf(kid(c, 'svg:desc'));
+                    out.push({ chart, ...(w && h ? { width: Math.round(w / 0.75), height: Math.round(h / 0.75) } : {}), ...(alt ? { alt } : {}) });
+                    return true;
+                }
                 if (!root || !/(^|:)math$/.test(root.name)) return false;
                 const tree = office.math.treeOf(root), display = tree.attrs.display === 'block', math = office.math.toMathML(tree, display);
                 out.push({ ...props, math, ...(display ? { display } : {}), text: office.math.plain({ math }) });
@@ -561,6 +580,8 @@
             this.page = this.pageFor(main);
             const out = { blocks: this.blocks(body), properties: this.meta(), page: {}, styles: {} }, threads = [...this.comments.values()].filter((c) => c.root);
             for (const c of threads) delete c.root;
+            const usual = this.known.get('paragraph/Standard'), said = (n) => (kid(n, 'style:text-properties') || { attrs: {} }).attrs, language = languageIn({ ...said(this.defaults.get('paragraph')), ...said(usual && usual.node) });
+            if (language) out.language = language;
             if (threads.length) out.comments = threads;
             if (this.columns) out.columns = this.columns;
             this.open.clear();
@@ -586,6 +607,6 @@
 
     office.addFormat('doc', {
         ext: ['odt', 'ott'], is: (p) => /opendocument\.text/.test(p.mime), read: (p, options) => new TextReader(p.archive, options || {}).read(),
-        write: (content, options) => new TextWriter(office.settled(content, options, ['math', 'check', 'ref', 'fields', 'comments', 'section', 'textbox']), options).write(),
+        write: (content, options) => new TextWriter(office.settled(content, options, ['math', 'check', 'ref', 'fields', 'comments', 'section', 'textbox', 'chart']), options).write(),
     });
 })();

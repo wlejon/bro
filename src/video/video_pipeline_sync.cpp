@@ -81,7 +81,17 @@ bool VideoPipeline::decodedThrough(TimeNs pts) const {
     // Nothing more is coming, so what has been made is the whole answer: a wait
     // for a picture past the end of the file would never end.
     if (isOver()) return true;
-    return made >= pts;
+    if (made >= pts) return true;
+    // Or for now, and the last of them shows that moment.
+    return soughtEpoch_.load(std::memory_order_acquire) == epoch_.load(std::memory_order_relaxed) &&
+           pts < soughtTo_.load(std::memory_order_relaxed);
+}
+
+/// A seek has ended at the last picture there is for now, and this thread has
+/// taken them all. Asked by the ring's consumer.
+bool VideoPipeline::soughtIsHere() const {
+    return soughtEpoch_.load(std::memory_order_acquire) == epoch_.load(std::memory_order_relaxed) &&
+           !decodedQueue_.peek() && !staged_.empty();
 }
 
 /// The worker has made the last picture of the stretch being shown.
@@ -223,8 +233,11 @@ bool VideoPipeline::landingIsHere() const {
     if (pendingSeekPts_.load(std::memory_order_relaxed) >= 0) return false;
     // A near one's is the first there is, the keyframe the source went to.
     if (landingNear_ && !staged_.empty()) return true;
+    // (The worker makes a few more after it before its seek is over, and waits
+    // for them where a page's stream ends for now.)
+    if (!staged_.empty() && staged_.back().pts >= pendingTarget_) return true;
     if (workerSeeking_.load(std::memory_order_acquire)) return false;
-    return allHandedOver() || (!staged_.empty() && staged_.back().pts >= pendingTarget_);
+    return allHandedOver() || soughtIsHere();
 }
 
 /// Let the worker decode `kLeadFrames` past `from`. Raised and never lowered:
@@ -337,6 +350,8 @@ void VideoPipeline::drainThrough(TimeNs pts, std::chrono::milliseconds budget) {
         while (popCurrent(incoming)) stage(std::move(incoming));
         cvWorker_.notify_one();
 
+        // Where a page's stream ends for now, there is no more to wait for.
+        if (landing_ && !landingNear_ && pts <= pendingTarget_ && landingIsHere() && (!atEnd || soughtIsHere())) return;
         const bool seeking = pendingSeekPts_.load(std::memory_order_relaxed) >= 0 ||
                              workerSeeking_.load(std::memory_order_relaxed);
         if (!seeking) {

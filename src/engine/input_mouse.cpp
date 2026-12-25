@@ -517,7 +517,9 @@ void Engine::handleMouseUp(float x, float y, int button) {
                             &impl_->uiDirty_, impl_->overlayMgr_.get(), OverlayContext::App,
                             contentWidth(), contentHeight()};
 
-        if (impl_->input_.dragDrop.finish(target, evtX, evtY)) {
+        if (impl_->input_.dragDrop.finish(target, evtX, evtY, [&](dom::Element* on, const std::string& text) {
+                impl_->editDrop(on, text, evtX, clientY);
+            })) {
             impl_->markAppBaseDirty();
             return;
         }

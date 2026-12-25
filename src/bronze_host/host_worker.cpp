@@ -315,6 +315,7 @@ void installWorkerClass(std::function<WorkerMaker()> maker) {
             w->setGpu(!confined && from.gpu);
             w->setScope(inlineUrl ? url : workerScriptUrl(file, from.appDir, url), std::move(name));
             w->setOrigin(currentWebOrigin());
+            w->setGrants(currentOwnGrants());
             w->setMaker(makerThread(), threadLoopWake());
             {
                 std::lock_guard<std::mutex> lock(s_workersMutex);

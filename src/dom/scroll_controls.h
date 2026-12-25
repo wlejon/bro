@@ -54,6 +54,10 @@ void forgetScrollControls(Document& doc, const Element* scroller);
 /// The click of a button or marker.
 void activateScrollControl(Element* box);
 
+/// The marker after (`on`) or before `box` in its group, round its ends; null
+/// when `box` is no marker or the only one.
+Element* neighbourScrollMarker(const Element* box, bool on);
+
 /// :target-current, :target-before and :target-after, of a marker or a link.
 bool inScrollTargetState(const Element* el, std::string_view state);
 

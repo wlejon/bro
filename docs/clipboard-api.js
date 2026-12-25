@@ -15,8 +15,10 @@
  *   - the OS clipboards           src/platform/clipboard.h (Win32, Cocoa, Wayland,
  *                                 the in-process one for DRM and headless)
  *
- * SUPPORTED TYPES: "text/plain" (UTF-8) and "image/png". `ClipboardItem.supports`
- * answers for exactly these; `write` refuses anything else with NotAllowedError.
+ * SUPPORTED TYPES: "text/plain" (UTF-8), "text/html" and "image/png".
+ * `ClipboardItem.supports` answers for exactly these; `write` refuses anything
+ * else with NotAllowedError. On Windows markup is also the "HTML Format" that
+ * Office and browsers paste.
  *
  * WHAT ANOTHER APP SEES / WHAT BRO READS:
  *   - Windows: text is CF_UNICODETEXT (LF written as CRLF). A PNG is put up as
@@ -122,11 +124,16 @@ navigator.clipboard.write = function(items) {};
 
 /**
  * The clipboard as ClipboardItems: one item with "text/plain" when there is
- * text and "image/png" when there is an image (whatever format the OS holds
- * it in, re-encoded as PNG); `[]` when it holds neither.
+ * text, "text/html" when there is markup and "image/png" when there is an
+ * image (whatever format the OS holds it in, re-encoded as PNG); `[]` when it
+ * holds none. The markup comes without its scripts, event handlers, comments,
+ * <base>, <link> and <meta>, unless `unsanitized` names "text/html". Rejects
+ * with a TypeError when `unsanitized` is no sequence, and with NotAllowedError
+ * when it names another type.
+ * @param {{unsanitized?: string[]}} [options]
  * @returns {Promise<ClipboardItem[]>}
  */
-navigator.clipboard.read = function() {};
+navigator.clipboard.read = function(options) {};
 
 /**
  * One clipboard item: a set of representations keyed by MIME type.
@@ -134,7 +141,8 @@ navigator.clipboard.read = function() {};
  * @param {Object<string, Blob|string|Promise<Blob|string>>} items  at least one
  *   entry; a string is a Blob of that type.
  * @param {{presentationStyle?: 'unspecified'|'inline'|'attachment'}} [options]
- * @throws {TypeError} when `items` is not an object, or is empty.
+ * @throws {TypeError} when `items` is not an object, is empty, or has a key that
+ *   is not a MIME type.
  * @example
  *   const item = new ClipboardItem({ 'text/plain': 'hi' });
  *   item.types;                                   // ['text/plain']
@@ -157,7 +165,7 @@ ClipboardItem.prototype.presentationStyle = 'unspecified';
 ClipboardItem.prototype.getType = function(type) {};
 
 /**
- * Whether `write` accepts `type`: "text/plain" and "image/png".
+ * Whether `write` accepts `type`: "text/plain", "text/html" and "image/png".
  * @param {string} type
  * @returns {boolean}
  */

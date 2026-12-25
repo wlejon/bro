@@ -25,6 +25,7 @@
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
 
+#include "dom/custom_registry.h"
 #include "dom/document.h"
 #include "dom/document_type.h"
 #include "dom/element.h"
@@ -221,6 +222,7 @@ void decorateDocumentNode(ObjectBuilder& b, dom::Document* fixed) {
         doc->setXml(src->isXml());
         doc->setContentType(src->contentType());
         doc->setUrl(isParsedDocument(src) ? src->url() : documentUrl(src));
+        if (const dom::RegistryId id = dom::registryOf(src); dom::isScopedRegistry(id)) dom::setRegistry(doc, id);
         if (deep) {
             for (dom::Node* kid : src->topLevelNodes()) attachToDocument(doc, doc->cloneNode(kid, true));
         }

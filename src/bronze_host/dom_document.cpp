@@ -685,7 +685,7 @@ Value makeDocumentValue(dom::Document* fixed) {
                    },
                    nullptr);
     }
-    decorateDocumentWebAnimations(b);
+    decorateDocumentWebAnimations(b, fixed);
     // setPrototype allocates (the receiver goes to dictionary mode); the
     // value handed back is the post-call address, the one we return.
     return ev::setPrototype(b.get(), documentInterfaceProto(documentFor(fixed)));

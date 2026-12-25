@@ -15,7 +15,7 @@
 //     end(), reopen(), fail(code), clear(), known()
 //     attached(), attachments(), looks(), failureTold(), ahead()   as PageStream has them
 //     tracks(id) -> [{id, picture, first, language}], choose(picture, ...sounds)   of js/media_tracks.js, as are
-//   trackInfos(element)      those of its file; `first`: it plays unless told otherwise
+//   trackInfos(element)      those it has; `first`: it plays unless told otherwise
 //   chooseTracks(element, picture, ...sounds)   by their ids; picture 0 for none
 // Times are in seconds.
 

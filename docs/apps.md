@@ -777,8 +777,10 @@ remap a top-level key, and a target on the network is skipped.
 The page's URL is `bro://app/<path>` (the app folder's `index.html` is
 `bro://app/`, an iframe's page carries its `src`'s query and fragment).
 `history.pushState` / `replaceState` change it in place (same origin only,
-else a `SecurityError`), `back` / `forward` / `go` fire `popstate`, a
-fragment change fires `hashchange`, and navigating (`location.href = ...`,
+else a `SecurityError`) with a clone of the state (a `DataCloneError` for one
+that cannot be cloned). `back` / `forward` / `go` run once the script is done,
+through the page's entries and its iframes' together, and fire `popstate`; a
+fragment change fires `popstate` and then `hashchange`, and navigating (`location.href = ...`,
 `assign`, `replace`) to another page of the app loads it in place of the
 current one: the app realm reloads with that page, an iframe reloads its
 frame alone. An `http(s)` URL opens in the system browser.

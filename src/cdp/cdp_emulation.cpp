@@ -3,6 +3,7 @@
 
 #include "cdp/cdp_host.h"
 
+#include "bronze_host/host_compartment.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "engine/engine.h"
@@ -23,8 +24,6 @@ struct Emulated {
     bool viewport = false;       // overridden now
     int width = 0, height = 0;   // what it was before
     bool scaled = false;
-    std::string mediaType;                        // "": the page's own
-    std::map<std::string, std::string> features;  // prefers-*, forced-colors
 } g_emulated;
 
 void resize(engine::Engine& e, int w, int h) {
@@ -88,20 +87,30 @@ void setMetrics(Host& h, const CallPtr& c) {
     h.reply(c);
 }
 
-std::string featureOf(const char* name) {
-    const auto it = g_emulated.features.find(name);
-    return it == g_emulated.features.end() ? std::string() : it->second;
-}
+// What media queries are told, by page target.
+struct Media {
+    std::string type;                             // "": the page's own
+    std::map<std::string, std::string> features;  // prefers-*, forced-colors
+};
+std::map<std::string, Media> g_media;
 
-void applyTo(engine::Engine& e, dom::Document& doc) {
-    doc.setMediaType(g_emulated.mediaType.empty() ? "screen" : g_emulated.mediaType);
-    if (const std::string v = featureOf("prefers-color-scheme"); v == "dark" || v == "light")
+void applyTo(Host& h, dom::Document& doc) {
+    const bronze_host::Compartment* c = bronze_host::compartmentForDocument(&doc);
+    if (!c) return;
+    const auto it = g_media.find(h.targetOf(c->id));
+    const Media media = it == g_media.end() ? Media{} : it->second;
+    const auto feature = [&](const char* name) {
+        const auto f = media.features.find(name);
+        return f == media.features.end() ? std::string() : f->second;
+    };
+    doc.setMediaType(media.type.empty() ? "screen" : media.type);
+    if (const std::string v = feature("prefers-color-scheme"); v == "dark" || v == "light")
         doc.setMediaColorScheme(v);
-    dom::ViewerPrefs prefs = e.viewerPrefs();
-    if (const std::string v = featureOf("prefers-reduced-motion"); !v.empty()) prefs.reducedMotion = v == "reduce";
-    if (const std::string v = featureOf("prefers-contrast"); !v.empty()) prefs.contrast = v;
-    if (const std::string v = featureOf("forced-colors"); !v.empty()) prefs.forcedColors = v == "active";
-    if (const std::string v = featureOf("prefers-reduced-transparency"); !v.empty())
+    dom::ViewerPrefs prefs = h.engine().viewerPrefs();
+    if (const std::string v = feature("prefers-reduced-motion"); !v.empty()) prefs.reducedMotion = v == "reduce";
+    if (const std::string v = feature("prefers-contrast"); !v.empty()) prefs.contrast = v;
+    if (const std::string v = feature("forced-colors"); !v.empty()) prefs.forcedColors = v == "active";
+    if (const std::string v = feature("prefers-reduced-transparency"); !v.empty())
         prefs.reducedTransparency = v == "reduce";
     doc.setViewerPrefs(prefs);
 }
@@ -109,18 +118,19 @@ void applyTo(engine::Engine& e, dom::Document& doc) {
 void setMedia(Host& h, const CallPtr& c) {
     static const char* const known[] = {"prefers-color-scheme", "prefers-reduced-motion", "prefers-contrast",
                                         "forced-colors", "prefers-reduced-transparency"};
+    Media& set = g_media[h.pageOf(c)];
     if (c->has("media")) {
         const std::string media = c->str("media");
         if (!media.empty() && media != "screen" && media != "print")
             return h.fail(c, kInvalidParams, "Unsupported media: " + media);
-        g_emulated.mediaType = media;
+        set.type = media;
     }
     if (c->has("features")) {
-        g_emulated.features.clear();
+        set.features.clear();
         for (const JsonValue& f : c->param("features").array) {
             const std::string name = f.get("name").string, value = f.get("value").string;
             for (const char* k : known)
-                if (name == k && !value.empty()) g_emulated.features[name] = value;
+                if (name == k && !value.empty()) set.features[name] = value;
         }
     }
     h.engine().applyColorScheme();
@@ -190,11 +200,11 @@ void hideHighlight(Host& h, const CallPtr& c) {
 void applyMediaEmulation(Host& h) {
     if (!h.hasEngine()) return;
     engine::Engine& e = h.engine();
-    if (e.document()) applyTo(e, *e.document());
+    if (e.document()) applyTo(h, *e.document());
     for (const auto& d : e.iframes().docs())
-        if (d && d->document) applyTo(e, *d->document);
+        if (d && d->document) applyTo(h, *d->document);
     for (const auto& w : e.windowHosts().all())
-        if (w && w->document) applyTo(e, *w->document);
+        if (w && w->document) applyTo(h, *w->document);
     e.deliverMediaQueryChangesAllRealms();
     e.requestPresent();
 }
@@ -204,13 +214,14 @@ void resetEmulation(Host& h) {
     clearMetrics(h);
     for (WindowPage& w : h.windows()) clearWindowMetrics(h, w);
     h.engine().inspector().setHighlight(nullptr);
-    if (g_emulated.mediaType.empty() && g_emulated.features.empty()) return;
-    g_emulated.mediaType.clear();
-    g_emulated.features.clear();
+    if (g_media.empty()) return;
+    g_media.clear();
     h.engine().applyColorScheme();
     h.engine().applyViewerPrefs();
     applyMediaEmulation(h);
 }
+
+void emulationForget(const std::string& page) { g_media.erase(page); }
 
 void registerEmulationMethods(Host& h) {
     h.on("Emulation.setDeviceMetricsOverride", setMetrics);

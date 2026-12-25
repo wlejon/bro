@@ -89,6 +89,9 @@ public:
         return true;
     }
     virtual void drainMicrotasksIfPending() {}
+    /// Runs the tasks queued so far (messages, inserted scripts, unhandled
+    /// rejections): a page's own come before its `load`.
+    virtual void runQueuedTasks() {}
     virtual void resetRealmForReload() {}
     virtual void clearModuleRegistry() {}
     virtual void unloadAppModules(std::vector<uint64_t>&) {}
@@ -145,8 +148,19 @@ public:
     virtual void submitForm(dom::Element* form, dom::Element* submitter) { (void)form; (void)submitter; }
     /// The form of a form-associated custom element was reset.
     virtual void resetCustomControl(dom::Element*) {}
-    /// A press on an element (null: on none) closes the popovers it is outside of.
+    /// A press on an element (null: on none) closes the popovers it is outside
+    /// of, and a dialog whose closedby is any.
     virtual void dismissPopovers(dom::Document*, dom::Element*) {}
+    /// What Escape closes besides the top layer (host_close_watcher.h): whether
+    /// there is any, and asking the newest of them, `aheadOfTopLayer` only when
+    /// nothing entered the top layer after it. False when none was asked.
+    virtual bool hasCloseWatchers(dom::Document*) { return false; }
+    virtual bool askCloseWatchers(dom::Document* doc, bool aheadOfTopLayer) { (void)doc; (void)aheadOfTopLayer; return false; }
+    /// The element an invoker's interestfor names, and what comes of interest in
+    /// it (interest_invokers.h): each false when the page prevented it.
+    virtual dom::Element* interestTarget(dom::Element*) { return nullptr; }
+    virtual bool showInterest(dom::Element*) { return false; }
+    virtual bool loseInterest(dom::Element*) { return true; }
     virtual bool runAnchorDownload(dom::Element*) { return false; }
     virtual void hostFollowHyperlink(dom::Element*) {}
     virtual void dispatchWindowFocus(bool) {}

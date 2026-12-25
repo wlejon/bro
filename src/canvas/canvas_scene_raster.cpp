@@ -27,6 +27,17 @@ gfx::Paint replacing() {
     return p;
 }
 
+// Whether what is opaque may be less so after a draw mixed this way.
+bool thins(gfx::Blend blend) {
+    switch (blend) {
+    case gfx::Blend::Clear: case gfx::Blend::Src: case gfx::Blend::SrcIn: case gfx::Blend::DstIn:
+    case gfx::Blend::SrcOut: case gfx::Blend::DstOut: case gfx::Blend::DstATop: case gfx::Blend::Xor:
+        return true;
+    default:
+        return false;
+    }
+}
+
 }  // namespace
 
 void CanvasScene::stageCommandsForRaster() {
@@ -55,6 +66,25 @@ void CanvasScene::drawList() {
     else if (surface_) gfx::draw(list_, surface_.bitmap->pixels());
     list_.clear();
     canvas_->listCleared();
+}
+
+void CanvasScene::setOpaque() {
+    std::lock_guard<std::recursive_mutex> sl(sceneMu_);
+    if (std::exchange(opaque_, true)) return;
+    if (surface_) backWithBlack();
+    changed();
+}
+
+void CanvasScene::backWithBlack() {
+    drawList();
+    gfx::DisplayList list;
+    gfx::Canvas c(list, surfWidth_, surfHeight_);
+    gfx::Paint black;
+    black.blend = gfx::Blend::DstOver;
+    black.smooth = false;
+    c.drawRect(gfx::Rect::xywh(0, 0, float(surfWidth_), float(surfHeight_)), black);
+    if (surface_.isGpu()) gpu()->draw(list, surface_.texture);
+    else gfx::draw(list, surface_.bitmap->pixels());
 }
 
 // putImageData's pixels replace the surface's: copied, not drawn, so they are
@@ -120,8 +150,8 @@ void CanvasScene::replayOne(CanvasCmd& cmd) {
         c.drawRect(gfx::Rect::xywh(cmd.p[0], cmd.p[1], cmd.p[2], cmd.p[3]).sorted(), cmd.paint);
         break;
     case CanvasCmd::kClearRect: {
-        gfx::Paint clear;
-        clear.blend = gfx::Blend::Clear;
+        gfx::Paint clear;   // to black where the canvas is opaque
+        clear.blend = opaque_ ? gfx::Blend::Src : gfx::Blend::Clear;
         clear.smooth = false;
         c.drawRect(gfx::Rect::xywh(cmd.p[0], cmd.p[1], cmd.p[2], cmd.p[3]).sorted(), clear);
         break;
@@ -195,7 +225,7 @@ void CanvasScene::replayOne(CanvasCmd& cmd) {
         // here for the next one.
         c.restoreToCount(1);
         c.save();
-        c.clear();
+        c.clear({0, 0, 0, opaque_ ? 1.0f : 0.0f});
         break;
     }
 }
@@ -245,7 +275,15 @@ void CanvasScene::replayCommands(std::vector<CanvasCmd>& cmds) {
         }
         // Pixels put before this was drawn go first.
         if (!list_.empty()) writePuts();
+        // (A transform or a clip has no blend of its own: SrcOver.)
+        const bool thinned =
+            opaque_ && (thins(cmd.paint.blend) || ((cmd.filter || cmd.shadow) && thins(cmd.layerBlend)));
         keep(std::move(cmd));
+        if (thinned) {
+            writePuts();
+            backWithBlack();
+            forgetKept(false);
+        }
     }
     writePuts();
     drawList();
@@ -301,7 +339,14 @@ void CanvasScene::keep(CanvasCmd&& cmd) {
 std::optional<CanvasScene::Drawing> CanvasScene::drawing() {
     std::lock_guard<std::recursive_mutex> sl(sceneMu_);
     if (adopted_ || !surface_ || !keptWhole_) return std::nullopt;
-    return Drawing{surfWidth_, surfHeight_, kept_};
+    Drawing d{surfWidth_, surfHeight_, kept_};
+    if (opaque_) {   // what it starts from
+        CanvasCmd black;
+        black.type = CanvasCmd::kFillRect;
+        black.p[2] = float(surfWidth_), black.p[3] = float(surfHeight_);
+        d.commands.insert(d.commands.begin(), std::move(black));
+    }
+    return d;
 }
 
 // ---------------------------------------------------------------------------

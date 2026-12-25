@@ -240,6 +240,12 @@ void installReflectingAttribute(ObjectBuilder& b, const std::string& type) {
 
 bool windowDispatchReads(const std::string& type) { return isValueHandler(type); }
 
+bool windowReflects(const std::string& type) { return isReflected(type); }
+
+void dropWindowHandler(dom::Document* doc, const std::string& type) {
+    dropSlot(doc, slotKey(type, /*onWindow=*/true));
+}
+
 bool windowHandlerSet(dom::Document* doc, const std::string& type) {
     if (!doc) return false;
     return doc->hostSlots().count(slotKey(type, /*onWindow=*/true)) != 0;

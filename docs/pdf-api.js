@@ -1,6 +1,6 @@
 /**
  * =============================================================================
- * bro.pdf.print, bro.pdf.validate - Pages and Elements to PDF, and PDFs Checked
+ * bro.pdf.print, bro.pdf.pages, bro.pdf.validate - Pages and Elements to PDF
  * =============================================================================
  *
  * Prints a document, or one element of it, to a PDF: text that can be selected,
@@ -25,7 +25,13 @@
  *     take `first` (the default), `last`, `start` or `first-except` as a second word
  *   - footnotes: `float: footnote` puts an element at the foot of the page, with
  *     its number (`::footnote-call`, `::footnote-marker`, `counter(footnote)`)
- *     where it was. `@page { @footnote { ... } }` styles the line over them
+ *     where it was. `@page { @footnote { ... } }` styles the line over them. A note
+ *     there is no room for goes to the next page with the line that calls it, or
+ *     with `footnote-policy: block` on the note, with that line's paragraph
+ *   - `bleed` and `marks: crop cross` in `@page`: what reaches over the page's edges
+ *     is drawn that far, and the file says where it is to be cut (TrimBox)
+ *   - `direction: rtl` or `writing-mode: vertical-rl` on `<html>`: the first page is
+ *     a left one, and readers turn the pages from the right
  *   - in `::before` and `::after`: `target-counter(attr(href), page)`,
  *     `target-counters()`, `target-text()`, and `leader('.')`, which fills the line
  *   - `counter-reset: page 1` on an element, and `counter-increment: page 2` in
@@ -48,7 +54,8 @@
  *
  * The file is tagged, for screen readers and for what takes its text out: its
  * headings, paragraphs, lists, tables, links, figures and footnotes, in the order
- * of the document whatever order they are painted in. A picture, canvas or SVG is
+ * of the document whatever order they are painted in, and which way they are
+ * written where that is not from the left. A picture, canvas or SVG is
  * a figure with its accessible name (`alt`, `aria-label`) as its text; one with
  * `alt=""`, `role="none"` or `aria-hidden="true"` is decoration, as are margin
  * boxes, backgrounds and repeated table heads.
@@ -179,6 +186,91 @@ bro.pdf.print = function(target, options) {};
  *       console.log(`${p.standard} ${p.clause}: ${p.rule} (${p.detail}), page ${p.page}`);
  */
 bro.pdf.validate = function(source, options) {};
+
+/**
+ * @typedef {Object} PdfPagesOptions
+ * @property {string|{width: (number|string), height: (number|string)}} [size] - As for `bro.pdf.print`, and so are the next two.
+ * @property {boolean} [landscape=false]
+ * @property {number|string|Array<number|string>|{top?: (number|string), right?: (number|string), bottom?: (number|string), left?: (number|string)}} [margins]
+ * @property {string} [skip] - A selector for the elements in the text that hold the pages apart on the screen. Pages are cut
+ *   as if they had no height.
+ * @property {string} [footnotes] - A selector for the elements in the text that call a footnote.
+ * @property {function(Element): number} [footnoteHeight] - How high the note such an element calls is, in px, with the space
+ *   around it. Asked for each of them at every update, before the text is laid out; needed with `footnotes`.
+ */
+
+/**
+ * @typedef {Object} PdfPage
+ * @property {number} number - Of all pages, from 1.
+ * @property {number} counter - What `counter(page)` says on it.
+ * @property {string} name - The `page` property's, or ''.
+ * @property {boolean} first
+ * @property {boolean} left - A left page, not a right one.
+ * @property {boolean} blank - Nothing of the text is on it: a break asked for the other side.
+ * @property {number} width - The paper's, in px, as all lengths here.
+ * @property {number} height
+ * @property {{top: number, right: number, bottom: number, left: number}} margins
+ * @property {{node: Node, offset: number}|null} start - Where in the text it begins: before a character of a text node; at a
+ *   picture, a control or an element with nothing in it (offset 0); or after the last child of an element that ends with an
+ *   empty line. Null on a blank page.
+ * @property {number} y - Where that is below the top of the element, as the screen has it.
+ * @property {number} head - How high the table heads are that are shown again at its top.
+ * @property {number} foot - And the table feet shown again after its text.
+ * @property {number} filled - How far below its top margin the next page's text would go on, `head` included: a gap of
+ *   `height + between - filled` before that text puts it at the top of the next sheet, `between` px below this one.
+ * @property {number} scale - Below 1 where a picture higher than a page is made to fit this one.
+ * @property {Array<{call: Element, y: number, scale: number}>} notes - The footnotes on it, `y` px below its top margin;
+ *   `scale` is below 1 where they are too high together.
+ * @property {number|null} notesTop - Where the space with their line begins, below its top margin.
+ */
+
+/**
+ * @typedef {Object} PdfPagesChange
+ * @property {number} from - The index of the first page that is another one.
+ * @property {number} to - The index after the last. The pages from here on are as they were but for their numbers, and
+ *   begin at the same places in the text; so are and do those before `from`.
+ * @property {number} moved - How many px further down the text of those from `to` on is, gaps not counted.
+ */
+
+/**
+ * The pages of an element that stays on the screen, for an editor that shows its text on
+ * paper. They are cut by the rules, and the code, that `bro.pdf.print` cuts by. The
+ * element is taken as it is laid out: for the same pages as in print it is as wide as a page
+ * between its margins, and has the look on the screen that it has on paper.
+ *
+ * It opens no gaps and draws no sheets: that is for the program to do, from `page()`. A
+ * gap is an element that `skip` finds, a block between two others or, within a paragraph, an
+ * inline block as wide as the line with `vertical-align: top`. After a change `update()`
+ * measures only the blocks right in the element that have changed.
+ *
+ * `@page` rules are read when this is called and when `update()` is given options. Of what
+ * print does, `float: footnote`, `position: running()` and `@media print` do nothing here.
+ *
+ * @param {Element} element - What is on the pages.
+ * @param {PdfPagesOptions} [options]
+ * @returns {PdfPages}
+ * @throws {TypeError} For an option that is not what it should be.
+ * @throws {Error} When the element is not in a document.
+ *
+ * @example
+ *   const pages = bro.pdf.pages(text, { size: 'A4', margins: '25mm', skip: '.gap' });
+ *   for (let i = 0; i < pages.count; i++) console.log(pages.page(i).start);
+ *   text.addEventListener('input', () => {
+ *       const { from, to } = pages.update();
+ *       for (let i = from; i < to; i++) redraw(pages.page(i));
+ *   });
+ */
+bro.pdf.pages = function(element, options) {};
+
+/**
+ * @typedef {Object} PdfPages
+ * @property {number} count - How many pages there are.
+ * @property {(options?: PdfPagesOptions) => PdfPagesChange} update - Cut the text as it is now. Options, where given, take
+ *   the place of all those before.
+ * @property {(index: number) => PdfPage|undefined} page - A page of the last update, from 0.
+ * @property {(node: Node, offset?: number) => number} pageOf - The index of the page that a place in the text is on, by the
+ *   last update; -1 for a node that is not in the element. The offset counts in a text node only.
+ */
 
 /**
  * Print the page. On Windows the system's print dialog opens, and the pages chosen

@@ -9,7 +9,8 @@
     const tableLook = (t) => sig([t.align, t.border]);
     const listLook = (l) => sig([l.ordered, l.start, l.format]);
 
-    const attr = (node, name) => node ? node.attrs[name] : undefined;
+    const attr = (node, name) => node ? node.attrs[name] : undefined, attrsOf = (node) => node ? node.attrs : {};
+    const FORMATS = { decimal: '1', lowerLetter: 'a', upperLetter: 'A', lowerRoman: 'i', upperRoman: 'I' };  // of the numbers of headings
     const pts = (v) => Math.round(Number(v) / 20 * 100) / 100;
     const hex = (v) => /^[0-9a-f]{6}$/i.test(v || '') ? '#' + v.toUpperCase() : undefined;
     const HIGHLIGHT = {
@@ -78,9 +79,10 @@
         return out;
     };
 
-    // Beside FILE: a content control around blocks, markers after the last one, and
-    // the text box a block is in.
-    const GROUP = Symbol('control'), AFTER = Symbol('after'), BOX = Symbol('box');
+    // Beside FILE: markers after the last block, the text box a block is in, the
+    // content controls around it, outermost first, and the control, or the field with
+    // settings of its own, that a run is in.
+    const AFTER = Symbol('after'), BOX = Symbol('box'), INSIDE = Symbol('inside'), CONTROL = Symbol('run control');
 
     // The changes of its text or its looks that an element's properties tell of.
     const CHANGES = { 'w:ins': 'insert', 'w:del': 'delete', 'w:moveFrom': 'moveFrom', 'w:moveTo': 'moveTo' };
@@ -89,10 +91,12 @@
     const isGone = (p, tracked) => !tracked && kids(path(p, 'w:pPr', 'w:rPr')).some((n) => n.name === 'w:del' || n.name === 'w:moveFrom');
 
     class DocReader {
-        // `changes`: tracked changes are given, not taken as accepted; `boxes`: text
-        // boxes as blocks of their own, not as what is in them.
-        constructor(source, { changes = false, boxes = false } = {}) {
-            this.tracked = changes;
+        // `changes`: tracked changes are given, not taken as accepted; without it, what
+        // has them says so when it is written. `boxes`: text boxes as blocks of their
+        // own, not as what is in them.
+        constructor(source, { changes, boxes = false } = {}) {
+            this.tracked = !!changes;
+            this.silent = changes === undefined;
             this.boxed = boxes;
             this.reader = new Package.Reader(source, 'bro.doc.read');
             this.main = this.reader.main('bro.doc.read');
@@ -109,8 +113,10 @@
             this.levels = new Map();
             this.notes = new Map();
             this.used = new Set();
+            this.spoken = new Map();   // languages, to how much text is in them
             this.readStyles();
             this.readNumbering();
+            this.findHeads();
         }
         part(type) {
             const p = this.reader.related(this.main, type);
@@ -128,6 +134,60 @@
                     outline: attr(kid(p, 'w:outlineLvl'), 'w:val'), num: attr(kid(num, 'w:numId'), 'w:val'), level: attr(kid(num, 'w:ilvl'), 'w:val'),
                 });
             }
+            const usual = kids(root, 'w:style').find((s) => s.attrs['w:type'] === 'paragraph' && s.attrs['w:default'] !== undefined && flag(s, 'w:default'));
+            this.tongue = { ...attrsOf(path(defaults, 'w:rPrDefault', 'w:rPr', 'w:lang')), ...attrsOf(path(usual, 'w:rPr', 'w:lang')) };
+        }
+        // Counts text for the language that a run's properties, or else the styles, say it is in.
+        speak(t, rPr) {
+            const kind = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(t) ? 'w:eastAsia' : /[\u0590-\u08ff]/.test(t) ? 'w:bidi' : 'w:val', own = attr(kid(rPr, 'w:lang'), kind), language = own || this.tongue[kind];
+            if (language && !/^(x-none|zxx)$/i.test(language)) this.spoken.set(language, (this.spoken.get(language) || 0) + t.length);
+        }
+        // The language most of the text is in.
+        language() {
+            let out = this.tongue['w:val'], most = 0;
+            for (const [language, n] of this.spoken) if (n > most) [out, most] = [language, n];
+            return out;
+        }
+        // The level of the headings a paragraph is one of, or 0.
+        headingLevel(props, chain, name) {
+            const outline = attr(kid(props, 'w:outlineLvl'), 'w:val') || chain.reduce((v, s) => s.outline !== undefined ? s.outline : v, undefined), named = /^heading ?([1-9])$/i.exec(name);
+            return named || (outline !== undefined && Number(outline) < 9) ? Math.min(6, named ? Number(named[1]) : Number(outline) + 1) : 0;
+        }
+        // What numbers each level of headings: { num, depth, direct }, from its style,
+        // or `direct` from the headings themselves.
+        findHeads() {
+            this.heads = [];
+            const real = (num) => num !== undefined && num !== '0' && this.levels.has(num);
+            for (const [id, s] of this.styles) {
+                const m = s.type === 'paragraph' && /^heading ?([1-6])$/i.exec(s.name);
+                if (!m) continue;
+                const chain = this.chain(id), last = (k) => chain.reduce((v, x) => x[k] !== undefined ? x[k] : v, undefined), num = last('num');
+                if (!real(num)) continue;
+                const linked = [...this.levels.get(num)].find(([, l]) => l.style === id);
+                this.heads[m[1] - 1] = { num, depth: linked ? linked[0] : Number(last('level') || 0), direct: false };
+            }
+            for (const p of kids(kid(this.root, 'w:body'), 'w:p')) {
+                const props = kid(p, 'w:pPr'), own = kid(props, 'w:numPr'), num = attr(kid(own, 'w:numId'), 'w:val');
+                if (!real(num)) continue;
+                const chain = this.chain(attr(kid(props, 'w:pStyle'), 'w:val')), style = chain[chain.length - 1], level = this.headingLevel(props, chain, style ? style.name : '');
+                if (level && !this.heads[level - 1]) this.heads[level - 1] = { num, depth: Number(attr(kid(own, 'w:ilvl'), 'w:val') || 0), direct: true };
+            }
+        }
+        // The same as a document's `numbering`, or undefined.
+        numbering() {
+            const { heads } = this, out = Array.from({ length: 6 }, (_, i) => {
+                const h = heads[i], l = h && this.levels.get(h.num).get(h.depth);
+                if (!l || !l.text) return null;
+                const format = FORMATS[l.format] || '1', text = l.text.replace(/%([1-9])/g, (m, n) => {
+                    if (l.format === 'none' && Number(n) === h.depth + 1) return '';
+                    const j = Array.from({ length: 6 }, (_, k) => heads[k]).findIndex((x) => x && x.num === h.num && x.depth === n - 1);
+                    return j < 0 ? m : '%' + (j + 1);
+                });
+                if (!text) return null;
+                return format === '1' && l.start === 1 && !l.legal ? text : { text, ...(format === '1' ? {} : { format }), ...(l.start === 1 ? {} : { start: l.start }), ...(l.legal ? { legal: true } : {}) };
+            });
+            while (out.length && !out[out.length - 1]) out.pop();
+            return out.length ? out : undefined;
         }
         // A style after those it is based on, the default one left out.
         chain(id) {
@@ -136,16 +196,27 @@
             return out;
         }
         readNumbering() {
-            const root = this.part('numbering'), abstracts = new Map();
+            const root = this.part('numbering'), abstracts = new Map(), links = new Map();
+            const levelOf = (l) => ({
+                format: attr(kid(l, 'w:numFmt'), 'w:val') || 'decimal', start: Number(attr(kid(l, 'w:start'), 'w:val') || 1), text: attr(kid(l, 'w:lvlText'), 'w:val') || '',
+                style: attr(kid(l, 'w:pStyle'), 'w:val'), legal: flag(kid(l, 'w:isLgl'), 'w:val'),
+            });
             for (const a of kids(root, 'w:abstractNum')) {
-                const levels = new Map();
-                for (const l of kids(a, 'w:lvl')) levels.set(Number(l.attrs['w:ilvl']), { format: attr(kid(l, 'w:numFmt'), 'w:val') || 'decimal', start: Number(attr(kid(l, 'w:start'), 'w:val') || 1) });
+                const levels = new Map(), link = attr(kid(a, 'w:numStyleLink'), 'w:val');
+                for (const l of kids(a, 'w:lvl')) levels.set(Number(l.attrs['w:ilvl']), levelOf(l));
                 abstracts.set(a.attrs['w:abstractNumId'], levels);
+                if (link) links.set(levels, link);
+            }
+            // One that only names a style of lists has the levels that style's list has.
+            for (const [levels, link] of links) {
+                const s = this.styles.get(link), num = s && kids(root, 'w:num').find((n) => n.attrs['w:numId'] === s.num), of = num && abstracts.get(attr(kid(num, 'w:abstractNumId'), 'w:val'));
+                if (of && !levels.size) for (const [i, l] of of) levels.set(i, l);
             }
             for (const n of kids(root, 'w:num')) {
                 const levels = new Map(abstracts.get(attr(kid(n, 'w:abstractNumId'), 'w:val')) || []);
                 for (const o of kids(n, 'w:lvlOverride')) {
-                    const i = Number(o.attrs['w:ilvl']), start = attr(kid(o, 'w:startOverride'), 'w:val');
+                    const i = Number(o.attrs['w:ilvl']), start = attr(kid(o, 'w:startOverride'), 'w:val'), own = kid(o, 'w:lvl');
+                    if (own) levels.set(i, levelOf(own));
                     if (start !== undefined) levels.set(i, { ...(levels.get(i) || { format: 'decimal' }), start: Number(start) });
                 }
                 this.levels.set(n.attrs['w:numId'], levels);
@@ -213,6 +284,7 @@
                     merged.nodes.push(...nodes);
                     merged.sig = sig([block]);
                     merged.boxes.push(...held);
+                    merged.unsaid = merged.unsaid || origin.unsaid;
                     for (const k of ['before', 'starts', 'ends']) merged[k].push(...(k === 'before' ? before : origin[k]));
                     if (next) section.carrier = merged;
                     end();
@@ -259,8 +331,10 @@
                         lists = [];
                         fence = out.length;
                         const made = out.slice(from);
-                        if (made.length) tie(made[0], { tree, nodes: [c], before, count: made.length, sig: sig(made) }, GROUP);
-                        else loose = [...before, c, ...loose];
+                        if (made.length) {
+                            const group = { tree, nodes: [c], before, count: made.length, sig: sig(made), split: made.some((b) => b.type === 'section') };
+                            for (const b of made) tie(b, [group, ...(tied(b, INSIDE) || [])], INSIDE);
+                        } else loose = [...before, c, ...loose];
                     } else if (c.name === 'w:ins' || c.name === 'w:moveTo' || c.name === 'w:customXml') {
                         walk(c);
                     } else if (c.name === 'mc:AlternateContent') {
@@ -330,15 +404,15 @@
         // A paragraph as blocks (page breaks split it), those of its text boxes, and
         // what of it the blocks do not say: pieces for its start and its end.
         paragraph(p, gone = []) {
-            const outer = this.now, now = this.now = { starts: [], ends: [] };
+            const outer = this.now, now = this.now = { starts: [], ends: [], controls: [], unsaid: this.silent && gone.length > 0 };
             const props = kid(p, 'w:pPr'), id = attr(kid(props, 'w:pStyle'), 'w:val'), chain = this.chain(id), style = chain[chain.length - 1];
             const look = paraLook(props), find = (k) => chain.reduce((v, s) => s[k] !== undefined ? s[k] : v, undefined);
             const name = style ? style.name : '', key = office.doc.styleKey(name);
             const block = { type: 'paragraph', ...look };
-            const outline = attr(kid(props, 'w:outlineLvl'), 'w:val') || find('outline'), named = /^heading ?([1-9])$/i.exec(name);
-            if (named || (outline !== undefined && Number(outline) < 9)) {
+            const named = /^heading ?([1-9])$/i.test(name), deep = this.headingLevel(props, chain, name);
+            if (deep) {
                 block.type = 'heading';
-                block.level = Math.min(6, named ? Number(named[1]) : Number(outline) + 1);
+                block.level = deep;
             }
             const hidden = ['', 'listparagraph', 'quote', 'intensequote', 'codeblock', 'sourcecode', 'htmlpreformatted', 'header', 'footer', 'footnotetext', 'endnotetext'];
             if (style && !named && !hidden.includes(key)) {
@@ -354,6 +428,7 @@
                 delete block.indent;
                 delete block.firstIndent;
             }
+            if (deep && this.heads[deep - 1] && (num === undefined || num === '0')) block.numbered = false;
             if (this.tracked) {
                 const was = kid(props, 'w:pPrChange'), changes = marksOf(kid(props, 'w:rPr'));
                 if (was) {
@@ -364,6 +439,7 @@
             }
             const items = [], boxes = [];
             for (const n of [...gone, p]) this.inline(n, items, {}, block, boxes);
+            if (now.listing && block.type === 'paragraph') block.listing = now.listing;
             const rule = kid(kid(props, 'w:pBdr'), 'w:bottom');
             const out = [];
             let runs = [];
@@ -378,15 +454,16 @@
                     continue;
                 }
                 const prev = runs[runs.length - 1];
-                const whole = [prev, r].some((x) => x && tied(x) && tied(x).node);
+                const whole = [prev, r].some((x) => x && tied(x) && tied(x).node) || (prev && tied(prev, CONTROL) !== tied(r, CONTROL));
                 if (prev && !whole && prev.text !== undefined && r.text !== undefined && office.doc.sameLook(prev, r)) prev.text += r.text;
                 else runs.push(r);
             }
             for (const f of this.fields) if (f.p === now) now.starts.push(...f.parts);  // it ends in a later paragraph
             this.now = outer;
-            const origin = { props, section: kid(props, 'w:sectPr'), starts: now.starts, ends: now.ends };
+            const origin = { props, section: kid(props, 'w:sectPr'), starts: now.starts, ends: now.ends, unsaid: now.unsaid, unsaidLook: this.silent && (marksOf(kid(props, 'w:rPr')).length > 0 || !!kid(props, 'w:pPrChange')) };
             if (!runs.length && !out.length && rule && more.num === undefined) return { list: [{ type: 'rule' }], boxes, origin };
             flush(true);
+            for (const c of now.controls) c.sig = office.doc.runSig(out.flatMap((b) => b.runs || []).filter((r) => tied(r, CONTROL) === c));
             return { list: out, boxes, origin };
         }
         inline(node, out, props, block, boxes) {
@@ -396,7 +473,7 @@
             for (const c of kids(node)) {
                 const had = out.length;
                 switch (c.name) {
-                    case 'w:r': this.run(c, out, props, boxes); under(Math.min(had, out.length)); break;
+                    case 'w:r': this.here = { holder: node, run: c }; this.run(c, out, props, boxes); under(Math.min(had, out.length)); break;
                     case 'w:hyperlink': {
                         const r = this.rels.get(c.attrs['r:id']), to = (r ? r.target : '') + (c.attrs['w:anchor'] ? '#' + c.attrs['w:anchor'] : '');
                         this.inline(c, out, to ? { ...props, link: to } : props, block, boxes);
@@ -417,7 +494,7 @@
                         const instr = c.attrs['w:instr'] || '', field = this.fieldOf(instr);
                         if (field.field) out.push({ ...props, field: field.field });
                         else this.inline(c, out, field.link ? { ...props, link: field.link } : props, block, boxes);
-                        if (!field.field && !field.link) this.result(out, had, instr, props);
+                        if (!field.field && !field.link && !office.doc.listingOf(instr)) this.result(out, had, instr, props);
                         under(had);
                         break;
                     }
@@ -426,12 +503,17 @@
                         if (box && kids(inside).every((n) => n.name === 'w:r')) {
                             const v = state ? Object.values(state.attrs)[0] : '0', check = v !== '0' && v !== 'false' && v !== 'off';
                             out.push(...this.whole([{ ...props, check, text: office.doc.signOf({ check }) }], c));
-                        } else this.inline(inside, out, props, block, boxes);
+                        } else {
+                            const boxed = boxes.length, open = this.fields.length;
+                            this.inline(inside, out, props, block, boxes);
+                            if (boxes.length === boxed && this.fields.length === open) this.control(out, had, props, { nodes: [c], pr: kid(c, 'w:sdtPr'), end: kid(c, 'w:sdtEndPr') });
+                        }
                         under(had);
                         break;
                     }
                     case 'w:ins': case 'w:del': case 'w:moveFrom': case 'w:moveTo': {
                         const kind = CHANGES[c.name], move = this.moving[kind];
+                        if (this.silent) this.now.unsaid = true;
                         if (this.tracked) this.inline(c, out, { ...props, changes: [...(props.changes || []), office.doc.changeOf(kind, c, move ? { move } : {})] }, block, boxes);
                         else if (kind === 'insert' || kind === 'moveTo') this.inline(c, out, props, block, boxes);
                         break;
@@ -443,6 +525,17 @@
                         break;
                 }
             }
+        }
+        // Ties the runs from `at` on to the elements they are in, `data.nodes`, with the
+        // markers in there; an empty run is made where there are none.
+        control(out, at, props, data) {
+            const { now } = this, first = data.nodes[0], last = data.nodes[data.nodes.length - 1], within = (x) => x.node.from >= first.from && x.node.to <= last.to;
+            if (out.slice(at).some((r) => r.page)) return;
+            if (out.length === at) out.push({ ...props, text: '' });
+            const c = { tree: this.tree, props, starts: now.starts.filter(within), ends: now.ends.filter(within), ...data };
+            for (const k of ['starts', 'ends']) now[k] = now[k].filter((x) => !within(x));
+            now.controls.push(c);
+            for (const r of out.slice(at)) tie(r, c, CONTROL);
         }
         // Where a comment or a move begins or ends.
         range(c) {
@@ -459,7 +552,7 @@
         // when they are only text.
         result(out, at, instr, props) {
             const made = out.slice(at), first = made[0] || { ...props };
-            if (!instr.trim() || !made.every((r) => r.text !== undefined && !['instr', 'ref', 'math', 'check'].some((k) => r[k] !== undefined))) return;
+            if (!instr.trim() || !made.every((r) => r.text !== undefined && !tied(r, CONTROL) && !['instr', 'ref', 'math', 'check'].some((k) => r[k] !== undefined))) return;
             out.splice(at, made.length, { ...first, text: made.map((r) => r.text).join(''), ...office.doc.instrOf(instr) });
         }
         fieldOf(instr) {
@@ -491,6 +584,9 @@
             if (was) props.changes = [...(props.changes || []), office.doc.changeOf('format', was, { was: runLook(kid(was, 'w:rPr')) })];
             const text = (t) => {
                 if (hidden || !t || this.fields.some((f) => !f.shown || f.field)) return;
+                const listed = this.fields.find((f) => f.listing);
+                if (listed) this.now.listing = listed.listing;
+                this.speak(t, rPr);
                 const link = this.fields.reduce((l, f) => f.link || l, props.link);
                 const run = link ? { ...props, link, text: t } : { ...props, text: t };
                 out.push(tie(run, { tree: this.tree, props: rPr, look: office.doc.runKey(run) }));
@@ -542,18 +638,34 @@
         }
         fieldChar(type, out, props, part) {
             const top = this.fields[this.fields.length - 1];
-            if (type === 'begin') this.fields.push({ instr: '', shown: false, p: this.now, parts: [part], out, own: kids(part.node).length > 0 });
+            const { here } = this;
+            if (type === 'begin') {
+                const own = kids(part.node).length > 0;
+                this.fields.push({ instr: '', shown: false, p: this.now, parts: [part], out, own, set: own || part.node.attrs['w:dirty'] !== undefined || part.node.attrs['w:fldLock'] !== undefined, here });
+            }
             else if (top && top.p !== this.now) this.now[type === 'end' ? 'ends' : 'starts'].push(part);
             else if (top) top.parts.push(part);
             if (type === 'begin') return;
+            if (top && type === 'separate') top.mid = here.run;
             if (top && !top.known) {
-                Object.assign(top, this.fieldOf(top.instr), { known: true, shown: true, at: out.length });
+                Object.assign(top, this.fieldOf(top.instr), { known: true, shown: true, at: out.length, listing: office.doc.listingOf(top.instr) });
                 if (top.field) out.push({ ...props, field: top.field });
             }
             if (type !== 'end') return;
             this.fields.pop();
-            // Not a form's field, whose settings are in the marker itself.
-            if (top && top.p === this.now && top.out === out && !top.field && !top.link && !top.own && this.fields.every((f) => f.shown && !f.field)) this.result(out, top.at, top.instr, props);
+            if (top && top.listing) {  // of one line: its marks stay around what the line says
+                if (top.p !== this.now) return;
+                this.now.starts.push(...top.parts.slice(0, -1));
+                this.now.ends.push(part);
+                return;
+            }
+            if (!top || top.p !== this.now || top.out !== out || top.field || top.link || !this.fields.every((f) => f.shown && !f.field)) return;
+            if (!top.own) this.result(out, top.at, top.instr, props);
+            if (!top.set || top.here.holder !== here.holder) return;
+            // Its settings are in the marks themselves, which stay as they are.
+            const all = kids(here.holder), from = all.indexOf(top.here.run), to = all.indexOf(here.run), marks = [top.here.run, top.mid, here.run].filter((n) => n);
+            if (to <= from || !marks.every((n) => kids(n).every((k) => /^w:(rPr|fldChar|instrText)$/.test(k.name)))) return;
+            this.control(out, top.at, props, { nodes: all.slice(from, to + 1), until: top.mid ? all.indexOf(top.mid) - from : undefined, instr: out.length > top.at ? out[top.at].instr : undefined });
         }
         note(kind, id) {
             if (!this.notes.has(kind)) {
@@ -578,7 +690,17 @@
                     }
                     if (c.name === 'wp:extent') extent = c.attrs;
                     else if (c.name === 'wp:docPr') alt = c.attrs.descr || '';
-                    if (c.name === 'a:blip' || c.name === 'v:imagedata') {
+                    if (c.name === 'c:chart' && c.attrs['r:id']) {
+                        const r = this.rels.get(c.attrs['r:id']);
+                        void globalThis.bro.sheet;  // which reads charts, and is made at its first use
+                        const chart = r && !r.external && this.reader.has(r.target) ? office.chartValues(this.reader.xml(r.target)) : null;
+                        if (!chart) continue;
+                        const run = { chart };
+                        if (extent && Number(extent.cx) > 0) Object.assign(run, { width: Math.round(Number(extent.cx) / 9525), height: Math.round(Number(extent.cy) / 9525) });
+                        if (alt) run.alt = alt;
+                        if (props.changes) run.changes = props.changes;
+                        out.push(run);
+                    } else if (c.name === 'a:blip' || c.name === 'v:imagedata') {
                         const r = this.rels.get(c.attrs['r:embed'] || c.attrs['r:id']);
                         if (!r || r.external || !this.reader.has(r.target)) continue;
                         const run = { image: this.reader.bytes(r.target) };
@@ -607,7 +729,13 @@
             if (align === 'center' || align === 'right') t.align = align;
             if (attr(kid(props, 'w:tblStyle'), 'w:val') === 'TablePlain') t.border = false;
             const cells = (tr) => kids(tr).flatMap((c) => c.name === 'w:tc' ? [c] : c.name === 'w:sdt' ? cells(kid(c, 'w:sdtContent')) : []);
-            const rows = (n) => kids(n).flatMap((c) => c.name === 'w:tr' ? (!this.tracked && path(c, 'w:trPr', 'w:del') ? [] : [c]) : c.name === 'w:sdt' ? rows(kid(c, 'w:sdtContent')) : c.name === 'w:ins' ? rows(c) : []);
+            let unsaid = false;  // rows were taken away
+            const goes = (tr) => {
+                if (this.tracked || !path(tr, 'w:trPr', 'w:del')) return false;
+                unsaid = this.silent;
+                return true;
+            };
+            const rows = (n) => kids(n).flatMap((c) => c.name === 'w:tr' ? (goes(c) ? [] : [c]) : c.name === 'w:sdt' ? rows(kid(c, 'w:sdtContent')) : c.name === 'w:ins' ? rows(c) : []);
             for (const tr of rows(node)) {
                 const row = { cells: [] }, trPr = kid(tr, 'w:trPr');
                 if (flag(kid(trPr, 'w:tblHeader'), 'w:val')) row.header = true;
@@ -635,7 +763,7 @@
                 t.rows.push(tie(row, { tree, props: trPr, look: sig([!!row.header, row.changes]) }));
             }
             for (const [cell, p] of all) tie(cell, { tree, props: p, look: cellLook(cell) });
-            return tie(t, { tree, props, look: tableLook(t), grid: kid(node, 'w:tblGrid'), columns: widths.length, widths: sig(t.widths) });
+            return tie(t, { tree, props, unsaid, look: tableLook(t), grid: kid(node, 'w:tblGrid'), columns: widths.length, widths: sig(t.widths) });
         }
 
         read() {
@@ -668,6 +796,11 @@
             }
             if (this.comments.list.length) out.comments = this.comments.list;
             file.comments = { sig: sig(this.comments.list), tree: this.comments.tree, extended: this.comments.extended };
+            const numbering = this.numbering(), language = this.language();
+            if (numbering) out.numbering = numbering;
+            if (language) out.language = language;
+            file.numbering = { levels: numbering, heads: this.heads };
+            file.language = language;
             const normal = [...this.styles.values()].find((s) => s.first && s.type === 'paragraph');
             out.styles.Normal = { ...this.defaults, ...(normal ? { ...normal.para, ...normal.run } : {}) };
             for (const [id, s] of this.styles) {
@@ -686,6 +819,6 @@
         }
     }
 
-    Object.assign(office.doc, { GROUP, AFTER, BOX, lookOf, cellLook, tableLook, listLook });
+    Object.assign(office.doc, { AFTER, BOX, INSIDE, CONTROL, lookOf, cellLook, tableLook, listLook });
     office.readDocument = (source, options) => new DocReader(source, options).read();
 })();

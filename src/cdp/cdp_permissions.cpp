@@ -72,6 +72,8 @@ void syncPermissions(Host& h, uint64_t comp) {
 
 void permissionsForget(const std::string& page) { g_places.erase(page); }
 
+void permissionsForgetContext(const std::string& context) { g_states.erase(context); }
+
 void permissionsReset() {
     g_places.clear();
     g_states.clear();

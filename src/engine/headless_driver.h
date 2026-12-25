@@ -36,6 +36,9 @@ struct HeadlessHooks {
     /// the page is up (false ends the run); and, for a run with no script,
     /// keeps the page running until it is closed. Unset: the option is an error.
     std::function<bool(const std::string& port)> requestDevTools;
+    /// --remote-debugging-pipe: the same over the pipe the process was started
+    /// with (false: there is none), alone or beside a port.
+    std::function<bool()> requestDevToolsPipe;
     std::function<bool(Engine&)> serveDevTools;
     std::function<void(Engine&)> runForDevTools;
 

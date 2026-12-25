@@ -10,9 +10,9 @@
 //
 // Regression: the port's HTMLElement constructor could only finish the
 // upgrade it was already inside, so a direct `new` threw "Illegal
-// constructor". Now the base constructor reads the tag off the receiver's
-// prototype chain, creates that element, and adopts the object `new`
-// produced as its wrapper — one identity, so the instance IS the node.
+// constructor". Now the base constructor finds the definition of the class,
+// creates its element, and gives that element's wrapper the class's
+// prototype — one identity, so the instance IS the node.
 
 const root = document.getElementById('root');
 
@@ -61,15 +61,18 @@ assert(constructions === 1, 'appending did not construct a second time');
 root.removeChild(card);
 flush();
 
-// --- a subclass of a defined class resolves to the nearest registered one --
+// --- a subclass of a defined class needs a name of its own ----------------
 class DriftFancy extends DriftCard {
     constructor() { super(); this.fancy = true; }
 }
+let refused = null;
+try { new DriftFancy(); } catch (e) { refused = e; }
+assert(refused instanceof TypeError, 'a subclass nobody defined is no element, as on the web');
+customElements.define('drift-fancy', DriftFancy);
 const fancy = new DriftFancy();
 assert(fancy instanceof DriftFancy, 'the subclass instance keeps its own class');
 assert(fancy instanceof DriftCard, 'and is still a DriftCard');
-assert(fancy.tagName === 'DRIFT-CARD',
-       'an unregistered subclass builds the nearest registered tag: ' + fancy.tagName);
+assert(fancy.tagName === 'DRIFT-FANCY', 'under its own tag: ' + fancy.tagName);
 assert(fancy.fancy === true, 'the subclass constructor body ran');
 assert(fancy.ownField === 'mine', 'and so did the base one');
 

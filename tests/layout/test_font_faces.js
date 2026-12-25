@@ -51,7 +51,14 @@ near(width('font: 40px Widths', 'nnnn'), letters, 'normal width');
 near(width('font: 40px Widths; font-stretch: condensed', 'nnnn'), letters / 2, 'condensed');
 near(width('font: 40px Widths; font-stretch: 90%', 'nnnn'), letters / 2, 'the narrower first, up to normal');
 near(width('font: 40px Widths; font-stretch: ultra-expanded', 'nnnn'), letters, 'the widest there is');
-near(width('font: 40px Plain; font-variation-settings: "wght" 900', 'nnnn'), letters, 'a font that is not variable');
+near(width('font: 40px Plain; font-variation-settings: \'wght\' 900', 'nnnn'), letters, 'a font that is not variable');
+
+// The size goes by the height of an x.
+const adjusted = width('font: 40px Plain; font-size-adjust: 0.4', 'nnnn');
+near(width('font: 40px Plain; font-size-adjust: 0.8', 'nnnn'), adjusted * 2, 'twice the x-height');
+near(width('font: 40px Half; font-size-adjust: 0.4', 'nnnn'), adjusted, "whatever the face's own size-adjust");
+near(width('font: 40px Digits, Half; font-size-adjust: 0.4', 'nnnn'), adjusted, 'and in the fonts after the first');
+near(width('font: 40px Plain; font-size-adjust: from-font', 'nnnn'), letters, "the font's own");
 
 // Small capitals: made at 0.7, or the font's own; none where neither may be.
 const caps = width('font: 40px Plain', 'NNNN');
@@ -66,7 +73,11 @@ assert(computed('font-synthesis: style', 'fontSynthesis') === 'style', 'font-syn
 assert(computed('font-synthesis: style', 'fontSynthesisWeight') === 'none', 'what is not named is off');
 
 assert(computed('font-stretch: semi-condensed', 'fontStretch') === '87.5%', 'font-stretch in percent');
-assert(computed('font-variation-settings: "wdth" 80', 'fontVariationSettings') === '"wdth" 80', 'font-variation-settings');
+assert(computed("font-variation-settings: 'wdth' 80",'fontVariationSettings') === '"wdth" 80', 'font-variation-settings');
+
+assert(computed('font-size-adjust: cap-height 0.7', 'fontSizeAdjust') === 'cap-height 0.7', 'font-size-adjust');
+assert(computed('font-palette: --mine', 'fontPalette') === '--mine', 'font-palette');
+assert(computed('font-palette: mine', 'fontPalette') === 'normal', 'a palette without its dashes');
 
 // A script's face says the same things.
 const raw = fs.readFileSync(file);

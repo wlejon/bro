@@ -1,5 +1,8 @@
 #include "video/layered_encoder.h"
 
+#include "video/call_encoder.h"
+#include "video/call_h264.h"
+
 #include <vpx/vp8cx.h>
 #include <vpx/vpx_encoder.h>
 #include <vpx/vpx_image.h>
@@ -16,30 +19,18 @@ namespace bro::video {
 namespace {
 
 constexpr int kMostSpatial = 3, kMostTemporal = 3;
+constexpr double kLeastWidth = 192, kLeastHeight = 128;   // what every system's H.264 encoder takes
 
-struct LayeredPacket {
-    EncodedPacket packet;
-    CallLayer layer;
-};
-
-struct LayeredSettings {
-    bool vp8 = true;
-    int width = 0, height = 0, kbps = 300;
-    double fps = 30;
-    int temporal = 1, spatial = 1;
-    unsigned threads = 1;
-};
-
-/// One libvpx encoder.
-class LayeredVpx {
+/// VP8 or VP9, by libvpx.
+class LayeredVpx final : public CallEncoder {
 public:
-    ~LayeredVpx() {
+    ~LayeredVpx() override {
         if (begun_) vpx_codec_destroy(&codec_);
     }
 
-    bool begin(const LayeredSettings& s, std::string& error) {
+    bool begin(const LayeredSettings& s, std::string& error) override {
         s_ = s;
-        const auto* iface = s.vp8 ? vpx_codec_vp8_cx() : vpx_codec_vp9_cx();
+        const auto* iface = s.isVp8() ? vpx_codec_vp8_cx() : vpx_codec_vp9_cx();
         vpx_codec_enc_cfg_t& c = config_;
         if (vpx_codec_enc_config_default(iface, &c, 0) != VPX_CODEC_OK) {
             error = "libvpx has no settings for this codec";
@@ -84,7 +75,7 @@ public:
             c.ts_periodicity = 1;
             c.ts_rate_decimator[0] = 1;
         }
-        if (!s.vp8)
+        if (!s.isVp8())
             c.temporal_layering_mode = s.temporal == 3   ? VP9E_TEMPORAL_LAYERING_MODE_0212
                                        : s.temporal == 2 ? VP9E_TEMPORAL_LAYERING_MODE_0101
                                                          : VP9E_TEMPORAL_LAYERING_MODE_NOLAYERING;
@@ -94,13 +85,13 @@ public:
             return false;
         }
         begun_ = true;
-        const int speed = s.vp8 ? -6 : 7;
+        const int speed = s.isVp8() ? -6 : 7;
         vpx_codec_control(&codec_, VP8E_SET_CPUUSED, speed);
         vpx_codec_control(&codec_, VP8E_SET_STATIC_THRESHOLD, 1u);
         // A key picture of no more than so many times the usual, in percent.
         const unsigned most = static_cast<unsigned>(std::max(300.0, 0.5 * c.rc_buf_optimal_sz * s.fps / 10));
         vpx_codec_control(&codec_, VP8E_SET_MAX_INTRA_BITRATE_PCT, most);
-        if (s.vp8) return true;
+        if (s.isVp8()) return true;
 
         int columns = 0;
         while (columns < 6 && (s.width >> (columns + 1)) >= 256) ++columns;
@@ -129,13 +120,13 @@ public:
         return true;
     }
 
-    void setBitrate(int kbps) {
+    void setBitrate(int kbps) override {
         share(kbps);
         vpx_codec_enc_config_set(&codec_, &config_);
     }
 
     bool encode(const EncoderPlanes& planes, int64_t timestampUs, int64_t durationUs, bool key,
-                std::vector<LayeredPacket>& out, std::string& error) {
+                std::vector<LayeredPacket>& out, std::string& error) override {
         vpx_image_t image;
         if (!vpx_img_wrap(&image, VPX_IMG_FMT_I420, static_cast<unsigned>(s_.width), static_cast<unsigned>(s_.height), 1,
                           const_cast<uint8_t*>(planes.y()))) {
@@ -156,7 +147,7 @@ public:
         if (key) place_ = 0;
         Place place;
         vpx_enc_frame_flags_t flags = key ? VPX_EFLAG_FORCE_KF : 0;
-        if (s_.vp8 && s_.temporal > 1) {
+        if (s_.isVp8() && s_.temporal > 1) {
             place = placeOf(place_);
             vpx_codec_control(&codec_, VP8E_SET_TEMPORAL_LAYER_ID, static_cast<int>(place.temporal));
             if (!key) flags |= place.flags;
@@ -170,7 +161,7 @@ public:
         }
         first_ = false;
         last_ = pts;
-        const bool separate = !s_.vp8 && (s_.temporal > 1 || s_.spatial > 1);   // given() has them
+        const bool separate = !s_.isVp8() && (s_.temporal > 1 || s_.spatial > 1);   // given() has them
         const void* iter = nullptr;
         while (const vpx_codec_cx_pkt_t* p = vpx_codec_get_cx_data(&codec_, &iter)) {
             if (separate || p->kind != VPX_CODEC_CX_FRAME_PKT) continue;
@@ -178,7 +169,7 @@ public:
         }
         // What was left out makes its place in the pattern nobody's: the next
         // takes it, and it stays whole.
-        if (!packets_.empty() && s_.temporal > 1 && s_.vp8) place_ = (place_ + 1) % (s_.temporal == 2 ? 2 : 4);
+        if (!packets_.empty() && s_.temporal > 1 && s_.isVp8()) place_ = (place_ + 1) % (s_.temporal == 2 ? 2 : 4);
         if (packets_.empty()) return true;
         const bool whole = packets_.front().packet.key;
         for (LayeredPacket& p : packets_) {
@@ -288,7 +279,7 @@ private:
 
 class CallLayers final : public CodecWork {
 public:
-    CallLayers(bool vp8, CallPicturesOut out) : vp8_(vp8), out_(std::move(out)) {}
+    CallLayers(Codec codec, CallPicturesOut out) : codec_(codec), out_(std::move(out)) {}
 
     bool run(CodecJob& job, const CodecSink&, std::string& error) override {
         if (job.kind != CodecJob::Kind::Picture || !job.picture || !out_.ready()) return true;
@@ -329,7 +320,7 @@ public:
 
 private:
     struct One {
-        std::unique_ptr<LayeredVpx> encoder;
+        std::unique_ptr<CallEncoder> encoder;
         LayeredSettings settings;
         bool needKey = true;
         int step = 0;
@@ -345,16 +336,19 @@ private:
     bool encode(const Picture& picture, const CallEncoding& wanted, One& one, size_t index, int kbps, bool alone, size_t on,
                 int64_t now, std::string& error) {
         LayeredSettings s;
-        s.vp8 = vp8_;
-        s.temporal = std::clamp(wanted.temporalLayers, 1, kMostTemporal);
-        s.spatial = vp8_ ? 1 : std::clamp(wanted.spatialLayers, 1, kMostSpatial);
+        s.codec = codec_;
+        const bool h264 = codec_ == Codec::H264;
+        s.temporal = h264 ? 1 : std::clamp(wanted.temporalLayers, 1, kMostTemporal);
+        s.spatial = codec_ == Codec::VP9 ? std::clamp(wanted.spatialLayers, 1, kMostSpatial) : 1;
         s.fps = std::clamp(1e6 / usual_, 1.0, 240.0);
         if (wanted.mostFps > 0) s.fps = std::min(s.fps, wanted.mostFps);
         s.kbps = kbps;
         const double scale = std::isfinite(wanted.scaleDown) ? std::max(wanted.scaleDown, 1.0) : 1.0;
         // Of several encodings or layers the smaller ones are there already.
         if (alone && s.spatial == 1) chooseSize(picture, scale, s.fps, kbps, one, now);
-        const double by = scale * kSmaller[std::clamp(one.step + slower_, 0, kLast)];
+        double by = scale * kSmaller[std::clamp(one.step + slower_, 0, kLast)];
+        if (h264 && picture.width > 0 && picture.height > 0)
+            by = std::min({by, picture.width / kLeastWidth, picture.height / kLeastHeight});
         const int whole = 2 << (s.spatial - 1);
         s.width = std::clamp(static_cast<int>(std::lround(picture.width / by)) / whole * whole, whole, 16382);
         s.height = std::clamp(static_cast<int>(std::lround(picture.height / by)) / whole * whole, whole, 16382);
@@ -365,7 +359,8 @@ private:
         const bool same = one.encoder && s.width == had.width && s.height == had.height && s.temporal == had.temporal &&
                           s.spatial == had.spatial;
         if (!same) {
-            one.encoder = std::make_unique<LayeredVpx>();
+            one.encoder.reset();   // the system may not have two at once
+            one.encoder = h264 ? makeCallH264() : std::make_unique<LayeredVpx>();
             if (!one.encoder->begin(s, error)) {
                 one.encoder.reset();
                 return false;
@@ -428,7 +423,7 @@ private:
                                                                                          : CallPicturesOut::Limit::None);
     }
 
-    bool vp8_;
+    Codec codec_;
     CallPicturesOut out_;
     std::vector<One> each_;
     int64_t last_ = 0;
@@ -440,8 +435,8 @@ private:
 
 } // namespace
 
-std::unique_ptr<CodecWork> callLayersWork(bool vp8, CallPicturesOut out) {
-    return std::make_unique<CallLayers>(vp8, std::move(out));
+std::unique_ptr<CodecWork> callLayersWork(Codec codec, CallPicturesOut out) {
+    return std::make_unique<CallLayers>(codec, std::move(out));
 }
 
 } // namespace bro::video

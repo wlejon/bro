@@ -169,6 +169,9 @@ public:
         intrinsicW_.store(w, std::memory_order_relaxed);
         intrinsicH_.store(h, std::memory_order_relaxed);
     }
+    /// getContext('2d', {alpha: false}): the bitmap starts black, and nothing
+    /// drawn, cleared or put leaves any of it less than opaque.
+    void setOpaque();
     void setIntrinsicWidth(int w)  { intrinsicW_.store(w, std::memory_order_relaxed); }
     void setIntrinsicHeight(int h) { intrinsicH_.store(h, std::memory_order_relaxed); }
     void ensureSurface(int w, int h, bool forceRaster = false, bool checkOrphaned = true);
@@ -275,8 +278,11 @@ public:
     // drop-shadow() with no colour (or `currentcolor`) paints in, fixed at the
     // time of the assignment. `lengths` carries the root font size and the
     // viewport; the em size is this context's own font, also as of now.
+    /// `referenced` answers the SVG filter a url(#id) names, of what the
+    /// functions before it make, or that itself when there is none.
+    using ReferencedFilter = std::function<gfx::FilterRef(const std::string& id, gfx::FilterRef source)>;
     bool setFilter(const std::string& filter, FilterColor currentColor = {},
-                   FilterLengthContext lengths = {});
+                   FilterLengthContext lengths = {}, const ReferencedFilter& referenced = {});
     const std::string& filterString() const { return state_.filterStr; }
 
     void setLineDash(const std::vector<float>& segments);
@@ -558,6 +564,8 @@ private:
     // identity matrix so the filter's lengths are canvas pixels.
     void replayThroughFilter(CanvasCmd& cmd, const gfx::FilterRef& filter);
     void drawList();
+    /// Black behind all of the surface, whatever canvas_ clips to.
+    void backWithBlack();
     void put(const CanvasCmd& cmd);
     void writePuts();
     /// `cmd` was replayed: it goes to kept_, or starts it anew.
@@ -601,6 +609,7 @@ private:
     std::unordered_set<uint64_t> keptImages_;
     uint64_t keptPixels_ = 0;   // of those
     bool preferRaster_ = false;
+    bool opaque_ = false;       // see setOpaque()
     // The GPU refused a surface of this size (past the device's image limit):
     // the canvas stays in memory at it rather than asking again every frame.
     bool gpuRefused_ = false;

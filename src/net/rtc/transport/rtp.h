@@ -1,6 +1,6 @@
 #pragma once
 // RTP packets (RFC 3550) with header extensions (RFC 8285), and the RTCP
-// packets that go with them (RFC 3550, 4585, 5104).
+// packets that go with them (RFC 3550, 3611, 4585, 5104).
 
 #include "net/rtc/transport/wire.h"
 
@@ -27,6 +27,7 @@ struct RtpPacket {
     std::vector<uint32_t> csrcs;
     std::vector<RtpExtension> extensions;
     ByteView payload;
+    ByteView dependencies;  // the extension of that name; whoever knows its id sets it
 
     static std::optional<RtpPacket> parse(ByteView packet);
     ByteBuffer write() const;
@@ -78,7 +79,21 @@ struct KeyFrameRequest {
     uint32_t media = 0;
 };
 
-using RtcpItem = std::variant<SenderReport, ReceiverReport, SourceDescription, Goodbye, Nack, KeyFrameRequest>;
+/// Of an extended report (RFC 3611): the time at an end that receives, and the
+/// answer to it, by which that end learns the round trip.
+struct ReceiverTime {
+    uint32_t ssrc = 0;
+    uint64_t ntp = 0;
+};
+struct ReceiverTimeAnswer {
+    uint32_t ssrc = 0;  // who answers
+    uint32_t to = 0;
+    uint32_t last = 0;   // the middle of that time
+    uint32_t since = 0;  // in 1/65536 s
+};
+
+using RtcpItem = std::variant<SenderReport, ReceiverReport, SourceDescription, Goodbye, Nack, KeyFrameRequest, ReceiverTime,
+                              ReceiverTimeAnswer>;
 
 /// The items of a compound packet. Kinds not above are passed over; nullopt
 /// when the packet is not well formed.

@@ -17,6 +17,10 @@ namespace {
 
 constexpr int kMusicKbps = 64;   // from here on Opus is not asked to think of speech
 
+video::Codec encoderOf(const std::string& codec) {
+    return codec == "H264" ? video::Codec::H264 : codec == "VP9" ? video::Codec::VP9 : video::Codec::VP8;
+}
+
 video::CallPicturesOut picturesOut(const std::shared_ptr<MediaSender>& out, const std::string& codec) {
     const std::shared_ptr<SendAdvice> advice = out->advice;
     video::CallPicturesOut to;
@@ -78,7 +82,7 @@ RtcSending::RtcSending(std::shared_ptr<MediaSender> out, const std::string& code
     out_->advice->setEncodings(std::move(encodings));
     out_->advice->keyFrames = ~0u;
     encoder_ = std::make_unique<video::CodecSession>(codec == "opus" ? video::callOpusWork(speech, soundOut(out_))
-                                                                     : video::callLayersWork(codec == "VP8", picturesOut(out_, codec)));
+                                                                     : video::callLayersWork(encoderOf(codec), picturesOut(out_, codec)));
 }
 
 RtcSending::~RtcSending() = default;

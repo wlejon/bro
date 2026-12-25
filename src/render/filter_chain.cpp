@@ -36,8 +36,8 @@ Node shadow(float dx, float dy, float sx, float sy, bromath::Color c, gfx::Filte
 
 } // namespace
 
-gfx::FilterRef cssFilter(std::span<const CssFilterParams> filters) {
-    gfx::FilterRef out;
+gfx::FilterRef cssFilter(std::span<const CssFilterParams> filters, gfx::FilterRef in) {
+    gfx::FilterRef out = std::move(in);
     for (const CssFilterParams& f : filters) {
         const float v = f.a;
         switch (f.kind) {
@@ -245,15 +245,15 @@ gfx::ImageRef imageOf(std::span<const float> v, int w, int h) {
 } // namespace
 
 gfx::FilterRef svgFilter(std::span<const SvgFilterPrimitive> prims, std::span<const float> data,
-                         const gfx::Rect& region) {
+                         const gfx::Rect& region, gfx::FilterRef source) {
     // SourceAlpha has no colour, so it is in every space.
-    const gfx::FilterRef sourceAlpha = colorMatrix({0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0}, nullptr);
+    const gfx::FilterRef sourceAlpha = colorMatrix({0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0}, source);
     std::vector<SvgNode> nodes;
     nodes.reserve(prims.size());
     auto input = [&](int16_t idx, bool linear) -> gfx::FilterRef {
         if (idx == SvgFilterPrimitive::kSourceAlpha) return sourceAlpha;
         if (idx >= 0 && size_t(idx) < nodes.size()) return inSpace(nodes[size_t(idx)], linear);
-        return inSpace(SvgNode{}, linear);
+        return inSpace(SvgNode{.filter = source}, linear);
     };
     auto dataOf = [&](const SvgFilterPrimitive& p) -> std::span<const float> {
         if (p.dataOffset >= data.size()) return {};

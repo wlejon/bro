@@ -222,6 +222,7 @@ private:
         uint32_t style = 0;
         readUint(x_.attr("s"), style);
         const std::string_view type = x_.attr("t");
+        const bool dynamic = !x_.attr("cm").empty();  // its formula spills
         value_.clear();
         bool inValue = false, hasValue = false, formula = false, inlined = false;
         std::string fText, fRef;
@@ -267,7 +268,7 @@ private:
             err = "cell " + cellName(r, c) + " holds '" + value_.substr(0, 40) + "', which is not a value of its type";
             return false;
         }
-        if (formula) setFormula(r, c, std::move(fText), fType, fShared, fRef);
+        if (formula) setFormula(r, c, std::move(fText), fType, fShared, fRef, dynamic);
         return true;
     }
 
@@ -301,7 +302,7 @@ private:
     }
 
     void setFormula(uint32_t r, uint32_t c, std::string text, std::string_view type, std::string_view shared,
-                    const std::string& ref) {
+                    const std::string& ref, bool dynamic) {
         if (type == "dataTable") return;  // a what-if table; its values stay
         if (type == "shared") {
             uint32_t si = 0;
@@ -325,7 +326,8 @@ private:
                     (uint64_t{a.r1 - a.r0} + 1) * (uint64_t{a.c1 - a.c0} + 1) <= 4'000'000) {
             a.sheet = index_;
             f.area = a;
-            f.array = true;
+            f.array = !dynamic;
+            f.spills = dynamic;
         }
         sheet_.formulas.push_back(std::move(f));
         sheet_.at(r, c).formula = static_cast<uint32_t>(sheet_.formulas.size());
@@ -335,7 +337,7 @@ private:
     void arrays() {
         for (size_t i = 0; i < sheet_.formulas.size(); ++i) {
             const Formula& f = sheet_.formulas[i];
-            if (!f.array || f.area.single()) continue;
+            if (!(f.array || f.spills) || f.area.single()) continue;
             for (uint32_t r = f.area.r0; r <= f.area.r1 && r < sheet_.rows.size(); ++r)
                 for (Cell& cell : sheet_.rows[r].cells)
                     if (f.area.holds(r, cell.col) && !cell.formula) cell.formula = static_cast<uint32_t>(i + 1);
@@ -415,6 +417,10 @@ void SheetWriter::sheetData(uint32_t s, std::string& out) {
             }
             const Formula* f = c.formula ? &sheet.formulas[c.formula - 1] : nullptr;
             const bool anchor = f && f->row == r && f->col == c.col && formulaFits(book_, f->text);
+            if (anchor && f->spills && dynamic) {
+                out += " cm=\"" + std::to_string(dynamic) + "\"";
+                spilled = true;
+            }
             switch (c.kind) {
                 case CellKind::String: out += anchor ? " t=\"str\"" : " t=\"s\""; break;
                 case CellKind::Bool: out += " t=\"b\""; break;

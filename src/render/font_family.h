@@ -6,6 +6,7 @@
 // -----------------------------------------------------------------------------
 
 #include "gfx/font.h"
+#include "render/face_dress.h"
 #include "render/page_face.h"
 
 #include <memory>
@@ -27,7 +28,10 @@ struct CustomFontFace {
 };
 // A page's faces, in the order they were declared. Never changed once shared:
 // a face that arrives or goes makes another list.
-using FontFaceList = std::vector<CustomFontFace>;
+struct FontFaceList {
+    std::vector<CustomFontFace> faces;
+    FamilyRulesRef rules;   // null: none
+};
 using FontFaces = std::shared_ptr<const FontFaceList>;
 
 // The face CSS font matching picked, plus what is to be synthesized because no
@@ -42,6 +46,8 @@ struct CustomFontMatch {
     // The others that match as well, the nearest first: together they are the
     // one face, each with the characters of its unicode-range.
     std::vector<const CustomFontFace*> others;
+    // So many of them, declared later than `face`, come before it.
+    std::size_t ahead = 0;
 };
 
 // CSS Fonts 4 §5.2 font matching over the faces declared for `family`

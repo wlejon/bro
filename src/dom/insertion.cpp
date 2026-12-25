@@ -100,7 +100,25 @@ void insertUnder(Node* parent, Node* n, Node* before) {
     }
     Document* doc = parent->document();
     if (n->document() != doc) doc->adoptNode(n);
+    n->setTemplateCopy(false);
     doc->insertTopLevel(n, before);
+}
+
+void moveUnder(Node* parent, Node* n, Node* before) {
+    Document* doc = n->document();
+    if (!doc) {
+        insertUnder(parent, n, before);
+        return;
+    }
+    // Its ancestors match :focus-within before, and others after.
+    Element* focused = doc->activeElement();
+    if (focused == doc->body()) focused = nullptr;
+    doc->markFocusAround(focused);
+    doc->setMovingNode(true);
+    insertUnder(parent, n, before);
+    doc->setMovingNode(false);
+    doc->markFocusAround(focused);
+    if (n->nodeType() == NodeType::Element) static_cast<Element*>(n)->markDirty();
 }
 
 Node* siblingAfter(const Node* n) {

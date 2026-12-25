@@ -360,7 +360,9 @@ gif.addViewportFrame();
 // a capture, a graph's or a peer connection's (docs/webrtc-api.js), its first
 // picture track and all of its sound tracks. duration is Infinity, there is no
 // seeking, and it has 'ended' when the last of its tracks has. A paused one shows
-// its first picture. null takes it off again, and src has its turn.
+// its first picture. null takes it off again, and src has its turn. A
+// MediaSource, the handle of a Worker's (docs/media-source-api.js) and a Blob are
+// taken too, and play as they would by a URL; currentSrc is '' then.
 //
 // A src attribute present at parse time loads immediately (metadata + first
 // frame are primed synchronously, so videoWidth/duration are readable right
@@ -606,8 +608,16 @@ v.playbackRate = 2.0;
 // Attribute-reflected flags:
 // v.autoplay, reflects the attribute only; the engine does NOT auto-start
 //              playback. Call v.play() explicitly (e.g. on 'canplaythrough').
-// v.controls, reflected only; no built-in control chrome is rendered.
-//              Build controls in the DOM and drive play()/pause().
+// v.controls, reflects the attribute, with which the element has a bar at its
+//              bottom: play, the time, a slider, the sound, and for a <video>
+//              the subtitles (a menu of its 'subtitles' and 'captions' tracks)
+//              and full screen. Over a video that plays it goes 3 s after the
+//              pointer last moved; subtitles are drawn above it. A press on
+//              the picture plays and pauses. Focused, by a press or Tab, the
+//              element takes Space, the arrows (5 s, a tenth of the volume)
+//              and Escape. A listener of the page that calls
+//              preventDefault() keeps the press or key from the controls. An
+//              <audio> is the bar alone, 300 by 54 unless CSS says otherwise.
 // v.loop, reflects the `loop` attribute; ASSIGN IT FROM SCRIPT
 //              (v.loop = true) to actually arm pipeline looping, the setter
 //              is what forwards the flag to the pipeline, so a markup-only

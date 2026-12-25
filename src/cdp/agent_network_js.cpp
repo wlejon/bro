@@ -357,6 +357,20 @@ methods['Network.getResponseBody'] = async (p) => {
   if (isText(entry.mime)) return { body: new TextDecoder().decode(entry.body), base64Encoded: false };
   return { body: native.base64(entry.body), base64Encoded: true };
 };
+// As the page would fetch it, its permissions included; the page's own events
+// say nothing of it.
+methods['Network.loadNetworkResource'] = async (p) => {
+  if (!p.url) throw new CdpError('Invalid parameters: url is a string', -32602);
+  try {
+    if (config.offline) throw new Refused('InternetDisconnected');
+    const response = await pageFetch(absolute(p.url));
+    const stream = native.stream(new Uint8Array(await response.arrayBuffer()));
+    return { resource: { success: response.ok, httpStatusCode: response.status, stream, headers: headersJson(response.headers) } };
+  } catch (e) {
+    const offline = e instanceof Refused;
+    return { resource: { success: false, netError: offline ? -106 : -2, netErrorName: offline ? e.netError : 'net::ERR_FAILED' } };
+  }
+};
 methods['Network.getRequestPostData'] = (p) => {
   const entry = requestOf(p.requestId);
   if (entry.postData === undefined) throw new CdpError('No post data available for the request');

@@ -122,7 +122,7 @@ public:
     bool drawTextBlob(const TextBlob* blob, float x, float y,
                       bromath::Color color, float blur) override;
 
-    gfx::Canvas* canvas() override { return canvas_ ? &*canvas_ : nullptr; }
+    gfx::Canvas* canvas() override { return canvas_; }
 
 protected:
     /// Draw into `list`, which is to be empty, until finishCanvas().
@@ -130,7 +130,8 @@ protected:
     /// Every save undone; the list drawn into, or null when there was none.
     std::unique_ptr<gfx::DisplayList> finishCanvas();
 
-    std::optional<gfx::Canvas> canvas_;
+    // What is drawn on: startCanvas()'s, or one a subclass was given. Null: nothing.
+    gfx::Canvas* canvas_ = nullptr;
     // The save count restore()/resetClip() stop at: 2 while a damage clip is held.
     int minSaveCount_ = 1;
 
@@ -165,6 +166,7 @@ private:
                    bromath::Color color, bool inset);
 
     std::unique_ptr<gfx::DisplayList> list_;
+    std::optional<gfx::Canvas> own_;   // startCanvas()'s
     std::unordered_map<FontKey, gfx::Font, FontKeyHash> fonts_;
     // Private and unshared: that is what keeps the data plane lock-free here.
     FontFallbackCache fallbackCache_;

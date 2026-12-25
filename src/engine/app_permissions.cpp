@@ -265,6 +265,12 @@ void AppPermissions::configureDenied(std::string appName) {
     asker_ = nullptr;
 }
 
+void AppPermissions::lockDenied() {
+    std::lock_guard<std::mutex> lock(mu_);
+    lockedDenied_ = true;
+    asker_ = nullptr;
+}
+
 AppPermissions::Judgement AppPermissions::judge(std::string_view cap) const {
     if (lockedDenied_) return {GrantState::Denied, "the app was stopped"};
     const Capability* c = findCapability(cap);

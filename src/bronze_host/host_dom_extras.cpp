@@ -13,7 +13,7 @@
 //                                       registered (a reload brings a new one)
 //   caretFromPoint(x, y)                {node, offset, control} or null
 //   pixel(x, y)                         the window's colour there, 0xRRGGBB, or null
-//   parseHTMLUnsafe(html)               a new document
+//   parseHTMLUnsafe(html, options)      a new document
 //   treeVersion(node)                   a number that differs once the node's
 //                                       document has been changed
 //   isNode, following, position...      js/traversal.js's (host_traversal.cpp)
@@ -27,6 +27,7 @@
 #include "bronze_host/host_node.h"
 #include "bronze_host/host_range.h"
 #include "bronze_host/host_runtime.h"
+#include "bronze_host/host_sanitizer.h"
 #include "bronze_host/host_trusted_types.h"
 #include "bronze_host/host_values.h"
 
@@ -226,8 +227,12 @@ void installDomExtrasHooks() {
     });
 
     b.def("parseHTMLUnsafe", 1, [](Value, std::span<const Value> a) -> Value {
-        dom::Document* doc =
-            parseIntoNewDocument(trustedSinkText(argAt(a, 0), TrustedKind::Html, "Document parseHTMLUnsafe"));
+        const std::string html = trustedSinkText(argAt(a, 0), TrustedKind::Html, "Document parseHTMLUnsafe");
+        if (hasSanitizerOption(argAt(a, 1))) {
+            const ev::Persistent text(ev::fromUtf8(html));
+            return setHtmlThroughSanitizer(ev::null(), text.get(), argAt(a, 1));
+        }
+        dom::Document* doc = parseIntoNewDocument(html);
         dom::attachDeclarativeShadowRoots(doc);
         doc->setContentType("text/html");
         return hostDocumentValue(doc);

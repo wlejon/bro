@@ -5,6 +5,7 @@
 #include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_element.h"
+#include "bronze_host/host_page_options.h"
 #include "bronze_host/host_printing.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
@@ -87,13 +88,17 @@ bool save(const std::string& path, const std::string& bytes) {
 
 // ---- Options ------------------------------------------------------------------
 
-[[noreturn]] void refuse(const std::string& what) { ev::throwTypeError("bro.pdf.print: " + what); }
+constexpr const char* kPrint = "bro.pdf.print";
 
-float lengthOf(Value v, const char* what) {
+[[noreturn]] void refuse(const std::string& what, const char* who = kPrint) { ev::throwTypeError(std::string(who) + ": " + what); }
+
+bool given(Value v) { return !v.isUndefined() && !v.isNull(); }
+
+float lengthOf(Value v, const char* what, const char* who) {
     float px = NAN;
     if (v.isNumber()) px = float(v.asNumber());
     else if (ev::isString(v) && !writer::lengthPx(ev::toUtf8(v), 0, 16, px)) px = NAN;
-    if (!std::isfinite(px) || px < 0 || px > 20000) refuse(std::string(what) + " is not a length");
+    if (!std::isfinite(px) || px < 0 || px > 20000) refuse(std::string(what) + " is not a length", who);
     return px;
 }
 
@@ -104,12 +109,12 @@ std::vector<std::string> wordsOf(const std::string& text) {
     return out;
 }
 
-void readSize(Value v, writer::PageDefaults& page) {
+void readSize(Value v, writer::PageDefaults& page, const char* who) {
     page.forceSize = true;
     if (ev::isObject(v)) {
         ev::Persistent size(v);
-        page.width = lengthOf(ev::getProperty(size.get(), "width"), "size.width");
-        page.height = lengthOf(ev::getProperty(size.get(), "height"), "size.height");
+        page.width = lengthOf(ev::getProperty(size.get(), "width"), "size.width", who);
+        page.height = lengthOf(ev::getProperty(size.get(), "height"), "size.height", who);
     } else {
         std::vector<float> lengths;
         bool named = false, landscape = false;
@@ -121,41 +126,41 @@ void readSize(Value v, writer::PageDefaults& page) {
             else if (w == "portrait") landscape = false;
             else if (writer::paperSize(w, page.width, page.height)) named = true;
             else if (writer::lengthPx(w, 0, 16, px)) lengths.push_back(px);
-            else refuse("no paper size \"" + w + "\"");
+            else refuse("no paper size \"" + w + "\"", who);
         }
         if (!lengths.empty()) {
             page.width = lengths[0];
             page.height = lengths.size() > 1 ? lengths[1] : lengths[0];
         } else if (!named && !landscape) {
-            refuse("size is a paper's name, or two lengths");
+            refuse("size is a paper's name, or two lengths", who);
         }
         if (landscape && page.width < page.height) std::swap(page.width, page.height);
     }
-    if (page.width < 48 || page.height < 48) refuse("the page is too small");
+    if (page.width < 48 || page.height < 48) refuse("the page is too small", who);
 }
 
-void readMargins(Value v, std::array<float, 4>& margins) {
+void readMargins(Value v, std::array<float, 4>& margins, const char* who) {
     std::vector<float> m;
     if (hostIsArray(v)) {
         ev::Persistent list(v);
         const double n = ev::toDouble(ev::getProperty(list.get(), "length"));
-        for (uint32_t i = 0; i < 4 && i < n; ++i) m.push_back(lengthOf(ev::getElement(list.get(), i), "margins"));
+        for (uint32_t i = 0; i < 4 && i < n; ++i) m.push_back(lengthOf(ev::getElement(list.get(), i), "margins", who));
     } else if (ev::isObject(v)) {
         ev::Persistent sides(v);
         for (const char* side : {"top", "right", "bottom", "left"}) {
             const Value s = ev::getProperty(sides.get(), side);
-            m.push_back(ev::isUndefined(s) ? 0.0f : lengthOf(s, "margins"));
+            m.push_back(ev::isUndefined(s) ? 0.0f : lengthOf(s, "margins", who));
         }
     } else if (ev::isString(v)) {
         for (const std::string& w : wordsOf(ev::toUtf8(v))) {
             float px = 0;
-            if (!writer::lengthPx(w, 0, 16, px) || px < 0) refuse("margins are lengths");
+            if (!writer::lengthPx(w, 0, 16, px) || px < 0) refuse("margins are lengths", who);
             m.push_back(px);
         }
     } else {
-        m.push_back(lengthOf(v, "margins"));
+        m.push_back(lengthOf(v, "margins", who));
     }
-    if (m.empty() || m.size() > 4) refuse("margins are one to four lengths");
+    if (m.empty() || m.size() > 4) refuse("margins are one to four lengths", who);
     // As CSS has them: top, right, bottom, left.
     margins = {m[0], m.size() > 1 ? m[1] : m[0], m.size() > 2 ? m[2] : m[0],
                m.size() > 3 ? m[3] : m.size() > 1 ? m[1] : m[0]};
@@ -186,9 +191,7 @@ std::string pdfDate(Value v) {
 
 writer::PrintOptions standard() {
     writer::PrintOptions o;
-    o.page.width = 816;   // Letter
-    o.page.height = 1056;
-    o.page.margins = {48, 48, 48, 48};
+    readPageOptions(ev::undefined(), o.page, kPrint);
     return o;
 }
 
@@ -197,16 +200,7 @@ writer::PrintOptions readOptions(Value v, std::string& path) {
     if (!ev::isObject(v)) return o;
     ev::Persistent from(v);
     const auto get = [&](const char* name) { return ev::getProperty(from.get(), name); };
-    const auto given = [](Value value) { return !value.isUndefined() && !value.isNull(); };
-    if (const Value x = get("size"); given(x)) readSize(x, o.page);
-    if (const Value x = get("landscape"); given(x) && ev::toBool(x)) {
-        o.page.landscape = true;
-        if (o.page.width < o.page.height) std::swap(o.page.width, o.page.height);
-    }
-    if (const Value x = get("margins"); given(x)) {
-        readMargins(x, o.page.margins);
-        o.page.forceMargins = true;
-    }
+    readPageOptions(from.get(), o.page, kPrint);
     if (const Value x = get("dpi"); given(x)) {
         if (!x.isNumber() || !(x.asNumber() >= 36 && x.asNumber() <= 1200)) refuse("dpi is a number from 36 to 1200");
         o.dpi = float(x.asNumber());
@@ -323,6 +317,24 @@ Value windowPrintFn(Value, std::span<const Value>) {
 }
 
 }  // namespace
+
+void readPageOptions(Value options, writer::PageDefaults& page, const char* who) {
+    page = {};
+    page.width = 816;   // Letter
+    page.height = 1056;
+    page.margins = {48, 48, 48, 48};
+    if (!ev::isObject(options)) return;
+    const ev::Persistent from(options);
+    if (const Value x = ev::getProperty(from.get(), "size"); given(x)) readSize(x, page, who);
+    if (const Value x = ev::getProperty(from.get(), "landscape"); given(x) && ev::toBool(x)) {
+        page.landscape = true;
+        if (page.width < page.height) std::swap(page.width, page.height);
+    }
+    if (const Value x = ev::getProperty(from.get(), "margins"); given(x)) {
+        readMargins(x, page.margins, who);
+        page.forceMargins = true;
+    }
+}
 
 bool printDocument(dom::Document& doc, const pdf::write::PrintOptions& options, std::string& bytes, std::string& error) {
     tellPage("beforeprint");

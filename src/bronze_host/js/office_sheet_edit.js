@@ -58,20 +58,24 @@
         .replace(/(<formula[12]?(?:\s[^>]*)?>)([^<]*)(<\/formula[12]?>)/g, (m, a, text, b) => a + esc(f(plain(text))) + b)
         .replace(/<cfvo\b[^>]*>/g, (m) => /\stype="formula"/.test(m) ? m.replace(/(\sval=")([^"]*)/, (x, a, text) => a + esc(f(plain(text)))) : m);
     const rangesOf = (sqref) => sqref.split(/\s+/).map((r) => parseRef(r)).filter((a) => a);
-    const sqrefOf = (xml) => (/\ssqref="([^"]*)"/.exec(xml) || ['', ''])[1];
+    const SQREF = /(\ssqref=")([^"]*)/;
+    // The same in an extension: <xm:f> and <xm:sqref>.
+    const inExtension = (xml, f) => xml.replace(/(<(?:[\w.-]+:)?f>)([^<]*)(<\/(?:[\w.-]+:)?f>)/g, (m, a, text, b) => a + esc(f(plain(text))) + b);
+    const SQREF_IN = /(<(?:[\w.-]+:)?sqref>)([^<]*)/;
 
     // A conditional format or a validation of the sheet that changes; null when
     // nothing is left of it. Its formulas are as for its first cell, so where that
     // one goes they are put as for the next.
-    const ruleMoved = (xml, s, name) => {
-        const areas = rangesOf(sqrefOf(xml)), left = areas.filter((a) => moved(s, a));
+    const ruleMoved = (xml, s, name, sqref = SQREF, inside = inFormulas) => {
+        const areas = rangesOf((sqref.exec(xml) || ['', '', ''])[2]), left = areas.filter((a) => moved(s, a));
         if (!left.length) return null;
         const lead = left[0], first = areas[0], start = ends(s, lead)[0];
         const gone = !s.insert && within(s, lead) && start >= s.at && start < s.at + s.count ? s.at + s.count - start : 0;
         const dr = lead.r0 - first.r0 + (s.rows ? gone : 0), dc = lead.c0 - first.c0 + (s.rows ? 0 : gone);
-        return inFormulas(xml, (t) => shifted(s, dr || dc ? office.moveFormula(t, dr, dc) : t, name, true))
-            .replace(/(\ssqref=")[^"]*/, (m, a) => a + left.map((x) => areaName(moved(s, x))).join(' '));
+        return inside(xml, (t) => shifted(s, dr || dc ? office.moveFormula(t, dr, dc) : t, name, true))
+            .replace(sqref, (m, a) => a + left.map((x) => areaName(moved(s, x))).join(' '));
     };
+    const extMoved = (xml, s, name) => P.extRules(xml, 'conditionalFormatting|dataValidation|sparkline|ignoredError|protectedRange', (m) => ruleMoved(m, s, name, SQREF_IN, inExtension) || '');
 
     // Page breaks, protected ranges and the like, kept as XML.
     const breaksMoved = (xml, s) => {
@@ -146,9 +150,15 @@
     const filePivots = (sheet) => {
         const file = sheet._part && sheet._book._file;
         return !file ? [] : file.rels(sheet._part).filter((r) => r.type === 'pivotTable' && !r.external && file.has(r.target)).map((r) => {
-            const ref = kid(file.xml(r.target), 'location'), area = ref && parseRef(ref.attrs.ref);
-            return { part: r.target, area: area ? through(sheet, area) : null };
+            const root = file.xml(r.target), ref = kid(root, 'location'), area = ref && parseRef(ref.attrs.ref);
+            return { part: r.target, name: root.attrs.name, area: area ? through(sheet, area) : null };
         });
+    };
+    // The slicers and timelines that sift pivots of a sheet of the file: of all, or of those named.
+    const sifters = (sheet, names) => {
+        const file = sheet._part && sheet._book._file;
+        return !file ? [] : file.rels(file.main('save')).filter((r) => /^(slicer|timeline)Cache$/.test(r.type) && !r.external && file.has(r.target)).map((r) => file.xml(r.target))
+            .filter((root) => kids(root).filter((n) => /(^|:)pivotTables$/.test(n.name)).flatMap((n) => kids(n)).some((p) => Number(p.attrs.tabId) === sheet._id && (!names || names.includes(p.attrs.name)))).map((root) => root.attrs.name);
     };
 
     // ---- what names cells from elsewhere ----------------------------------------------------------
@@ -195,6 +205,7 @@
                 return lost(next) ? asValues(sheet, o) : next;
             });
             const rules = sheet === except ? null : sheet._rules.map((x) => inFormulas(x, g)), validations = sheet === except ? null : sheet._validations.map((x) => inFormulas(x, g));
+            const ext = sheet === except ? null : sheet._ext.map((x) => inExtension(x, g));
             const links = new Map([...sheet._links].map(([at, to]) => [at, linkTo(to, g)]));
             const sources = (sheet._pivots || []).map((p) => {
                 const key = p.options.source ? 'source' : 'data', was = p.options[key];
@@ -202,7 +213,7 @@
             }).filter((x) => x && x.to !== x.was);
             sets.push(() => {
                 sheet._charts = charts;
-                if (rules) Object.assign(sheet, { _rules: rules, _validations: validations });
+                if (rules) Object.assign(sheet, { _rules: rules, _validations: validations, _ext: ext });
                 sheet._links = links;
                 for (const x of sources) x.p.options = { ...x.p.options, [x.key]: x.to };
                 // One whose source went stays as the cells it is.
@@ -419,11 +430,13 @@
             if (why) throw new RangeError(why);
             for (const m of this._merges) if (torn(s, m)) throw new Error("the merged cells '" + areaName(m) + "' would come apart; shift whole rows or columns, or unmerge them");
             const tables = this._tables.map((t) => ({ t, ...tableMoved(t, s) }));
-            const pivots = this._pivots || [];
-            for (const p of [...pivots.map((x) => x.drawn), ...filePivots(this).map((x) => x.area)]) if (p && cuts(s, p)) throw new Error("the pivot table in '" + areaName(p) + "' cannot be taken apart");
+            const pivots = this._pivots || [], ofFile = filePivots(this);
+            for (const p of [...pivots.map((x) => x.drawn), ...ofFile.map((x) => x.area)]) if (p && cuts(s, p)) throw new Error("the pivot table in '" + areaName(p) + "' cannot be taken apart");
+            const going = ofFile.filter((p) => p.area && !moved(s, p.area)).map((p) => p.name), sifted = going.length ? sifters(this, going) : [];
+            if (sifted.length) throw new Error("the pivot table '" + going[0] + "' would go, and the slicer '" + sifted[0] + "' needs it; hide its rows or columns instead");
             const filter = filterMoved(this._filter, s), rules = this._rules.map((x) => ruleMoved(x, s, name)).filter((x) => x), validations = this._validations.map((x) => ruleMoved(x, s, name)).filter((x) => x);
             const merges = this._merges.map((m) => moved(s, m)).filter((m) => m && (m.r0 !== m.r1 || m.c0 !== m.c1));
-            const kept = new Map(this._kept);
+            const kept = new Map(this._kept), ext = this._ext.map((x) => extMoved(x, s, name)).filter((x) => x);
             for (const [part, f] of [[s.rows ? 'rowBreaks' : 'colBreaks', all ? breaksMoved : null], ['protectedRanges', rangedMoved], ['ignoredErrors', rangedMoved]]) {
                 if (!f || !kept.has(part)) continue;
                 const xml = f(kept.get(part), s);
@@ -443,7 +456,7 @@
             for (const t of tables) if (!t.table || (t.gone && t.gone.length)) cells.dropTable(t.t.name, t.table ? t.gone : null);
             ask(false);
             others();
-            Object.assign(this, { _filter: filter, _rules: rules, _validations: validations, _merges: merges, _kept: kept, _anchors: anchors, _tables: tables.map((t) => t.table).filter((t) => t) });
+            Object.assign(this, { _filter: filter, _rules: rules, _validations: validations, _ext: ext, _merges: merges, _kept: kept, _anchors: anchors, _tables: tables.map((t) => t.table).filter((t) => t) });
             this._links = new Map([...this._links].map(([ref, to]) => [moved(s, needRef(ref)), to]).filter(([a]) => a).map(([a, to]) => [refName(a.r0, a.c0), to]));
             this._charts = this._charts.map((o) => placeMoved(s, o));
             this._images = this._images.map((o) => placeMoved(s, o));
@@ -550,7 +563,7 @@
 
     // ---- a workbook's states ------------------------------------------------------------------------
 
-    const LISTS = ['_merges', '_tables', '_charts', '_images', '_rules', '_validations'], MAPS = ['_cols', '_links', '_kept'], PLAIN = ['_name', '_frozen', '_filter', '_anchors', '_shifts', 'state'];
+    const LISTS = ['_merges', '_tables', '_charts', '_images', '_rules', '_validations', '_ext'], MAPS = ['_cols', '_links', '_kept'], PLAIN = ['_name', '_frozen', '_filter', '_anchors', '_shifts', 'state'];
     const stateOf = (s) => {
         const out = { _view: { ...s._view }, _pivots: (s._pivots || []).map((p) => [p, { ...p }]) };
         for (const k of LISTS) out[k] = s[k].slice();
@@ -570,6 +583,8 @@
         remove(which) {
             const s = which instanceof Sheet ? which : this.sheet(which), { name } = s;
             if (this.sheets.length === 1) return remove.call(this, s);
+            const [slicer] = sifters(s);
+            if (slicer) throw new Error("sheet '" + name + "' has a pivot table that the slicer '" + slicer + "' needs; hide the sheet instead: state = 'hidden'");
             this._calculated();
             const set = follow(this, (t, sheet) => sheet === s ? t : office.renameReferences(t, name, ''), s);
             set();

@@ -32,4 +32,9 @@ std::string computedAutoMinimum(const dom::Element* el, const htmlayout::css::Co
 // property that is not flow-relative.
 std::string physicalLonghand(std::string_view prop, const htmlayout::css::ComputedStyle& style);
 
+// One of SVG's properties (computed_svg.cpp), or `transform` where an SVG
+// element's attribute gives it. False when `value` stands as it is.
+bool computedSvgValue(const dom::Element* el, const std::string& prop, const std::string& value,
+                      const htmlayout::css::ComputedStyle& style, const char* pseudo, std::string& out);
+
 }  // namespace bro::layout

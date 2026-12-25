@@ -181,7 +181,7 @@ void DrawTraversal::paintTextMask(dom::Element* elem, float x, float y) {
 int DrawTraversal::beginPseudoEffects(dom::Element* host, const htmlayout::css::ComputedStyle& style, float bx, float by, float bw,
                                       float bh, dom::PseudoId pseudo) {
     int saved = 0;
-    if (const std::string t = boxTransform(host, style, bw, bh, pseudo); !t.empty()) {
+    if (const std::string t = depthPseudo_ ? std::string() : boxTransform(host, style, bw, bh, pseudo); !t.empty()) {
         bool is3D = false;
         const auto solid = buildElementTransform4x4(style, t, bx, by, bw, bh, 0, 0, 0, 0, 0, nullptr, is3D);
         renderer_->save();

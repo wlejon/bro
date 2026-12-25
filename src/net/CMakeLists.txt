@@ -15,6 +15,7 @@ add_library(bro_net STATIC
     rtc/media/call_media.cpp
     rtc/media/call_receive.cpp
     rtc/media/call_stats.cpp
+    rtc/media/dependency_descriptor.cpp
     rtc/media/fec.cpp
     rtc/media/frame_buffer.cpp
     rtc/media/frame_tap.cpp
@@ -24,6 +25,7 @@ add_library(bro_net STATIC
     rtc/media/tones.cpp
     rtc/media/twcc.cpp
     rtc/media/video_descriptor.cpp
+    rtc/media/video_units.cpp
     rtc/names.cpp
     rtc/session/data_transport.cpp
     rtc/session/jsep.cpp
@@ -31,6 +33,7 @@ add_library(bro_net STATIC
     rtc/session/jsep_create.cpp
     rtc/session/reassembly.cpp
     rtc/session/sctp_association.cpp
+    rtc/session/sctp_congestion.cpp
     rtc/session/sctp_packet.cpp
     rtc/session/sctp_receive.cpp
     rtc/session/sctp_transmit.cpp

@@ -85,4 +85,4 @@ function page(served) {
     return client;
 }
 
-module.exports = { launch, connect, page, until, fixture: path.resolve('tests/cdp/fixtures/app') };
+module.exports = { launch, connect, page, until, headless,fixture: path.resolve('tests/cdp/fixtures/app') };

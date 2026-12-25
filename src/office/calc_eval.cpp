@@ -453,7 +453,9 @@ Operand Calc::eval(const Expr& e, bool arrays) {
         case Expr::Kind::Number: return e.num;
         case Expr::Kind::Text: return Scalar::text(e.text);
         case Expr::Kind::Bool: return Scalar::boolean(e.num != 0);
-        case Expr::Kind::Error: return e.error;
+        case Expr::Kind::Error:
+            if (!e.text.empty()) kept_ = true;  // a name for something in another workbook
+            return e.error;
         case Expr::Kind::Missing: {
             Operand o;
             o.kind = Kind::Missing;

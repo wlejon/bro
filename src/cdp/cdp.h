@@ -40,8 +40,13 @@ struct Load {
 void request();
 bool requested();
 
+/// The same over the pipe this process was started with (cdp_pipe.h); false when
+/// there is none. As the run starts, before it opens a file.
+bool requestPipe();
+
 /// Serves on 127.0.0.1:`port` (0: any free port), and says where on stderr as
-/// Chrome does. False, with the reason logged, when it cannot.
+/// Chrome does; negative: over the pipe alone. False, with the reason logged,
+/// when it cannot.
 bool start(engine::Engine& engine, int port);
 
 /// Runs a headless page in real time until the run is interrupted or a client

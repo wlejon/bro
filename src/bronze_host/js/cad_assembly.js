@@ -147,7 +147,8 @@
 
         /**
          * Bodies and joints in a world of bro.dynamics: metres, the convex hull of each
-         * part as its shape (or the boxes given), z up turned to y up unless `up` is 'z'.
+         * part as its shape (or the boxes given; the box about it when it is too thin
+         * for a hull), z up turned to y up unless `up` is 'z'.
          */
         toDynamics(world, options) {
             const o = options || {}, k = num(o.scale, 0.001), bodies = {}, joints = {};
@@ -159,14 +160,22 @@
                 // About its centre of mass, which a body turns about.
                 const at = point(m, c), position = add(base.t, at, k);
                 const kg = s.mass(p.density).mass / 1000, common = { position, rotation: quaternion(m), mass: fixed.has(name) ? 0 : kg, friction: num(o.friction, 0.5), ...((o.bodies && o.bodies[name]) || {}) };
-                const boxes = o.boxes && o.boxes[name];
-                if (boxes) {
+                const boxed = (boxes) => {
                     const vol = boxes.reduce((v, b) => v + b.size[0] * b.size[1] * b.size[2], 0);
-                    bodies[name] = world.addCompound({ ...common, parts: boxes.map((b) => ({ center: sub(b.center, c).map((v) => v * k), half: b.size.map((v) => (v * k) / 2), mass: common.mass * ((b.size[0] * b.size[1] * b.size[2]) / vol) })) });
+                    return world.addCompound({ ...common, parts: boxes.map((b) => ({ center: sub(b.center, c).map((v) => v * k), half: b.size.map((v) => (v * k) / 2), mass: common.mass * ((b.size[0] * b.size[1] * b.size[2]) / vol) })) });
+                };
+                if (o.boxes && o.boxes[name]) {
+                    bodies[name] = boxed(o.boxes[name]);
                 } else {
                     const pts = s.mesh({ chord: len(s.bounds.size) / 200 }).positions, hull = new Float32Array(pts.length);
                     for (let i = 0; i < pts.length; i++) hull[i] = (pts[i] - c[i % 3]) * k;
-                    bodies[name] = world.addHull({ ...common, points: hull });
+                    try {
+                        bodies[name] = world.addHull({ ...common, points: hull });
+                    } catch (e) {
+                        // The solver makes no hull of what is thinner than some 5 mm, but it does make a box.
+                        const { min, max } = s.bounds;
+                        bodies[name] = boxed([{ center: min.map((v, i) => (v + max[i]) / 2), size: sub(max, min) }]);
+                    }
                 }
             }
             for (const j of this._joints.values()) {

@@ -2,6 +2,7 @@
 #include "engine/engine_impl.h"
 #include "engine/input_common.h"
 #include "engine/input_editable.h"
+#include "engine/caret_moves.h"
 #include "engine/edit_blocks.h"
 #include "platform/clipboard.h"
 #include "dom/document.h"
@@ -9,6 +10,7 @@
 #include "dom/range.h"
 #include "dom/selection.h"
 #include "dom/text_node.h"
+#include "dom/text_offsets.h"
 #include "engine/replaced_elements.h"
 #include "layout/control_text.h"
 #include "layout/el_input.h"
@@ -19,6 +21,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -367,17 +370,97 @@ ActiveTextControl activeTextControlOf(dom::Document* doc) {
     return out;
 }
 
+namespace {
+
+// The selection as an edit's target: a boundary beside a text is one in it.
+dom::TargetRange selectedTarget(dom::Element* host) {
+    dom::TargetRange out;
+    auto* sel = host->document() ? host->document()->selection() : nullptr;
+    const dom::Range* r = sel && sel->rangeCount() > 0 ? sel->getRangeAt(0) : nullptr;
+    if (!r || editableHostOf(r->startContainer()) != host || !inEditableHost(r->endContainer())) return out;
+    out = {r->startContainer(), r->startOffset(), r->endContainer(), r->endOffset()};
+    if (r->collapsed()) return out;
+    if (out.start->nodeType() == dom::NodeType::Element) {
+        const auto& kids = out.start->childNodes();
+        if (out.startOffset < static_cast<int>(kids.size()))
+            if (auto* t = edit::asText(deepestFirst(kids[static_cast<size_t>(out.startOffset)]))) {
+                out.start = t;
+                out.startOffset = 0;
+            }
+    }
+    if (out.end->nodeType() == dom::NodeType::Element && out.endOffset > 0) {
+        const auto& kids = out.end->childNodes();
+        if (out.endOffset <= static_cast<int>(kids.size()))
+            if (auto* t = edit::asText(deepestLast(kids[static_cast<size_t>(out.endOffset - 1)]))) {
+                out.end = t;
+                out.endOffset = static_cast<int>(t->length());
+            }
+    }
+    return out;
+}
+
+// What Backspace or Delete at a caret takes: a letter, a break, or what lies
+// between this line and the one beside it. The caret itself where there is
+// nothing to take.
+dom::TargetRange deleteTargetAt(const EditCaret& c, bool backward) {
+    const dom::TargetRange caret{c.node, c.offset, c.node, c.offset};
+    const bool within = c.text && (backward ? c.offset > 0 : c.offset < static_cast<int>(c.text->length()));
+    if (!within) {
+        dom::Node* beside = edit::leafBeside(c.host, {c.node, c.offset}, backward);
+        if (!beside) return caret;
+        if (edit::blockOf(beside, c.host) != edit::blockOf(c.node, c.host)) {
+            const edit::Place edge = backward ? edit::backOf(beside) : edit::frontOf(beside);
+            if (!edge.node) return caret;
+            return backward ? dom::TargetRange{edge.node, edge.offset, c.node, c.offset}
+                            : dom::TargetRange{c.node, c.offset, edge.node, edge.offset};
+        }
+    }
+    const EditDeleteTarget t = resolveDeleteTarget(c.node, c.offset, c.host, backward ? -1 : 1);
+    if (t.text) return {t.text, t.start, t.text, t.end};
+    if (t.remove && t.remove->parentNode()) {
+        const int at = indexInParent(t.remove);
+        return {t.remove->parentNode(), at, t.remove->parentNode(), at + 1};
+    }
+    return caret;
+}
+
+// The word before or after a caret; the caret itself where there is none.
+dom::TargetRange wordTargetAt(const EditCaret& c, htmlayout::layout::TextMetrics& metrics, bool backward) {
+    std::optional<float> column;
+    const edit::Place to = edit::moved(c.host->document(), metrics, c.host, {c.node, c.offset}, edit::Step::Word, !backward, column);
+    if (!to.node) return {c.node, c.offset, c.node, c.offset};
+    return backward ? dom::TargetRange{to.node, to.offset, c.node, c.offset}
+                    : dom::TargetRange{c.node, c.offset, to.node, to.offset};
+}
+
+}  // namespace
+
 bool editAllowed(dom::Element* el, const std::string& inputType, const std::string& data, bool typed) {
+    return editAllowed(el, inputType, data, EditTold(typed));
+}
+
+bool editAllowed(dom::Element* el, const std::string& inputType, const std::string& data, const EditTold& told) {
     if (!el) return false;
     const dom::ElementHandle keep(el->document(), el);
-    dom::InputEvent beforeEvt("beforeinput", /*bubbles=*/true, /*cancelable=*/true);
+    dom::InputEvent beforeEvt("beforeinput", /*bubbles=*/true, /*cancelable=*/!told.composing);
     beforeEvt.setInputType(inputType);
     beforeEvt.setData(data);
+    beforeEvt.setIsComposing(told.composing);
+    beforeEvt.setTransfer(told.transfer);
     beforeEvt.setIsTrusted(true);
+    // A text control's value is no part of the tree: it has no ranges.
+    if (!getElInput(el) && !getElTextarea(el)) {
+        dom::TargetRange r = told.target ? *told.target : selectedTarget(el);
+        if (r.start && r.end) {
+            r.startOffset = dom::nodeOffsetToUtf16(r.start, r.startOffset);
+            r.endOffset = dom::nodeOffsetToUtf16(r.end, r.endOffset);
+            beforeEvt.setTargetRanges({r});
+        }
+    }
     dom::dispatchDomEvent(el, beforeEvt);
     if (beforeEvt.defaultPrevented() || !keep.get()) return false;
-    if (!typed) return true;
-    dom::TextEvent textEvt(data);
+    if (!told.typed) return true;
+    dom::TextEvent textEvt(data.empty() ? "\n" : data);
     textEvt.setIsTrusted(true);
     dom::dispatchDomEvent(keep.get(), textEvt);
     return !textEvt.defaultPrevented() && keep.get();
@@ -395,12 +478,18 @@ bool Engine::Impl::editDeleteAtCaret(bool backward) {
         if (r.handled) applyKeyResult(tc.el, r);
         return r.handled;
     }
-    const EditCaret c = editCaretOf(document_.get());
-    if (!c) return false;
+    const EditCaret at = editCaretOf(document_.get());
+    if (!at) return false;
     const std::string inputType =
         backward ? "deleteContentBackward" : "deleteContentForward";
-    runEditableMutation(document_.get(), c.node, inputType, "",
+    const dom::TargetRange target = at.sel->isCollapsed() ? deleteTargetAt(at, backward) : selectedTarget(at.host);
+    EditTold told;
+    told.target = &target;
+    runEditableMutation(document_.get(), at.node, inputType, "",
         [&] {
+            // Where a listener left the caret.
+            const EditCaret c = editCaretOf(document_.get());
+            if (!c) return;
             auto* range = c.sel->getRangeAt(0);
             if (!range) return;
             if (!range->collapsed()) {
@@ -460,24 +549,63 @@ bool Engine::Impl::editDeleteAtCaret(bool backward) {
                 pruneAndMerge(c.host, caretNode, caretOff);
             if (caretNode) c.sel->collapse(caretNode, caretOff);
             undo.commit();
-        });
+        }, told);
     uiDirty_ = true;
     return true;
 }
 
-bool Engine::Impl::editInsertLineBreak() {
+bool Engine::Impl::editDeleteWord(bool backward) {
+    const EditCaret at = activeTextControlOf(document_.get()) ? EditCaret{} : editCaretOf(document_.get());
+    if (!at || !textMetrics_) return false;
+    if (!at.sel->isCollapsed()) return editDeleteAtCaret(backward);
+    const dom::TargetRange target = wordTargetAt(at, *textMetrics_, backward);
+    EditTold told;
+    told.target = &target;
+    runEditableMutation(document_.get(), at.node, backward ? "deleteWordBackward" : "deleteWordForward", "", [&] {
+        const EditCaret c = editCaretOf(document_.get());
+        if (!c) return;
+        const dom::TargetRange r = c.sel->isCollapsed() ? wordTargetAt(c, *textMetrics_, backward) : selectedTarget(c.host);
+        if (!r.start || !r.end || (r.start == r.end && r.startOffset == r.endOffset)) return;
+        EditUndoScope undo(editUndo_.get(), document_.get(), c.host, nullptr, DomUndoStack::Kind::Discrete);
+        const dom::NodeHandle<dom::Node> otherEnd(document_.get(), backward ? r.end : r.start);
+        c.sel->setRange(r.start, r.startOffset, r.end, r.endOffset);
+        editDeleteSelected();
+        // The inline element whose text all went goes too.
+        dom::Node* emptied = otherEnd.get();
+        if (emptied && emptied != c.sel->focusNode() && edit::asText(emptied) && edit::asText(emptied)->length() == 0) {
+            while (emptied->parentNode() && emptied->parentNode() != c.host && emptied->parentNode()->childNodes().size() == 1 &&
+                   !edit::isBlock(emptied->parentNode()))
+                emptied = emptied->parentNode();
+            if (emptied->parentNode()) emptied->parentNode()->removeChild(emptied);
+        }
+        dom::Node* node = c.sel->focusNode();
+        int offset = c.sel->focusOffset();
+        pruneAndMerge(c.host, node, offset);
+        if (node) c.sel->collapse(node, offset);
+        if (auto* text = edit::asText(node)) rebalanceAfterEdit(document_.get(), text, offset);
+        undo.commit();
+    }, told);
+    uiDirty_ = true;
+    return true;
+}
+
+bool Engine::Impl::editInsertLineBreak() { return editInsertLineBreak(/*typed=*/false); }
+
+bool Engine::Impl::editInsertLineBreak(bool typed) {
     if (const auto tc = activeTextControlOf(document_.get())) {
         if (!tc.editable || !tc.textarea) return false;
-        if (!editAllowed(tc.el, "insertLineBreak", "\n", /*typed=*/false)) return true;
+        if (!editAllowed(tc.el, "insertLineBreak", "\n", typed)) return true;
         auto r = tc.textarea->handleKeyDown(tc.el, platform::kc::Return, 0);
         if (r.handled) applyKeyResult(tc.el, r);
         return r.handled;
     }
-    const EditCaret c = editCaretOf(document_.get());
-    if (!c) return false;
-    runEditableMutation(document_.get(), c.node,
+    const EditCaret asked = editCaretOf(document_.get());
+    if (!asked) return false;
+    runEditableMutation(document_.get(), asked.node,
         "insertLineBreak", "\n",
         [&] {
+            const EditCaret c = editCaretOf(document_.get());
+            if (!c) return;
             EditUndoScope undo(editUndo_.get(), document_.get(), c.host,
                                nullptr, DomUndoStack::Kind::Discrete);
             auto* range = c.sel->getRangeAt(0);
@@ -505,7 +633,8 @@ bool Engine::Impl::editInsertLineBreak() {
                                     edit::indexOf(br) + 1 < static_cast<int>(kids.size()) ? kids[static_cast<size_t>(edit::indexOf(br) + 1)] : nullptr);
             }
             undo.commit();
-        });
+        },
+        typed);
     uiDirty_ = true;
     return true;
 }
@@ -523,11 +652,13 @@ bool Engine::Impl::editInsertTextAtSelection(const std::string& text, bool typed
         if (r.handled) applyKeyResult(tc.el, r);
         return r.handled;
     }
-    const EditCaret c = editCaretOf(document_.get());
-    if (!c) return false;
-    runEditableMutation(document_.get(), c.node,
+    const EditCaret asked = editCaretOf(document_.get());
+    if (!asked) return false;
+    runEditableMutation(document_.get(), asked.node,
         "insertText", text,
         [&] {
+            const EditCaret c = editCaretOf(document_.get());
+            if (!c) return;
             auto* r = c.sel->getRangeAt(0);
             if (!r) return;
             // Over a selection, several lines, or in a format chosen for what is typed next.

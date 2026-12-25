@@ -17,6 +17,20 @@ const browser = await chromium.connectOverCDP('http://127.0.0.1:9222');
 const page = browser.contexts()[0].pages()[0];
 ```
 
+### Started by the client
+
+`bro-headless` can also stand in for the browser a client starts itself. Name the app with `--app=<dir>`, or start the client in the app's folder:
+
+```js
+const browser = await chromium.launch({ executablePath: '/path/to/bro-headless', args: ['--app=../my-app'] });
+const page = await browser.newPage();
+await page.goto('bro://app/');
+```
+
+Playwright talks to it over file descriptors 3 and 4 (`--remote-debugging-pipe`), with no socket open. When the client goes, so does the app. With either debugging option, `bro-headless` takes `--window-size=W,H`, and ignores Chrome's other options and any it does not know. `--grant=net` gives the app a permission for the run, as `--grant net` does.
+
+In a test suite, set `launchOptions` to the same and `baseURL` to `bro://app/`. Tests that go to an `http:` address do not run: bro shows the app's folder, not a server's pages.
+
 ## Who may connect
 
 The endpoint is off unless the option is given. It listens on 127.0.0.1 only, refuses a request whose `Host` is not `localhost`, `127.0.0.1` or `[::1]`, and refuses any with a web `Origin` (Chrome's own `devtools://devtools` is let in). There is no password: a program running on this machine can connect, and what it evaluates runs with the app's permissions.
@@ -32,20 +46,22 @@ The endpoint is off unless the option is given. It listens on 127.0.0.1 only, re
 
 Sockets have a thread of their own. Every method runs on the page thread between frames, one after another. While a page loads, messages wait until its document is complete.
 
-There is one browser. The app's page is a tab with one page in it, and so is each secondary window, whether the app opened it (`window.open`, `bro.window.open`) or a client did (`Target.createTarget`, with `about:blank` or a page of the app). A page's `<iframe>`s and `<appview>`s are its frames, each with its own execution context. System panels are not listed.
+There is one browser. The app's page is a tab with one page in it, and so is each secondary window, whether the app opened it (`window.open`, `bro.window.open`) or a client did (`Target.createTarget`, with `about:blank`, a `data:` URL or a page of the app). A page's `<iframe>`s and `<appview>`s are its frames, each with its own execution context. System panels are not listed.
+
+A client can make browser contexts (`Target.createBrowserContext`, Playwright's `browser.newContext()`). The pages it opens in one are secondary windows whose cookies, `localStorage` and `sessionStorage` are neither the app's nor another context's. They are kept in a temporary folder, which goes with the context.
 
 ## What is there
 
 | Domain | Methods and events |
 |---|---|
-| Browser, Target | Version, window bounds, close, the geolocation permission; targets, attaching, auto-attach, discovery |
+| Browser, Target | Version, window bounds, close, the geolocation permission; targets, attaching, auto-attach, discovery, browser contexts |
 | Page | Frame tree, lifecycle events, navigate, reload, history, setting the document's content, new-document scripts, isolated worlds, layout metrics, screenshots (png, jpeg; clips; the whole page), screencasts, PDFs, file contents, `alert`, `confirm` and `prompt`, file choosers |
 | Runtime | `evaluate` (with top-level `await`), `callFunctionOn`, `getProperties`, previews, object groups, bindings, console calls and exceptions, the last 200 of them replayed on `enable` |
 | DOM | Tree, queries, attributes, editing, focus, boxes and quads, search, file inputs, mutation events |
 | CSS | Computed, matched, inherited and inline styles; style sheets' text |
 | Accessibility | Full and partial trees, queries by name and role |
 | Input | Mouse, wheel, keys, touch, inserted text, composition, drags (also of files, and with `setInterceptDrags`) |
-| Network | Requests of `fetch()` and `XMLHttpRequest` with bodies; the page's documents, scripts, sheets, images, fonts and media once each has loaded; WebSockets and their frames; extra headers; offline; cookies |
+| Network | Requests of `fetch()` and `XMLHttpRequest` with bodies; the page's documents, scripts, sheets, images, fonts and media once each has loaded; WebSockets and their frames; extra headers; offline; cookies; loading a resource as the page would |
 | Fetch | Pausing, continuing, changing, fulfilling and failing `fetch()` and `XMLHttpRequest`, at the request and the response, and the page's documents, scripts, sheets, images, fonts and media, at the request |
 | Emulation | Viewport, device scale (headless), media type, `prefers-*` and `forced-colors`, `navigator.userAgent` and `navigator.platform`, geolocation |
 | Debugger | Scripts and their text; breakpoints by URL, pattern and place, with conditions; stepping; pausing on exceptions; the stack, its scopes and `this`; evaluating in a frame and setting its variables |
@@ -76,7 +92,7 @@ While a client has `Page` enabled, `alert()`, `confirm()` and `prompt()` open no
 ## Where it differs from Chrome
 
 - **Isolated worlds share the page's globals.** Each has its own context id, but a page can see and change what a client puts on `globalThis` there.
-- **Navigation stays in the app.** `Page.navigate` takes `bro://app/...` URLs and `file:` URLs in the app's folder, which show as `bro://app/...`. An `http:` URL, or a file outside the folder, answers with `errorText`.
+- **Navigation stays in the app.** `Page.navigate` takes `bro://app/...` URLs and `file:` URLs in the app's folder, which show as `bro://app/...`. An `http:` URL, or a file outside the folder, answers with `errorText`. A page in a secondary window also takes `about:blank` and `data:` URLs; what a `data:` page runs has the app's permissions, and it is of the app's origin.
 - **`Page.setDocumentContent` keeps the page's globals and timers**, as `document.open()` does. The listeners on the window and the document go.
 - **`nodeId` and `backendNodeId` are the same number**, and a node keeps it until its document goes.
 - **What the engine loads for the page is intercepted at the request alone.** It can go on, go to another `url` (http, or a file of the app), be fulfilled or fail; other changes to the request are ignored, and a redirect is refused. While a document, script or sheet waits, only `Fetch` methods are answered. A module's own `import`s are not intercepted, nor is a page whose file does not exist. An image or media load goes on unasked when the page thread has been busy for five seconds.
@@ -95,19 +111,19 @@ While a client has `Page` enabled, `alert()`, `confirm()` and `prompt()` open no
 - **Precise coverage says whether a function ran**, not how often, and never by block. It covers what was compiled while a client had it on or had `Debugger` enabled, so start it and then reload. A page's classic scripts are counted as the one script they are compiled as.
 - **A trace is bro's own profile** as Chrome trace events (sampled calls and the parts of the frame), whatever categories were asked for.
 - **A heap snapshot's references have no names**, only what kind they are: bronze's heap does not say which property holds one.
-- **Cookies are the app page's own**, of the domain `app`. One for another site, or an HttpOnly one, is refused, and requests carry none.
+- **Cookies are the app's own**, of the domain `app`, or a browser context's. One for another site, or an HttpOnly one, is refused, and requests carry none.
 - **`Page.printToPDF` prints every page at scale 1, backgrounds included.** Page ranges, another scale, and header and footer templates answer an error; `@page` margin boxes make headers and footers.
 - **A screencast sends a frame when the picture has changed**, 20 a second at most, and waits once two are unacknowledged.
-- **There are no downloads**, and no second browser context.
+- **There are no downloads.**
+- **IndexedDB and service workers are shared by every browser context**, and a context cannot have a proxy.
 
 ### Pages in secondary windows
 
 - Such a page is as big as its window and does not scroll as a whole, so its screenshots show the window. `Emulation.setDeviceMetricsOverride` changes the window's size, not its scale.
 - Touches, drag events, screencasts and the accessibility tree are the app's own window's. Asked for in another, they answer an error.
 - The scripts, sheets, images, fonts and media the engine loads for it are told of, and intercepted, under the app's page. Its document and its own `fetch()` are told of under it.
-- Media emulation, extra headers and offline hold for every page.
 - Closing one closes its window. Closing the app's page, or `Browser.close`, ends the app. Loading the app's page again closes the others.
 
 ## The code
 
-`src/cdp/`: `cdp_server` is the sockets, `cdp_host` the sessions and method table, `cdp_*` a file for each group of domains, and `cdp_agent` with `agent_*_js.cpp` the script in each document's realm that answers for values and nodes. The agent is installed with the realm's globals, only when the option is given. Tests are in `tests/cdp/`.
+`src/cdp/`: `cdp_server` is the sockets, `cdp_pipe` the pipe, `cdp_host` the sessions and method table, `cdp_*` a file for each group of domains, and `cdp_agent` with `agent_*_js.cpp` the script in each document's realm that answers for values and nodes. The agent is installed with the realm's globals, only when the option is given. Tests are in `tests/cdp/`.

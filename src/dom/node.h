@@ -88,7 +88,14 @@ public:
 
     uint32_t nodeId() const { return id_; }
 
+    // The root of a copy of what a <template> holds, which belongs to no
+    // window (inTemplateContent, custom_registry.h) until it gets a parent or
+    // is adopted.
+    bool templateCopy() const { return templateCopy_; }
+    void setTemplateCopy(bool on) { templateCopy_ = on; }
+
 protected:
+    bool templateCopy_ = false;
     Node* parent_ = nullptr;
     Document* document_ = nullptr;
     // The children, read as a list. Changing them goes through edit(), which

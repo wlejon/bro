@@ -262,6 +262,7 @@
 
     // ---- posted, and cloned ------------------------------------------------
 
+    // (js/media_source.js adds MediaSourceHandle.)
     const CLASSES = { EncodedVideoChunk, EncodedAudioChunk, AudioData };
 
     // For a Worker's messages (host_worker_msg.cpp): a plain object that says it
@@ -333,6 +334,7 @@
 
     M.shared = {
         state, own, domError, report, fire, missing, dictionary, finite, whole, bytesOf, transferList, detach, tag, interleaved, made,
+        classes: CLASSES,
     };
     Object.assign(g, { VideoColorSpace, EncodedVideoChunk, EncodedAudioChunk, AudioData });
 })();

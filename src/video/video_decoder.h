@@ -109,6 +109,8 @@ void setChroma420(VideoFrame& out, const PlanarChroma& from, int depth, std::vec
 
 /// AV1, by dav1d. Null when it cannot start.
 std::unique_ptr<VideoDecoder> createAv1Decoder(const PictureColour& container);
+/// The same for a call: no picture waits for a later packet.
+std::unique_ptr<VideoDecoder> createCallAv1Decoder();
 
 /// What decodes a file's track on this machine: for VP9 and AV1 the GPU where it
 /// takes the stream (hw/hardware_decoder.h), else libvpx and dav1d; libvpx for

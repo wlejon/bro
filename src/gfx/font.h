@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 struct hb_face_t;
@@ -38,6 +39,14 @@ struct FontMetrics {
 /// baselines where they fall.
 enum class Hint : uint8_t { None, Slight, Full };
 
+/// The colours the glyphs of a face with colours of its own are drawn in.
+struct Palette {
+    static constexpr int kLight = -1, kDark = -2;   // its first for a background like that
+    int base = 0;                                   // of those in the font, or one of these
+    std::vector<std::pair<uint32_t, Color>> colors; // in place of the font's
+    bool plain() const { return base == 0 && colors.empty(); }
+};
+
 /// One face of a family. Everything here may be called from any thread.
 class Face {
 public:
@@ -54,6 +63,7 @@ public:
     /// unless the text asks otherwise: a page's face has them (font_adjusted.h).
     float sizeAdjust() const { return sizeAdjust_; }
     const std::string& features() const { return features_; }
+    const Palette& palette() const { return palette_; }
 
     /// 0 when it has none.
     virtual uint16_t glyph(char32_t c) const = 0;
@@ -86,6 +96,7 @@ protected:
     int unitsPerEm_ = 1000;
     float sizeAdjust_ = 1;
     std::string features_;
+    Palette palette_;
 
 private:
     const uint32_t id_;
@@ -112,6 +123,8 @@ public:
     virtual ~MoreFaces() = default;
     /// Null when none has it.
     virtual FaceRef faceWith(char32_t c) const = 0;
+    /// One that draws a character even where the font's own face has it, or null.
+    virtual FaceRef faceBefore(char32_t) const { return nullptr; }
 };
 #ifdef __APPLE__
 /// Whether CoreGraphics draws glyphs smoothed, which is a setting of the user's.

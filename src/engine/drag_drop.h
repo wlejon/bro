@@ -2,11 +2,17 @@
 
 #include "dom/node_handle.h"
 
+#include <functional>
+#include <string>
 #include <utility>
 
 namespace bro::dom { class Element; }
 
 namespace bro::engine {
+
+/// Whether text dropped on `el` goes into it: a text control that can be
+/// edited, or an editing host.
+bool takesDroppedText(dom::Element* el);
 
 /// HTML5 drag and drop between elements — the `draggable` attribute and the
 /// dragstart/drag/dragenter/dragover/dragleave/drop/dragend sequence.
@@ -18,8 +24,13 @@ public:
     /// A move while the button is held. Starts the drag once past the threshold.
     bool update(dom::Element* under, float x, float y, int buttons);
 
-    /// The button came up. Fires `drop` when the target accepted, then `dragend`.
-    bool finish(dom::Element* under, float x, float y);
+    /// What a drop the page left alone does with the drag's text.
+    using TakeText = std::function<void(dom::Element* target, const std::string& text)>;
+
+    /// The button came up. Fires `drop` when the target accepted, or takes
+    /// text and the drag has some; then `takeText`, unless the drop was
+    /// cancelled; then `dragend`.
+    bool finish(dom::Element* under, float x, float y, const TakeText& takeText = {});
 
     /// Drop everything (app reload, window loss, escape).
     void cancel();

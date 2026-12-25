@@ -425,8 +425,12 @@ void installHtmlInterfaces() {
         {g_htmlAnchorElementClass, "HTMLAnchorElement", [](ObjectBuilder& b) {
              decorateHyperlinkProto(b);
              decorateAnchorText(b);
+             decorateAttrElement(b, "interestForElement", "interestfor");
          }},
-        {g_htmlAreaElementClass, "HTMLAreaElement", decorateHyperlinkProto},
+        {g_htmlAreaElementClass, "HTMLAreaElement", [](ObjectBuilder& b) {
+             decorateHyperlinkProto(b);
+             decorateAttrElement(b, "interestForElement", "interestfor");
+         }},
         {g_htmlSpanElementClass, "HTMLSpanElement"},
         {g_htmlParagraphElementClass, "HTMLParagraphElement"},
         {g_htmlTableElementClass, "HTMLTableElement", decorateTableProto},

@@ -116,6 +116,20 @@ assert(kfs[1].opacity === '1' && kfs[0].opacity === '0',
 const half = div.animate([{ opacity: 0.5 }, { opacity: 1 }], 500);
 assert(half.effect.getKeyframes()[0].opacity === '0.5', 'fractional number value');
 
+const spaced = div.animate([{ backgroundColor: 'rgb(1,2,3)' }, {}], 500);
+assert(spaced.effect.getKeyframes()[0].backgroundColor === 'rgb(1, 2, 3)', 'values are written as CSS writes them');
+
+// A shadow tree's animations are listed by its root, not by the document.
+const shadowHost = document.body.appendChild(document.createElement('div'));
+const shadow = shadowHost.attachShadow({ mode: 'open' });
+const within = shadow.appendChild(document.createElement('div'));
+const hidden = within.animate({ opacity: [0, 1] }, 500);
+const onHost = shadowHost.animate({ opacity: [0, 1] }, 500);
+assert(shadow.getAnimations().length === 1 && shadow.getAnimations()[0] === hidden, 'ShadowRoot.getAnimations');
+assert(document.getAnimations().includes(onHost) && !document.getAnimations().includes(hidden),
+       'document.getAnimations leaves shadow trees out');
+shadowHost.remove();
+
 // A cancelled animation has no startTime and no local time.
 moved.cancel();
 assert(moved.startTime === null, 'cancelled: startTime null');

@@ -42,6 +42,9 @@ struct ListenerOptions {
     bool once = false;
     /// preventDefault() does nothing while the listener runs.
     bool passive = false;
+    /// Goes before the listeners the target has: an event handler that was
+    /// there first, as a written attribute, gets its listener only now.
+    bool first = false;
 };
 
 /// Opaque token for one registration. A default-constructed handle is "none"

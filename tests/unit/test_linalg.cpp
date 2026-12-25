@@ -248,7 +248,8 @@ void testEigen() {
     PROMISE("eigen", e.converged && apart(e.values, {known(1), known(2), known(3), known(4)}) < 1e-9, "masses missing: off by " + std::to_string(apart(e.values, {known(1), known(2), known(3), known(4)})));
     o.count = 30;
     e = eigenPairs(chain, &b, nullptr, o);
-    PROMISE("eigen", e.values.size() == 20 && std::fabs(e.values.back() - known(20)) < 1e-9, "20 masses have " + std::to_string(e.values.size()) + " eigenvalues");
+    PROMISE("eigen", e.values.size() == 20 && std::fabs(e.values.back() - known(20)) < 1e-9, "20 masses have " + std::to_string(e.values.size()) + " eigenvalues, the last off by " + std::to_string(std::fabs(e.values.back() - known(20)) * 1e9) + "e-9");
+    PROMISE("eigen", e.converged, "every one of the 20 fits A v = w B v");
 }
 
 void testBounded() {

@@ -1,10 +1,13 @@
 // Painting for view transitions (engine/view_transitions.h): the page with
 // each captured element recorded into a picture of its own, and the
-// ::view-transition pseudo-element tree that shows those pictures.
+// ::view-transition pseudo-element tree that shows those pictures. And one
+// element drawn alone, as such a picture, for a canvas.
 
 #include "layout/draw_traversal_internal.h"
 #include "layout/transition_box.h"
 #include "dom/document.h"
+#include "dom/element_geometry.h"
+#include "dom/highlight_registry.h"
 #include "render/recording_renderer.h"
 
 #include <algorithm>
@@ -164,6 +167,31 @@ std::vector<DrawTraversal::CapturedPicture> DrawTraversal::drawCaptured(
     frameSCs_.clear();
     frameOverlaySCs_.clear();
     return out;
+}
+
+void DrawTraversal::drawAlone(dom::Element* elem) {
+    if (!elem || !renderer_) return;
+    const dom::AbsoluteRect at = dom::absoluteBorderBox(elem);
+    rootOffsetX_ = -at.x;
+    rootOffsetY_ = -at.y;
+    skipSet_.clear();
+    clipRectStack_.clear();
+    passScrollLayers_.clear();
+    pieceScroller_ = nullptr;
+    activeCache_ = nullptr;
+    snapOriginX_ = snapOriginY_ = 0.0f;
+    transformDepth_ = 0;
+    ownedBars_.clear();
+    dom::HighlightRegistry::refresh(elem->document());
+
+    const auto& box = elem->layoutBox();
+    const auto sc = buildStackingContextTree(elem, box.border.left + box.padding.left - box.contentRect.x,
+                                             box.border.top + box.padding.top - box.contentRect.y);
+    sc->captured = true;
+    capturedRoot_ = sc.get();
+    paintStackingContext(sc.get());
+    capturedRoot_ = nullptr;
+    topLayerSCs_.clear();
 }
 
 void DrawTraversal::paintTransitionTree(dom::Element* host, const TransitionBox& tree, int viewportW, int viewportH) {

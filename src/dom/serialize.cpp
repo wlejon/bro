@@ -302,7 +302,7 @@ void htmlNode(std::string& out, const Node* node, const HtmlShadowOptions* shado
     // the StyleProxy); it is written from there.
     if (el->hasAttribute("style")) {
         out += " style=\"";
-        escapeHtml(out, el->style().cssText(), true);
+        escapeHtml(out, el->style().attributeText(), true);
         out += "\"";
     }
     if (const NamespacedAttributes* extra = el->namespacedAttributes()) {
@@ -320,6 +320,7 @@ void htmlNode(std::string& out, const Node* node, const HtmlShadowOptions* shado
 }
 
 constexpr const char* kXhtmlNs = "http://www.w3.org/1999/xhtml";
+constexpr const char* kXlinkNs = "http://www.w3.org/1999/xlink";
 
 // Prefix -> namespace declarations in scope.
 using PrefixMap = std::vector<std::pair<std::string, std::string>>;
@@ -363,13 +364,18 @@ void xmlElement(std::string& out, const Element* el, const std::string& defaultN
     }
     if (serializesRegistry(el)) out += " customelementregistry=\"\"";
     for (const auto& [key, val] : el->attributes()) {
+        // (An xlink: attribute is kept under that name; its prefix has to be bound.)
+        if (key.rfind("xlink:", 0) == 0 && !prefixBound(prefixes, "xlink", kXlinkNs)) {
+            out += std::string(" xmlns:xlink=\"") + kXlinkNs + "\"";
+            prefixes.emplace_back("xlink", kXlinkNs);
+        }
         out += " " + attrSpelling(key) + "=\"";
         escapeXml(out, val, true);
         out += "\"";
     }
     if (el->hasAttribute("style")) {
         out += " style=\"";
-        escapeXml(out, el->style().cssText(), true);
+        escapeXml(out, el->style().attributeText(), true);
         out += "\"";
     }
     if (const NamespacedAttributes* extra = el->namespacedAttributes()) {

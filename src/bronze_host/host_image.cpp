@@ -22,6 +22,7 @@
 // the store hands back the same request, ready, and the image is complete as
 // soon as `src` is set (its `load` is still a task, as on the web).
 
+#include "bronze_host/host_compartment.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_image.h"
 #include "bronze_host/host_node.h"
@@ -149,6 +150,12 @@ void installHostImagePump(engine::Engine& engine) {
         if (onHostImageMainThread() && layout::queueImageUpdate(img))
             ev::atCheckpoint([](void*) { layout::runImageUpdates(); }, nullptr);
     });
+    layout::setImageLoadScope([](dom::Document* doc, const std::function<void()>& body) {
+        const CompartmentScope scope(doc);
+        if (!scope.entered()) return false;
+        body();
+        return true;
+    });
     engine.addFramePump([&engine] {
         pumpHostImageDecodes();
         const double now = engine.clock().now();
@@ -159,6 +166,7 @@ void installHostImagePump(engine::Engine& engine) {
     // The pending callbacks hold rooted promises: they go before the runtime.
     engine.addShutdownHook([] {
         dom::setImageNotice(nullptr);
+        layout::setImageLoadScope(nullptr);
         pendingDecodes().clear();
         render::setImageAnimationClockSource(nullptr);
     });

@@ -405,8 +405,10 @@ std::vector<std::string> splitArgs(const std::string& s) {
 }  // namespace
 
 bool parseCanvasFilter(const std::string& str, std::vector<render::CssFilterParams>& out,
-                       FilterColor currentColor, const FilterLengthContext& lengths) {
+                       FilterColor currentColor, const FilterLengthContext& lengths,
+                       std::vector<FilterReference>* refs) {
     out.clear();
+    if (refs) refs->clear();
     size_t a = 0, b = str.size();
     while (a < b && isSpace(str[a])) ++a;
     while (b > a && isSpace(str[b - 1])) --b;
@@ -498,14 +500,19 @@ bool parseCanvasFilter(const std::string& str, std::vector<render::CssFilterPara
                 f.blur = lens.size() == 3 ? lens[2] : 0.0f;
                 f.shadowColor = bromath::cfromColor8({cr, cg, cb, ca});
             }
+        } else if (name == "url" && refs) {
+            std::string to = args.size() == 1 ? args[0] : std::string();
+            if (to.size() >= 2 && (to.front() == '"' || to.front() == '\'') && to.back() == to.front())
+                to = to.substr(1, to.size() - 2);
+            refs->push_back({out.size(), !to.empty() && to.front() == '#' ? to.substr(1) : std::string()});
+            continue;
         } else {
-            // url() (an SVG <filter> reference) and anything unknown.
             ok = false;
         }
         if (!ok) return false;
         out.push_back(f);
     }
-    return !out.empty();
+    return !out.empty() || (refs && !refs->empty());
 }
 
 } // namespace bro::canvas

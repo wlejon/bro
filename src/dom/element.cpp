@@ -192,7 +192,7 @@ void Element::setClassName(const std::string& val) {
 }
 
 const std::string& Element::getAttribute(const std::string& name) const {
-    if (name == "style") return style_.cssText();
+    if (name == "style") return style_.attributeText();
     auto it = attributes_.find(name);
     if (it != attributes_.end()) {
         return it->second;
@@ -346,9 +346,9 @@ void Element::setAttribute(const std::string& name, const std::string& val) {
         // removed via .style" — the attribute's original text for that
         // property would linger forever. setCssText() replaces the whole
         // block, matching setAttribute('style', ...) semantics.
-        const CustomAttributeGuard custom(this, name, hasAttribute(name) ? &style_.cssText() : nullptr, &val);
+        const CustomAttributeGuard custom(this, name, hasAttribute(name) ? &style_.attributeText() : nullptr, &val);
         const bool defined = std::exchange(customDefined_, false);  // told once, by the guard
-        style_.setCssText(val);
+        style_.setAttributeText(val);
         customDefined_ = defined;
         hasStyleAttr_ = true;
         return;
@@ -435,6 +435,7 @@ void Element::setAttribute(const std::string& name, const std::string& val) {
         markDirty();
         if (document_ && document_->siblingQualifiers()) markLaterSiblingsDirty();
         if (document_ && name == "src" && (tag_ == "TRACK" || tag_ == "track")) document_->noteTrackAttribute(this);
+        if (document_ && name == "controls" && (tag_ == "VIDEO" || tag_ == "AUDIO")) document_->noteTrackAttribute(this);
     }
 }
 
@@ -442,7 +443,7 @@ void Element::removeAttribute(const std::string& name) {
     if (name == "style") {
         if (!hasStyleAttr_ && style_.empty()) return;
         if (document_) document_->invalidateHasAround(this, /*includeSelf=*/false);
-        const CustomAttributeGuard custom(this, name, &style_.cssText(), nullptr);
+        const CustomAttributeGuard custom(this, name, &style_.attributeText(), nullptr);
         const bool defined = std::exchange(customDefined_, false);  // as in setAttribute
         style_.setCssText("");
         customDefined_ = defined;
@@ -477,6 +478,7 @@ void Element::removeAttribute(const std::string& name) {
     if (name == "class" || name == "id") markPaintDirty();  // see setAttribute
     else markDirty();
     if (sideways) markLaterSiblingsDirty();
+    if (document_ && name == "controls" && (tag_ == "VIDEO" || tag_ == "AUDIO")) document_->noteTrackAttribute(this);
 }
 
 // ---------------------------------------------------------------------------

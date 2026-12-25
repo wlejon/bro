@@ -10,6 +10,7 @@
 // called no later than nextTimeout().
 
 #include "net/rtc/session/reassembly.h"
+#include "net/rtc/session/sctp_congestion.h"
 #include "net/rtc/session/sctp_packet.h"
 
 #include <cstdint>
@@ -122,7 +123,7 @@ public:
     uint16_t outgoingStreams() const { return outLimit_; }
     bool interleaved() const { return interleaved_; }
     double roundTrip() const { return srtt_; }
-    size_t congestionWindow() const { return cwnd_; }
+    size_t congestionWindow() const { return congestion_.window(); }
     size_t inFlight() const { return flight_; }
 
 private:
@@ -161,6 +162,7 @@ private:
         uint64_t tsn = 0;
         uint64_t floor = 0;  // only what was first sent after this one tells of its loss
         double sentAt = 0;
+        SctpCongestion::Sent path;
         uint32_t ppid = 0;
         uint32_t mid = 0;
         uint32_t fsn = 0;
@@ -289,9 +291,7 @@ private:
     uint64_t ackedTsn_ = 0;
     size_t lost_ = 0;
     size_t flight_ = 0;
-    size_t cwnd_ = 0;
-    size_t ssthresh_ = 0;
-    size_t partialAcked_ = 0;
+    SctpCongestion congestion_{config_.mtu};
     size_t peerWindow_ = 0;
     bool recovering_ = false;
     uint64_t recoverTo_ = 0;
@@ -305,6 +305,7 @@ private:
     size_t newlyAcked_ = 0;
     uint64_t newestAcked_ = 0;
     double rttSample_ = -1;
+    SctpCongestion::Sent newestPath_;  // of the chunk rttSample_ is of
 
     // coming in
     std::optional<sctp::Reassembly> reassembly_;

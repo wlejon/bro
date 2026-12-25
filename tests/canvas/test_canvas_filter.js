@@ -40,7 +40,7 @@ assert(ctx.filter === 'none', 'filter defaults to "none", got ' + ctx.filter);
 ctx.filter = 'grayscale(1)';
 assert(ctx.filter === 'grayscale(1)', 'filter answers the value set');
 for (const bad of ['bogus(3)', 'blur(-1px)', 'blur(5)', 'grayscale(-1)', 'hue-rotate(90)',
-                   'grayscale(1', '', 'url(#f)', 'blur(1px) nope']) {
+                   'grayscale(1', '', 'blur(1px) nope']) {
     ctx.filter = bad;
     assert(ctx.filter === 'grayscale(1)', `invalid filter '${bad}' is ignored, got ${ctx.filter}`);
 }
@@ -298,4 +298,40 @@ cv.style.color = '';
     ctx.filter = 'none';
     assert(px(ctx, 10, 10)[3] === 0, 'clearRect ignores the filter');
     assert(px(ctx, 4, 10)[3] === 255, 'clearRect with a filter does not blur its edge');
+}
+
+// ---------------------------------------------------------------------------
+// url(): an SVG <filter> of the document
+// ---------------------------------------------------------------------------
+{
+    const holder = document.createElement('div');
+    holder.innerHTML = `
+        <svg width="0" height="0">
+          <filter id="green" color-interpolation-filters="sRGB">
+            <feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 1  0 0 0 0 0  0 0 0 0 1"/>
+          </filter>
+          <filter id="swap" color-interpolation-filters="sRGB">
+            <feColorMatrix type="matrix" values="0 1 0 0 0  1 0 0 0 0  0 0 1 0 0  0 0 0 1 0"/>
+          </filter>
+          <filter id="flood" filterUnits="userSpaceOnUse" x="0" y="0" width="8" height="20">
+            <feFlood class="flooded"/>
+          </filter>
+        </svg>`;
+    document.body.appendChild(holder);
+    const style = document.createElement('style');
+    style.textContent = '.flooded { flood-color: rgb(0, 0, 255) }';
+    document.head.appendChild(style);
+
+    const is = (got, want, what) => assert(got.every((v, i) => near(v, want[i], 3)), `${what}: got ${got}, want ${want}`);
+    is(filtered('url(#green)', 'red'), [0, 255, 0, 255], 'url() alone');
+    is(filtered('brightness(1.8) url("#green")', 'red'), [0, 255, 0, 255], 'after a function');
+    is(filtered('url(#swap) opacity(0.5)', 'red'), [0, 255, 0, 128], 'before one');
+    is(filtered('invert(1) url(#swap)', 'red'), [255, 0, 255, 255], 'what comes before it is its source');
+    is(filtered('url(#nothing) invert(1)', 'red'), [0, 255, 255, 255], 'a reference to nothing does nothing');
+    ctx.clearRect(0, 0, 20, 20);
+    ctx.filter = 'url(#flood)';
+    ctx.fillRect(0, 0, 20, 20);
+    ctx.filter = 'none';
+    is(px(ctx, 4, 10), [0, 0, 255, 255], 'its region, in the colour the style sheet gives');
+    is(px(ctx, 14, 10), [0, 0, 0, 0], 'and nothing beyond it');
 }

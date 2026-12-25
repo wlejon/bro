@@ -158,7 +158,7 @@ void Document::notifyNodeRemoved(Node* removed) {
         if (const auto* sr = dynamic_cast<const ShadowRoot*>(n)) return sr->host();
         return n->parentNode();
     };
-    if (focusedElement_) {
+    if (focusedElement_ && !movingNode_) {
         bool contains = (focusedElement_ == removed);
         if (!contains) {
             for (const Node* p = composedNext(focusedElement_); p; p = composedNext(p)) {
@@ -171,7 +171,7 @@ void Document::notifyNodeRemoved(Node* removed) {
     }
     // A top-layer element leaving the tree leaves the top layer with it
     // ("remove an element from the top layer immediately").
-    if (!topLayer_.empty()) {
+    if (!topLayer_.empty() && !movingNode_) {
         std::vector<Element*> leaving;
         for (const auto& e : topLayer_) {
             for (const Node* p = e.element; p; p = composedNext(p)) {

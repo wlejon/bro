@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace bro::layout {
 
@@ -38,6 +39,18 @@ void ElVideo::endStream() {
 }
 
 double ElVideo::streamDuration() const { return stream_->duration(); }
+
+bool ElVideo::pastEnd() const {
+    if (!stream_ || !pipeline_ || seeking_) return false;
+    const double length = streamDuration();
+    return std::isfinite(length) && currentTime() > length;
+}
+
+void ElVideo::setGiven(std::string url) {
+    given_ = std::move(url);
+    if (given_.empty()) unload();
+    else load(given_);
+}
 
 std::vector<std::pair<double, double>> ElVideo::bufferedRanges() const {
     if (!stream_) {
@@ -82,6 +95,11 @@ bool ElVideo::pumpStream() {
     if (const auto chosen = stream->chosen()) chooseTracks(chosen->sounds, chosen->picture);
 
     if (!streamTold_) {
+        // The page may say how long it is before anything of it is there.
+        if (const double length = duration(); !std::isnan(length) && length != lastDurationSec_) {
+            lastDurationSec_ = length;
+            if (!fire("durationchange")) return false;
+        }
         if (!stream->described()) return true;
         hasPicture_ = false;
         for (const bro::video::TrackInfo& t : stream->tracks()) {
@@ -93,8 +111,7 @@ bool ElVideo::pumpStream() {
             intrinsicHeight_ = static_cast<int>(turned ? t.width : t.height);
         }
         streamTold_ = true;
-        lastDurationSec_ = duration();
-        if (!fire("loadedmetadata") || !fire("durationchange")) return false;
+        if (!fire("loadedmetadata")) return false;
     }
 
     if (!pipeline_) {
@@ -114,6 +131,7 @@ bool ElVideo::pumpStream() {
     pipeline_->setDurationNs(std::isfinite(length) ? nsOf(length) : 0);
     if (length != lastDurationSec_) {
         lastDurationSec_ = length;
+        if (pastEnd()) seek(length);
         if (!fire("durationchange")) return false;
         if (!pipeline_) return true;
     }

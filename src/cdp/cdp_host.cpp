@@ -30,6 +30,7 @@ namespace bro::cdp {
 namespace {
 
 bool g_requested = false;
+bool g_pipe = false;  // over the pipe too
 
 // A client's page load that never ends (its document could not be made) does
 // not hold its messages back longer than this.
@@ -65,6 +66,12 @@ std::string idText(const JsonValue& v) {
 
 void request() { g_requested = true; }
 bool requested() { return g_requested; }
+
+bool requestPipe() {
+    if (!Pipe::given()) return false;
+    request();
+    return g_pipe = true;
+}
 
 bool parsePort(const std::string& text, int& port) {
     if (text.empty() || text.size() > 5 || text.find_first_not_of("0123456789") != std::string::npos) return false;
@@ -215,6 +222,7 @@ std::string Host::newId() {
 void Host::registerAll() {
     registerTargetMethods(*this);
     registerWindowMethods(*this);
+    registerContextMethods(*this);
     registerPageMethods(*this);
     registerHistoryMethods(*this);
     registerScreenshotMethods(*this);
@@ -259,13 +267,18 @@ bool Host::start(engine::Engine& engine, int port) {
         j.key("V8-Version").string("14.0.0").key("WebKit-Version").string("537.36");
         j.key("webSocketDebuggerUrl").string("ws://127.0.0.1:@PORT@/devtools/browser/" + browserId_);
     });
-    if (!server_.start(port, browserId_, version, &why)) {
+    if (port >= 0 && !server_.start(port, browserId_, version, &why)) {
         LOG_ERROR("DevTools: %s", why.c_str());
+        return false;
+    }
+    if (g_pipe && !server_.openPipe()) {
+        LOG_ERROR("DevTools: the pipe could not be opened");
         return false;
     }
     publishTargets();
     engine.control().addPump([this] { pump(); });
     engine.addShutdownHook([this] { shutdown(); });
+    if (port < 0) return true;
     // As Chrome says it: a program that started bro reads the address here.
     std::fprintf(stderr, "\nDevTools listening on %s\n", server_.browserUrl().c_str());
     std::fflush(stderr);
@@ -377,7 +390,12 @@ void Host::runPaused(const std::string& page, const std::string& domain, const s
 
 void Host::handle(const Server::Message& m) {
     if (m.kind == Server::Kind::Open) return connectionOpened(m.conn, m.text);
-    if (m.kind == Server::Kind::Closed) return connectionClosed(m.conn);
+    if (m.kind == Server::Kind::Closed) {
+        connectionClosed(m.conn);
+        // The program that started this one for itself has gone, or is done with it.
+        if (m.conn == Server::kPipeConn && !util::interrupted()) util::requestInterrupt();
+        return;
+    }
     auto call = std::make_shared<Call>();
     call->conn = m.conn;
     call->id = "null";

@@ -293,10 +293,12 @@
     const readTable = (root) => {
         const a = root.attrs, info = kid(root, 'tableStyleInfo');
         return {
-            name: a.displayName || a.name, area: needRef(a.ref), header: a.headerRowCount !== '0', totals: Number(a.totalsRowCount || 0) > 0,
+            // A table's slicers know it and its columns by these numbers.
+            id: Number(a.id) || undefined, name: a.displayName || a.name, area: needRef(a.ref), header: a.headerRowCount !== '0', totals: Number(a.totalsRowCount || 0) > 0,
             filter: !!kid(root, 'autoFilter'), style: info ? info.attrs.name || null : null,
             banded: !!info && info.attrs.showRowStripes === '1',
             columns: kids(kid(root, 'tableColumns'), 'tableColumn').map((c) => ({
+                id: Number(c.attrs.id) || undefined,
                 // A line end in a header is written _x000a_.
                 name: c.attrs.name.replace(/_x([0-9a-fA-F]{4})_/g, (m, h) => String.fromCharCode(parseInt(h, 16))), total: c.attrs.totalsRowFunction && c.attrs.totalsRowFunction !== 'custom' ? c.attrs.totalsRowFunction : undefined,
                 label: c.attrs.totalsRowLabel,
@@ -307,13 +309,14 @@
     };
     const writeTable = (t, id) => {
         const data = { ...t.area, r1: t.area.r1 - (t.totals ? 1 : 0) };
+        let last = Math.max(0, ...t.columns.map((c) => c.id || 0));
         return HEAD + el('table', {
             xmlns: NS.s, id, name: t.name, displayName: t.name, ref: areaName(t.area), headerRowCount: t.header ? undefined : '0',
             totalsRowCount: t.totals ? 1 : undefined, totalsRowShown: t.totals ? undefined : '0',
         }, [
             t.header && t.filter && el('autoFilter', { ref: areaName(data) }),
-            el('tableColumns', { count: t.columns.length }, t.columns.map((c, i) => el('tableColumn', {
-                id: i + 1, name: c.name.replace(/\r?\n/g, '_x000a_'), totalsRowFunction: t.totals ? (c.totalFormula ? 'custom' : c.total) : undefined, totalsRowLabel: t.totals ? c.label : undefined,
+            el('tableColumns', { count: t.columns.length }, t.columns.map((c) => el('tableColumn', {
+                id: c.id || ++last, name: c.name.replace(/\r?\n/g, '_x000a_'), totalsRowFunction: t.totals ? (c.totalFormula ? 'custom' : c.total) : undefined, totalsRowLabel: t.totals ? c.label : undefined,
             }, [
                 c.formula && el('calculatedColumnFormula', {}, esc(office.formulaToFile(c.formula))),
                 t.totals && c.totalFormula && el('totalsRowFormula', {}, esc(office.formulaToFile(c.totalFormula))),
@@ -321,6 +324,60 @@
             t.style && el('tableStyleInfo', { name: t.style, showFirstColumn: '0', showLastColumn: '0', showRowStripes: t.banded ? '1' : '0', showColumnStripes: '0' }),
         ]);
     };
+
+    // ---- XML kept as it was --------------------------------------------------------------
+
+    const utf8 = new globalThis.TextDecoder('utf-8', { ignoreBOM: true });
+
+    // A worksheet's or workbook's XML, to take elements out of as they were.
+    class Source {
+        constructor(xml) {
+            this.root = office.parseXml(xml, true);
+            const first = kids(this.root)[0], head = this.cut(this.root.from, first ? first.from : this.root.to), ignored = /\s([\w.-]+):Ignorable\s*=\s*(?:"[^"]*"|'[^']*')/.exec(head);
+            this.names = new Map([...head.matchAll(/\sxmlns:([\w.-]+)\s*=\s*("[^"]*"|'[^']*')/g)].map((m) => [m[1], m[2]]));
+            const r = this.names.get('r');
+            // Its elements can stand beside those written here.
+            this.plain = head.startsWith('<' + this.root.name) && (!r || r.slice(1, -1) === NS.r);
+            this.names.delete('r');
+            // What its root declares, for a root that holds what was taken.
+            this.declared = !this.plain ? '' : [...this.names].map(([n, uri]) => ' xmlns:' + n + '=' + uri).join('') + (ignored && this.names.has(ignored[1]) ? ignored[0] : '');
+        }
+        cut(from, to) { return utf8.decode(this.root.bytes.subarray(from, to)); }
+        // An element that stands alone, with what it needs of the root's declarations.
+        take(node) {
+            // Attributes are looked for in double quotes, as nearly all have them.
+            return !this.plain || /<(?:[^>"]|"[^"]*")*?=\s*'/.test(this.cut(node.from, node.to)) ? serialize(node) : this.raw(node);
+        }
+        raw(node) {
+            const xml = this.cut(node.from, node.to);
+            const first = (node.ns || '') + /^<[^>]*/.exec(xml)[0], needed = [...this.names].filter(([n]) => new RegExp('[<\\s]' + n + ':').test(xml) && !first.includes('xmlns:' + n + '='));
+            return xml.replace(/^<[^\s\/>]+/, (m) => m + (node.ns || '') + needed.map(([n, uri]) => ' xmlns:' + n + '=' + uri).join(''));
+        }
+        // The extensions of the root, each as XML.
+        extensions() { return this.plain ? kids(kid(this.root, 'extLst'), 'ext').map((e) => this.raw(e)) : []; }
+    }
+    // The parts an extension names by relationship are all among `ids`.
+    const extLinked = (xml, ids) => [...xml.matchAll(/\s[\w.-]+:id="([^"]*)"/g)].every((m) => ids.has(m[1]));
+    // An extension with its elements of some kinds ('dataValidation|sparkline') put
+    // through `f`; '' when nothing is left in it.
+    const extRules = (xml, kinds, f) => {
+        const now = xml.replace(new RegExp('<((?:[\\w.-]+:)?(?:' + kinds + '))(?:\\s[^>]*)?>[\\s\\S]*?</\\1>', 'g'), (m) => f(m));
+        if (now === xml) return xml;
+        const count = (now.match(/<(?:[\w.-]+:)?dataValidation[\s>]/g) || []).length;
+        const out = now
+            .replace(/<((?:[\w.-]+:)?sparklineGroup)(?:\s[^>]*)?>[\s\S]*?<\/\1>/g, (m) => /<\/(?:[\w.-]+:)?sparkline>/.test(m) ? m : '')
+            .replace(/<((?:[\w.-]+:)?(?:conditionalFormattings|dataValidations|sparklineGroups|ignoredErrors|protectedRanges))(?:\s[^>]*)?>\s*<\/\1>/g, '')
+            .replace(/(<(?:[\w.-]+:)?dataValidations\s[^>]*?count=")\d+/, (m, a) => a + count);
+        return /^<[^>]*>\s*<\/[^>]*>$/.test(out) ? '' : out;
+    };
+
+    // The cell metadata (from 1) that marks a formula which spills; 0 for none.
+    const spillMetadata = (root) => {
+        const type = kids(kid(root, 'metadataTypes'), 'metadataType').findIndex((t) => t.attrs.name === 'XLDAPR') + 1;
+        return type ? kids(kid(root, 'cellMetadata'), 'bk').findIndex((b) => kids(b, 'rc').some((c) => Number(c.attrs.t) === type)) + 1 : 0;
+    };
+    const SPILLS = HEAD + '<metadata xmlns="' + NS.s + '" xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray"><metadataTypes count="1"><metadataType name="XLDAPR" minSupportedVersion="120000" copy="1" pasteAll="1" pasteValues="1" merge="1" splitFirst="1" rowColShift="1" clearFormats="1" clearComments="1" assign="1" coerce="1" cellMeta="1"/></metadataTypes>'
+        + '<futureMetadata name="XLDAPR" count="1"><bk><extLst><ext uri="{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}"><xda:dynamicArrayProperties fDynamic="1" fCollapsed="0"/></ext></extLst></bk></futureMetadata><cellMetadata count="1"><bk><rc t="1" v="0"/></bk></cellMetadata></metadata>';
 
     // ---- drawings ------------------------------------------------------------------------
 
@@ -427,6 +484,7 @@
 
     office.sheetParts = {
         colName, colNumber, refName, areaName, absolute, parseRef, needRef, quoteSheet, MAX_ROW, MAX_COL, BUILTIN, Styles, checkStyle, TOTALS, readTable, writeTable,
+        Source, extLinked, extRules, spillMetadata, SPILLS,
         CHARTS, chartPart, anchor, chartFrame, pictureFrame, drawnPictures, color,
     };
 })();

@@ -68,7 +68,7 @@ bool elementsEqual(dom::Element* a, dom::Element* b) {
     if (a->namespaceURI() != b->namespaceURI() || a->qualifiedName() != b->qualifiedName()) return false;
     if (a->attributes().size() != b->attributes().size() || a->hasAttribute("style") != b->hasAttribute("style"))
         return false;
-    if (a->hasAttribute("style") && a->style().cssText() != b->style().cssText()) return false;
+    if (a->hasAttribute("style") && a->style().attributeText() != b->style().attributeText()) return false;
     for (const auto& [name, value] : a->attributes())
         if (!b->hasAttribute(name) || b->getAttribute(name) != value) return false;
     const dom::NamespacedAttributes *x = a->namespacedAttributes(), *y = b->namespacedAttributes();

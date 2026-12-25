@@ -22,6 +22,13 @@ english.addCue(new VTTCue(0, 4, 'Hello'));
 v.src = src;
 assert(waitUntil(() => v.readyState >= 2), 'it is loaded');
 flush();
+// The element gets its controls in a task, which a frame runs; a message posted
+// now comes after it.
+let there = false;
+addEventListener('message', () => { there = true; }, { once: true });
+postMessage('', '*');
+assert(waitUntil(() => there), 'the controls are there');
+flush();
 
 // Where layout/media_controls.cpp has them, in a box of 640 by 360.
 const bar = 340, play = 22, full = 618, captions = 582, volume = 528, mute = 474;
@@ -71,6 +78,22 @@ at(play, bar);
 assert(v.paused, 'the page has prevented it');
 document.removeEventListener('mousedown', mine, true);
 document.removeEventListener('click', mine, true);
+
+// The keyboard: a press has given it focus, and so does Tab, without a tabindex.
+assert(document.activeElement === v, 'a press focuses it');
+v.blur();
+keyDown('Tab'); keyUp('Tab');
+assert(document.activeElement === v, 'Tab does');
+const key = (name) => { keyDown(name); keyUp(name); flush(); };
+key('Space');
+assert(!v.paused, 'Space plays');
+key('Space');
+assert(v.paused, 'and pauses');
+v.volume = 0.5;
+key('ArrowUp');
+assert(Math.abs(v.volume - 0.6) < 1e-6, `louder: ${v.volume}`);
+key('ArrowLeft');
+assert(waitUntil(() => !v.seeking && v.currentTime < 0.1), `back to the start: ${v.currentTime}`);
 
 v.removeAttribute('controls');
 advanceTime(50);

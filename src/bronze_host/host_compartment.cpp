@@ -136,8 +136,10 @@ bool compartmentInUse(const Compartment* c) {
 // compartment's grants on the page thread, the Worker's own on its thread.
 // A dying/stopped compartment is locked to deniedPermissions() even while
 // deferred in `dead` awaiting stack unwind.
+thread_local const std::shared_ptr<engine::AppPermissions>* t_grants = nullptr;
+
 engine::AppPermissions* resolvePermissions() {
-    if (!onMainThread()) return nullptr;
+    if (!onMainThread()) return t_grants ? t_grants->get() : nullptr;
     Compartment* c = currentCompartment();
     if (!c) return nullptr;
     if (c->dying) return &deniedPermissions();
@@ -174,6 +176,12 @@ private:
     bool pushed_ = false;
     bool noYield_ = false;
 };
+
+// A stopped appview's grants end for its Workers too, whose threads run until
+// its teardown ends them. (A frame's are its appview's, which goes on.)
+void lockGrants(const Compartment& c) {
+    if (c.kind == CompartmentKind::AppView && c.ownPermissions) c.ownPermissions->lockDenied();
+}
 
 void finishDestroy(std::unique_ptr<Compartment> owned) {
     Compartment* c = owned.get();
@@ -235,6 +243,13 @@ Compartment* currentCompartment() {
     auto it = st.byRealm.find(ev::currentRealm());
     return it != st.byRealm.end() ? it->second : &st.app;
 }
+
+std::shared_ptr<engine::AppPermissions> currentOwnGrants() {
+    if (!onMainThread()) return t_grants ? *t_grants : nullptr;
+    return currentCompartment()->ownPermissions;
+}
+
+void setThreadGrants(const std::shared_ptr<engine::AppPermissions>* grants) { t_grants = grants; }
 
 bool inChildCompartment() { return currentCompartment()->kind != CompartmentKind::App; }
 
@@ -335,7 +350,9 @@ Compartment* createCompartment(engine::Engine& engine, CompartmentSetup setup) {
         c->ownPermissions = std::move(setup.permissions);
         c->permissions = c->ownPermissions.get();
     } else {
-        c->permissions = (setup.parent ? setup.parent : &appSlot())->permissions;
+        const Compartment* owner = setup.parent ? setup.parent : &appSlot();
+        c->ownPermissions = owner->ownPermissions;
+        c->permissions = owner->permissions;
     }
     c->app = setup.app ? std::move(setup.app) : (setup.parent ? setup.parent->app : nullptr);
     c->realm = ev::createRealm();
@@ -377,6 +394,7 @@ void setAppViewSliceMs(double ms) { g_appViewSliceMs = ms > 0.0 ? ms : kAppViewS
 void revokeCompartmentAccess(Compartment* c, const std::string& why) {
     if (!c || c->kind == CompartmentKind::App || c->dying) return;
     c->dying = true;
+    lockGrants(*c);
     c->queued.clear();
     if (c->realm && onMainThread()) {
         TeardownRealmGuard guard(c->realm);
@@ -402,6 +420,7 @@ void destroyCompartment(Compartment* c, const std::string& why) {
     if (findLive() == st.live.end()) return;
     c->dying = true;
     c->tornDown = true;
+    lockGrants(*c);
     c->queued.clear();
     if (c->realm && onMainThread()) {
         // Enter c->realm directly while keeping c->dying == true so permissions

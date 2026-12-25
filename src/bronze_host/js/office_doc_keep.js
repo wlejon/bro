@@ -7,7 +7,7 @@
 (function () {
     const office = globalThis.__bro_office;
     const { el, kids, kid, tied, sig } = office;
-    const { styleKey, twips, filled, paragraphProperties, runProperties, TABLES, TYPE, GROUP, AFTER, BOX, lookOf, listLook, DocWriter, holds, inBox } = office.doc;
+    const { styleKey, twips, filled, paragraphProperties, runProperties, TABLES, TYPE, AFTER, BOX, INSIDE, CONTROL, lookOf, listLook, DocWriter, holds, inBox, numberingOf, NO_NUMBER } = office.doc;
 
     const NAMES = ['w', 'r', 'a', 'pic', 'wp'];
     const MACRO = 'application/vnd.ms-word.';
@@ -53,6 +53,20 @@
         return out.replace(field, (m) => stray.has(n++) ? '' : m);
     };
 
+    // Where comments are, which is written anew with the runs they are on.
+    const NOTED = /<w:r\b[^<>]*>(?:<w:rPr>(?:(?!<\/w:rPr>)[\s\S])*<\/w:rPr>)?<w:commentReference\b[^<>]*\/><\/w:r>|<w:commentRange(?:Start|End)\b[^<>]*\/>/g;
+    const BINDING = /<([\w.-]+):dataBinding\b[^<>]*?(?:\/>|><\/\1:dataBinding>)/g;
+    const shown = (text) => "'" + (text.length > 40 ? text.slice(0, 40) + '...' : text) + "'";
+    const wordsIn = (b) => b.runs ? b.runs.map((r) => r.text || '').join('') : b.text || (b.rows || []).flatMap((r) => (r.cells || []).flatMap((c) => (c.blocks || []).map(wordsIn))).join(' ');
+
+    // A style's w:pPr with other numbers, or without any.
+    const renumber = (xml, numbers) => {
+        const bare = xml.replace(/<w:numPr\b(?:[^<>]*\/>|[\s\S]*?<\/w:numPr>)/, '');
+        if (!numbers) return bare;
+        if (!bare || /^<w:pPr\b[^<>]*\/>$/.test(bare)) return '<w:pPr>' + numbers + '</w:pPr>';
+        return bare.replace(/^<w:pPr\b[^<>]*>(?:\s*<w:(?:pStyle|keepNext|keepLines|pageBreakBefore|framePr|widowControl)\b[^<>]*\/>)*/, (m) => m + numbers);
+    };
+
     class Keeper extends DocWriter {
         constructor(options, file, trees, extension) {
             super(options);
@@ -91,6 +105,40 @@
             const o = tied(x, key);
             return o && o.tree.part === this.part && o.tree.reader === this.file.reader && !this.used.has(o) ? o : null;
         }
+        controlOf(run) {
+            const c = tied(run, CONTROL);
+            return c && c.tree.part === this.part && c.tree.reader === this.file.reader && !this.used.has(c) ? c : null;
+        }
+        // Text that a control has from data of the file is refused: Word would put the data's back.
+        unbound(xml, text) {
+            if (this.options.unbind || !xml.match(BINDING)) return;
+            throw new Error('doc: ' + shown(text || '') + " is bound to data in the file's customXml, which Word would show again; write with { unbind: true } to have the text stand by itself");
+        }
+        // A control's properties, for new content in it.
+        controlProperties(tree, pr) {
+            const xml = tree.raw(pr).replace(/<w:showingPlcHdr\b[^<>]*?(?:\/>|><\/w:showingPlcHdr>)/g, '');
+            return this.options.unbind ? xml.replace(BINDING, '') : xml;
+        }
+        // The runs of a control or a field as it was, or with what is new inside it.
+        controlled(c, runs, base, width) {
+            const { tree, nodes, props } = c;
+            this.used.add(c);
+            if (office.doc.runSig(runs) === c.sig) {
+                const xml = tree.raws(nodes).replace(NOTED, '');
+                return this.commented(runs[0], this.linked(props.link, this.changed({ changes: props.changes }, xml)));
+            }
+            const field = !c.pr && c.end === undefined, same = field && runs.every((r) => r.instr === c.instr);
+            const side = (list) => list.map((x) => this.piece({ ...x, tree })).join('');
+            const inner = side(c.starts) + this.runs(runs.map((r) => {
+                const out = { ...r };
+                delete out[CONTROL];
+                if (same) delete out.instr;
+                return out;
+            }), base, width) + side(c.ends);
+            if (field) return !same ? inner : c.until === undefined ? tree.raws(nodes) + inner : tree.raws(nodes.slice(0, c.until + 1)) + inner + tree.raw(nodes[nodes.length - 1]);
+            this.unbound(tree.raw(nodes[0]), wordsIn({ runs }));
+            return el('w:sdt', {}, [this.controlProperties(tree, c.pr), tree.raw(c.end), el('w:sdtContent', {}, inner)]);
+        }
         listFrom(list) {
             const o = tied(list);
             if (!o || o.tree.reader !== this.file.reader || this.used.has(o) || o.look !== listLook(list)) return null;
@@ -114,7 +162,9 @@
         }
         // list[i] and those after it that came from the same element.
         keep(list, i, at) {
-            const k = { count: 1 }, b = list[i], group = this.once(b, GROUP);
+            const k = { count: 1 }, b = list[i];
+            // The outermost control around it that is not written yet.
+            const group = (tied(b, INSIDE) || []).find((g) => g.tree.part === this.part && g.tree.reader === this.file.reader && !this.used.has(g));
             if (this.boxed.has(b)) return { count: 1, xml: '' };
             if (group) {
                 this.used.add(group);
@@ -124,6 +174,18 @@
                     for (const x of inside) if (tied(x)) this.used.add(tied(x));
                     return this.after(list, i, { ...k, xml: group.tree.raw(group.nodes[0]), count: group.count });
                 }
+                if (!group.split) {  // what is new goes inside the same control
+                    const { tree, nodes: [node] } = group, pr = kid(node, 'w:sdtPr');
+                    let last = i;
+                    for (let j = i + 1; j < list.length; j++) {
+                        if ((tied(list[j], INSIDE) || []).includes(group)) last = j;
+                        else if (tied(list[j])) break;
+                    }
+                    const own = list.slice(i, last + 1);
+                    if (pr) this.unbound(tree.raw(pr), own.map(wordsIn).join(' '));
+                    k.xml = el('w:sdt', {}, [pr && this.controlProperties(tree, pr), tree.raw(kid(node, 'w:sdtEndPr')), el('w:sdtContent', {}, this.blocks(own, at))]);
+                    return this.after(list, i, { ...k, count: own.length });
+                }
             }
             const o = this.once(b);
             if (!o || !o.nodes) return this.after(list, i, k);
@@ -131,11 +193,15 @@
             k.lead = (k.lead || '') + o.tree.raws(o.before);
             if (b.type === 'table') {
                 if (sig([b]) === o.sig) k.xml = o.tree.raw(o.nodes[0]);
-                else k.origin = o;
+                else {
+                    this.said(o.unsaid, b);
+                    k.origin = o;
+                }
                 return this.after(list, i, k);
             }
             // A heading that a table of contents lists gets a bookmark for it.
-            const here = (at.where || 'body') === o.where, same = here && !this.contents.has(b) && !this.listed.has(b) && sig(list.slice(i, i + o.count)) === o.sig;
+            // One that says itself what it is numbered by is written anew when the numbers are others.
+            const here = (at.where || 'body') === o.where && !(this.renumbered && b.type === 'heading' && kid(o.props, 'w:numPr')), same = here && !this.contents.has(b) && !this.listed.has(b) && sig(list.slice(i, i + o.count)) === o.sig;
             const edits = this.boxes(list, i, o);
             if (same) {
                 k.count = o.count;
@@ -144,8 +210,13 @@
                 k.origin = o;
                 k.edits = edits;
                 k.sameLook = here && lookOf(b) === o.look;
+                this.said(o.unsaid || (o.unsaidLook && !k.sameLook), b);
             }
             return this.after(list, i, k);
+        }
+        // Tracked changes nobody was told of do not go without a word.
+        said(unsaid, b) {
+            if (unsaid) throw new Error('doc: the ' + b.type + ' ' + shown(wordsIn(b)) + ' has tracked changes, which a new one would lose; read the file with { changes: true } to have them in its blocks, or with { changes: false } to accept them');
         }
         after(list, i, k) {
             k.tail = '';
@@ -187,6 +258,27 @@
             return edits;
         }
 
+        // ---- the numbers of headings ----
+
+        planNumbers() {
+            const { levels } = this.file.numbering;
+            this.renumbered = sig(numberingOf(this.options.numbering)) !== sig(numberingOf(levels));
+            if (this.renumbered) super.planNumbers();
+            else this.levels = numberingOf(levels);
+        }
+        // Of the file's own: { num, depth, direct }, `direct` when each heading says it, not the style.
+        styleNumbers(level) {
+            const own = this.file.numbering.heads[level - 1];
+            if (this.renumbered) return super.styleNumbers(level);
+            return own && !own.direct ? this.numPr(own) : '';
+        }
+        headNumbers(b, level) {
+            const own = this.file.numbering.heads[level - 1];
+            if (this.renumbered || !own) return super.headNumbers(b, level);
+            return b.numbered === false ? (own.direct ? '' : NO_NUMBER) : own.direct ? this.numPr(own) : '';
+        }
+        numPr({ num, depth }) { return el('w:numPr', {}, el('w:ilvl', { 'w:val': String(depth) }) + el('w:numId', { 'w:val': num })); }
+
         // ---- styles ----
 
         styleId(name, type = 'paragraph') {
@@ -212,12 +304,14 @@
                 this.relate('styles', this.pkg.add(this.pkg.free('word/styles', '.xml'), this.stylesPart(), TYPE + 'styles+xml'));
                 return;
             }
-            const all = kids(tree.root, 'w:style');
+            const all = kids(tree.root, 'w:style'), lang = this.options.language !== this.file.language ? this.languageXml() : '';
+            const normal = lang ? all.find((s) => s.attrs['w:type'] === 'paragraph' && s.attrs['w:default'] !== undefined && kid(kid(s, 'w:rPr'), 'w:lang')) : null;
+            if (lang) edits.push(...this.languageEdits(tree, lang, normal));
             for (const name in given) {
-                const look = given[name], was = this.file.styles[name];
-                if (was && sig(look) === sig(was)) continue;
+                const look = given[name], was = this.file.styles[name], level = this.renumbered ? /^heading ?([1-6])$/i.exec(name) : null;
                 const type = look.character ? 'character' : 'paragraph', key = type + ' ' + styleKey(name);
-                const node = this.names.has(key) && all.find((s) => s.attrs['w:styleId'] === this.names.get(key));
+                const node = this.names.has(key) && all.find((s) => s.attrs['w:styleId'] === this.names.get(key)), spoken = !!node && node === normal;
+                if (was && sig(look) === sig(was) && !level && !spoken) continue;
                 if (!node) {
                     this.styleId(name, type);
                     continue;
@@ -230,20 +324,39 @@
                     const outline = kid(pPr, 'w:outlineLvl');
                     xml = [...Object.keys(look), ...Object.keys(was || {})].some((k) => !RUN_LOOK.includes(k) && differs(k))
                         ? paragraphProperties(look, { numbers: tree.raw(kid(pPr, 'w:numPr')), outline: outline ? outline.attrs['w:val'] : undefined }) : tree.raw(pPr);
+                    if (level) xml = renumber(xml, this.styleNumbers(Number(level[1])));
                 }
-                xml += RUN_LOOK.some(differs) ? runProperties(look) : tree.raw(rPr);
+                const tongue = kid(rPr, 'w:lang');
+                if (RUN_LOOK.some(differs)) xml += this.spoken(runProperties(look), spoken ? lang : tree.raw(tongue));
+                else xml += tree.raw(rPr, spoken ? [{ from: tongue.from, to: tongue.to, xml: lang }] : []);
                 edits.push({ from: place, to: place, xml });
                 for (const n of [pPr, rPr]) if (n) edits.push({ from: n.from, to: n.to, xml: '' });
             }
             let more = '';
             for (const s of this.needed.values()) more += this.styleXml(s);
-            const normal = this.file.names.some((s) => s.id === 'TableNormal');
-            for (const id of this.tables) more += normal ? TABLES[id] : TABLES[id].replace('<w:basedOn w:val="TableNormal"/>', '');
+            const plain = this.file.names.some((s) => s.id === 'TableNormal');
+            for (const id of this.tables) more += plain ? TABLES[id] : TABLES[id].replace('<w:basedOn w:val="TableNormal"/>', '');
             if (more) {
                 const last = kids(tree.root)[kids(tree.root).length - 1].to;
                 edits.push({ from: last, to: last, xml: more });
             }
             if (edits.length) this.pkg.parts.get(tree.part).data = tree.whole(['w'], edits);
+        }
+
+        // Where the defaults of the styles say the language, unless only `normal`, the usual style, does.
+        languageEdits(tree, lang, normal) {
+            const defaults = kid(tree.root, 'w:docDefaults'), holder = kid(defaults, 'w:rPrDefault'), rPr = kid(holder, 'w:rPr'), old = kid(rPr, 'w:lang'), new_ = el('w:rPrDefault', {}, '<w:rPr>' + lang + '</w:rPr>');
+            const put = (node, xml) => [{ from: node.from, to: node.to, xml }];
+            if (old) return put(old, lang);
+            if (normal) return [];
+            if (kids(rPr).length) {
+                const { to } = kids(rPr)[kids(rPr).length - 1];
+                return [{ from: to, to, xml: lang }];
+            }
+            if (holder) return put(holder, new_);
+            if (defaults) return put(defaults, el('w:docDefaults', {}, new_ + tree.raws(kids(defaults))));
+            const { from } = kids(tree.root)[0];
+            return [{ from, to: from, xml: el('w:docDefaults', {}, new_) }];
         }
 
         // ---- the other parts ----

@@ -315,6 +315,9 @@ public:
         return b ? b : documentElement_;
     }
     void setActiveElement(Element* el);
+    // The element the URL's fragment names, :target. Null once it is freed.
+    Element* targetElement() const;
+    void setTargetElement(Element* el);
     // Something under `from` (or at it, with `includeSelf`) changed that a
     // :has() can read — a child added or removed, a class or attribute, focus,
     // hover: re-match the ancestors (and, for a sibling-reading :has(), the
@@ -724,6 +727,12 @@ public:
     // holding [offset, end); before `from`, whose text is in `into` from
     // `offset` on now, goes; after a child came in at `index`.
     void notifyNodeRemoved(Node* removed);
+    // While a node is moved (dom::moveUnder), its removal takes neither the
+    // focus nor the top-layer entries in it.
+    void setMovingNode(bool moving) { movingNode_ = moving; }
+    // What matches :focus, :focus-within or :has(:focus) for `focused` where it
+    // stands in the tree now re-resolves.
+    void markFocusAround(Element* focused);
     void notifyTextDataChanged(Node* node, int offset, int count, int newLen);
     void notifyTextSplit(Node* node, int offset, Node* tail);
     void notifyTextMerged(Node* from, Node* into, int offset);
@@ -738,7 +747,8 @@ public:
 
     // Told on the main thread of a <track> that came into its parent or is
     // leaving it (`media`: the <audio> or <video> it is a child of), and of
-    // one whose attribute changed (`media`: the <track>). It is called in the
+    // one whose attribute changed (`media`: the <track>), and of an <audio> or
+    // <video> that got or lost `controls`. It is called in the
     // middle of the change: the host looks at the tree in a task.
     using TrackNotice = void (*)(Element* media);
     static void setTrackNotice(TrackNotice notice) { s_trackNotice = notice; }
@@ -883,7 +893,10 @@ private:
     bool xml_ = false;
     std::string contentType_ = "text/html";
     Element* focusedElement_ = nullptr;
-    bool focusVisible_ = false;                      // see focusVisible()
+    Element* target_ = nullptr;                      // read through targetElement()
+    uint32_t targetId_ = 0;
+    bool movingNode_ = false;                        // see setMovingNode()
+    bool focusVisible_ = false;                     // see focusVisible()
     static bool isTextEntry(const Element* el);      // a field that always shows its focus
     static inline bool s_keyboardModality = true;    // last user input was a key (before any: script focus shows)
     std::vector<TopLayerEntry> topLayer_;

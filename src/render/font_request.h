@@ -4,6 +4,8 @@
 // beside the OpenType features for its shaping: htmlayout's variantEntries()
 // (css/font_variants.h).
 
+#include "render/face_dress.h"
+
 #include "css/font_design.h"
 
 #include <string_view>
@@ -15,6 +17,7 @@ struct FontRequest {
     float stretch = 100;                 // font-stretch, in percent
     bool opticalSizing = true;           // font-optical-sizing
     htmlayout::css::FontAxes axes;       // font-variation-settings
+    FaceDress dress;
 };
 
 /// The part of a feature list that has those entries, for a key; empty for

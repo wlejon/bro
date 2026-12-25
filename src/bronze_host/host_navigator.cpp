@@ -55,13 +55,15 @@ Value makeClipboardValue() {
         }
         return ev::fromBool(bro::platform::clipboard().setData(items));
     });
-    // __readItems(): [type, ArrayBuffer, ...] — the text, and the image as
-    // PNG whatever format the OS holds it in.
+    // __readItems(): [type, ArrayBuffer, ...] — the text, the markup as it
+    // was put there, and the image as PNG whatever format the OS holds it in.
     clip.def("__readItems", 0, [](Value, std::span<const Value>) {
         std::vector<bro::platform::ClipboardData> items;
         bool ok = true;
         std::string text = bro::platform::getClipboardText(&ok);
         if (!text.empty()) items.push_back({"text/plain", std::vector<uint8_t>(text.begin(), text.end())});
+        if (auto html = bro::platform::clipboard().getData("text/html"); html && !html->empty())
+            items.push_back({"text/html", std::move(*html)});
         if (auto png = bro::platform::getClipboardImagePng()) items.push_back({"image/png", std::move(*png)});
         return hostArrayOf(items.size() * 2, [&items](size_t i) -> Value {
             const auto& it = items[i / 2];

@@ -39,6 +39,12 @@ bool fireDrag(dom::Element* target, const char* type, float x, float y) {
     return evt.defaultPrevented();
 }
 
+std::string draggedText() {
+    const auto& data = dom::dragDataStore().data;
+    const auto it = data.find("text/plain");
+    return it == data.end() ? std::string() : it->second;
+}
+
 } // namespace
 
 void DragDrop::arm(dom::Element* target, float x, float y) {
@@ -111,6 +117,8 @@ void DragDrop::carry(dom::Element* under, float x, float y) {
 
     if (dom::Element* t = target_.get()) {
         if (fireDrag(t, "dragover", x, y)) dropAllowed_ = true;
+        // Text goes into a field or an editing host unasked.
+        else if (!draggedText().empty() && takesDroppedText(target_.get())) dropAllowed_ = true;
     }
 }
 
@@ -121,13 +129,17 @@ void DragDrop::end() {
     active_ = started_ = dropAllowed_ = held_ = heldNow_ = false;
 }
 
-bool DragDrop::finish(dom::Element* under, float x, float y) {
+bool DragDrop::finish(dom::Element* under, float x, float y, const TakeText& takeText) {
     armed_ = false;
     candidate_.reset();
     if (!active_) return false;
 
     dom::Element* t = under ? under : target_.get();
-    if (dropAllowed_ && t) fireDrag(t, "drop", x, y);
+    if (dropAllowed_ && t) {
+        const dom::ElementHandle keep(t->document(), t);
+        const std::string text = draggedText();
+        if (!fireDrag(t, "drop", x, y) && takeText && !text.empty() && keep.get()) takeText(keep.get(), text);
+    }
 
     if (dom::Element* src = source_.get()) fireDrag(src, "dragend", x, y);
     end();

@@ -102,6 +102,9 @@ void Engine::Impl::recordHostedDoc(SubDocRef d) {
         return;
     }
 
+    // A stopped app's is as it was last drawn, until it goes.
+    if (!hostBridge().runAsDocument(engine_, doc, [] {})) return;
+
     const float w = static_cast<float>(d.boxW), h = static_cast<float>(d.boxH);
     const bool own = !recorded.done || doc->isDirty() || recorded.boxW != d.boxW || recorded.boxH != d.boxH ||
                      recorded.hovered != d.hoveredElement.get();
@@ -166,8 +169,11 @@ void Engine::Impl::recordHostedDoc(SubDocRef d) {
         }
         recorded.layers.push_back({lb.source, drawnNow(*gpuCanvases_, *iframes_, lb.source).value_or(0)});
     });
-    drawTraversal_->setBasePath(doc->basePath());
-    drawTraversal_->draw(doc->documentElement(), 0, 0, w, h, /*viewportTop=*/0);
+    // The pictures its styles name are asked of its own grants.
+    hostBridge().runAsDocument(engine_, doc, [&] {
+        drawTraversal_->setBasePath(doc->basePath());
+        drawTraversal_->draw(doc->documentElement(), 0, 0, w, h, /*viewportTop=*/0);
+    });
     drawTraversal_->setLayerBreakCallback(nullptr);
     rec->setBuffer(nullptr);
 

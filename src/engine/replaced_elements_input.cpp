@@ -93,6 +93,7 @@ static dom::Element* clickFocusTarget(dom::Element* target) {
         if ((tag == "A" || tag == "a" || tag == "AREA" || tag == "area") &&
             e->hasAttribute("href"))
             return e;
+        if ((tag == "VIDEO" || tag == "AUDIO") && e->hasAttribute("controls")) return e;
         if (e->hasAttribute("tabindex")) return e;
         if (e->hasAttribute("contenteditable") &&
             e->getAttribute("contenteditable") != "false")

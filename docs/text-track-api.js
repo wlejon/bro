@@ -36,10 +36,14 @@
  *   video::cue(c:past) { color: gray }     what a timestamp says is over; also :future
  *   video::cue-region(#top) { background: none }
  * `vh` is of the video. What counts: color, opacity, visibility, background
- * colours, text-shadow, text-decoration lines, font, line-height, white-space.
+ * colours, text-shadow, text-decoration lines, font, line-height, white-space,
+ * and of a whole cue `outline` (always solid) and text-wrap. The lines of a cue
+ * are made about equally long; `text-wrap: wrap` fills each one instead.
+ * In a region with `scroll:up` the lines slide up as one comes, for 0.433 s of
+ * the video's time; while it is paused they are in their places at once.
  *
- * Not done: `outline`, lines balanced to one length, and the slide of a region
- * with `scroll:up` (a cue is in its place at once).
+ * With the element's own `controls` (docs/video-api.js) the subtitles can be
+ * chosen from a menu, and cues are drawn above the bar while it is there.
  *
  * @example
  *   // --- A track the page makes ------------------------------------------------------

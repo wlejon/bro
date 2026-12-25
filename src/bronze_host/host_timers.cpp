@@ -219,7 +219,12 @@ void drainHostTasks() {
     // the rAF queue follows (dom_globals.cpp), for the same reason.
     std::deque<std::function<void()>> batch;
     batch.swap(queue);
-    for (auto& task : batch) task();
+    // Each with its microtasks: what a promise it settled does comes before
+    // the next task, and a rejection it left is known to be unhandled then.
+    for (auto& task : batch) {
+        task();
+        ev::drainMicrotasks();
+    }
 }
 
 double nextHostTimerDueMs() {
@@ -295,6 +300,7 @@ void fireHostTimers(double nowMs) {
 
         if (native) {
             native();
+            ev::drainMicrotasks();
             continue;
         }
 
@@ -306,6 +312,7 @@ void fireHostTimers(double nowMs) {
                                                              ScriptGoal::ClassicScript);
                 if (r.thrown) reportBronzeError("timer", r.value);
             });
+            ev::drainMicrotasks();
             continue;
         }
 
@@ -327,6 +334,7 @@ void fireHostTimers(double nowMs) {
                                                  std::span<const Value>(argv.data(), argv.size()));
                      if (r.thrown) reportBronzeError("timer", r.value);
                  });
+        ev::drainMicrotasks();  // a timer is a task: its promise jobs come before the next
     }
 }
 

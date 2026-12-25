@@ -67,6 +67,15 @@ inline float parentPerspective(bro::dom::Element* elem) {
     return htmlayout::css::parsePerspective(it->second);
 }
 
+// A ::before or ::after: its transform about its origin, then its element's
+// perspective, and its border box. With a transform or a hidden back it is a
+// plane of its own where its element keeps depth.
+struct DrawTraversal::PseudoPlace {
+    htmlayout::css::Matrix3D at;
+    float x = 0, y = 0, w = 0, h = 0;
+    bool own = false;
+};
+
 // Shared CSS Transforms Level 2 helpers live once in bro::dom (element_geometry.h).
 using dom::hasAnyTransform;
 

@@ -111,6 +111,8 @@ const both = encode('both.webm', 0), still = encode('still.webm');
     eq(source.activeSourceBuffers.length === 1 && source.activeSourceBuffers[0] === plain, true, 'only the pictures');
     until(() => v.videoWidth === W && red(v), 'its picture comes');
 
+    // (What was changed above is told in tasks of its own.)
+    until(() => log.includes('picture change') && log.includes('sound change'), 'the page hears of both');
     log.length = 0;
     source.removeSourceBuffer(plain);
     eq([plain.videoTracks.length, v.videoTracks.length, second.sourceBuffer].join(), '0,1,', 'gone with its buffer');
@@ -142,8 +144,9 @@ const both = encode('both.webm', 0), still = encode('still.webm');
     };
     v.src = URL.createObjectURL(source);
     until(() => source.readyState === 'open', 'open');
-    for (const hz of [LOW, HIGH]) {
-        const buffer = source.addSourceBuffer('video/webm; codecs="vp9,opus"');
+    // (Both are there before the first is read: none is added once the element has its tracks.)
+    const added = [LOW, HIGH].map((hz) => [hz, source.addSourceBuffer('video/webm; codecs="vp9,opus"')]);
+    for (const [hz, buffer] of added) {
         buffer.appendBuffer(new Uint8Array(fs.readFileSync(encode(`${hz}.webm`, hz, 20))));
         until(() => !buffer.updating, 'appended');
     }

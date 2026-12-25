@@ -66,6 +66,9 @@ public:
     /// disk (used for stopped/dying compartments so they can never write /tmp,
     /// read outside $HOME, read env vars, or claim conf ownership).
     void configureDenied(std::string appName = "(stopped)");
+    /// Refuse everything from now on, from any thread, keeping who the app was
+    /// for the refusals: its app was stopped while a Worker of its may run.
+    void lockDenied();
 
     GrantState state(std::string_view cap) const;
     bool granted(std::string_view cap) const { return state(cap) == GrantState::Granted; }

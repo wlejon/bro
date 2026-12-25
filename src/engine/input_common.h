@@ -4,6 +4,7 @@
 #include "dom/event_dispatch.h"
 #include "platform/window.h"
 
+#include <memory>
 #include <string>
 
 #include "dom/node.h"
@@ -64,10 +65,24 @@ void markHoverChainDirty(const htmlayout::css::Cascade& cascade,
 void deleteRangeContents(dom::Document* doc, dom::Range& r,
                          dom::Node*& node, int& off);
 
+// What the page is told of an edit besides its kind and its text.
+struct EditTold {
+    EditTold(bool typedByKey = false) : typed(typedByKey) {}
+    // A key typed it: `textInput` follows `beforeinput`.
+    bool typed = false;
+    // The IME's provisional text: `beforeinput` cannot be cancelled.
+    bool composing = false;
+    // What the edit changes, when that is not the selection.
+    const dom::TargetRange* target = nullptr;
+    // What a paste or drop brings to an editing host.
+    std::shared_ptr<dom::ClipboardFormats> transfer;
+};
+
 // Tells the page of an edit about to happen in `el`: `beforeinput`, and for
-// text a key typed `textInput` after it. False when a listener cancelled
-// either, or took `el` away.
-bool editAllowed(dom::Element* el, const std::string& inputType, const std::string& data, bool typed);
+// text a key typed `textInput` after it (a line break when `data` is empty).
+// False when a listener cancelled either, or took `el` away.
+bool editAllowed(dom::Element* el, const std::string& inputType, const std::string& data, const EditTold& told);
+bool editAllowed(dom::Element* el, const std::string& inputType, const std::string& data, bool typed = false);
 
 template <typename EditFn>
 void runEditableMutation(dom::Document* doc,
@@ -75,19 +90,20 @@ void runEditableMutation(dom::Document* doc,
                          const std::string& inputType,
                          const std::string& data,
                          EditFn&& runEdit,
-                         bool typed = false) {
+                         const EditTold& told = EditTold()) {
     if (!doc || !focusNode) return;
     // The editing host hears of it, as the block the caret is in may be gone after.
     dom::Element* hostEl = editableHostOf(focusNode);
     if (!hostEl) hostEl = doc->body();
 
-    if (hostEl && !editAllowed(hostEl, inputType, data, typed)) return;
+    if (hostEl && !editAllowed(hostEl, inputType, data, told)) return;
 
     runEdit();
 
     dom::InputEvent inputEvt("input", /*bubbles=*/true, /*cancelable=*/false);
     inputEvt.setInputType(inputType);
     inputEvt.setData(data);
+    inputEvt.setTransfer(told.transfer);
     inputEvt.setIsTrusted(true);
     if (hostEl) {
         dom::dispatchDomEvent(hostEl, inputEvt);

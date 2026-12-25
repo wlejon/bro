@@ -14,9 +14,11 @@
  *   - `powerEfficient` is true where the GPU decodes the codec at that size and
  *     depth. Pictures are encoded by the CPU: false. Sound is always true.
  *   - `smooth` compares width * height * framerate with the highest level the
- *     GPU's driver says it decodes, or with the speed of the software decoder:
- *     as measured on the videos played so far, and before that a guess by the
- *     number of cores. How fast pictures are encoded is always such a guess.
+ *     GPU's driver says it decodes (at least 30 of its largest pictures a
+ *     second), or with the speed of the software decoder: as measured on the
+ *     videos played so far, and before that a guess by the number of cores, but
+ *     1280x720 at 30 is always smooth. How fast pictures are encoded is always
+ *     such a guess.
  *   - A `contentType` names one codec: 'video/webm; codecs="vp09.00.10.08"'.
  *     Anything else in it is a TypeError. For type 'webrtc' it is 'video/VP9'.
  *   - Not supported, whatever the codec: `hdrMetadataType`, `hasAlphaChannel`,

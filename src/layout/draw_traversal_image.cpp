@@ -61,7 +61,9 @@ std::shared_ptr<const render::DecodedImage> DrawTraversal::currentFrame(
 std::shared_ptr<const render::DecodedImage> DrawTraversal::paintImage(const std::string& url, bool oriented,
                                                                       dom::Element* forElem) {
     if (url.empty()) return nullptr;
-    const std::string memoKey = oriented ? url : url + "\x01n";
+    // By folder: one traversal draws the page and what is hosted in it, where
+    // the same URL is another file, or one the other may not read.
+    std::string memoKey = basePath_ + (oriented ? "\x01o" : "\x01n") + url;
     std::shared_ptr<render::ImageRequest> req;
     if (auto it = imageRequests_.find(memoKey); it != imageRequests_.end()) req = it->second.lock();
     if (!req) {

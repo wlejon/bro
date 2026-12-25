@@ -181,7 +181,7 @@ Value makeActuator(int index) {
 }  // namespace
 
 Value buildGamepadSnapshot(const engine::GamepadState& gp) {
-    Value padVal = g_gamepadClass.make(nullptr, [](void*) {});
+    Value padVal = g_gamepadClass.createInstance(std::make_unique<int>(gp.index));
     ObjectBuilder obj(padVal);
     obj.set("id", ev::fromUtf8(gp.id));
     obj.set("index", ev::fromDouble(gp.index));

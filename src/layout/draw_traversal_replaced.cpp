@@ -11,6 +11,7 @@
 #include "layout/el_video.h"
 #include "layout/line_clamp.h"
 #include "layout/math_paint.h"
+#include "layout/media_controls.h"
 #include "layout/svg_image.h"
 #include "dom/base_select.h"
 #include "dom/element_geometry.h"
@@ -63,10 +64,14 @@ void DrawTraversal::paintReplacedContent(dom::Element* elem,
         if (auto ofIt = style.find("object-fit"); ofIt != style.end() && !ofIt->second.empty())
             videoFit = ofIt->second;
         videoCtrl->draw(renderer_, elem, box, offsetX, offsetY, videoFit);
+        const auto& at = box.contentRect;
+        const auto controls = videoCtrl->controls;
         if (videoCtrl->cues) {
-            videoCtrl->cues->draw(*renderer_, box.contentRect.x + offsetX, box.contentRect.y + offsetY,
-                                  box.contentRect.width, box.contentRect.height);
+            videoCtrl->cues->setTime(videoCtrl->currentTime(), videoCtrl->isPlaying());
+            videoCtrl->cues->keepClear(controls ? controls->covers(at.height) : 0.0f);
+            videoCtrl->cues->draw(*renderer_, at.x + offsetX, at.y + offsetY, at.width, at.height);
         }
+        if (controls) controls->draw(*renderer_, *videoCtrl, at.x + offsetX, at.y + offsetY, at.width, at.height);
     }
     if (auto* termCtrl = elem->terminalControl()) {
         noteVolatile(terminalLayers_ && layerBreakCb_ ? SpanMiss::LayerBreak : SpanMiss::Terminal);

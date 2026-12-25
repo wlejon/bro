@@ -1,6 +1,8 @@
 // ParentNode.moveBefore (DOM 4.2.6): moves a node inside its own tree without
 // taking it out, so focus, an open popover or modal dialog, and a custom
-// element's connection survive, which insertBefore resets.
+// element's connection survive, which insertBefore resets. A frame's document,
+// animations, scroll offsets and media go by whether their element is in the
+// document when they are next looked at, and never see it out of it.
 
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_globals_internal.h"
@@ -18,7 +20,6 @@
 
 #include <span>
 #include <string>
-#include <vector>
 
 namespace bro::bronze_host {
 
@@ -45,31 +46,6 @@ bool holds(const dom::Node* outer, const dom::Node* inner) {
 Value refuse(const char* name, const std::string& why) {
     return ev::throwValue(
         hostMakeDomError(name, "Failed to execute 'moveBefore': " + why));
-}
-
-// The tree's own removal drops the focus and the top-layer entries in the
-// subtree; both go back as they were once the node is in its new place.
-void moveKeepingState(dom::Node* parent, dom::Node* node, dom::Node* ref) {
-    dom::Document* doc = node->document();
-    if (!doc) {
-        dom::insertUnder(parent, node, ref);
-        return;
-    }
-    dom::Element* active = doc->activeElement();
-    const bool focusMoves = active && active != doc->body() && holds(node, active);
-    const std::vector<dom::Document::TopLayerEntry> layer = doc->topLayer();
-
-    dom::insertUnder(parent, node, ref);
-
-    if (doc->topLayer().size() != layer.size()) {
-        // Each goes to the top in turn, which leaves them in their old order.
-        for (const dom::Document::TopLayerEntry& e : layer) {
-            if (e.popover) doc->addPopover(e.element, e.invoker, e.focusBefore);
-            else if (e.fullscreen) doc->addFullscreen(e.element);
-            else doc->addToTopLayer(e.element, e.modal, e.requiredAttribute);
-        }
-    }
-    if (focusMoves) doc->setActiveElement(active);
 }
 
 Value moveBefore(Value self_, std::span<const Value> a) {
@@ -103,7 +79,7 @@ Value moveBefore(Value self_, std::span<const Value> a) {
     }
 
     if (ref == node) ref = dom::siblingAfter(node);
-    moveKeepingState(parent, node, ref);
+    dom::moveUnder(parent, node, ref);
     if (type == dom::NodeType::Element) {
         selectedContentMoved(static_cast<dom::Element*>(node));
         onCustomElementMoved(static_cast<dom::Element*>(node));

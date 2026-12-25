@@ -9,6 +9,7 @@
 #include "dom/shadow_root.h"
 #include "engine/engine.h"
 #include "layout/form_control.h"
+#include "layout/svg_common.h"
 #include "util/string_utils.h"
 
 #include <cstdlib>
@@ -37,6 +38,7 @@ const dom::Element* shownIn(const dom::Element* el) {
 
 bool isShown(const dom::Element* el) {
     if (!dom::isConnected(el) || styleIs(el, "visibility", "hidden")) return false;
+    if (el->ns() == dom::Element::Namespace::SVG && layout::svgcommon::notRendered(el)) return false;
     for (; el; el = shownIn(el))
         if (styleIs(el, "display", "none") || styleIs(el, "-x-flow-collapse", "collapse")) return false;
     return true;

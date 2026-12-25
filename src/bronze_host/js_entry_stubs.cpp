@@ -21,6 +21,7 @@ void bro_attr_main() {}
 void bro_geometry_main() {}
 void bro_svg_dom_main() {}
 void bro_svg_dom_elements_main() {}
+void bro_svg_export_main() {}
 void bro_lottie_main() {}
 void bro_lottie_write_main() {}
 void bro_lottie_record_main() {}
@@ -51,6 +52,9 @@ void bro_presence_main() {}
 void bro_screen_orientation_main() {}
 void bro_element_internals_main() {}
 void bro_scheduler_main() {}
+void bro_sanitizer_main() {}
+void bro_close_watcher_main() {}
+void bro_navigation_main() {}
 void bro_performance_entries_main() {}
 void bro_speech_synthesis_main() {}
 void bro_trusted_types_main() {}
@@ -97,6 +101,7 @@ void bro_office_doc_binary_main() {}
 void bro_office_mail_main() {}
 void bro_office_odp_main() {}
 void bro_office_ppt_main() {}
+void bro_calendar_main() {}
 void bro_score_model_main() {}
 void bro_score_text_main() {}
 void bro_score_abc_main() {}
@@ -125,6 +130,7 @@ void bro_media_devices_main() {}
 void bro_webvtt_main() {}
 void bro_text_tracks_main() {}
 void bro_cue_display_main() {}
+void bro_media_controls_main() {}
 void bro_webgpu_main() {}
 void bro_devices_main() {}
 void bro_devices_ports_main() {}

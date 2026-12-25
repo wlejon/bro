@@ -61,6 +61,7 @@ void appendRendered(const Node* n, std::string& out, size_t maxBytes) {
     if (auto it = style.find("visibility"); it != style.end() && it->second == "hidden") return;
     const std::string tag = lowerTagName(el);
     if (tag == "script" || tag == "style" || tag == "template") return;
+    if (el->ns() == Element::Namespace::SVG && (tag == "title" || tag == "desc" || tag == "metadata")) return;
     if (tag == "img") {
         if (el->hasAttribute("alt")) {
             appendBounded(out, " ", maxBytes);
@@ -133,6 +134,10 @@ std::string labelFor(const Element* el, Document* doc) {
 }
 
 }  // namespace
+
+bool isFormula(const Element* el) {
+    return el && el->ns() == Element::Namespace::MathML && isMathRoot(el, lowerTagName(el));
+}
 
 std::string collapseWhitespace(const std::string& text) {
     std::string out;

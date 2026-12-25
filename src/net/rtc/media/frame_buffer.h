@@ -8,6 +8,7 @@
 // else needs is let go when it is late. One that others need is waited for,
 // and after a while a key frame is asked for.
 
+#include "net/rtc/media/dependency_descriptor.h"
 #include "net/rtc/media/video_descriptor.h"
 #include "net/rtc/transport/rtp.h"
 
@@ -63,7 +64,7 @@ public:
 
 private:
     struct Part {
-        bool start = false, marker = false;
+        bool start = false, perhaps = false, marker = false;   // `perhaps`: VideoDescriptor's
         ByteBuffer payload;
     };
     struct Picture {
@@ -73,6 +74,7 @@ private:
         uint8_t temporal = 0;
         bool layered = false, sync = false, key = false;
         std::vector<uint8_t> back;
+        std::vector<int64_t> frames, needs;  // by the dependency descriptor: its layers, and the frames they need
         bool whole = false;
         Micros firstAt = 0, wholeAt = 0;
         size_t bytes = 0;
@@ -82,10 +84,14 @@ private:
         std::optional<int64_t> number, base;
         uint8_t temporal;
         int64_t lastSequence;
+        std::vector<int64_t> frames{};
     };
     using Pictures = std::map<int64_t, Picture>;  // by timestamp
 
     bool isWhole(const Picture& p) const;
+    bool endsBefore(int64_t sequence) const;
+    void look(int64_t timestamp, Picture& p, Micros now);
+    void describe(const RtpPacket& packet, VideoDescriptor& d, Picture& p);
     bool ready(const Picture& p) const;
     void measure(int64_t timestamp, Micros now);
     Micros due(int64_t timestamp) const;
@@ -95,7 +101,8 @@ private:
     VideoPayload kind_;
     wire::Unwrapper<uint16_t> sequences_;
     wire::Unwrapper<uint32_t> timestamps_;
-    std::optional<int64_t> numberSeen_, baseSeen_;
+    std::optional<int64_t> numberSeen_, baseSeen_, frameSeen_;
+    DependencyReader dependencies_;
     Pictures pictures_;
     std::set<int64_t> empty_;  // sequence numbers without a picture in them
     std::vector<Given> given_;

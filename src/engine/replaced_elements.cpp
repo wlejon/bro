@@ -74,13 +74,16 @@ void ensureReplacedElements(dom::Element* elem, render::Renderer* renderer,
         if (auto* control = elem->videoControl()) {
             // A <source> that came after the element.
             if (!src.empty() && control->currentSrc().empty()) control->load(src);
-        } else if (!src.empty() || tag == "VIDEO" || tag == "video") {
+        } else if (!src.empty() || tag == "VIDEO" || tag == "video" || elem->hasAttribute("controls")) {
             auto ctrl = std::make_unique<layout::ElVideo>(renderer);
             ctrl->setElement(elem);
             ctrl->setAudioEngine(audioEngine ? audioEngine() : nullptr);
             if (!src.empty()) ctrl->load(src);
             elem->setVideoControl(std::move(ctrl));
         }
+        // One that came with `controls`: the script side is to say what they show.
+        if (const auto* control = elem->videoControl(); control && !control->controls && elem->hasAttribute("controls") && elem->document())
+            elem->document()->noteTrackAttribute(elem);
     } else if ((tag == "TERMINAL" || tag == "terminal") && !elem->terminalControl()) {
         auto ctrl = std::make_unique<layout::ElTerminal>(renderer);
         ctrl->setElement(elem);

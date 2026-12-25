@@ -17,6 +17,7 @@ function pdf(contents) {
 }
 const text = (x, y, s, size = 7) => `BT /F1 ${size} Tf 1 0 0 1 ${x} ${y} Tm (${s}) Tj ET\n`;
 const middle = (x, y, s) => text(x - s.length * 1.95, y, s);   // a digit of 7 points is 3.9 wide
+const ending = (x, y, s) => text((x - s.replace(',', '').length * 3.892 - (s.includes(',') ? 1.946 : 0)).toFixed(3), y, s);
 const line = (points) => `${points.map(([x, y], i) => `${x} ${y} ${i ? 'l' : 'm'}`).join(' ')} S\n`;
 const body = Array.from({ length: 4 }, (_, i) => text(40, 460 - i * 12, 'some words that fill the body of this small paper and go on for a while', 10)).join('');
 const close = (a, b, by) => Math.abs(a - b) <= by;
@@ -27,7 +28,7 @@ const close = (a, b, by) => Math.abs(a - b) <= by;
     const one = [[0, 100], [10, 400], [20, 350], [30, 800], [40, 900]], two = [[0, 900], [10, 700], [20, 500], [30, 450], [40, 120]];
     let c = `${body}0 G 0.5 w 80 200 200 150 re S\n`;
     for (const v of [0, 10, 20, 30, 40]) c += line([[X(v), 200], [X(v), 196]]) + middle(X(v), 187, String(v));
-    for (const v of [0, 250, 500, 750, 1000]) c += line([[80, Y(v)], [76, Y(v)]]) + text(56, Y(v) - 2.5, v === 1000 ? '1,000' : String(v).padStart(3));
+    for (const v of [0, 250, 500, 750, 1000]) c += line([[80, Y(v)], [76, Y(v)]]) + ending(73, Y(v) - 2.5, v === 1000 ? '1,000' : String(v));
     c += `1 w 1 0 0 RG ${line(one.map(([x, y]) => [X(x), Y(y)]))}0 0 1 RG ${line(two.map(([x, y]) => [X(x), Y(y)]))}`;
     c += `1 0 0 RG ${line([[120, 340], [140, 340]])}0 0 1 RG ${line([[120, 330], [140, 330]])}`;
     c += text(144, 337.5, 'Copper') + text(144, 327.5, 'Tin') + middle(180, 175, 'Hours') + text(80, 155, 'Figure 1: Two metals.', 10);
@@ -54,7 +55,7 @@ const close = (a, b, by) => Math.abs(a - b) <= by;
 {
     const Y = (v) => 200 + v * 1.5, names = ['Iron', 'Zinc', 'Lead'], values = [30, 80, 55];
     let c = `${body}0 G 0.5 w ${line([[80, 200], [280, 200]])}${line([[80, 200], [80, 350]])}`;
-    for (const v of [0, 50, 100]) c += line([[80, Y(v)], [76, Y(v)]]) + text(62, Y(v) - 2.5, String(v).padStart(3));
+    for (const v of [0, 50, 100]) c += line([[80, Y(v)], [76, Y(v)]]) + ending(73, Y(v) - 2.5, String(v));
     names.forEach((n, i) => { c += `0.2 0.6 0.2 rg ${95 + i * 60} 200 40 ${values[i] * 1.5} re f 0 g ${text(108 + i * 60, 188, n)}`; });
     const chart = pdf(c + text(80, 160, 'Figure 2: Three metals.', 10)).figures()[0].chart();
     assert(chart && chart.x.scale === 'names' && chart.x.names.join() === names.join(), JSON.stringify(chart));

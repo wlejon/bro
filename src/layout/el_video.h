@@ -21,6 +21,7 @@ namespace bro::layout {
 
 class LiveSound;
 class CueOverlay;
+class MediaControls;
 
 // Replaced-element controller for <video>. Owns a VideoPipeline and
 // renders its current decoded frame into the element's content box on
@@ -66,6 +67,13 @@ public:
     // `autoplay` starts; on failure error() becomes MEDIA_ERR_SRC_NOT_SUPPORTED
     // and `error` is queued.
     bool load(const std::string& path);
+    /// The source srcObject gave it (a MediaSource, the handle of a worker's, a
+    /// Blob), by the blob: URL it goes by here. It wins over `src` and its
+    /// <source> children until "" takes it away.
+    void setGiven(std::string url);
+    const std::string& given() const { return given_; }
+    /// `loadstart` of the last load is still to be told.
+    bool isBeginning() const { return pendingLoadStart_; }
     /// A source is being fetched, or put together: play() is remembered until it is here.
     bool isFetching() const { return fetch_.valid() || (stream_ && !pipeline_ && !errorCode_); }
     /// Events are due, or a source is: the element is kept until they were told.
@@ -80,6 +88,9 @@ public:
     /// The subtitles shown over the picture (cue_paint.h), or null: the
     /// script side makes them (js/cue_display.js), DrawTraversal draws them.
     std::shared_ptr<CueOverlay> cues;
+    /// What an element with the `controls` attribute has over its picture, as
+    /// js/media_controls.js says it; null without.
+    std::shared_ptr<MediaControls> controls;
     /// A text track that is wanted is still loading: `canplaythrough`, and
     /// the start of an element with `autoplay`, wait for it.
     bool tracksLoading = false;
@@ -114,7 +125,7 @@ public:
     /// is where the media will begin.
     void seek(double seconds, bool near = false);
     /// From seek() until `seeked` is told.
-    bool isSeeking() const { return seeking_; }
+    bool isSeeking() const { return seeking_ || pastEnd(); }
     /// The picture sought is still to come: the element wants looking at.
     bool isLanding() const { return seekAt_.at >= 0.0; }
 
@@ -141,6 +152,8 @@ public:
     bool hasSound() const;
     /// There is a resource: an open source, or a live one.
     bool hasPipeline() const { return pipeline_ || live_ || streamTold_; }
+    /// It is a stream a page puts together (MediaSource), whether or not anything is known of it.
+    bool hasStream() const { return stream_ != nullptr; }
 
     // ── Its tracks (el_video_tracks.cpp) ───────────────────────────────────
     struct Track {
@@ -149,7 +162,7 @@ public:
         bool first = false;     // the one of its kind that plays unless told otherwise
         std::string language;   // as the file writes it
     };
-    /// Those of an open file; a page's own stream knows its own.
+    /// Those of an open file, or of the buffers of a page's own stream.
     std::vector<Track> tracks() const;
     /// Play these, by their ids, until another resource is loaded: every one of
     /// `sounds` together, and the picture, 0 for none.
@@ -267,6 +280,9 @@ private:
     void endStream();
     double streamDuration() const;
     bool pumpStream();
+    /// The page has made its stream end before the position: the next pumpStream seeks to that end.
+    bool pastEnd() const;
+    std::string given_;
 
     std::string openPath_;                              // what the pipeline was opened from
     std::optional<std::vector<uint32_t>> wantSounds_;   // as chosen; else the first there is

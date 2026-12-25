@@ -118,6 +118,7 @@ void CanvasScene::ensureSurface(int w, int h, bool forceRaster, bool checkOrphan
     // as a browser's oversize canvas does, rather than drawing nothing.
     if (!useRaster && !surface_) gpuRefused_ = true;
     if (!surface_) surface_ = render::LayerSurface::make(nullptr, w, h);
+    if (surface_ && opaque_) backWithBlack();
     changed();
 }
 
@@ -378,6 +379,7 @@ std::vector<uint8_t> CanvasScene::getImageData(int x, int y, int w, int h) {
     constexpr int kFar = 1 << 30;
     flushCommands();
     std::lock_guard<std::recursive_mutex> sl(sceneMu_);
+    if (opaque_ && !adopted_) prepareCanvas();   // black where nothing was drawn
     if (x > -kFar && x < kFar && y > -kFar && y < kFar) readCanvas(gfx::IRect::xywh(x, y, w, h), false, pixels.data());
     return pixels;
 }
@@ -548,6 +550,8 @@ void CanvasScene::putImageData(const uint8_t* data, int w, int h, int dx, int dy
         const size_t from = (static_cast<size_t>(dirtyY + y) * static_cast<size_t>(w) + static_cast<size_t>(dirtyX)) * 4;
         gfx::premultiply(data + from, own.get() + row * static_cast<size_t>(y), static_cast<size_t>(dirtyWidth));
     }
+    if (opaque_)   // over black
+        for (size_t k = 3; k < row * static_cast<size_t>(dirtyHeight); k += 4) own[static_cast<std::ptrdiff_t>(k)] = 255;
     const uint8_t* const rgba = own.get();
 
     CanvasCmd cmd;

@@ -222,7 +222,17 @@ bool Server::start(int port, const std::string& browserId, const std::string& ve
     return true;
 }
 
+bool Server::openPipe() {
+    if (piped_.load() || !Pipe::given()) return false;
+    post(kPipeConn, Kind::Open, "/devtools/browser");  // before the first message
+    piped_.store(pipe_.open([this](std::string text) { post(kPipeConn, Kind::Text, std::move(text)); },
+                            [this] { post(kPipeConn, Kind::Closed, {}); }),
+                 std::memory_order_release);
+    return piped_.load();
+}
+
 void Server::stop() {
+    if (piped_.exchange(false)) pipe_.close();
     if (!thread_.joinable()) return;
     stopping_.store(true, std::memory_order_release);
     wakeThread();
@@ -249,6 +259,7 @@ bool Server::waitArrived(std::chrono::steady_clock::time_point until) {
 }
 
 void Server::send(uint64_t conn, std::string_view text) {
+    if (conn == kPipeConn) return pipe_.send(text);
     std::string bytes = frame(0x1, text);
     {
         std::lock_guard<std::mutex> lk(mu_);

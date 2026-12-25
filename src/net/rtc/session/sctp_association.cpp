@@ -27,7 +27,7 @@ SctpAssociation::SctpAssociation(SctpConfig config) : config_(std::move(config))
     ackedTsn_ = (uint64_t{1} << 32) + myFirstTsn_ - 1;
     forwardSent_ = forwardTo_ = ackedTsn_;
     nextRequest_ = myFirstTsn_;
-    cwnd_ = 10 * config_.mtu;
+    congestion_ = SctpCongestion(config_.mtu);
 }
 
 // ---- timing ---------------------------------------------------------------
@@ -377,7 +377,6 @@ void SctpAssociation::adoptPeer(const Init& init) {
     interleaved_ = config_.interleaving && init.interleaving;
     outLimit_ = std::min(config_.streams, init.inStreams);
     peerWindow_ = init.window;
-    ssthresh_ = std::max<size_t>(init.window, 4 * config_.mtu);
     receivedTo_ = (uint64_t{1} << 32) + init.firstTsn - 1;
     peerNextRequest_ = init.firstTsn;
     reassembly_.emplace(interleaved_, config_.maxReceiveMessage);

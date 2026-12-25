@@ -91,7 +91,7 @@ CustomFontMatch matchCustomFontFace(const FontFaceList& faces, std::string_view 
     // Width narrows first, then style: a face of the wanted style beats any
     // weight of the other style.
     std::tuple<float, bool, int> bestRank;
-    for (const auto& f : faces) {
+    for (const auto& f : faces.faces) {
         if (!f.face || !equalsIgnoreAsciiCase(f.family, family)) continue;
         const std::tuple<float, bool, int> rank{
             stretchRank(style.stretch, f), f.italic != italic,
@@ -109,6 +109,7 @@ CustomFontMatch matchCustomFontFace(const FontFaceList& faces, std::string_view 
         if (spaced != alike.end()) chosen = spaced;
     }
     best.face = *chosen;
+    best.ahead = static_cast<std::size_t>(chosen - alike.begin());
     alike.erase(chosen);
     best.others = std::move(alike);
     best.syntheticBold = weight >= 600 && std::max(best.face->weight, best.face->weightMax) < 600;
@@ -201,11 +202,16 @@ struct Wanted {
     gfx::FontStyle style;
     float size = 0;
     FontRequest request;
+    FamilyRulesRef rules;
 
-    gfx::FaceRef of(const PageFace& page) const {
-        return placed(page.at(style, request.opticalSizing ? size : 0), request.axes);
+    gfx::FaceRef of(const PageFace& page, std::string_view family) const {
+        return dressed(placed(page.at(style, request.opticalSizing ? size : 0), request.axes), request.dress, family, rules.get());
     }
-    gfx::FaceRef installed(const std::string& name) const { return standing(installedAs(name, style)); }
+    gfx::FaceRef installed(const std::string& name) const {
+        return dressed(standing(installedAs(name, style)), request.dress, name, rules.get());
+    }
+    // Text's size is to go by a metric of its font, the first one's or a number.
+    bool adjusts() const { return request.dress.adjust.value != htmlayout::css::FontSizeAdjust::kNone; }
     // One of the system's variable fonts comes at the nearest of its named designs.
     gfx::FaceRef standing(gfx::FaceRef face) const {
         if (!face) return face;
@@ -226,34 +232,71 @@ class RestOfFamilies final : public gfx::MoreFaces {
 public:
     explicit RestOfFamilies(const Wanted& wanted) : wanted_(wanted) {}
 
-    void add(PageFaceRef page) { rest_.push_back({nullptr, std::move(page), {}}); }
+    void add(PageFaceRef page, std::string name) { rest_.push_back({nullptr, std::move(page), std::move(name)}); }
     void add(std::string name) { rest_.push_back({nullptr, nullptr, std::move(name)}); }
-    bool empty() const { return rest_.empty(); }
+    // One whose characters are not the first font's to draw.
+    void addBefore(PageFaceRef page, std::string name) { before_.push_back({nullptr, std::move(page), std::move(name)}); }
+    // The first font, before any is asked for a character.
+    void follow(const gfx::FaceRef& first) {
+        htmlayout::css::FontSizeAdjust& adjust = wanted_.request.dress.adjust;
+        if (first && adjust.value == htmlayout::css::FontSizeAdjust::kFromFont) adjust.value = aspectOf(*first, adjust.metric);
+        if (first) first_ = first->family();
+    }
+    bool empty() const { return rest_.empty() && before_.empty() && !wanted_.adjusts(); }
+
+    gfx::FaceRef faceBefore(char32_t c) const override {
+        if (before_.empty()) return nullptr;
+        std::lock_guard lock(mutex_);
+        for (Entry& e : before_) {
+            if (!e.page->has(c)) continue;
+            if (!e.face) e.face = wanted_.of(*e.page, e.name);
+            if (e.face) return e.face;
+        }
+        return nullptr;
+    }
 
     gfx::FaceRef faceWith(char32_t c) const override {
         std::lock_guard lock(mutex_);
         for (Entry& e : rest_) {
             if (e.page) {
                 if (!e.page->has(c)) continue;
-                if (!e.face) e.face = wanted_.of(*e.page);
+                if (!e.face) e.face = wanted_.of(*e.page, e.name);
             } else if (!e.name.empty()) {
                 e.face = wanted_.installed(e.name);
                 e.name.clear();
             }
             if (e.face && e.face->glyph(c) != 0) return e.face;
         }
-        return nullptr;
+        return wanted_.adjusts() ? systemsWith(c) : nullptr;
     }
 
 private:
+    // The system's choice for a character, in the size the others have.
+    gfx::FaceRef systemsWith(char32_t c) const {
+        for (const gfx::FaceRef& face : systems_)
+            if (face->glyph(c) != 0) return face;
+        if (std::find(nowhere_.begin(), nowhere_.end(), c) != nowhere_.end()) return nullptr;
+        gfx::FaceRef face = gfx::matchCharacter(first_, wanted_.style, c);
+        if (!face || face->glyph(c) == 0) {
+            nowhere_.push_back(c);
+            return nullptr;
+        }
+        face = dressed(face, wanted_.request.dress, face->family(), wanted_.rules.get());
+        systems_.push_back(face);
+        return face;
+    }
+
     struct Entry {
         gfx::FaceRef face;
         PageFaceRef page;
-        std::string name;   // still to be looked up
+        std::string name;   // the family; of an installed one, while it is still to be looked up
     };
-    const Wanted wanted_;
+    Wanted wanted_;
+    std::string first_;
     mutable std::mutex mutex_;
-    mutable std::vector<Entry> rest_;
+    mutable std::vector<Entry> before_, rest_;
+    mutable std::vector<gfx::FaceRef> systems_;
+    mutable std::vector<char32_t> nowhere_;   // characters no font has
 };
 
 }  // namespace
@@ -263,20 +306,24 @@ static gfx::FaceRef firstFace(std::string_view cssFamily, const Wanted& wanted, 
     const gfx::FontStyle& style = wanted.style;
     gfx::FaceRef first;
     auto rest = std::make_shared<RestOfFamilies>(wanted);
-    std::vector<std::string> names = namesIn(cssFamily);
-    for (std::string& name : names) {
+    for (const std::string& name : namesIn(cssFamily)) {
         CustomFontMatch found;
         if (faces) found = matchCustomFontFace(*faces, name, style);
-        if (!first) {
-            first = found.face ? wanted.of(*found.face->face) : wanted.installed(name);
+        const bool leads = !first;
+        if (leads) {
+            first = found.face ? wanted.of(*found.face->face, name) : wanted.installed(name);
             if (first && found.face) match = found;
-        } else if (found.face) {
-            rest->add(found.face->face);
-        } else {
-            rest->add(std::move(name));
+        } else if (!found.face) {
+            rest->add(name);
         }
-        for (const CustomFontFace* other : found.others) rest->add(other->face);
+        for (std::size_t k = 0; k <= found.others.size(); ++k) {
+            if (k == found.ahead && found.face && !leads) rest->add(found.face->face, name);
+            if (k == found.others.size()) break;
+            if (leads && k < found.ahead) rest->addBefore(found.others[k]->face, name);
+            else rest->add(found.others[k]->face, name);
+        }
     }
+    rest->follow(first);
     if (!rest->empty()) more = std::move(rest);
     if (first) return first;
 #if !defined(_WIN32) && !defined(__APPLE__)
@@ -287,12 +334,12 @@ static gfx::FaceRef firstFace(std::string_view cssFamily, const Wanted& wanted, 
         if (auto face = installed(serif, style)) return face;
     }
 #endif
-    return gfx::matchDefault(style);
+    return dressed(gfx::matchDefault(style), wanted.request.dress, {}, wanted.rules.get());
 }
 
 gfx::Font resolveFont(std::string_view cssFamily, float size, gfx::FontStyle style, const FontFaceList* faces,
                       bool geometric, std::string_view features) {
-    Wanted wanted{style, size, readFontRequest(features)};
+    Wanted wanted{style, size, readFontRequest(features), faces ? faces->rules : nullptr};
     if (wanted.request.stretch != 100) wanted.style.stretch = wanted.request.stretch;
     CustomFontMatch match;
     gfx::Font font;

@@ -146,6 +146,8 @@ void WindowHosts::navigate(uint64_t id, const std::string& src) {
 SubDocSource WindowHosts::loadSource(const WindowHost& h) const {
     const std::string& base = engine_.manifest().basePath;
     if (h.opts.src.compare(0, 11, "about:blank") == 0) return blankSource(base);
+    if (h.opts.dataPages && h.opts.src.compare(0, 5, "data:") == 0)
+        return dataSource(base, h.opts.src, &engine_.assetMounts(), "bro.window");
     return loadSubDocSource(base, h.opts.src, &engine_.assetMounts(), "bro.window.open");
 }
 

@@ -254,6 +254,7 @@ void VideoPipeline::performWorkerSeek(TimeNs target, bool near, uint64_t epoch) 
     if (adec_) adec_->flush();
     drained_ = false;
     workerNewestPts_ = -1;   // the pictures after this one are a new position
+    workerReadTo_ = -1;
     decodedThroughNs_.store(-1, std::memory_order_relaxed);
 
     const TimeNs targetUpper = target + 100 * 1000000LL;
@@ -320,6 +321,19 @@ void VideoPipeline::performWorkerSeek(TimeNs target, bool near, uint64_t epoch) 
             workerStaged_.push_back(std::move(held));
             held = Picture{};
             continue;
+        }
+
+        // No more has come, and what has shows the target.
+        if (workerReadTo_ > target && !source_->packetReady()) {
+            if (held.valid) {
+                prune = false;
+                workerStaged_.push_back(std::move(held));
+                held = Picture{};
+                continue;
+            }
+            soughtTo_.store(workerReadTo_, std::memory_order_relaxed);
+            soughtEpoch_.store(epoch, std::memory_order_release);
+            break;
         }
 
         bool changed = false;
@@ -394,6 +408,7 @@ bool VideoPipeline::pumpOneWorker(bool* changed) {
     }
     if (pkt.trackId != videoTrackId_) return true;
     if (!vdec_) return true;
+    if (pkt.pts + pkt.duration > workerReadTo_) workerReadTo_ = pkt.pts + pkt.duration;
     const auto began = std::chrono::steady_clock::now();
     if (submitted_.size() >= 64) submitted_.pop_front();   // packets no picture came of
     submitted_.emplace_back(pkt.pts, began);

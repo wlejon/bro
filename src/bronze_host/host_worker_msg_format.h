@@ -60,6 +60,9 @@ enum Tag : uint8_t {
     kVideoFrame      = 0x22,  // u32 index in Message::videoFrames
     kMediaData       = 0x23,  // a value: an AudioData or a chunk, as js/webcodecs_data.js packs it
     kBoxed           = 0x24,  // a primitive: the Boolean, Number, String or BigInt object of it
+    kBlob            = 0x25,  // u8 is-a-File, type; a File's name, f64 lastModified and relative
+                              // path; then u32 length + the bytes (on a wire)
+    kSharedBlob      = 0x26,  // u32 index in Message::blobs
 };
 
 inline constexpr uint32_t kLiteralKey = 0xFFFFFFFFu;

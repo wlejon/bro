@@ -22,6 +22,9 @@ void detachNode(Node* n);
 // `n`, detached first, under `parent` before `before` (null: last). A
 // document is given an element or doctype it has room for: checkInsertion.
 void insertUnder(Node* parent, Node* n, Node* before);
+/// The same within one tree, as a move and not a removal and an insertion: the
+/// focus and the top-layer entries in `n` stay.
+void moveUnder(Node* parent, Node* n, Node* before);
 
 // The node after / before `n` under its parent, a document included.
 Node* siblingAfter(const Node* n);

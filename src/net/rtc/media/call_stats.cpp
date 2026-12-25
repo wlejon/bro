@@ -128,6 +128,9 @@ void CallMedia::receivedStats(std::vector<StatRow>& rows, const std::string& tra
         there.add("bytesSent", in->sentBytes);
         there.add("reportsSent", number(in->reports));
         there.add("remoteTimestamp", static_cast<double>(in->reportedAt) / 1000.0);
+        if (in->rtts > 0) there.add("roundTripTime", seconds(in->rtt));
+        there.add("totalRoundTripTime", seconds(in->rttInAll));
+        there.add("roundTripTimeMeasurements", number(in->rtts));
         rows.push_back(std::move(there));
     }
     if (s.in.fec) {
@@ -139,6 +142,11 @@ void CallMedia::receivedStats(std::vector<StatRow>& rows, const std::string& tra
         row.addText("codecId", transport + "C" + std::to_string(codec->payloadType));
     if (s.media.sink) {
         s.media.sink->stats(row);
+        if (auto playout = s.media.sink->playout()) {
+            playout->id = "Y" + std::to_string(*s.in.from);
+            row.addText("playoutId", playout->id);
+            rows.push_back(std::move(*playout));
+        }
         if (const auto timing = s.media.sink->timing())
             if (const auto captured = rtp_->capturedAt(*s.in.from, timing->timestamp))
                 row.add("estimatedPlayoutTimestamp", static_cast<double>(*captured) / 1000.0);

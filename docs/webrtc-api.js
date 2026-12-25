@@ -24,6 +24,10 @@
  *     again (RTX) or worked out from others (FlexFEC, and RED and Opus's own
  *     correction for sound). What stays lost is filled in, or a whole picture
  *     asked for.
+ *   - pictures as H.264 too (packetization-mode 1; baseline and main), where
+ *     the GPU or the system decodes it; sent where the system also has an
+ *     encoder, as constrained baseline and without layers. AV1 is received
+ *     and not sent. `getCapabilities()` says which there are.
  *   - a rate that follows the network, by when each packet arrived at the
  *     other end and by what was lost. Pictures get smaller, and encodings and
  *     layers are left out, where it is low.
@@ -437,6 +441,7 @@ class RTCRtpSender {
   transform;
 
   /**
+   * What can be sent: without the codecs that are only received.
    * @param {string} kind 'audio' or 'video'
    * @returns {{codecs: Object[], headerExtensions: Object[]}|null}
    */
@@ -452,7 +457,7 @@ class RTCRtpSender {
    * ('very-low', 'low', 'medium' or 'high') and `codec`. For pictures also
    * `scaleResolutionDownBy` (1 or more), `maxFramerate` and `scalabilityMode`
    * ('L1T1' to 'L3T3': sizes and rates of pictures in one encoding; several
-   * sizes only with VP9).
+   * sizes only with VP9; H.264 is sent as 'L1T1' whatever is asked for).
    * @returns {Object} transactionId, encodings, codecs, headerExtensions, rtcp
    */
   getParameters() {}
@@ -796,7 +801,10 @@ class RTCIceTransport extends EventTarget {
  * 'candidate-pair', 'local-candidate', 'remote-candidate', 'data-channel',
  * 'codec', 'certificate', 'media-source' (a track that is sent),
  * 'inbound-rtp', 'outbound-rtp' (one for each encoding), and what the other
- * end reports of the two: 'remote-outbound-rtp' and 'remote-inbound-rtp'. A
+ * end reports of the two: 'remote-outbound-rtp' and 'remote-inbound-rtp'.
+ * 'media-playout' is of received sound that an element plays: how long it
+ * takes from there to the speakers (`totalPlayoutDelay`, over all samples), and
+ * the silence where they had to wait (`synthesizedSamplesDuration`). A
  * member whose name ends in `Id` is the `id` of another. The `address` of a
  * remote candidate that signalling did not bring is null.
  * `selectedCandidatePairChanges` of the transport counts the ways taken.
@@ -806,7 +814,9 @@ class RTCIceTransport extends EventTarget {
  * `totalPacketSendDelay` of what is sent; `packetsLost`, `jitter`,
  * `concealedSamples`, `freezeCount`, `totalFreezesDuration` and
  * `jitterBufferDelay` of what is received; `fractionLost` and `roundTripTime`
- * of what the other end reports.
+ * of what the other end reports. An end that sends nothing has its
+ * `roundTripTime` in 'remote-outbound-rtp', when the other end answers
+ * extended reports (RFC 3611).
  */
 class RTCStatsReport {
 

@@ -495,7 +495,18 @@ Article readArticle(Document& doc, const std::vector<int>& pages, const TextOfPa
     return out;
 }
 
-std::string markdown(const Node& root, const std::function<std::string(const Node& figure)>& link) {
+Node articleOfPage(const PageOf& page, float width, const Styles& styles) {
+    Node root;
+    root.kind = Node::Kind::Document;
+    if (!page.text) return root;
+    std::vector<Node> flat;
+    Setting(styles, flat).page(0, page, width);
+    size_t at = 0;
+    nest(flat, at, root);
+    return root;
+}
+
+std::string markdown(const Node& root,const std::function<std::string(const Node& figure)>& link) {
     Writer w(link);
     w.write(root);
     return std::move(w.out);

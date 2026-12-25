@@ -47,6 +47,8 @@ public:
     /// Whether to ask the sender for a whole picture now.
     virtual bool wantsKeyFrame(Micros) { return false; }
     virtual void stats(StatRow&) const {}
+    /// The 'media-playout' row, whose id is the caller's; none while nothing plays it.
+    virtual std::optional<StatRow> playout() const { return std::nullopt; }
     /// Sound and pictures of one source are played together by these two.
     virtual std::optional<Timing> timing() const { return std::nullopt; }
     virtual void waitLonger(Micros) {}
@@ -63,7 +65,7 @@ struct FrameLayers {
 };
 
 struct EncodedFrame {
-    std::string codec;  // "opus", "VP8", "VP9"
+    std::string codec;  // "opus", "VP8", "VP9", "H264", and what came as "AV1"
     ByteBuffer bytes;
     int64_t timestampUs = 0;
     bool key = false;
@@ -132,7 +134,7 @@ private:
 
 /// The ids the header extensions were given; 0 for none.
 struct ExtensionIds {
-    uint8_t mid = 0, rid = 0, repairedRid = 0, transportSequence = 0;
+    uint8_t mid = 0, rid = 0, repairedRid = 0, transportSequence = 0, dependency = 0;
 };
 /// Ids by the URIs of a description.
 ExtensionIds extensionIdsOf(const std::vector<HeaderExtension>& extensions);
@@ -140,7 +142,9 @@ ExtensionIds extensionIdsOf(const std::vector<HeaderExtension>& extensions);
 inline constexpr char kMidUri[] = "urn:ietf:params:rtp-hdrext:sdes:mid";
 inline constexpr char kRidUri[] = "urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id";
 inline constexpr char kRepairedRidUri[] = "urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id";
-inline constexpr char kTransportSequenceUri[] = "http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01";
+inline constexpr char kDependencyUri[] =
+    "https://aomediacodec.github.io/av1-rtp-spec/#dependency-descriptor-rtp-header-extension";
+inline constexpr char kTransportSequenceUri[] ="http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01";
 
 /// One transceiver as the link should have it now.
 struct LinkMedia {

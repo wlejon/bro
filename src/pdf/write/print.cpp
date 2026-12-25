@@ -535,12 +535,8 @@ bool print(dom::Document& doc, dom::Element* only, const PrintOptions& options, 
             const bool final = k + 1 == flow.names.size();
             const float from = k == 0 ? start : flow.names[k].top;
             const float to = final ? std::max(flow.bottom, from) : flow.names[k + 1].top;
-            Side side = Side::Any;
-            for (const Flow::Break& b : flow.breaks)
-                if (std::abs(b.start - from) < 0.5f && b.side != Side::Any) side = b.side;
-
             const size_t begin = sheets.size();
-            paginate(flow, from, to, wide, pageName, side, styleOfPage, sheets);
+            paginate(flow, from, to, wide, pageName, sideAt(flow, from), styleOfPage, sheets);
             carried.give(flow, k == 0 ? -1e30f : from, final ? 1e30f : to, sheets, begin);
             marks.collect(root, *host.metrics, Placing{sheets, begin, job.left, from, to, &flow.labels}, job.fixed, job.apart);
             if (total == 0) continue;

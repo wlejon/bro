@@ -56,7 +56,7 @@ std::vector<AttributeEntry> allAttributes(const Element* el) {
         takeExtra(index++);
         out.push_back({impliedAttributeNamespace(name), name, value});
     }
-    if (el->hasAttribute("style")) out.push_back({{}, "style", el->style().cssText()});
+    if (el->hasAttribute("style")) out.push_back({{}, "style", el->style().attributeText()});
     takeExtra(static_cast<size_t>(-1));
     return out;
 }

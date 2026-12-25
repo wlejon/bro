@@ -108,9 +108,9 @@ void installNodeTree(ObjectBuilder& b) {
         bool deep = ev::toBool(argAt(a, 0));
         // What a <template> holds is no window's: a copy of it is made custom
         // when it comes into one.
-        const auto* root = dynamic_cast<const dom::Element*>(dom::treeRootOf(st->node));
-        const bool inert = root && root->isTemplateContent();
+        const bool inert = dom::inTemplateContent(st->node);
         dom::Node* clone = doc->cloneNode(st->node, deep);
+        if (inert && clone) clone->setTemplateCopy(true);
         const ev::Persistent made(hostNodeValue(clone));
         if (!inert) onCustomElementCloned(clone);
         return made.get();

@@ -47,6 +47,45 @@ function near(px, want, what) {
     assert(threw && threw.name === 'InvalidStateError', 'a transferred canvas gives no context: ' + threw);
 }
 
+// --- alpha: false -----------------------------------------------------------
+for (const c of [canvas(20, 20), new OffscreenCanvas(20, 20)]) {
+    const ctx = c.getContext('2d', { alpha: false });
+    const at = (x, y) => ctx.getImageData(x, y, 1, 1).data;
+    const black = [0, 0, 0, 255];
+    near(at(5, 5), black, 'opaque black before anything is drawn');
+    ctx.fillStyle = 'rgba(255, 0, 0, 0.5)';
+    ctx.fillRect(0, 0, 20, 20);
+    near(at(5, 5), [128, 0, 0, 255], 'half red over black');
+    ctx.clearRect(0, 0, 10, 20);
+    near(at(5, 5), black, 'cleared to black');
+    near(at(15, 5), [128, 0, 0, 255], 'and only there');
+    ctx.fillStyle = '#00f';
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.fillRect(10, 0, 10, 10);
+    near(at(15, 5), black, 'erased to black');
+    ctx.globalCompositeOperation = 'copy';
+    ctx.fillStyle = 'rgba(0, 0, 255, 0.5)';
+    ctx.fillRect(0, 0, 20, 20);
+    near(at(5, 5), [0, 0, 128, 255], 'a copy of half blue is over black');
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, 5, 5);
+    ctx.clip();
+    ctx.putImageData(new ImageData(new Uint8ClampedArray([0, 255, 0, 128]), 1, 1), 12, 12);
+    near(at(12, 12), [0, 128, 0, 255], 'pixels put are over black, whatever the clip');
+    ctx.restore();
+    ctx.reset();
+    near(at(12, 12), black, 'a reset is to black');
+    c.width = 30;
+    near(at(25, 5), black, 'and so is a new size');
+    const to = canvas(4, 4).getContext('2d');
+    to.fillStyle = '#fff';
+    to.fillRect(0, 0, 4, 4);
+    to.drawImage(c, 0, 0);
+    near(to.getImageData(2, 2, 1, 1).data, black, 'drawn as opaque');
+}
+
 // --- colour spaces ----------------------------------------------------------
 {
     assert(new ImageData(2, 2).colorSpace === 'srgb', 'ImageData is sRGB');

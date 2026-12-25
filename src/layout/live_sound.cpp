@@ -58,6 +58,25 @@ void LiveSound::rest() {
     if (resampler_) resampler_->clear();
 }
 
+LiveSound::Played LiveSound::played() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return played_;
+}
+
+void LiveSound::count(uint64_t underrun, double there, double seconds) {
+    // Without any for longer than a second there was nothing to be played.
+    const uint64_t late = starved_ && underrun > *starved_ ? underrun - *starved_ : 0;
+    if (late > 0 && late < static_cast<uint64_t>(engineRate_)) {
+        const double made = static_cast<double>(late) / engineRate_;
+        ++played_.gaps;
+        played_.madeUp += made;
+        played_.seconds += made;
+    }
+    starved_ = underrun;
+    played_.seconds += seconds;
+    played_.waited += seconds * (there / engineRate_ + engine_.outputLatencySeconds());
+}
+
 void LiveSound::put(const float* samples, size_t frames, int channels, int rate) {
     const std::lock_guard<std::mutex> lock(mutex_);
     if (id_ < 0 || !samples || !frames || channels < 1 || rate < 1000) return;
@@ -76,6 +95,7 @@ void LiveSound::put(const float* samples, size_t frames, int channels, int rate)
     }
     if (!running_) begin();
     else fill_ += (there - fill_) * 0.05;
+    count(stats.underrunFrames, there > 0 ? there : lead_,static_cast<double>(frames) / rate);
     const double off = (fill_ - lead_) / lead_;
     // Far behind (the page or the machine stood still) it catches up audibly, but soon.
     resampler_->setTrim(off > 4.0 ? 1.03 : 1.0 + std::clamp(off * kMostTrim, -kMostTrim, kMostTrim));

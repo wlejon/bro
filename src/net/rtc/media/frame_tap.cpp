@@ -1,5 +1,8 @@
 #include "net/rtc/media/frame_tap.h"
 
+#include "net/rtc/media/bits.h"
+#include "net/rtc/media/video_units.h"
+
 #include <algorithm>
 #include <iterator>
 #include <utility>
@@ -91,30 +94,9 @@ bool FrameTap::attached() const {
     return write_ != nullptr;
 }
 
-namespace {
-
-/// Bits, the highest of each byte first; zeros past the end.
-class Bits {
-public:
-    explicit Bits(ByteView bytes) : bytes_(bytes) {}
-    uint32_t take(int count) {
-        uint32_t v = 0;
-        for (; count > 0; --count, ++at_) {
-            const uint32_t bit = at_ / 8 < bytes_.size() ? bytes_[at_ / 8] >> (7 - at_ % 8) & 1u : 0u;
-            v = v << 1 | bit;
-        }
-        return v;
-    }
-    bool past() const { return at_ > bytes_.size() * 8; }
-
-private:
-    ByteView bytes_;
-    size_t at_ = 0;
-};
-
-}  // namespace
-
 std::optional<std::pair<int, int>> keyFrameSize(VideoPayload kind, ByteView frame) {
+    if (kind == VideoPayload::H264) return h264Size(frame);
+    if (kind == VideoPayload::Av1) return av1Size(frame);
     if (kind == VideoPayload::Vp8) {
         if (frame.size() < 10 || (frame[0] & 1) != 0) return std::nullopt;
         if (frame[3] != 0x9D || frame[4] != 0x01 || frame[5] != 0x2A) return std::nullopt;

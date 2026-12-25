@@ -40,6 +40,9 @@ std::vector<float> parseNumberList(const std::string& s);
 // Elements that never render (defs/gradients/clip/mask/marker/pattern/filter
 // primitives/metadata/…). `tag` must be lowercased.
 bool isNonRendered(const std::string& tag);
+// Whether an SVG element is not drawn where it stands: it or what it is in is
+// one of those, or has display: none. Its styles are to be up to date.
+bool notRendered(const dom::Element* el);
 
 // SVG `transform` attribute list → matrix (operations compose left-to-right).
 gfx::Matrix parseTransformList(const std::string& s);

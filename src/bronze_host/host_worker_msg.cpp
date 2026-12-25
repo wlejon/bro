@@ -16,6 +16,7 @@
 #include "bronze_host/host_media_hooks.h"
 #include "bronze_host/host_video_frame.h"
 #include "bronze_host/host_values.h"
+#include <api/api.h>
 #include <api/crypto_subtle_key.h>
 #include <brotable/api.h>
 #include "abi/bronze_abi.h"
@@ -379,7 +380,9 @@ bool Writer::object(Value val, int depth) {
     case clone::Kind::Error: {
         std::string name = ev::toUtf8(ev::getProperty(mem_.at(m), "name"));
         std::string message = ev::toUtf8(ev::getProperty(mem_.at(m), "message"));
-        std::string stack = ev::toUtf8(ev::getProperty(mem_.at(m), "stack"));
+        // (Error.prepareStackTrace may have made it anything.)
+        const ev::Value stackValue = ev::getProperty(mem_.at(m), "stack");
+        std::string stack = ev::isString(stackValue) ? ev::toUtf8(stackValue) : std::string();
         out_.u8(kError);
         out_.str(name);
         out_.str(message);
@@ -518,6 +521,34 @@ bool Writer::handle(uint32_t m) {
         out_.str(*named);
         return true;
     }
+    // A Blob or a File, by reference; for another machine its bytes, and what
+    // it says of them.
+    if (target_ == CloneTarget::Local) {
+        if (auto shared = brokit::api::blobSnapshot(mem_.at(m))) {
+            out_.u8(kSharedBlob);
+            out_.u32(static_cast<uint32_t>(msg_.blobs.size()));
+            msg_.blobs.push_back(std::move(shared));
+            return true;
+        }
+    }
+    const uint8_t* bytes = nullptr;
+    size_t length = 0;
+    if (std::string type; brokit::api::blobBytes(mem_.at(m), &bytes, &length, &type)) {
+        if (length > UINT32_MAX) refuseClone("a Blob of 4 GB or more is not cloneable");
+        brokit::api::FileFacts facts;
+        const bool isFile = brokit::api::fileFacts(mem_.at(m), facts);
+        out_.u8(kBlob);
+        out_.u8(isFile ? 1 : 0);
+        out_.str(type);
+        if (isFile) {
+            out_.str(facts.name);
+            out_.f64(facts.lastModified);
+            out_.str(facts.webkitRelativePath);
+        }
+        out_.u32(static_cast<uint32_t>(length));
+        out_.bytes(bytes, length);
+        return true;
+    }
     // A CryptoKey's material, of a key that is not extractable too: another
     // machine is never sent it.
     if (std::string key; brokit::api::cryptoKeyToBytes(mem_.at(m), key)) {
@@ -562,8 +593,12 @@ bool Writer::media(uint32_t m, int depth) {
         ev::throwValue(packed.value);
         return false;
     }
+    const ev::Persistent plain(packed.value);
+    // (A MediaSourceHandle is given away, never copied.)
+    if (ev::toBool(ev::getProperty(plain.get(), "moves")) && !isTransferred(mem_.at(m), transfers_))
+        refuseClone("a MediaSourceHandle must be listed in the transferList");
     out_.u8(kMediaData);
-    if (!value(packed.value, depth + 1)) return false;
+    if (!value(plain.get(), depth + 1)) return false;
     if (isTransferred(mem_.at(m), transfers_)) {
         if (const ev::CallResult closed = callMediaHook("closeMedia", mem_.at(m)); closed.thrown) {
             ev::throwValue(closed.value);
@@ -599,7 +634,7 @@ bool Writer::plain(uint32_t m, int depth) {
         if (layout.props.empty() && !layout.refusal)
             // (There is none of a class that nobody has touched.)
             for (const char* name : {"AudioData", "EncodedVideoChunk", "EncodedAudioChunk", "RTCEncodedVideoFrame",
-                                     "RTCEncodedAudioFrame"})
+                                     "RTCEncodedAudioFrame", "MediaSourceHandle"})
                 layout.media = layout.media || (!isDeferredName(name) && isInstanceOf(mem_, m, name));
         if (!layout.generic && !layout.refusal && !layout.media) layout.id = nextLayout_++;
     }
@@ -722,12 +757,22 @@ bool Writer::generic(uint32_t m, int depth) {
     return true;
 }
 
+// One of js/media_source.js, which throws for one that cannot be given away
+// (any more).
+bool isMediaHandle(Value v) {
+    if (!ev::isObject(v) || ev::isArrayBuffer(v)) return false;
+    const ev::CallResult r = callMediaHook("checkHandle", v);
+    if (r.thrown) ev::throwValue(r.value);
+    return !r.thrown && ev::toBool(r.value);
+}
+
 }  // namespace
 
 bool serializeMessage(Value val, std::span<const Value> transfers, Message& out, CloneTarget target) {
     // Rooted before anything allocates; the Persistent constructor itself
     // does not touch the JS heap.
     ev::Persistent root(val);
+    std::vector<const ev::Persistent*> mediaHandles;
     TransferRoots transferRoots;
     transferRoots.reserve(transfers.size());
     for (Value t : transfers) transferRoots.emplace_back(t);
@@ -740,6 +785,7 @@ bool serializeMessage(Value val, std::span<const Value> transfers, Message& out,
     out.offscreens.clear();
     out.sharedSnapshots.clear();
     out.sharedWasm.clear();
+    out.blobs.clear();
     out.transferredMeshes.clear();
     out.transferredTensors.clear();
     out.ports.clear();
@@ -754,12 +800,17 @@ bool serializeMessage(Value val, std::span<const Value> transfers, Message& out,
                 "DataCloneError", "postMessage: the buffer of a WebAssembly.Memory cannot be transferred"));
             return false;
         }
-        if (!isMessagePort(t.get())) continue;
+        const bool isPort = isMessagePort(t.get());
+        if (!isPort) {
+            if (!isMediaHandle(t.get())) continue;
+            mediaHandles.push_back(&t);
+        }
         const auto same = std::count_if(transferRoots.begin(), transferRoots.end(), [&](const ev::Persistent& o) {
             return o.get().rawBits() == t.get().rawBits();
         });
-        if (same > 1 || isDetachedPort(t.get())) {
-            ev::throwValue(hostMakeDomError("DataCloneError", "postMessage: a MessagePort was already transferred"));
+        if (same > 1 || (isPort && isDetachedPort(t.get()))) {
+            ev::throwValue(hostMakeDomError("DataCloneError", isPort ? "postMessage: a MessagePort was already transferred"
+                                                                     : "postMessage: a MediaSourceHandle is listed twice"));
             return false;
         }
     }
@@ -776,6 +827,7 @@ bool serializeMessage(Value val, std::span<const Value> transfers, Message& out,
     for (const ev::Persistent& t : transferRoots) {
         if (isMessagePort(t.get())) out.ports.push_back(sendPort(t.get()));
     }
+    for (const ev::Persistent* t : mediaHandles) callMediaHook("detachHandle", t->get());
     return true;
 }
 

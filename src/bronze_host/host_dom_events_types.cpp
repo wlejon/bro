@@ -115,6 +115,43 @@ std::string clipboardFormat(Value v) {
     return format == "text" ? "text/plain" : format == "url" ? "text/uri-list" : format;
 }
 
+// The DataTransfer of a paste or drop into an editing host, read only.
+Value transferValue(const std::shared_ptr<dom::ClipboardFormats>& formats) {
+    ObjectBuilder dt;
+    dt.def("getData", 1, [formats](Value, std::span<const Value> a) {
+        return ev::fromUtf8(formats->get(clipboardFormat(argAt(a, 0))));
+    });
+    dt.def("setData", 2, [](Value, std::span<const Value>) { return ev::undefined(); });
+    dt.def("clearData", 1, [](Value, std::span<const Value>) { return ev::undefined(); });
+    Value types = hostArrayOf(formats->byType.size(), [&formats](size_t i) { return ev::fromUtf8(formats->byType[i].first); });
+    dt.set("types", types);
+    Value files = hostArrayOf(0, [](size_t) { return ev::undefined(); });
+    dt.set("files", files);
+    Value items = hostArrayOf(formats->byType.size(), [&formats](size_t i) {
+        ObjectBuilder item;
+        item.set("kind", ev::fromUtf8("string"));
+        item.set("type", ev::fromUtf8(formats->byType[i].first));
+        item.def("getAsFile", 0, [](Value, std::span<const Value>) { return ev::null(); });
+        item.def("getAsString", 1, [text = formats->byType[i].second](Value, std::span<const Value> a) {
+            Value cb = argAt(a, 0);
+            if (!ev::isFunction(cb)) return ev::undefined();
+            auto held = std::make_shared<ev::Persistent>(cb);
+            const uint32_t compId = currentCompartmentId();
+            postHostTask([held, text, compId]() {
+                CompartmentScope scope(compartmentById(compId));
+                if (!scope.entered()) return;
+                Value v = ev::fromUtf8(text);
+                ev::CallResult r = ev::call(held->get(), ev::undefined(), std::span<const Value>(&v, 1));
+                if (r.thrown) reportBronzeError("DataTransferItem.getAsString", r.value);
+            });
+            return ev::undefined();
+        });
+        return item.get();
+    });
+    dt.set("items", items);
+    return ev::setPrototype(dt.get(), dataTransferHostClass().prototype());
+}
+
 }  // namespace
 
 const HostClass& mouseEventHostClass() { return g_mouseEventClass; }
@@ -270,6 +307,20 @@ void populateInputAndFormEvents(ObjectBuilder& b, dom::Event& e) {
         }
         b.set("inputType", ev::fromUtf8(inp->inputType()));
         b.set("isComposing", ev::fromBool(inp->isComposing()));
+        if (!inp->targetRanges().empty()) {
+            // js/events.js makes the StaticRange of them when it is asked for.
+            const dom::TargetRange& r = inp->targetRanges().front();
+            ArrayBuilder points;
+            points.push(hostNodeValue(r.start));
+            points.push(ev::fromDouble(r.startOffset));
+            points.push(hostNodeValue(r.end));
+            points.push(ev::fromDouble(r.endOffset));
+            b.define("_targetPoints", points.get(), {true, false, true});
+        }
+        if (inp->transfer()) {
+            Value transfer = transferValue(inp->transfer());
+            b.set("dataTransfer", transfer);
+        }
     }
 
     if (auto* comp = dynamic_cast<dom::CompositionEvent*>(&e)) {

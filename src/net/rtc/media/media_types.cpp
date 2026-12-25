@@ -13,6 +13,7 @@ ExtensionIds extensionIdsOf(const std::vector<HeaderExtension>& extensions) {
         else if (e.uri == kRidUri) ids.rid = id;
         else if (e.uri == kRepairedRidUri) ids.repairedRid = id;
         else if (e.uri == kTransportSequenceUri) ids.transportSequence = id;
+        else if (e.uri == kDependencyUri) ids.dependency = id;
     }
     return ids;
 }

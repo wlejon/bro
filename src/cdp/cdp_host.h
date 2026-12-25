@@ -285,8 +285,11 @@ public:
         const auto it = fetchAt.find(pageId);
         return it == fetchAt.end() || !enabledAt(pageId, "Fetch") ? std::string("null") : it->second;
     }
-    std::string extraHeaders = "{}";
-    bool offline = false;
+    struct PageNetwork {
+        std::string headers = "{}";  // sent with its requests too
+        bool offline = false;
+    };
+    std::map<std::string, PageNetwork> networkAt;  // by page target
 
 private:
     friend struct AgentNatives;
@@ -403,6 +406,11 @@ void settleWindows(Host& h);
 /// `url` as a page of the app (a file: URL in its folder becomes the app's
 /// own), or the net:: error that says why it is none (cdp_page.cpp).
 const char* appPageUrl(Host& h, std::string& url);
+/// The same for a page in a window of its own, which about:blank and data:
+/// URLs can be too.
+const char* windowPageUrl(Host& h, std::string& url);
+/// Loads such a page in `doc`'s place; false: it is not one.
+bool showPage(Host& h, dom::Document* doc, const std::string& url);
 
 /// The navigation history of each page target (cdp_history.cpp): it shows a new
 /// document, its reload was asked for, its document `doc` is looked at again,
@@ -420,7 +428,17 @@ void registerPermissionMethods(Host& h);
 std::string geolocationOf(Host& h, const std::string& page);
 void syncPermissions(Host& h, uint64_t comp);
 void permissionsForget(const std::string& page);
+void permissionsForgetContext(const std::string& context);
 void permissionsReset();
+
+/// Browser contexts (cdp_contexts.cpp): the folder one keeps its pages' storage
+/// in (null: there is no such context); those being closed go once their windows
+/// have; a client that made some went; all of them go.
+void registerContextMethods(Host& h);
+const std::string* contextFolder(const std::string& id);
+void sweepContexts(Host& h);
+void contextsDetached(Host& h, uint64_t conn);
+void contextsShutdown();
 
 /// The screencasts (cdp_screencast.cpp): once a pump, and whether any runs.
 void registerScreencastMethods(Host& h);
@@ -431,6 +449,7 @@ bool screencasting();
 /// (cdp_emulation.cpp).
 void applyMediaEmulation(Host& h);
 void resetEmulation(Host& h);
+void emulationForget(const std::string& page);
 
 /// `{"a":1}` from what `fill` writes between the braces.
 std::string object(const std::function<void(JsonOut&)>& fill);

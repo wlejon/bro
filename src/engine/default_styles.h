@@ -36,6 +36,10 @@ head, title, meta, link, style, script, noscript, datalist, area {
 audio:not([controls]) {
     display: none;
 }
+audio[controls] {
+    width: 300px;
+    height: 54px;
+}
 
 /* ---------- Directionality ---------- */
 /* The HTML `dir` attribute is a presentational hint for the `direction`
@@ -695,6 +699,14 @@ select:state(-x-base-list) > button:first-child { display: none; }
     animation-delay: var(--ua-vt-delay);
     animation-timing-function: var(--ua-vt-timing);
     animation-fill-mode: var(--ua-vt-fill);
+}
+
+::view-transition-group-children(*) {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
 }
 
 ::view-transition-old(*),

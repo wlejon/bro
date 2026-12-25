@@ -21,6 +21,8 @@
 #include <thread>
 #include <vector>
 
+namespace bro::engine { class AppPermissions; }
+
 namespace bro::bronze_host {
 
 inline Value trustedEvent(Value event) {
@@ -131,6 +133,9 @@ public:
         if (workerThread_.joinable()) workerThread_.join();
     }
 
+    // What it is judged by when that is not the process's grants: an
+    // appview's, for a worker of its (currentOwnGrants). Before start().
+    void setGrants(std::shared_ptr<engine::AppPermissions> grants) { grants_ = std::move(grants); }
     // A shared or service worker's (host_worker_role.h), and whose storage it
     // uses (host_realm_link.h): set before start().
     void setRole(std::unique_ptr<WorkerRole> role) { role_ = std::move(role); }
@@ -258,6 +263,7 @@ private:
     std::unique_ptr<PageSide> page_;
     std::unique_ptr<WorkerRole> role_;
     WebOrigin origin_;
+    std::shared_ptr<engine::AppPermissions> grants_;
     uint64_t maker_ = 0;
     std::function<void()> wakeMaker_;
     int drainDepth_ = 0;

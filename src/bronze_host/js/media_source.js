@@ -5,13 +5,15 @@
 // Bytes are kept as they are appended and read in a task of their own, as on
 // the web. Whether an element has the stream is asked on a timer, for as long
 // as a URL names it or an element shows it, and whenever the page asks for
-// something that hangs on it.
+// something that hangs on it. It is the same on a page and in a dedicated
+// Worker, whose source a page's element has by its handle.
 (function () {
     'use strict';
 
     const g = globalThis;
     const M = g.__bro_media;
-    const { domError, report, fire, tag, handler } = M.shared;
+    const { domError, report, fire, tag, handler, state, made, classes } = M.shared;
+    const inWorker = !g.HTMLMediaElement;
     const sources = new WeakMap(), buffers = new WeakMap(), lists = new WeakMap();
     const MADE = {};   // only this file constructs a SourceBuffer
     const LOOK_MS = 5;
@@ -114,7 +116,7 @@
 
     const tracksOf = (s) => allOf(s).flatMap((buffer) => buffers.get(buffer).tracks);
     M.shared.sourceTracks = (element) => {
-        const s = bySrc.get(element.currentSrc);
+        const s = bySrc.get(M.shared.givenUrl(element) || element.currentSrc);
         return s ? tracksOf(s) : null;
     };
 
@@ -444,7 +446,7 @@
                 s.seen = stream.attachments();
                 s.state = 'open';
                 fire(s.object, 'sourceopen');
-            } else if (!stream.attached() && !s.urls.size) {
+            } else if (!stream.attached() && !s.urls.size && (!s.handle || s.seen)) {
                 looked.delete(s);
             }
         }
@@ -527,6 +529,8 @@
                 seen: 0,                      // which of the stream's attachments it is open for
                 told: false, knownAt: -1,     // the element has heard of its tracks
                 managed: false, streaming: false,
+                given: '',                    // what srcObject finds it by
+                handle: null,                 // in a worker, once the page asked for it
             };
             lists.get(s.all).source = lists.get(s.active).source = s;
             sources.set(this, s);
@@ -604,7 +608,7 @@
         }
 
         static isTypeSupported(type) { return supports(String(type)); }
-        static get canConstructInDedicatedWorker() { return false; }
+        static get canConstructInDedicatedWorker() { return true; }
     }
     tag(MediaSource, 'MediaSource');
     for (const type of ['sourceopen', 'sourceended', 'sourceclose']) handler(MediaSource, type);
@@ -623,19 +627,26 @@
 
     const byUrl = new Map();
     const makeUrl = g.URL.createObjectURL, dropUrl = g.URL.revokeObjectURL;
+    const freshUrl = () => 'blob:null/' + g.crypto.randomUUID();
 
-    g.URL.createObjectURL = function createObjectURL(object) {
-        const s = sources.get(object);
-        if (!s) return makeUrl.call(g.URL, object);
-        const url = 'blob:null/' + g.crypto.randomUUID();
+    // An element finds its stream by that URL from here on, and is waited for.
+    function nameIt(s, url) {
         if (s.stream) M.pageStreamName(s.stream, url);
         else s.stream = M.pageStream(url);
-        s.urls.add(url);
-        byUrl.set(url, s);
         bySrc.set(url, s);
         looked.add(s);
         arm();
         return url;
+    }
+
+    g.URL.createObjectURL = function createObjectURL(object) {
+        const s = sources.get(object);
+        if (!s) return makeUrl.call(g.URL, object);
+        const url = freshUrl();
+        if (inWorker) return url;   // a worker's source is had by its handle alone
+        s.urls.add(url);
+        byUrl.set(url, s);
+        return nameIt(s, url);
     };
     g.URL.revokeObjectURL = function revokeObjectURL(url) {
         const s = byUrl.get(String(url));
@@ -646,6 +657,67 @@
         M.pageStreamRevoke(String(url));
     };
 
+    // ---- srcObject, and a worker's handle ------------------------------------
+    //
+    // The source in a worker and the element on the page have one stream, which
+    // the handle names. It is posted once at most, and not after an element had it.
+
+    class MediaSourceHandle {
+        constructor() { throw new TypeError('Illegal constructor'); }
+    }
+    tag(MediaSourceHandle, 'MediaSourceHandle');
+    classes.MediaSourceHandle = MediaSourceHandle;   // (webcodecs_data.js packs and unpacks it)
+
+    if (inWorker) {
+        Object.defineProperty(MediaSource.prototype, 'handle', {
+            enumerable: true,
+            configurable: true,
+            get() {
+                const s = own(sources, this);
+                if (!s.handle) s.handle = made(MediaSourceHandle, { moves: true, url: nameIt(s, freshUrl()), detached: false, used: false });
+                return s.handle;
+            },
+        });
+    }
+
+    const handleOf = (object) => (object instanceof MediaSourceHandle ? state.get(object) : undefined);
+
+    // For postMessage (host_worker_msg.cpp): whether it is one, which may be posted.
+    M.checkHandle = (object) => {
+        const h = handleOf(object);
+        if (!h) return false;
+        if (h.detached) throw domError('DataCloneError', 'MediaSourceHandle: it was transferred before');
+        if (h.used) throw domError('DataCloneError', 'MediaSourceHandle: an element has had it as its srcObject');
+        return true;
+    };
+    M.detachHandle = (object) => { handleOf(object).detached = true; };
+
+    // And for structuredClone.
+    if (g.__brokitPlatformObjects) {
+        const refuse = () => { throw domError('DataCloneError', 'MediaSourceHandle: it has to be transferred'); };
+        g.__brokitPlatformObjects.register({
+            name: 'MediaSourceHandle', prototype: MediaSourceHandle.prototype, is: (v) => v instanceof MediaSourceHandle, write: refuse, read: refuse,
+        });
+    }
+    const streams = g.__brokit_web && g.__brokit_web.streams;
+    if (streams && typeof streams.transferOf === 'function') {
+        const before = streams.transferOf;
+        streams.transferOf = (v) => {
+            if (!M.checkHandle(v)) return before(v);
+            return { clone: made(MediaSourceHandle, Object.assign({}, state.get(v))), commit() { M.detachHandle(v); } };
+        };
+    }
+
+    // For srcObject (media_play.js): the URL an element finds it by, null when it is neither.
+    M.shared.sourceUrl = (object) => {
+        const s = sources.get(object);
+        if (s) return nameIt(s, s.given || (s.given = freshUrl()));
+        const h = handleOf(object);
+        if (!h) return null;
+        h.used = true;
+        return h.detached ? freshUrl() : h.url;
+    };
+
     M.resetMediaSource = () => {
         looked.clear();
         byUrl.clear();
@@ -654,6 +726,6 @@
     };
 
     Object.assign(g, {
-        MediaSource, SourceBuffer, SourceBufferList, ManagedMediaSource, ManagedSourceBuffer, BufferedChangeEvent,
+        MediaSource, MediaSourceHandle, SourceBuffer, SourceBufferList, ManagedMediaSource, ManagedSourceBuffer, BufferedChangeEvent,
     });
 })();

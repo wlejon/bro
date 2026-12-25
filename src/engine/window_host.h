@@ -42,6 +42,9 @@ struct WindowHostOptions {
     /// A folder the window's pages keep their storage and cookies in, apart
     /// from the app's; empty: with the app's.
     std::string storageFolder;
+    /// `src` may be a data: URL, which runs as a page of the app: for a DevTools
+    /// client, never for what a page asks to open.
+    bool dataPages = false;
 
     /// Which of the above the CALLER passed explicitly.
     struct Provided {

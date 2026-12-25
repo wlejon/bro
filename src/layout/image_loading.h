@@ -32,6 +32,13 @@ namespace bro::dom { class Document; class Element; }
 
 namespace bro::layout {
 
+// Runs `body` as `doc`'s own code would run, so that what an <img> names is
+// asked of its document's grants (an appview's, not the page's) whoever
+// begins the load: a checkpoint, a frame, a layout. False, and `body` not run,
+// when the document's app was stopped: the image is broken. Null: as it is.
+using ImageLoadScope = bool (*)(dom::Document* doc, const std::function<void()>& body);
+void setImageLoadScope(ImageLoadScope scope);
+
 // Choose what the <img> `el` shows and load it, if it is not that already or
 // a change was noted.
 void updateImageElement(dom::Element* el);

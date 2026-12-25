@@ -179,12 +179,14 @@ void Engine::Impl::editDeleteSelected() {
     if (after) document_->selection()->collapse(after, off);
 }
 
-bool Engine::Impl::editInsertParagraph() {
+bool Engine::Impl::editInsertParagraph() { return editInsertParagraph(/*typed=*/false); }
+
+bool Engine::Impl::editInsertParagraph(bool typed) {
     const EditCaret c = activeTextControlOf(document_.get()) ? EditCaret{} : editCaretOf(document_.get());
     // In a textarea, a host of one line, or preformatted text, Enter is a line break.
     const auto& style = c ? edit::holderOf(c.node, c.host)->computedStyle() : htmlayout::css::ComputedStyle{};
     const auto space = style.find("white-space");
-    if (!c || !isRichHost(c.host) || (space != style.end() && space->second == "pre")) return editInsertLineBreak();
+    if (!c || !isRichHost(c.host) || (space != style.end() && space->second == "pre")) return editInsertLineBreak(typed);
     runEditableMutation(document_.get(), c.node, "insertParagraph", "", [&] {
         const EditCaret now = editCaretOf(document_.get());
         if (!now) return;
@@ -193,7 +195,7 @@ bool Engine::Impl::editInsertParagraph() {
         const Place at = edit::newParagraph(document_.get(), now.host, {now.sel->focusNode(), now.sel->focusOffset()}, editSeparator_);
         now.sel->collapse(at.node, at.offset);
         undo.commit();
-    });
+    }, typed);
     uiDirty_ = true;
     return true;
 }

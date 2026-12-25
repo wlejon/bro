@@ -226,13 +226,63 @@ std::shared_ptr<ListenerRef> attributeHandlerFor(HostNodeState* st, Value self_,
     return ref;
 }
 
+// The place of an element's event handler among the listeners (HTML "activate
+// an event handler") is where it was first given a value. One that has a
+// listener of its own there is in inlineHandles, and the listener calls what
+// the handler is when the event comes: script's function (inlineFns), else the
+// attribute's. A content attribute that was there before any listener of its
+// type has no listener: dom's hook calls it, ahead of the list.
+
+// Whether the content attribute is heard: it is written, and script has not
+// set the property to null since.
+bool attributeHandlerActive(HostNodeState* st, const std::string& type) {
+    const std::string name = handlerName(type);
+    if (!st->el->hasAttribute(name)) return false;
+    const auto it = st->attributeHandlers.find(type);
+    return it == st->attributeHandlers.end() || it->second.second || it->second.first != st->el->getAttribute(name);
+}
+
+// The handler's own listener: what it holds now, called on the element.
+void runHandlerListener(dom::Element* el, const std::string& type, dom::Event& evt) {
+    HostNodeState* st = hostNodeStateFor(el);
+    if (!st || !st->inlineHandles.count(type)) return;
+    std::shared_ptr<ListenerRef> ref;
+    if (const auto it = st->inlineFns.find(type); it != st->inlineFns.end()) {
+        ref = it->second;
+    } else {
+        const ev::Persistent self(hostElementValue(el));
+        ref = attributeHandlerFor(st, self.get(), type);
+    }
+    if (!ref) return;
+    const std::string origin = el->tagName() + " inline on" + type + " listener";
+    callBronzeListener(ref->fn, ref->self, evt, origin.c_str(), listenerRealm(*ref), ListenerCall::Handler);
+}
+
+// Gives the handler its listener, at the end of the element's or `first`.
+bool addHandlerListener(HostNodeState* st, const std::string& type, bool first) {
+    dom::ListenerOptions opts;
+    opts.first = first;
+    const dom::ListenerHandle handle = st->el->addEventListener(
+        type, [el = st->el, type](dom::Event& evt) { runHandlerListener(el, type, evt); }, opts);
+    if (!handle) return false;
+    st->inlineHandles[type] = handle.id;
+    return true;
+}
+
+void dropHandlerListener(HostNodeState* st, const std::string& type) {
+    st->inlineFns.erase(type);
+    const auto it = st->inlineHandles.find(type);
+    if (it == st->inlineHandles.end()) return;
+    if (st->el) st->el->removeEventListener(dom::ListenerHandle{it->second});
+    st->inlineHandles.erase(it);
+}
+
 // dom's attribute handler hook (dom/event_dispatch.h): the element's
-// on<type> attribute, unless script set the on<type> property, which
-// replaces it.
+// on<type> attribute, unless the handler has a listener of its own.
 void runAttributeHandler(dom::Element* el, dom::Event& evt) {
     ev::Persistent self(hostElementValue(el));
     HostNodeState* st = nodeStateOf(self.get());
-    if (!st || st->inlineFns.count(evt.type())) return;
+    if (!st || st->inlineHandles.count(evt.type())) return;
     // A <body>'s called for the window, whose own attribute replaces it.
     const bool atWindow = evt.currentTargetIsWindow();
     if (atWindow && (windowHandlerSet(el->document(), evt.type()) ||
@@ -251,17 +301,47 @@ void runAttributeHandler(dom::Element* el, dom::Event& evt) {
                        evt.type() == "error" ? ListenerCall::WindowError : ListenerCall::Handler);
 }
 
-// The content attribute `name` was written: its handler is compiled anew, and
-// takes the place of one script set.
-void handlerAttributeWritten(HostNodeState* st, const std::string& name) {
+bool isHandlerAttribute(const std::string& name) { return name.size() > 2 && name[0] == 'o' && name[1] == 'n'; }
+
+// The type of the events the handler attribute `name` hears.
+std::string handlerAttributeType(const std::string& name) {
     std::string type = name.substr(2);
     if (type == "begin" || type == "end" || type == "repeat") type += "Event";
+    return type;
+}
+
+// Whether a handler of `type` on this element is its window's.
+bool handlerIsWindows(const dom::Element* el, const std::string& type) {
+    return (el->tagName() == "BODY" || el->tagName() == "FRAMESET") && windowReflects(type);
+}
+
+// The content attribute `name` was written: its handler is compiled anew and
+// replaces one script set, in its place among the listeners. `active` is
+// whether the attribute was heard before the write.
+void handlerAttributeWritten(HostNodeState* st, const std::string& name, bool active) {
+    const std::string type = handlerAttributeType(name);
     st->attributeHandlers.erase(type);
-    const auto handle = st->inlineHandles.find(type);
-    if (handle == st->inlineHandles.end()) return;
-    if (st->el && handle->second != 0) st->el->removeEventListener(dom::ListenerHandle{handle->second});
-    st->inlineHandles.erase(handle);
     st->inlineFns.erase(type);
+    if (!st->el) return;
+    if (handlerIsWindows(st->el, type)) {
+        dom::Document* doc = st->el->document();
+        if (doc && doc->hasWindow() && doc->body() == st->el) dropWindowHandler(doc, type);
+        return;
+    }
+    if (active || st->inlineHandles.count(type)) return;
+    const dom::NativeListenerList* list = st->el->nativeListeners();
+    if (list && list->hasType(type)) addHandlerListener(st, type, /*first=*/false);
+}
+
+// The content attribute `name` was taken off: there is no handler, one script
+// set included.
+void handlerAttributeRemoved(HostNodeState* st, const std::string& name) {
+    const std::string type = handlerAttributeType(name);
+    st->attributeHandlers.erase(type);
+    dropHandlerListener(st, type);
+    if (!st->el || !handlerIsWindows(st->el, type)) return;
+    dom::Document* doc = st->el->document();
+    if (doc && doc->hasWindow() && doc->body() == st->el) dropWindowHandler(doc, type);
 }
 
 void installInlineEventHandler(ObjectBuilder& b, const char* propName, const char* eventType) {
@@ -284,43 +364,19 @@ void installInlineEventHandler(ObjectBuilder& b, const char* propName, const cha
             // Any object is held ([LegacyTreatNonObjectAsNull]); one that is
             // not callable hears nothing (ListenerCall::Handler).
             Value fn = argAt(a, 0);
-            const bool holds = ev::isObject(fn) || ev::isFunction(fn);
-            auto hIt = st->inlineHandles.find(type);
-            if (hIt != st->inlineHandles.end() && hIt->second != 0) {
-                // One set over another takes its place among the listeners.
-                auto fIt = st->inlineFns.find(type);
-                if (holds && fIt != st->inlineFns.end()) {
-                    fIt->second->fn.set(fn);
-                    fIt->second->self.set(self_);
-                    fIt->second->realm = currentHostDocument();
-                    return ev::undefined();
-                }
-                st->el->removeEventListener(dom::ListenerHandle{hIt->second});
-                st->inlineHandles.erase(hIt);
-                st->inlineFns.erase(type);
-            }
-            if (holds) {
-                auto ref = std::make_shared<ListenerRef>();
-                ref->fn.set(fn);
-                ref->self.set(self_);
-                ref->realm = currentHostDocument();
-                std::string origin = st->el->tagName() + " inline on" + type + " listener";
-                dom::ListenerHandle handle = st->el->addEventListener(
-                    type,
-                    [ref, origin](dom::Event& evt) {
-                        callBronzeListener(ref->fn, ref->self, evt, origin.c_str(), listenerRealm(*ref),
-                                           ListenerCall::Handler);
-                    });
-                if (handle) {
-                    st->inlineHandles[type] = handle.id;
-                    // insert_or_assign, not emplace: emplace KEEPS the existing
-                    // value on a key collision, so any path that leaves a stale
-                    // entry behind would hand the getter the previous function.
-                    st->inlineFns.insert_or_assign(type, ref);
-                }
-            } else {
+            if (!ev::isObject(fn) && !ev::isFunction(fn)) {
+                dropHandlerListener(st, type);
                 silenceAttributeHandler(st->el, type);
+                return ev::undefined();
             }
+            // A new ref each time: one that is running keeps its function.
+            auto ref = std::make_shared<ListenerRef>();
+            ref->fn.set(fn);
+            ref->self.set(self_);
+            ref->realm = currentHostDocument();
+            // One set over another, or over the attribute's, takes its place.
+            if (st->inlineHandles.count(type) || addHandlerListener(st, type, attributeHandlerActive(st, type)))
+                st->inlineFns.insert_or_assign(type, std::move(ref));
             return ev::undefined();
         });
 }
@@ -610,8 +666,10 @@ void decorateElementProto(ObjectBuilder& b) {
         std::string oldVal;
         bool had = st->el->hasAttribute(name);
         if (had) oldVal = st->el->getAttribute(name);
+        const bool handler = isHandlerAttribute(name);
+        const bool active = handler && attributeHandlerActive(st, handlerAttributeType(name));
         if (name != "src" || !setMediaSource(st->el, val)) st->el->setAttribute(name, val);
-        if (name.size() > 2 && name[0] == 'o' && name[1] == 'n') handlerAttributeWritten(st, name);
+        if (handler) handlerAttributeWritten(st, name, active);
         onCustomElementAttributeChanged(st->el, name, had ? oldVal.c_str() : nullptr, val.c_str());
         return ev::undefined();
     });
@@ -640,6 +698,7 @@ void decorateElementProto(ObjectBuilder& b) {
             if (st->el->hasAttribute(name)) {
                 std::string oldVal = st->el->getAttribute(name);
                 st->el->removeAttribute(name);
+                if (isHandlerAttribute(name)) handlerAttributeRemoved(st, name);
                 onCustomElementAttributeChanged(st->el, name, oldVal.c_str(), nullptr);
             }
         }
@@ -660,6 +719,7 @@ void decorateElementProto(ObjectBuilder& b) {
         } else {
             const std::string old = st->el->getAttribute(name);
             st->el->removeAttribute(name);
+            if (isHandlerAttribute(name)) handlerAttributeRemoved(st, name);
             onCustomElementAttributeChanged(st->el, name, old.c_str(), nullptr);
         }
         return ev::fromBool(want);

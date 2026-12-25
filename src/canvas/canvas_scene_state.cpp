@@ -7,6 +7,7 @@
 #include "render/font_family.h"
 #include <algorithm>
 #include <cmath>
+#include <span>
 
 namespace bro::canvas {
 
@@ -177,15 +178,24 @@ void CanvasScene::setImageSmoothingQuality(int q) {
 }
 
 bool CanvasScene::setFilter(const std::string& filter, FilterColor currentColor,
-                            FilterLengthContext lengths) {
+                            FilterLengthContext lengths, const ReferencedFilter& referenced) {
     std::vector<render::CssFilterParams> list;
+    std::vector<FilterReference> refs;
     // em in a filter is the context's font-size when the filter is set.
     lengths.fontSize = parseCSSFont(state_.fontStr).size;
-    if (!parseCanvasFilter(filter, list, currentColor, lengths)) return false;
+    if (!parseCanvasFilter(filter, list, currentColor, lengths, &refs)) return false;
     state_.filterStr = filter;
     // "none" parses to an empty list, and an empty chain is a null filter, so
     // a filter that does nothing costs a draw nothing.
-    state_.filter = list.empty() ? nullptr : render::cssFilter(list);
+    const std::span<const render::CssFilterParams> all(list);
+    gfx::FilterRef made;
+    size_t done = 0;
+    for (const FilterReference& ref : refs) {
+        made = render::cssFilter(all.subspan(done, ref.at - done), std::move(made));
+        done = ref.at;
+        if (referenced && !ref.id.empty()) made = referenced(ref.id, std::move(made));
+    }
+    state_.filter = render::cssFilter(all.subspan(done), std::move(made));
     return true;
 }
 

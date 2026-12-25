@@ -15,9 +15,9 @@
 // A cancelled error is the page saying it handled it, so the caller skips its
 // log line.
 //
-// bronze records no source position on an Error, so `filename`/`lineno`/
-// `colno` are empty and zero; `message` is `Uncaught Name: message`, the text
-// a browser gives.
+// `filename`/`lineno`/`colno` are where the Error was made, by its stack; they
+// are empty and zero for a thrown value that has none (`throw "text"`).
+// `message` is `Uncaught Name: message`, the text a browser gives.
 //
 // A promise nothing handled is the other report, `unhandledrejection`, raised
 // from bronze's rejection hook (host_rejection_events.cpp).
@@ -25,6 +25,7 @@
 #include "bronze_host/host_context.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_events.h"
+#include "embed/embed_error.h"
 #include "util/log.h"
 
 namespace bro::bronze_host {
@@ -67,6 +68,7 @@ bool hostDispatchUncaughtError(Value thrown) {
 
     ev::Persistent thrownP(thrown);
     const std::string message = "Uncaught " + errorMessageText(thrownP);
+    const ev::ErrorPlace place = ev::placeOfError(thrownP.get());
 
     ev::GlobalValue win = ev::globalValue("window");
     if (!win.found || !ev::isObject(win.value)) return false;
@@ -80,8 +82,8 @@ bool hostDispatchUncaughtError(Value thrown) {
         if (ev::isFunction(handler)) {
             ev::Persistent handlerP(handler);
             ev::Persistent msgP(ev::fromUtf8(message));
-            ev::Persistent fileP(ev::fromUtf8(""));
-            Value args[5] = {msgP.get(), fileP.get(), ev::fromDouble(0), ev::fromDouble(0),
+            ev::Persistent fileP(ev::fromUtf8(place.file));
+            Value args[5] = {msgP.get(), fileP.get(), ev::fromDouble(place.line), ev::fromDouble(place.column),
                              thrownP.get()};
             ev::CallResult r = ev::call(handlerP.get(), winP.get(), std::span<const Value>(args, 5));
             if (r.thrown) {
@@ -102,12 +104,12 @@ bool hostDispatchUncaughtError(Value thrown) {
     // Each string in its own statement: an allocating argument next to a
     // slot read of `init` would leave that read stale (embed.h).
     ev::Persistent msgV(ev::fromUtf8(message));
-    ev::Persistent fileV(ev::fromUtf8(""));
+    ev::Persistent fileV(ev::fromUtf8(place.file));
     init.set(ev::setProperty(init.get(), "cancelable", ev::fromBool(true)));
     init.set(ev::setProperty(init.get(), "message", msgV.get()));
     init.set(ev::setProperty(init.get(), "filename", fileV.get()));
-    init.set(ev::setProperty(init.get(), "lineno", ev::fromDouble(0)));
-    init.set(ev::setProperty(init.get(), "colno", ev::fromDouble(0)));
+    init.set(ev::setProperty(init.get(), "lineno", ev::fromDouble(place.line)));
+    init.set(ev::setProperty(init.get(), "colno", ev::fromDouble(place.column)));
     init.set(ev::setProperty(init.get(), "error", thrownP.get()));
 
     ev::Persistent typeP(ev::fromUtf8("error"));

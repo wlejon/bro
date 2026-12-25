@@ -42,6 +42,8 @@ void closeLiveSounds();
 void addMediaSourceHooks(ObjectBuilder& b);
 /// And about text tracks and the cues they show (host_text_tracks.cpp).
 void addTextTrackHooks(ObjectBuilder& b);
+/// And about the controls of an element with `controls` (host_media_controls.cpp).
+void addMediaControlHooks(ObjectBuilder& b);
 /// What a `playSound` of `__bro_media` is; null for anything else.
 std::shared_ptr<layout::LiveSound> liveSoundOf(Value v);
 /// What createMediaStreamSource's node writes its level to; null when it is the microphone's own stream.

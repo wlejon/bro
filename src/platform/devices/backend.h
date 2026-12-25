@@ -56,23 +56,51 @@ inline std::string hex(uint64_t value, int digits) {
     return buf;
 }
 
-/// The messages in `bytes`, each from its status byte up to the next one.
-/// Real-time bytes inside a system exclusive message stand on their own.
+/// How many bytes a message with this status byte has; 0 for a system
+/// exclusive one, which ends where F7 says.
+inline size_t midiLength(uint8_t status) {
+    switch (status & 0xF0) {
+        case 0xC0:
+        case 0xD0: return 2;
+        case 0xF0: break;
+        default: return 3;
+    }
+    switch (status) {
+        case 0xF0: return 0;
+        case 0xF1:
+        case 0xF3: return 2;
+        case 0xF2: return 3;
+        default: return 1;
+    }
+}
+
+/// The messages in `bytes`, each as soon as it is whole. A real-time byte
+/// stands on its own, also inside another message, and data without a status
+/// byte has that of the channel message before it.
 template <typename Each>
 void eachMidiMessage(const Bytes& bytes, Each each) {
     Bytes message;
+    uint8_t running = 0;
+    const auto done = [&] {
+        each(std::move(message));
+        message = Bytes();
+    };
     for (const uint8_t b : bytes) {
         if (b >= 0xF8) {
             each(Bytes{b});
             continue;
         }
-        if (b >= 0x80 && b != 0xF7 && !message.empty()) {
-            each(std::move(message));
-            message = Bytes();
+        if (b >= 0x80 && b != 0xF7) {
+            if (!message.empty()) done();
+            running = b < 0xF0 ? b : 0;
+        } else if (b < 0x80 && message.empty() && running) {
+            message.push_back(running);
         }
         message.push_back(b);
+        const size_t whole = midiLength(message.front());
+        if (whole ? message.size() >= whole : b == 0xF7) done();
     }
-    if (!message.empty()) each(std::move(message));
+    if (!message.empty()) done();
 }
 
 }  // namespace bro::platform::devices

@@ -42,6 +42,8 @@ void getFrameTree(Host& h, const CallPtr& c) {
 
 std::string withoutHash(const std::string& url) { return url.substr(0, url.find('#')); }
 
+bool isData(const std::string& url) { return url.rfind("data:", 0) == 0; }
+
 }  // namespace
 
 const char* appPageUrl(Host& h, std::string& url) {
@@ -65,12 +67,36 @@ const char* appPageUrl(Host& h, std::string& url) {
     return nullptr;
 }
 
+const char* windowPageUrl(Host& h, std::string& url) {
+    if (url.rfind("about:blank", 0) == 0) return nullptr;
+    if (!isData(url)) return appPageUrl(h, url);
+    const size_t comma = url.find(',');
+    if (comma == std::string::npos) return "net::ERR_INVALID_URL";
+    // What the engine shows as a page (sub_document.cpp); Chrome downloads the rest.
+    std::string type = url.substr(5, comma - 5);
+    type = util::toLower(util::trim(type.substr(0, type.find(';'))));
+    static const char* const pages[] = {"", "application/json", "application/javascript", "application/pdf",
+                                        "application/xml"};
+    for (const char* p : pages)
+        if (type == p) return nullptr;
+    const bool shown = type.rfind("text/", 0) == 0 || type.rfind("image/", 0) == 0 || type.ends_with("+xml");
+    return shown ? nullptr : "net::ERR_ABORTED";
+}
+
+bool showPage(Host& h, dom::Document* doc, const std::string& url) {
+    engine::WindowHosts& windows = h.engine().windowHosts();
+    engine::WindowHost* host = isData(url) ? windows.forDocument(doc) : nullptr;
+    if (!host) return h.engine().navigateDocument(doc, url);
+    host->opts.dataPages = true;
+    windows.navigate(host->id, url);
+    return true;
+}
+
 namespace {
 
 // A page of the app: a URL of its own, or a path, taken against where the
-// page is. A window of its own can be blank too.
+// page is. A window of its own can be blank too, or a data: URL's.
 void navigate(Host& h, const CallPtr& c) {
-    engine::Engine& e = h.engine();
     const std::string frameId = c->str("frameId", h.pageOf(c));
     Frame* f = h.frameById(frameId);
     if (!f) return h.fail(c, kInvalidParams, "No frame with given id found");
@@ -80,8 +106,7 @@ void navigate(Host& h, const CallPtr& c) {
     };
     if (url.empty()) return h.fail(c, kInvalidParams, "Cannot navigate to invalid URL");
     const bool window = h.windowOf(f->id) != nullptr;
-    const bool blank = window && url.rfind("about:blank", 0) == 0;
-    if (const char* why = blank ? nullptr : appPageUrl(h, url)) return refuse(why);
+    if (const char* why = window ? windowPageUrl(h, url) : appPageUrl(h, url)) return refuse(why);
 
     dom::Document* doc = bronze_host::compartmentDocument(f->comp);
     if (!doc) return refuse("net::ERR_ABORTED");
@@ -92,7 +117,7 @@ void navigate(Host& h, const CallPtr& c) {
     }
     const std::string loader = h.nextLoader(*f);  // before: `f` may move once it loads
     const bool page = f->comp == 0;
-    if (!e.navigateDocument(doc, url)) return refuse("net::ERR_ABORTED");
+    if (!showPage(h, doc, url)) return refuse("net::ERR_ABORTED");
     if (page) h.pageLeaving();
     h.reply(c, object([&](JsonOut& j) { j.key("frameId").string(frameId).key("loaderId").string(loader); }));
     if (window) settleWindows(h);

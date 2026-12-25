@@ -1,6 +1,7 @@
 // Text operators: where each glyph goes, drawn or noted or both.
 
 #include "pdf/read/interp.h"
+#include "pdf/read/vectors.h"
 
 #include <algorithm>
 #include <cmath>
@@ -145,6 +146,14 @@ void Interpreter::note(const Font::Char& c, const gfx::Matrix& place, float widt
     const Font& font = *s_.font;
     Glyph g;
     g.text = font.text(c);
+    // A letter that no one can name, or only this font, is kept as its outline.
+    const bool named = !g.text.empty() && std::none_of(g.text.begin(), g.text.end(), [](char32_t t) { return t < 0x20 || (t >= 0xE000 && t < 0xF900); });
+    if (vectors_ && !named && s_.mode != 3 && s_.mode != 7 && !font.type3()) {
+        gfx::Paint paint;
+        paint.color = s_.fill.rgb.withAlpha(s_.fillAlpha);
+        const gfx::Path& outline = s_.font->outline(c);
+        if (!outline.empty()) recordPath(outline.transformed(font.vertical() ? place * gfx::Matrix::translate(-c.origin.x, -c.origin.y) : place), paint);
+    }
     if (g.text.empty()) return;
     const gfx::Point up = m.mapVector({0, 1});
     g.size = up.length();
@@ -177,11 +186,21 @@ void Interpreter::note(const Font::Char& c, const gfx::Matrix& place, float widt
         kept_.push_back(s_.font);
     }
     g.font = i;
+    if (vectors_ && named && !g.hidden && s_.mode != 7) {
+        const bool lined = s_.mode == 1 || s_.mode == 5;
+        const Ink& ink = lined ? s_.line : s_.fill;
+        // A pattern in the letters is not kept: they are black.
+        const gfx::Color color = ink.space->kind == ColorSpace::Kind::Pattern ? gfx::Color{} : ink.rgb;
+        std::string text;
+        for (const char32_t t : g.text) appendUtf8(text, t);
+        vectors_->letter(g, text, collected_->fonts[static_cast<size_t>(i)], color.withAlpha(lined ? s_.lineAlpha : s_.fillAlpha), s_.blend, s_.clip, maskNumber());
+    }
     collected_->glyphs.push_back(std::move(g));
 }
 
 void Interpreter::endText() {
     if (textClip_.empty()) return;
+    recordClip(textClip_, {});
     if (canvas_) {
         canvas_->setMatrix(view_);
         canvas_->clipPath(textClip_);

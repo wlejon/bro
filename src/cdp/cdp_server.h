@@ -11,6 +11,8 @@
 // rebinds its own host name to 127.0.0.1 out, the second every other page: a
 // browser always says which origin opened a WebSocket.
 
+#include "cdp/cdp_pipe.h"
+
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -46,8 +48,15 @@ public:
     /// Listens on 127.0.0.1:`port` (0: any free one, port() says which).
     /// `versionJson` is /json/version's answer, "@PORT@" in it the port.
     bool start(int port, const std::string& browserId, const std::string& versionJson, std::string* why);
+    /// Beside that or instead of it: the pipe this process was started with
+    /// (cdp_pipe.h), as one connection to the browser, kPipeConn. False when
+    /// there is none.
+    bool openPipe();
+    static constexpr uint64_t kPipeConn = ~uint64_t{0};
     void stop();
-    bool running() const { return running_.load(std::memory_order_acquire); }
+    bool running() const {
+        return running_.load(std::memory_order_acquire) || piped_.load(std::memory_order_acquire);
+    }
     int port() const { return port_; }
     std::string browserUrl() const;
 
@@ -77,6 +86,8 @@ private:
     void post(uint64_t conn, Kind kind, std::string text);
     std::string listJson();
 
+    Pipe pipe_;
+    std::atomic<bool> piped_{false};
     std::thread thread_;
     std::atomic<bool> running_{false};
     std::atomic<bool> stopping_{false};

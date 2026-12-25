@@ -25,6 +25,7 @@ add_library(bro_pdf_write STATIC
     pdf_renderer.cpp
     picture_files.cpp
     print.cpp
+    screen_pages.cpp
     subset.cpp
     tags.cpp
 )

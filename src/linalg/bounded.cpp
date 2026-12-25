@@ -233,7 +233,7 @@ BoundedLeastSquares boundedLeastSquares(const Csc& a, const double* b, const dou
         double sum = o.damp * o.damp;
         for (int32_t q = a.p[j]; q < a.p[j + 1]; ++q) sum += a.x[q] * a.x[q];
         if (!std::isfinite(sum)) throw Failure("input", "leastSquares: column " + std::to_string(j) + " has an entry that is not finite, or too large", static_cast<Index>(j));
-        if (lo[j] == hi[j] || sum == 0 || hi[j] - lo[j] <= 1e-12 * std::min(std::fabs(lo[j]), std::fabs(hi[j]))) {
+        if (lo[j] == hi[j] || sum == 0 || (std::isfinite(hi[j] - lo[j]) && hi[j] - lo[j] <= 1e-12 * std::min(std::fabs(lo[j]), std::fabs(hi[j])))) {
             out.x[j] = std::clamp(0.0, lo[j], hi[j]);
             for (int32_t q = a.p[j]; q < a.p[j + 1]; ++q) rest[static_cast<size_t>(a.i[q])] -= a.x[q] * out.x[j];
             continue;

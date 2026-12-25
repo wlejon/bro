@@ -169,7 +169,7 @@ static bool isPdfFile(const std::string& path, std::string ext) {
 // The page a PDF is shown in: bro.pdf.view over all of it (docs/pdf-read-api.js),
 // at the page that "#page=3" names.
 static void makePdfPage(SubDocSource& out) {
-    const bool blob = util::isObjectURL(out.resolvedSrc);
+    const bool blob = util::isInlineURL(out.resolvedSrc);
     std::string path = "\"";
     for (const char c : out.resolvedSrc) {
         if (c == '"' || c == '\\') path += '\\';
@@ -222,8 +222,8 @@ static void loadAuthorStyles(SubDocSource& out) {
         out.sheets.push_back({AppLoader::loadFile(cssPath), {}, cssPath});
 }
 
-// The page behind a blob: URL, `out.resolvedSrc`, by its Blob's type (one with
-// no type is markup when it begins as markup does).
+// The page behind a blob: or data: URL, `out.resolvedSrc`, by its type (one with
+// none is markup when it begins as markup does).
 static void makeBlobPage(SubDocSource& out, const util::ObjectURLData& data, const std::string& basePath,
                          const util::AssetMounts* mounts, const char* what) {
     std::string type = util::toLower(util::trim(data.type.substr(0, data.type.find(';'))));
@@ -249,7 +249,7 @@ static void makeBlobPage(SubDocSource& out, const util::ObjectURLData& data, con
     } else if (type.rfind("text/", 0) == 0 || type == "application/json" || type == "application/javascript") {
         out.html = "<!DOCTYPE html><html><head></head><body><pre>\n" + escapeMarkup(text) + "</pre></body></html>";
     } else {
-        LOG_WARN("%s: a Blob of type '%s' is not a page", what, type.c_str());
+        LOG_WARN("%s: what is of type '%s' is not a page", what, type.c_str());
         return;
     }
     out.ok = true;
@@ -271,6 +271,22 @@ SubDocSource blankSource(const std::string& basePath) {
     out.html = "<html><head></head><body></body></html>";
     out.manifest.basePath = basePath;
     out.ok = true;
+    return out;
+}
+
+SubDocSource dataSource(const std::string& basePath, const std::string& url, const util::AssetMounts* mounts,
+                        const char* what) {
+    SubDocSource out;
+    const size_t cut = std::min(url.find('#'), url.size());
+    out.resolvedSrc = url.substr(0, cut);
+    out.urlSuffix = url.substr(cut);
+    util::ObjectURLData data;
+    if (!util::inlineURLBytes(out.resolvedSrc, data.bytes, &data.type)) {
+        LOG_WARN("%s: a data: URL with no data", what);
+        return out;
+    }
+    if (data.type.empty()) data.type = "text/plain";
+    makeBlobPage(out, data, basePath, mounts, what);
     return out;
 }
 
@@ -371,7 +387,7 @@ void buildSubDocDocument(SubDocRef d, const SubDocSource& src, const std::string
         d.document->setXml(true);
         d.document->setContentType(src.xmlType);
     }
-    if (util::isObjectURL(src.resolvedSrc) || src.resolvedSrc.rfind("about:", 0) == 0)
+    if (util::isInlineURL(src.resolvedSrc) || src.resolvedSrc.rfind("about:", 0) == 0)
         d.document->setUrl(src.resolvedSrc + src.urlSuffix);
     d.document->parse(src.html, src.sheets, kDefaultStyles);
     dom::attachDeclarativeShadowRoots(d.document.get());

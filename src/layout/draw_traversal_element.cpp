@@ -18,6 +18,7 @@
 #include "layout/line_clamp.h"
 #include "render/image_store.h"
 #include "canvas/canvas_scene.h"
+#include "dom/accessibility.h"
 #include "dom/element_geometry.h"
 #include "dom/element_scroll.h"
 #include "dom/node.h"
@@ -368,7 +369,7 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
     // positioned descendants included (scRootClipped_).
     const bool hasClipPath = !scRootClipped_.count(elem) && pushClipPath(*renderer_, style, bx, by, bw, bh);
 
-    const bool ownPicture = elem->controlKind() != dom::ControlKind::None || elem->tagName() == "IMG" || box.math ||
+    const bool ownPicture = elem->controlKind() != dom::ControlKind::None || elem->tagName() == "IMG" || dom::isFormula(elem) ||
                             elem->canvasScene() || elem->sceneGraph() || elem->webglContext() || elem->kernelCanvas() ||
                             elem->webgpuContext();
     const SubjectScope subject(*this, ownPicture ? elem : nullptr);

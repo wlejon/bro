@@ -169,8 +169,11 @@ std::vector<TextRun> splitTextForFallback(std::string_view utf8, const gfx::Font
         // Not from the cache, which other lists that begin with this face share.
         gfx::FaceRef face;
         const bool control = cp < 0x20 || (cp >= 0x7F && cp < 0xA0);
-        if (primary.more && !control && primaryFace->glyph(static_cast<char32_t>(cp)) == 0)
-            face = primary.more->faceWith(static_cast<char32_t>(cp));
+        if (primary.more && !control) {
+            face = primary.more->faceBefore(static_cast<char32_t>(cp));
+            if (!face && primaryFace->glyph(static_cast<char32_t>(cp)) == 0)
+                face = primary.more->faceWith(static_cast<char32_t>(cp));
+        }
         if (!face) face = cache.lookup(primaryId, cp);
         if (!face) {
             // Primary first — covers the vast majority of ASCII / CJK when

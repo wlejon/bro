@@ -149,6 +149,11 @@ public:
     // The ::view-transition tree over the viewport; `host` is the document element.
     void paintTransitionTree(dom::Element* host, const TransitionBox& tree, int viewportW, int viewportH);
 
+    // Draw an element and what is in it by itself, its border box's corner at
+    // the origin: as a captured element's picture has it (above), wherever it
+    // is in the page and whatever its ancestors clip or hide. setViewport() first.
+    void drawAlone(dom::Element* elem);
+
     // Draw a single element and its subtree (used for overlays)
     void drawElement(dom::Element* elem, float offsetX, float offsetY);
     void drawSubtree(dom::Element* root, float offsetX = 0.0f, float offsetY = 0.0f);
@@ -548,6 +553,13 @@ private:
     static bool backHidden(const StackingContext* sc, const htmlayout::css::Matrix3D& m);
     // The context about to be painted under a matrix with its transform in it.
     const StackingContext* depthPlaced_ = nullptr;
+    struct PseudoPlace;   // where a ::before or ::after is (draw_traversal_internal.h)
+    // (`offsetX`, `offsetY`): the element's content origin, as for drawPseudo.
+    PseudoPlace placeOfPseudo(dom::Element* host, const std::string& which, float offsetX, float offsetY) const;
+    // The element whose own plane is being painted, without those planes; and
+    // whether one of them is, its transform applied already.
+    const dom::Element* depthHost_ = nullptr;
+    bool depthPseudo_ = false;
 
     // The top layer (dom::Document::topLayer, draw_traversal_top_layer.cpp).
     // buildStackingContextTree lifts each entry's subtree out of its ancestors

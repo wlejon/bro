@@ -156,6 +156,7 @@ void Engine::dispatchWindowEvent(dom::Event& event) {
 
 void Engine::requestTopLayerClose(dom::Document* doc) {
     if (!doc || !impl_->topLayerCloseRequest_) return;
+    if (impl_->hostBridge().askCloseWatchers(doc, /*aheadOfTopLayer=*/true)) return;
     // A copy: the handler closes the entry (and runs page code) as it goes.
     std::vector<dom::Element*> order;
     for (const auto& e : doc->topLayer()) order.push_back(e.element);
@@ -163,6 +164,7 @@ void Engine::requestTopLayerClose(dom::Document* doc) {
         if (!doc->isInTopLayer(*it)) continue;
         if (impl_->topLayerCloseRequest_(*it)) return;
     }
+    if (impl_->hostBridge().askCloseWatchers(doc, /*aheadOfTopLayer=*/false)) return;
     // The document element shown fullscreen is in no top layer.
     if (dom::Element* el = doc->fullscreenElement()) impl_->topLayerCloseRequest_(el);
 }
@@ -722,7 +724,15 @@ void Engine::Impl::drawWithElementScrollbars(layout::DrawTraversal& traversal, r
 // ---------------------------------------------------------------------------
 
 void Engine::Impl::ensureReplacedElements(dom::Element* elem) {
-    bro::engine::ensureReplacedElements(elem, renderer_.get(), engine_.audioEngineSource());
+    const auto run = [&] {
+        bro::engine::ensureReplacedElements(elem, renderer_.get(), engine_.audioEngineSource());
+    };
+    // What a hosted document's elements load is asked of its own grants.
+    dom::Document* const doc = elem ? elem->document() : nullptr;
+    if (doc && doc != document_.get() && hostBridge().isWebHostGlobalsInstalled())
+        hostBridge().runAsDocument(engine_, doc, run);
+    else
+        run();
 }
 
 // ---------------------------------------------------------------------------
@@ -868,6 +878,7 @@ bool Engine::isPackEnabled(std::string_view pack) const {
 }
 
 void Engine::Impl::fireFrameCallbacks(double dtMs) {
+    tickInterest();
     auto cbs = frameCallbacks_;
     for (auto& cb : cbs) cb(dtMs);
 }

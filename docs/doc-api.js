@@ -37,6 +37,15 @@
  *     { type: 'section', start: 'continuous', columns: 2 }, { type: 'paragraph', text: 'In two columns.' },
  *   ], { comments: [{ id: '1', author: 'Bob', text: 'Sure?', replies: [{ author: 'Ann', text: 'Yes.' }] }] });
  *   const r = bro.doc.read('review.docx', { changes: true });
+ *
+ * @example
+ *   // Word numbers the headings; the chart can be edited in Word.
+ *   bro.doc.write('plan.docx', [
+ *     { type: 'toc' }, { type: 'heading', level: 1, text: 'Preface', numbered: false },
+ *     { type: 'heading', level: 1, text: 'Sales' }, { type: 'heading', level: 2, id: 'tea', text: 'Tea' },
+ *     { type: 'chart', chart: { type: 'column', title: 'Tea', data: [['', '2025', '2026'], ['Green', 4, 5], ['Black', 7, 6]] }, width: 480 },
+ *     { type: 'paragraph', runs: ['See ', { ref: 'tea', show: 'number' }, '.'] },
+ *   ], { numbering: ['Chapter %1', '%1.%2'], language: 'en-GB' });
  */
 
 /**
@@ -59,7 +68,8 @@
  * @property {string} [link] - an address, or '#id' of a block
  * @property {string} [style] - the name of a character style
  * @property {(string|Uint8Array)} [image] - a path, a data: URL or bytes of a PNG, JPEG, GIF, BMP or TIFF; read as bytes
- * @property {number} [width] - of the picture; one alone keeps its shape, and it is never wider than the page
+ * @property {Object} [chart] - as SheetChart in docs/sheet-api.js, with values and no ranges: { type, data: [['', '2025'], ['Tea', 4]] } or { type, categories, series: [{ name, values, color }] }, and title, stacked, legend, labels, x, y; read as the latter. `size`, `color` and `font` are its text's
+ * @property {number} [width] - of the picture, or a chart (576 by 346 without); one alone keeps its shape, and it is never wider than the page
  * @property {number} [height]
  * @property {string} [alt]
  * @property {('page'|'pages'|'date')} [field] - the page's number, the number of pages, or the day
@@ -105,18 +115,25 @@
  * table has `rows` of cells, each text, runs, blocks or a DocCell;
  * image has `image`, `width`, `height`, `alt`; quote has `blocks`; code has `text`;
  * toc (a table of contents of the headings), rule, pageBreak and columnBreak need nothing;
- * math has `latex` or `math`; caption has `label`, `text`, and is numbered by its label;
+ * chart has `chart`, `width`, `height`, `alt`; math has `latex` or `math`; caption has `label`, `text`, and is numbered by its label;
  * figures lists the captions with a `label`; textbox has `blocks`, `width`, `height`,
  * `float`, or `x` and `y` on the page; section begins a part of the document with a
  * `page` and `columns` of its own, and stands between blocks of the document itself.
  *
  * Read, a caption is a paragraph of the style 'caption' with a SEQ field, a math block
- * one with a run that has `display`, and a list of figures or contents its lines.
+ * one with a run that has `display`, a chart one with a run that has `chart`. What the
+ * document gathers from itself is its lines, paragraphs that each say in `listing` what
+ * they are lines of; written, lines one after the other with an equal `listing` are the
+ * field again, which Word works out anew. In a new file a chart of a kind that is not
+ * written becomes the nearest that is, one of several kinds is of its first; one that did
+ * not change stays as it is in its file.
  * @typedef {Object} DocBlock
- * @property {string} type - 'paragraph', 'heading', 'list', 'table', 'image', 'quote', 'code', 'rule', 'pageBreak', 'toc', 'math', 'caption', 'figures', 'textbox', 'section', 'columnBreak'
+ * @property {string} type - 'paragraph', 'heading', 'list', 'table', 'image', 'chart', 'quote', 'code', 'rule', 'pageBreak', 'toc', 'math', 'caption', 'figures', 'textbox', 'section', 'columnBreak'
  * @property {(Array<(string|DocRun)>|string)} [runs]
  * @property {string} [text]
  * @property {number} [level]
+ * @property {boolean} [numbered=true] - false: a heading without a number where `numbering` gives its level one
+ * @property {{kind: ('contents'|'figures'|'tables'|'index'|'sources'), levels?: number, label?: string, instr?: string}} [listing] - of a paragraph; `label` is that of the captions listed, `levels` the headings', `instr` the field as Word writes it
  * @property {string} [id] - what links go to
  * @property {string} [style] - a paragraph style's name
  * @property {string} [align] - 'left', 'center', 'right', 'justify'
@@ -165,7 +182,19 @@
  */
 
 /**
+ * What the headings of a level are numbered by: a text in which %1 to %6 are the numbers
+ * of the levels, or this; null for a level without numbers.
+ * @typedef {Object} DocNumbering
+ * @property {string} [text] - '%1.%2' for the second level when not given
+ * @property {string} [format='1'] - of the level's own number: '1', 'a', 'A', 'i', 'I'
+ * @property {number} [start=1]
+ * @property {boolean} [legal] - the numbers of the levels above are 1, 2, 3 here, whatever their format
+ */
+
+/**
  * @typedef {Object} DocOptions
+ * @property {(boolean|Array<(string|DocNumbering|null)>)} [numbering] - headings numbered by the document, level by level; true for 1, 1.1, 1.1.1. In a docx it is Word's list of several levels, which the heading styles are in; text, HTML and the other formats have the numbers as text
+ * @property {string} [language] - 'en-GB'; what the text is spelled and read aloud in
  * @property {{size?: (string|Array<number>), landscape?: boolean, margin?: (number|string|{top?: number, right?: number, bottom?: number, left?: number})}} [page] - A4 with margins of 72 by default; also A3, A5, Letter, Legal or [width, height]
  * @property {(number|{count: number, gap?: number, line?: boolean})} [columns=1] - up to the first section block
  * @property {Array<DocComment>} [comments]
@@ -176,19 +205,26 @@
  * @property {Object<string, Object>} [styles] - by name ('Normal', 'Heading 1', 'Title', 'Quote', or new ones): the keys of DocRun and DocBlock for looks, `basedOn`, and `character: true` for a style of runs
  * @property {{title?: string, subject?: string, creator?: string, keywords?: string, description?: string}} [properties]
  * @property {string} [base] - the folder pictures in HTML are relative to
+ * @property {boolean} [unbind] - content controls whose text was changed are no longer bound to the file's data
  */
 
 /**
  * A document that was read. It can be changed and written again, into the file it
  * came from: comments, bookmarks, notes, themes, sections, tracked changes and
  * macros (for a .docm) stay. A block that did not change is written as it was; one
- * that did keeps those of its looks that did not change, but its tracked changes are
- * accepted when it was read without them. A text box keeps its place, size and
+ * that did keeps those of its looks that did not change, its content controls, and the
+ * settings of its form fields. A changed block with tracked changes is refused when
+ * the file was read without `changes`: true has them in the blocks, false accepts them.
+ * New text in a control that is bound to data is refused unless written with `unbind`.
+ * A run with an empty text stands for a control or field without any. In a changed
+ * table, controls around whole cells or rows go. A text box keeps its place, size and
  * colours, whatever its block says. The blocks alone, not the whole answer, make a
  * new file.
  * @typedef {Object} DocContent
  * @property {Array<DocBlock>} blocks
  * @property {Object} properties
+ * @property {Array<(string|DocNumbering|null)>} [numbering] - of a docx's headings, by their styles or by themselves; change it, or take it away, and the file is written with that
+ * @property {string} [language] - the one most of the text is in, of a docx, odt or epub
  * @property {Object} page - of the first section
  * @property {{count: number, gap: number, line?: boolean}} [columns] - of the first section, when it has several
  * @property {Array<DocComment>} [comments]
@@ -199,7 +235,7 @@
  * @property {function(): string} text
  */
 
-/** @param {(string|Uint8Array|ArrayBuffer)} source - a path or bytes @param {{changes?: boolean, boxes?: boolean}} [options] - `changes`, for a docx, gives tracked changes, not their outcome; `boxes`, for a docx or an odt, gives text boxes as 'textbox' blocks @returns {DocContent} */
+/** @param {(string|Uint8Array|ArrayBuffer)} source - a path or bytes @param {{changes?: boolean, boxes?: boolean}} [options] - `changes`, for a docx, gives tracked changes, not their outcome, and false accepts them for good where a block is changed; `boxes`, for a docx or an odt, gives text boxes as 'textbox' blocks @returns {DocContent} */
 bro.doc.read = function(source, options) {};
 
 /** Writes a docx, or what the path's ending says. @param {string} path @param {(string|Array<DocBlock>|DocContent)} content - HTML, blocks, or what `read` answered @param {DocOptions} [options] */

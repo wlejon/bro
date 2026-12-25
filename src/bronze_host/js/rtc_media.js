@@ -81,8 +81,9 @@
         return shown;
     }
 
-    const capabilities = (kind) => (kind === 'audio' || kind === 'video'
-        ? { codecs: N.codecs(kind), headerExtensions: N.extensions().map((uri) => ({ uri })) } : null);
+    // `sending`: without those that are only understood.
+    const capabilities = (kind, sending) => (kind === 'audio' || kind === 'video'
+        ? { codecs: N.codecs(kind, sending), headerExtensions: N.extensions(kind, sending).map((uri) => ({ uri })) } : null);
 
     // ---- encodings ---------------------------------------------------------
 
@@ -136,7 +137,7 @@
         if (from.length > 1 && rids.length !== from.length) throw new TypeError('sendEncodings: each of several needs a rid');
         if (new Set(rids).size !== rids.length) throw new TypeError('sendEncodings: a rid is there twice');
         const scaled = from.some((e) => !missing(e.scaleResolutionDownBy));
-        const all = from.map((e) => encodingOf(kind, e, N.codecs(kind), 'OperationError'))
+        const all = from.map((e) => encodingOf(kind, e, N.codecs(kind, true), 'OperationError'))
             .slice(0, kind === 'audio' ? 1 : MOST_ENCODINGS);
         if (all.length === 1) delete all[0].rid;
         else if (!scaled) all.forEach((e, i) => { e.scaleResolutionDownBy = 2 ** (all.length - 1 - i); });
@@ -329,7 +330,7 @@
                 transaction: '', given: '',
             });
         }
-        static getCapabilities(kind) { return capabilities(String(kind)); }
+        static getCapabilities(kind) { return capabilities(String(kind), true); }
         get track() { return own(this, RTCRtpSender).track; }
         get dtmf() { return own(this, RTCRtpSender).dtmf; }
         get transform() { return own(this, RTCRtpSender).transform; }
@@ -372,7 +373,7 @@
                     throw domError('InvalidModificationError', 'setParameters: these are not what getParameters() gave');
                 }
                 const plan = planOf(s.t);
-                const known = plan ? plan.send : N.codecs(s.t.kind);
+                const known = plan ? plan.send : N.codecs(s.t.kind, true);
                 const encodings = list.map((e) => encodingOf(s.t.kind, e, known, 'InvalidModificationError'));
                 return inTask(() => {
                     s.transaction = '';
@@ -436,7 +437,7 @@
             guard(key);
             state.set(this, { t, track, streams: [], receiving: false, target: null, transform: null });
         }
-        static getCapabilities(kind) { return capabilities(String(kind)); }
+        static getCapabilities(kind) { return capabilities(String(kind), false); }
         get track() { return own(this, RTCRtpReceiver).track; }
         get transport() { return transportFor(own(this, RTCRtpReceiver).t); }
         get transform() { return own(this, RTCRtpReceiver).transform; }
@@ -518,7 +519,7 @@
         // None for all of them, in the usual order.
         setCodecPreferences(codecs) {
             const t = own(this, RTCRtpTransceiver);
-            const known = N.codecs(t.kind), wanted = [];
+            const known = N.codecs(t.kind, false), wanted = [];
             for (const c of Array.from(codecs)) {
                 const one = known.find((k) => sameCodec(k, c));
                 if (!one) throw domError('InvalidModificationError', 'setCodecPreferences: one of the codecs is not among the capabilities');

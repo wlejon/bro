@@ -16,12 +16,15 @@
 // moves focus into the dialog, and closing gives it back to where it was: from
 // a modal dialog always, from another when focus is still in it. Escape is a
 // close request (Engine::requestTopLayerClose), answered here: a cancelable
-// `cancel`, then close. Losing `open` by any other route (removeAttribute,
+// `cancel`, then close. closedby says which dialogs Escape closes, and whether
+// a press outside one does (dismissDialog); a non-modal one, which is in no top
+// layer, hears of Escape through a close watcher. Losing `open` by any other route (removeAttribute,
 // `open = false`) or leaving the document takes the dialog out of the top
 // layer too (Document::pruneTopLayer / notifyNodeRemoved).
 
 #include "bronze_host/host_template.h"
 #include "bronze_host/host_builder.h"
+#include "bronze_host/host_close_watcher.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_events.h"
 #include "bronze_host/host_values.h"
@@ -35,15 +38,20 @@
 #include "dom/control_state.h"
 #include "dom/document.h"
 #include "dom/element.h"
+#include "dom/element_geometry.h"
 #include "dom/event.h"
 #include "dom/node_handle.h"
+#include "dom/shadow_root.h"
 #include "engine/engine.h"
 
+#include <cctype>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
+#include <vector>
 
 namespace bro::bronze_host {
 
@@ -71,6 +79,69 @@ HostNodeState* dialogState(Value self) {
 bool isModal(HostNodeState* st) {
     dom::Document* doc = st->el->document();
     return st->dialogModal && doc && doc->isInTopLayer(st->el);
+}
+
+// The dialogs opened, the newest last. `watcher` is the close watcher of a
+// non-modal one, 0 for a modal one, which the top layer has.
+struct OpenDialog {
+    dom::ElementHandle dialog;
+    uint64_t watcher = 0;
+};
+std::vector<OpenDialog>& openDialogs() {
+    static auto* all = new std::vector<OpenDialog>();
+    return *all;
+}
+
+// What closes it besides script, by its closedby: any, closerequest or none.
+// One that says none of them is closed by Escape when it is modal.
+std::string closedBy(dom::Element* el) {
+    std::string by = el->getAttribute("closedby");
+    for (char& c : by) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (by == "any" || by == "closerequest" || by == "none") return by;
+    HostNodeState* st = dialogState(hostElementValue(el));
+    return st && isModal(st) ? "closerequest" : "none";
+}
+
+void requestClose(const ev::Persistent& wrapper, const std::optional<std::string>& result, const ev::Persistent& source);
+
+void noteClosed(const dom::Element* el) {
+    std::erase_if(openDialogs(), [el](const OpenDialog& d) {
+        const dom::Element* open = d.dialog.get();
+        if (open && open != el) return false;
+        if (d.watcher) removeCloseWatcher(d.watcher);
+        return true;
+    });
+}
+
+void noteOpened(dom::Element* el, bool modal) {
+    noteClosed(el);
+    OpenDialog d;
+    d.dialog = dom::ElementHandle(el->document(), el);
+    if (!modal) {
+        const dom::ElementHandle handle = d.dialog;
+        d.watcher = addCloseWatcher(
+            el->document(),
+            [handle] {
+                dom::Element* dialog = handle.get();
+                return dialog && dialog->hasAttribute("open") && dom::isConnected(dialog) && closedBy(dialog) != "none";
+            },
+            [handle] {
+                if (dom::Element* dialog = handle.get())
+                    requestClose(ev::Persistent(hostElementValue(dialog)), std::nullopt, ev::Persistent(ev::null()));
+            });
+    }
+    openDialogs().push_back(std::move(d));
+}
+
+// Whether the pointer is in the border box of `el`; a press on the backdrop of
+// a modal dialog has the dialog itself for its target.
+bool pointerIsIn(dom::Element* el) {
+    engine::Engine* eng = hostEngine();
+    if (!eng) return true;
+    const dom::AbsoluteRect box = dom::absoluteBorderBox(el);
+    const float x = eng->getLastMouseX();
+    const float y = eng->getLastMouseY() - static_cast<float>(eng->contentTop()) + el->document()->viewportScrollY();
+    return x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height;
 }
 
 bool isOpenPopover(const dom::Element* el) {
@@ -107,6 +178,7 @@ bool cancelAllowed(const ev::Persistent& wrapper) {
 // Leaves the top layer (if in it) and gives focus back, when `always` or when
 // focus is in the dialog.
 void leaveTopLayer(dom::Element* el, bool always) {
+    noteClosed(el);
     dom::Document* doc = el->document();
     auto& prev = previouslyFocused();
     auto it = prev.find(el->nodeId());
@@ -182,6 +254,7 @@ const char* openDialog(const ev::Persistent& wrapper, bool modal, const ev::Pers
     st->dialogModal = modal;
     previouslyFocused()[st->el->nodeId()] = dom::ElementHandle(doc, focused);
     if (modal) doc->addToTopLayer(st->el, /*modal=*/true, "open");
+    noteOpened(st->el, modal);
     hidePopoversOutside(st->el);
     st = dialogState(wrapper.get());
     if (st && st->el->hasAttribute("open") && dom::isConnected(st->el)) runDialogFocusingSteps(st->el);
@@ -191,7 +264,7 @@ const char* openDialog(const ev::Persistent& wrapper, bool modal, const ev::Pers
 // Escape's close request, offered to each top-layer entry from the top.
 bool topLayerCloseRequest(dom::Element* el) {
     if (popoverCloseRequest(el) || fullscreenCloseRequest(el)) return true;
-    if (!dom::isHtmlTag(el, "DIALOG") || !el->hasAttribute("open")) return false;
+    if (!dom::isHtmlTag(el, "DIALOG") || !el->hasAttribute("open") || closedBy(el) == "none") return false;
     requestClose(ev::Persistent(hostElementValue(el)), std::nullopt, ev::Persistent(ev::null()));
     return true;
 }
@@ -232,7 +305,29 @@ void runDialogCommand(dom::Element* dialog, dom::Element* button, const std::str
     }
 }
 
+void dismissDialog(dom::Document* doc, dom::Element* pressed) {
+    dom::Element* newest = nullptr;
+    for (const OpenDialog& d : openDialogs()) {
+        dom::Element* el = d.dialog.get();
+        if (el && el->document() == doc && el->hasAttribute("open") && dom::isConnected(el)) newest = el;
+    }
+    if (!newest || closedBy(newest) != "any") return;
+    for (dom::Element* at = pressed; at;) {
+        if (at == newest) {
+            if (at != pressed || pointerIsIn(at)) return;
+            break;
+        }
+        dom::Element* parent = at->parentElement();
+        if (!parent)
+            if (auto* root = dynamic_cast<dom::ShadowRoot*>(at->parentNode())) parent = root->host();
+        at = parent;
+    }
+    requestClose(ev::Persistent(hostElementValue(newest)), std::nullopt, ev::Persistent(ev::null()));
+}
+
 void installDialogHooks(engine::Engine& engine) {
+    openDialogs().clear();
+    clearCloseWatchers();
     previouslyFocused().clear();
     cancelling().clear();
     installToggleEvents();
@@ -250,7 +345,9 @@ void decorateDialogProto(ObjectBuilder& b) {
             HostNodeState* st = dialogState(self);
             if (!st) return ev::undefined();
             if (ev::toBool(argAt(a, 0))) {
+                const bool was = st->el->hasAttribute("open");
                 st->el->setAttribute("open", "");
+                if (!was && st->el->document()) noteOpened(st->el, false);
             } else {
                 const bool wasModal = isModal(st);
                 st->el->removeAttribute("open");

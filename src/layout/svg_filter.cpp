@@ -138,12 +138,10 @@ bool packRgbaToFloats(const uint8_t* rgba, int w, int h,
 
 } // namespace
 
-bool buildSvgFilter(const SvgPaintCtx& ctx, const dom::Element* el, const gfx::Rect& bbox,
-                    std::vector<SvgFilterPrimitive>& prims, std::vector<float>& data,
-                    gfx::Rect& region) {
-    const std::string ref = urlRef(styleOr(el, "filter", "none"));
-    if (ref.empty()) return false;
-    const dom::Element* filter = findById(ctx.root, ref);
+static bool buildReferenced(const SvgPaintCtx& ctx, const std::string& id, const gfx::Rect& bbox,
+                            std::vector<SvgFilterPrimitive>& prims, std::vector<float>& data,
+                            gfx::Rect& region) {
+    const dom::Element* filter = id.empty() ? nullptr : findById(ctx.root, id);
     if (!filter || lower(filter->tagName()) != "filter") return false;
 
     // The filter region: objectBoundingBox fractions (default -10% / 120%)
@@ -443,6 +441,26 @@ bool buildSvgFilter(const SvgPaintCtx& ctx, const dom::Element* el, const gfx::R
         if (!result.empty()) results[result] = static_cast<int16_t>(prims.size() - 1);
     }
     return true;
+}
+
+bool buildSvgFilter(const SvgPaintCtx& ctx, const dom::Element* el, const gfx::Rect& bbox,
+                    std::vector<SvgFilterPrimitive>& prims, std::vector<float>& data,
+                    gfx::Rect& region) {
+    return buildReferenced(ctx, urlRef(styleOr(el, "filter", "none")), bbox, prims, data, region);
+}
+
+gfx::FilterRef svgFilterById(const dom::Element* from, const std::string& id, float width, float height,
+                             gfx::FilterRef source) {
+    if (!from) return source;
+    SvgPaintCtx ctx;
+    ctx.root = from;
+    ctx.vpW = width;
+    ctx.vpH = height;
+    std::vector<SvgFilterPrimitive> prims;
+    std::vector<float> data;
+    gfx::Rect region;
+    if (!buildReferenced(ctx, id, gfx::Rect::xywh(0, 0, width, height), prims, data, region)) return source;
+    return render::svgFilter(prims, data, region, std::move(source));
 }
 
 } // namespace bro::layout

@@ -11,7 +11,9 @@
 #include "bronze_host/host_node_sweep.h"
 #include "bronze_host/host_events.h"
 #include "bronze_host/host_runtime.h"
+#include "bronze_host/host_sanitizer.h"
 #include "bronze_host/host_trusted_types.h"
+#include "bronze_host/host_web_animations.h"
 #include "dom/custom_registry.h"
 #include "dom/declarative_shadow.h"
 #include "dom/event.h"
@@ -134,6 +136,10 @@ void decorateShadowRootProto(ObjectBuilder& b) {
         const ev::Persistent receiver(self_);
         const std::string html = trustedSinkText(argAt(a, 0), TrustedKind::Html, "ShadowRoot setHTMLUnsafe");
         if (!st->shadowRoot) return ev::undefined();
+        if (hasSanitizerOption(argAt(a, 1))) {
+            const ev::Persistent text(ev::fromUtf8(html));
+            return setHtmlThroughSanitizer(receiver.get(), text.get(), argAt(a, 1));
+        }
         CustomChildrenReplaced replaced(st->shadowRoot);
         dom::setHtmlUnsafe(st->shadowRoot, html, documentOfRoot(st->shadowRoot));
         replaced.finish();
@@ -262,6 +268,11 @@ void decorateShadowRootProto(ObjectBuilder& b) {
         if (!st || !st->shadowRoot) return ev::null();
         return activeElementIn(documentOfRoot(st->shadowRoot), st->shadowRoot);
     }, nullptr);
+    b.def("getAnimations", 0, [](Value self_, std::span<const Value>) -> Value {
+        HostNodeState* st = hostNodeStateOfValue(self_);
+        if (!st || !st->shadowRoot) return ev::throwTypeError("ShadowRoot.getAnimations: invalid receiver");
+        return animationsIn(documentOfRoot(st->shadowRoot), st->shadowRoot);
+    });
     b.def("elementFromPoint", 2, [](Value self_, std::span<const Value> a) -> Value {
         HostNodeState* st = hostNodeStateOfValue(self_);
         if (!st || !st->shadowRoot) return ev::null();
@@ -478,6 +489,10 @@ void decorateElementShadow(ObjectBuilder& b) {
         const std::string html = trustedSinkText(argAt(a, 0), TrustedKind::Html, "Element setHTMLUnsafe");
         dom::Element* el = hostElementOf(receiver.get());
         if (!el) return ev::undefined();
+        if (hasSanitizerOption(argAt(a, 1))) {
+            const ev::Persistent text(ev::fromUtf8(html));
+            return setHtmlThroughSanitizer(receiver.get(), text.get(), argAt(a, 1));
+        }
         CustomChildrenReplaced replaced(el);
         dom::setHtmlUnsafe(el, html);
         replaced.finish();

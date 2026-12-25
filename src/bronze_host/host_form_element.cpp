@@ -208,6 +208,7 @@ void decorateButtonProto(ObjectBuilder& b) {
         });
     decorateAttrElement(b, "commandForElement", "commandfor");
     decorateAttrElement(b, "popoverTargetElement", "popovertarget");
+    decorateAttrElement(b, "interestForElement", "interestfor");
 }
 
 void decorateListedProto(ObjectBuilder& b) {

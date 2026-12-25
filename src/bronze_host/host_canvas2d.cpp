@@ -1,6 +1,7 @@
 #include "bronze_host/host_canvas2d.h"
 #include "bronze_host/host_offscreen_canvas.h"
 #include "gfx/gpu.h"
+#include "bronze_host/host_canvas2d_element.h"
 #include "bronze_host/host_canvas2d_font.h"
 #include "bronze_host/host_canvas2d_matrix.h"
 #include "bronze_host/host_canvas2d_pixels.h"
@@ -26,6 +27,7 @@
 #include "engine/engine.h"
 #include "layout/computed_style.h"
 #include "layout/el_video.h"
+#include "layout/svg_paint.h"
 #include "render/image_store.h"
 #include "util/string_utils.h"
 
@@ -555,7 +557,16 @@ void installCanvas2DContextClass() {
             if (!cell) return ev::throwTypeError("Illegal invocation");
             if (auto* cs = cell->scene(); cs && !a.empty()) {
                 const std::string value = ev::toUtf8(a[0]);
-                cs->setFilter(value, filterCurrentColor(cell->el, value), filterLengthContext(cell->el));
+                const canvas::FilterColor color = filterCurrentColor(cell->el, value);
+                cs->setFilter(value, color, filterLengthContext(cell->el),
+                              [&](const std::string& id, gfx::FilterRef source) -> gfx::FilterRef {
+                                  dom::Element* el = liveCanvasElementFor(cell->el);
+                                  engine::Engine* eng = hostEngine();
+                                  if (!el || !eng) return source;
+                                  eng->flushLayoutForRead(el->document());   // its colours are styles
+                                  return layout::svgFilterById(el, id, float(cs->width()), float(cs->height()),
+                                                               std::move(source));
+                              });
             }
             return ev::undefined();
         });
@@ -787,6 +798,7 @@ void installCanvas2DContextClass() {
     });
 
     installCanvas2DPixels(cls);
+    installCanvas2DElement(cls);
 
     // (element), or (path, element).
     cls.rawMethod("drawFocusIfNeeded", 1, [](Value self, std::span<const Value> a) -> Value {
@@ -846,6 +858,8 @@ Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el, std::shared_pt
     cell->tracker = std::move(tracker);
     cell->styles = std::move(styles);
     cell->settings = settings;
+    if (!settings.alpha)
+        if (auto* cs = cell->scene()) cs->setOpaque();
 
     ObjectBuilder b(g_canvas2DContextClass.make(cell, canvas2dCellDtor, ev::Finalize::Deferred));
     b.set("canvas", canvasRoot.get());

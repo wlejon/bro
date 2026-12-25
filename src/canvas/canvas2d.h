@@ -12,8 +12,9 @@ namespace bro::canvas {
 // <filter-value-list> of blur(), brightness(), contrast(), drop-shadow(),
 // grayscale(), hue-rotate(), invert(), opacity(), saturate() and sepia().
 // Returns false — and leaves `out` unspecified — for anything that does not
-// parse, including url() references and negative amounts, so the caller can
-// keep its previous filter as the spec asks.
+// parse, including negative amounts, so the caller can keep its previous filter
+// as the spec asks. A url() is an SVG <filter>, put in `refs`; without `refs`
+// it does not parse either.
 //
 // A drop-shadow() that names no colour, or names `currentcolor`, takes
 // `currentColor`: the canvas element's `color` when the filter is set, black
@@ -30,8 +31,13 @@ struct FilterLengthContext {
     float viewportW = 0.0f;
     float viewportH = 0.0f;
 };
+struct FilterReference {
+    size_t at;        // the functions of the list that come before it
+    std::string id;   // empty: not one of this document's
+};
 bool parseCanvasFilter(const std::string& str, std::vector<render::CssFilterParams>& out,
-                       FilterColor currentColor = {}, const FilterLengthContext& lengths = {});
+                       FilterColor currentColor = {}, const FilterLengthContext& lengths = {},
+                       std::vector<FilterReference>* refs = nullptr);
 
 // Parse CSS color: "#rgb", "#rrggbb", "#rrggbbaa", "rgb(r,g,b)", "rgba(r,g,b,a)",
 // "hsl(h,s%,l%)", "hsla(h,s%,l%,a)", named colors

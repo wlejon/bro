@@ -400,7 +400,14 @@ V3 Curve::tangent(double t) const {
     }
     const auto it = std::upper_bound(at_.begin(), at_.end(), t);
     const size_t i = std::clamp<size_t>(static_cast<size_t>(it - at_.begin()), 1, at_.size() - 1) - 1;
-    const V3 chord = norm(pts[i + 1] - pts[i]);
+    // Two points may be all but one, where facets of both surfaces end: which way it
+    // goes is seen from further apart.
+    size_t lo = i, hi = i + 1;
+    while (at_[hi] - at_[lo] < 1e-4 * (at_.back() - at_.front()) && (lo > 0 || hi + 1 < pts.size())) {
+        if (lo > 0) --lo;
+        if (hi + 1 < pts.size()) ++hi;
+    }
+    const V3 chord = norm(pts[hi] - pts[lo]);
     if (kind == CurveKind::Broken) return chord;
     const V3 p = at(t), c = cross(a->normal(p), b->normal(p));
     if (len(c) < 1e-6) return chord;

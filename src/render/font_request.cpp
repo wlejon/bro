@@ -7,7 +7,7 @@ namespace bro::render {
 
 namespace {
 
-enum class Entry { None, Synthesis, Width, Optical, Axes };
+enum class Entry { None, Synthesis, Width, Optical, Axes, Alternates, Adjust, Palette };
 
 Entry entryOf(std::string_view entry) {
     const std::string_view name = entry.substr(0, 4);
@@ -15,6 +15,9 @@ Entry entryOf(std::string_view entry) {
            : name == "wid=" ? Entry::Width
            : name == "opt=" ? Entry::Optical
            : name == "var=" ? Entry::Axes
+           : name == "alt=" ? Entry::Alternates
+           : name == "adj=" ? Entry::Adjust
+           : name == "pal=" ? Entry::Palette
                             : Entry::None;
 }
 
@@ -49,7 +52,10 @@ FontRequest readFontRequest(std::string_view cssFeatures) {
         if (what == Entry::Synthesis) out.unsynthesized = std::atoi(value.c_str());
         else if (what == Entry::Width) out.stretch = std::strtof(value.c_str(), nullptr);
         else if (what == Entry::Optical) out.opticalSizing = value != "0";
-        else out.axes = htmlayout::css::fontAxesFrom(value);
+        else if (what == Entry::Axes) out.axes = htmlayout::css::fontAxesFrom(value);
+        else if (what == Entry::Alternates) out.dress.alternates = value;
+        else if (what == Entry::Adjust) out.dress.adjust = htmlayout::css::fontSizeAdjustFrom(value);
+        else out.dress.palette = value;
     });
     return out;
 }

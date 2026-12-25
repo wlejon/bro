@@ -120,6 +120,7 @@ void Engine::Impl::idleWait() {
     const double now = util::currentTimeMs();
     layout::ElTerminal::forEach([&](layout::ElTerminal& t) { waitMs = std::min(waitMs, t.nextRepaintInMs(now)); });
     waitMs = std::min(waitMs, titleTooltipDueInMs());  // a title about to show
+    waitMs = std::min(waitMs, interestDueInMs());
     // The clock steps to the vblank a frame is expected on (windowedFrame),
     // so a frame starting before the last frame's instant moves it not at
     // all: a timer due sooner than that cannot fire until then. Waking for

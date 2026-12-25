@@ -90,6 +90,14 @@
                 out.push({ name: 'font-family', value: m[4], important });
             } else if (name === 'background') {
                 out.push({ name: 'background-color', value, important });
+            } else if (name === 'outline') {
+                const said = { 'outline-width': 'medium', 'outline-style': 'none', 'outline-color': 'currentcolor' };
+                for (const part of value.match(/[^\s(]+(?:\([^)]*\))?/g) || []) {
+                    if (/^(?:thin|medium|thick|[\d.]+[a-z]*)$/i.test(part)) said['outline-width'] = part;
+                    else if (/^(?:none|hidden|auto|dotted|dashed|solid|double|groove|ridge|inset|outset)$/i.test(part)) said['outline-style'] = part;
+                    else said['outline-color'] = part;
+                }
+                for (const long of Object.keys(said)) out.push({ name: long, value: said[long], important });
             } else if (name === 'text-decoration-line') {
                 out.push({ name: 'text-decoration', value, important });
             } else {
@@ -280,6 +288,18 @@
         return m[2] === 'px' ? { times: 0, px: n } : { times: m[2] === '%' ? n / 100 : n, px: 0 };
     }
 
+    // {times, px, color} of a cue's outline, which is drawn solid whatever its style; no thickness for none.
+    const WIDTHS = { thin: 1, medium: 3, thick: 5 };
+    function outlineOf(said, style, element) {
+        const none = { times: 0, px: 0, color: '' };
+        if (/^(?:none|hidden|)$/i.test(said['outline-style'] || '')) return none;
+        const text = (said['outline-width'] || 'medium').toLowerCase();
+        const width = WIDTHS[text] ? { times: 0, px: WIDTHS[text] } : text === '0' ? null : fontSize(text, style.size, element);
+        if (!width) return none;
+        const color = said['outline-color'] || '';
+        return { times: width.times, px: width.px, color: /^(?:|currentcolor|auto|invert)$/i.test(color) ? style.color : color };
+    }
+
     const PLAIN = {
         size: { times: 1, px: 0 }, family: 'sans-serif', weight: 400, italic: false, color: 'rgba(255, 255, 255, 1)',
         opacity: 1, hidden: false, underline: false, through: false, over: false, shadow: '', back: '',
@@ -327,7 +347,10 @@
         style.back = '';
         M.cueAdd(c.serial, region, c.vertical, c.snapToLines, c.line === 'auto' ? NaN : c.line, c.lineAlign,
             c.position === 'auto' ? NaN : c.position, c.positionAlign, c.size, c.align, before, back,
-            style.line.times, style.line.px, !/nowrap|^pre$/.test(style.space), /^pre$|pre-wrap|break-spaces/.test(style.space));
+            style.line.times, style.line.px, !/nowrap|^pre$/.test(style.space) && !/nowrap/.test(said['text-wrap-mode'] || said['text-wrap'] || ''), /^pre$|pre-wrap|break-spaces/.test(style.space));
+        const outline = outlineOf(said, style, element);
+        M.cueBox(!/\b(?:wrap|stable|pretty|auto|nowrap)\b/.test(said['text-wrap-style'] || said['text-wrap'] || ''),
+            outline.times, outline.px, outline.color);
         // An empty text has a line's height too: the first run says of which font.
         M.cueRun('', 0, style.size.times, style.size.px, style.family, style.weight, style.italic, style.color,
             style.opacity, style.hidden, false, false, false, '', '');

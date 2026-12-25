@@ -59,6 +59,8 @@
  *   a <use> where what it shows is, a <foreignObject>'s HTML as in a page,
  *   within clip paths and CSS shapes but not masks. `pointer-events` says which
  *   part takes it; `bounding-box` on a group takes all of its box.
+ *   An element with a tabindex takes focus where it is drawn: not a gradient,
+ *   nor a shape in <defs>, which have no client rects either.
  *
  * @example
  * const c = svg.querySelector('circle');
@@ -162,3 +164,20 @@ text.getExtentOfChar(0);                         // SVGRect
 text.getRotationOfChar(0);                       // degrees
 text.getCharNumAtPosition({ x: 10, y: 20 });     // -1 for none
 text.selectSubString(0, 3);
+
+// ── A page's <svg> as a file ─────────────────────────────────────────────────
+
+// The text of an .svg file that other programs show as the page does. What
+// sheets give is written on each element, as presentation attributes (in
+// `style` where SVG has none, as for blur() and mix-blend-mode); its size and a
+// viewBox are given; what it refers to elsewhere in the page (an icon sheet's
+// symbols, another <svg>'s gradients) is copied into a <defs>; blob: images
+// become data: URLs and other links absolute. <style>, <script> and on*
+// attributes are left out. <animate> and its kin stay; a CSS or script
+// animation is written as it stands now. The <svg> has to be in the document.
+// HTML in a <foreignObject> keeps its own markup only, without the page's sheets.
+bro.svg.serialize(svg);
+bro.svg.serialize(svg, { fonts: 'embed' });      // with the fonts of its <text> in it, as WOFF2 with
+                                                 // only the characters used; a font whose file forbids
+                                                 // it is left named, as all are by default ('name')
+bro.svg.serialize(svg, { standalone: false });   // its markup as it is, as XMLSerializer writes it

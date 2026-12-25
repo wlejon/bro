@@ -10,10 +10,13 @@
 #include "dom/scroll_motion.h"
 #include "dom/shadow_root.h"
 #include "dom/text_node.h"
+#include "layout/counter_style.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -119,8 +122,43 @@ std::string groupSide(const Element* el) {
     return side;
 }
 
-// The text a `content` of strings and attr()s stands for.
-std::string contentText(const std::string& content, const Element* owner) {
+using Counters = std::unordered_map<std::string, long>;
+
+bool countsIn(const std::string& content) {
+    return content.find("counter(") != std::string::npos || content.find("counters(") != std::string::npos;
+}
+
+// `counter-reset`, `counter-set` or `counter-increment` done to `counters`.
+void count(const ComputedStyle& style, const char* property, long unsaid, bool adds, Counters& counters) {
+    const auto it = style.find(property);
+    if (it == style.end() || it->second.empty() || it->second == "none") return;
+    std::istringstream in(it->second);
+    std::string name, word;
+    const auto put = [&](long by) {
+        if (!name.empty()) counters[name] = adds ? counters[name] + by : by;
+        name.clear();
+    };
+    while (in >> word) {
+        char* end = nullptr;
+        const long n = std::strtol(word.c_str(), &end, 10);
+        if (*end == '\0') {
+            put(n);
+        } else {
+            put(unsaid);
+            name = word;
+        }
+    }
+    put(unsaid);
+}
+
+void count(const ComputedStyle& style, Counters& counters) {
+    count(style, "counter-reset", 0, false, counters);
+    count(style, "counter-increment", 1, true, counters);
+    count(style, "counter-set", 0, false, counters);
+}
+
+// The text a `content` of strings, attr()s and counters stands for.
+std::string contentText(const std::string& content, const Element* owner, const Counters& counters = {}) {
     std::string out;
     for (size_t i = 0; i < content.size();) {
         const char c = content[i];
@@ -136,6 +174,20 @@ std::string contentText(const std::string& content, const Element* owner) {
             std::string name = content.substr(i + 5, end - i - 5);
             std::erase(name, ' ');
             out += owner->getAttribute(name);
+            i = end + 1;
+        } else if (content.compare(i, 8, "counter(") == 0 || content.compare(i, 9, "counters(") == 0) {
+            // counter(name, style) or counters(name, "separator", style)
+            const bool nested = content[i + 7] == 's';
+            const size_t from = i + (nested ? 9 : 8), end = std::min(content.find(')', from), content.size());
+            const std::string args = content.substr(from, end - from);
+            const size_t comma = std::min(args.find(','), args.size());
+            std::string name = args.substr(0, comma), style;
+            std::erase(name, ' ');
+            if (const size_t last = args.rfind(','); last != std::string::npos && (!nested || last != comma))
+                style = args.substr(last + 1);
+            std::erase(style, ' ');
+            const auto value = counters.find(name);
+            out += htmlayout::layout::counterText(value == counters.end() ? 0 : static_cast<int>(value->second), style);
             i = end + 1;
         } else {
             ++i;
@@ -169,7 +221,8 @@ void dropBox(Document& doc, Element*& box) {
 }
 
 void setText(Element* box, const std::string& text) {
-    if (box->childNodes().empty()) return;
+    // (A group's children are its markers.)
+    if (box->childNodes().empty() || box->childNodes().front()->nodeType() != NodeType::Text) return;
     auto* node = static_cast<TextNode*>(box->childNodes().front());
     if (node->data() == text) return;
     node->setData(text);
@@ -198,8 +251,30 @@ void styleBox(Document& doc, Element* box, Element* owner, const std::string& na
               std::vector<std::pair<std::string, std::string>> defaults) {
     const Cascade::PseudoBox made{ElementRefAdapter::getOrCreate(box), std::move(defaults)};
     ComputedStyle style = doc.cascade().resolvePseudo(*ElementRefAdapter::getOrCreate(owner), name, over, &made);
-    setText(box, contentText(valueOf(style, "content"), owner));
+    const std::string content = valueOf(style, "content");
+    if (!countsIn(content)) setText(box, contentText(content, owner));
     setStyle(doc, box, std::move(style), over);
+}
+
+// What the elements in `parent` count, in tree order, and at each marked one
+// its marker's text. A marker counts on from the ones before it, and reads
+// what none of them counts as its item has it.
+void countMarkers(Element* parent, Counters& inTree, Counters& inGroup, const Controls& c, size_t& next) {
+    for (Node* n : parent->childNodes()) {
+        if (n->nodeType() != NodeType::Element) continue;
+        auto* el = static_cast<Element*>(n);
+        if (isDisplayNone(el->computedStyle())) continue;
+        count(el->computedStyle(), inTree);
+        if (next < c.markers.size() && c.markers[next].item.get() == el) {
+            Element* box = c.markers[next++].box;
+            count(box->computedStyle(), inGroup);
+            Counters all = inGroup;
+            all.insert(inTree.begin(), inTree.end());
+            const std::string content = valueOf(box->computedStyle(), "content");
+            if (countsIn(content)) setText(box, contentText(content, el, all));
+        }
+        countMarkers(el, inTree, inGroup, c, next);
+    }
 }
 
 void styleControls(Document& doc, Element* scroller, Controls& c) {
@@ -220,6 +295,13 @@ void styleControls(Document& doc, Element* scroller, Controls& c) {
     styleBox(doc, c.group, scroller, "scroll-marker-group", over, {{"display", "block"}});
     for (const Marker& m : c.markers)
         if (Element* item = m.item.get()) styleBox(doc, m.box, item, "scroll-marker", c.group->computedStyle(), {{"display", "inline"}});
+    if (std::none_of(c.markers.begin(), c.markers.end(), [](const Marker& m) { return countsIn(valueOf(m.box->computedStyle(), "content")); }))
+        return;
+    Counters inTree, inGroup;
+    count(over, inTree);
+    count(c.group->computedStyle(), inGroup);
+    size_t next = 0;
+    countMarkers(scroller, inTree, inGroup, c, next);
 }
 
 // The elements in `scroller` that have a ::scroll-marker, in tree order. What
@@ -682,6 +764,16 @@ void activateScrollControl(Element* box) {
     const ElementHandle held(&doc, scroller);
     if (x != scroller->scrollLeftValue()) setElementScrollLeft(scroller, x);
     if (Element* still = held.get(); still && y != still->scrollTopValue()) setElementScrollTop(still, y);
+}
+
+Element* neighbourScrollMarker(const Element* box, bool on) {
+    const ShadowRoot* root = isScrollControl(box) ? box->containingShadowRoot() : nullptr;
+    const Controls* c = root ? controlsOf(root->host()) : nullptr;
+    if (!c) return nullptr;
+    const size_t n = c->markers.size();
+    for (size_t i = 0; i < n; ++i)
+        if (c->markers[i].box == box) return n > 1 ? c->markers[(i + (on ? 1 : n - 1)) % n].box : nullptr;
+    return nullptr;
 }
 
 bool inScrollTargetState(const Element* el, std::string_view state) {

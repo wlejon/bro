@@ -115,6 +115,13 @@ KeyHandleResult ElInput::handleKeyDown(dom::Element* el, int keycode, int mod) {
     const TextUndoStack::Sel selBefore{sel_.anchor, sel_.caret};
     TextUndoStack::Kind kind = TextUndoStack::Kind::Discrete;
 
+    // Ctrl (Option on a Mac) deletes a word; all of a password up to there,
+    // whose words are nobody's to see.
+    const bool byWord = platform::deletesByWord(mod);
+    const auto wordEdge = [&](bool back) {
+        return itype == InputType::Password ? (back ? 0 : len) : wordDeleteEdge(val, pos, back);
+    };
+
     if (keycode == platform::kc::Backspace) {
         if (readOnly) { r.handled = true; return r; }
         if (deleteSelection_(val, r.inputData)) {
@@ -122,14 +129,14 @@ KeyHandleResult ElInput::handleKeyDown(dom::Element* el, int keycode, int mod) {
             r.dispatchInput = true;
             r.inputType = "deleteContentBackward";
         } else if (pos > 0) {
-            int prev = utf8Prev(val, pos);
+            int prev = byWord ? wordEdge(/*back=*/true) : utf8Prev(val, pos);
             r.inputData = val.substr(prev, pos - prev);
             val.erase(prev, pos - prev);
             setCursorPos(prev);
             dom::setEditText(el, val);
             r.dispatchInput = true;
-            r.inputType = "deleteContentBackward";
-            kind = TextUndoStack::Kind::Backspace;
+            r.inputType = byWord ? "deleteWordBackward" : "deleteContentBackward";
+            if (!byWord) kind = TextUndoStack::Kind::Backspace;
         }
         r.handled = true;
     } else if (keycode == platform::kc::Delete) {
@@ -139,13 +146,13 @@ KeyHandleResult ElInput::handleKeyDown(dom::Element* el, int keycode, int mod) {
             r.dispatchInput = true;
             r.inputType = "deleteContentForward";
         } else if (pos < len) {
-            int next = utf8Next(val, pos);
+            int next = byWord ? wordEdge(/*back=*/false) : utf8Next(val, pos);
             r.inputData = val.substr(pos, next - pos);
             val.erase(pos, next - pos);
             dom::setEditText(el, val);
             r.dispatchInput = true;
-            r.inputType = "deleteContentForward";
-            kind = TextUndoStack::Kind::DeleteForward;
+            r.inputType = byWord ? "deleteWordForward" : "deleteContentForward";
+            if (!byWord) kind = TextUndoStack::Kind::DeleteForward;
         }
         r.handled = true;
     } else if (keycode == platform::kc::Left) {

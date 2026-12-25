@@ -7,6 +7,9 @@
 #include <hb-ot.h>
 #include <hb.h>
 
+#include <algorithm>
+#include <vector>
+
 namespace bro::gfx {
 
 namespace {
@@ -32,12 +35,29 @@ private:
 
 struct Painter {
     GlyphLayers& to;
+    const Palette& palette;
     bool drew = false;
 };
 Painter& of(void* p) { return *static_cast<Painter*>(p); }
 
 Color colorOf(hb_color_t c) {
     return Color::rgba8(hb_color_get_red(c), hb_color_get_green(c), hb_color_get_blue(c), hb_color_get_alpha(c));
+}
+
+hb_color_t colorFrom(const Color& c) {
+    auto v = [](float x) { return uint8_t(std::clamp(x, 0.0f, 1.0f) * 255 + 0.5f); };
+    return HB_COLOR(v(c.b), v(c.g), v(c.r), v(c.a));
+}
+
+/// The palette of the font a face's colours start from.
+unsigned paletteIndex(hb_face_t* face, int base) {
+    const unsigned count = hb_ot_color_palette_get_count(face);
+    if (base >= 0) return unsigned(base) < count ? unsigned(base) : 0;
+    const hb_ot_color_palette_flags_t wanted = base == Palette::kLight ? HB_OT_COLOR_PALETTE_FLAG_USABLE_WITH_LIGHT_BACKGROUND
+                                                                       : HB_OT_COLOR_PALETTE_FLAG_USABLE_WITH_DARK_BACKGROUND;
+    for (unsigned k = 0; k < count; ++k)
+        if (hb_ot_color_palette_get_flags(face, k) & wanted) return k;
+    return 0;
 }
 
 struct Line {
@@ -228,6 +248,14 @@ hb_paint_funcs_t* paintFuncs() {
                 of(p).to.endGroup(blendOf(mode));
             },
             nullptr, nullptr);
+        hb_paint_funcs_set_custom_palette_color_func(
+            f,
+            [](hb_paint_funcs_t*, void* p, unsigned index, hb_color_t* color, void*) -> hb_bool_t {
+                for (const auto& [at, c] : of(p).palette.colors)
+                    if (at == index) return *color = colorFrom(c), true;
+                return false;
+            },
+            nullptr, nullptr);
         hb_paint_funcs_make_immutable(f);
         return f;
     }();
@@ -279,10 +307,10 @@ bool drawGlyphLayers(GlyphLayers& to, const Font& font, uint16_t glyph, const Co
     to.save();
     const float k = font.size / float(units);
     to.concat({k * font.scaleX, 0, -k * font.skewX, -k, 0, 0});
-    Painter painter{to};
-    auto v = [](float c) { return uint8_t(std::clamp(c, 0.0f, 1.0f) * 255 + 0.5f); };
-    const bool drawn = hb_font_paint_glyph_or_fail(hb, glyph, paintFuncs(), &painter, 0,
-                                                   HB_COLOR(v(text.b), v(text.g), v(text.r), v(text.a)));
+    const Palette& palette = font.face->palette();
+    Painter painter{to, palette};
+    const bool drawn = hb_font_paint_glyph_or_fail(hb, glyph, paintFuncs(), &painter,
+                                                   paletteIndex(font.face->harfbuzz(), palette.base), colorFrom(text));
     to.restore();
     hb_font_destroy(hb);
     return drawn && painter.drew;

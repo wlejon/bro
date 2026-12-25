@@ -115,6 +115,19 @@ std::vector<std::string> viewTransitionClassesOf(const Element* el) {
     return out;
 }
 
+std::string viewTransitionOuterOf(const Element* el, const std::unordered_map<const Element*, std::string>& taking) {
+    const std::string& chosen = valueOf(el, "view-transition-group");
+    const bool byName = !chosen.empty() && chosen != "normal" && chosen != "contain" && chosen != "nearest";
+    std::string containing;
+    for (const Element* up = el->layoutParent(); up; up = up->layoutParent()) {
+        const auto it = taking.find(up);
+        if (it == taking.end()) continue;
+        if (chosen == "nearest" || (byName && it->second == chosen)) return it->second;
+        if (containing.empty() && valueOf(up, "view-transition-group") == "contain") containing = it->second;
+    }
+    return containing;
+}
+
 // --- The animations of the ::view-transition pseudo-elements ---------------
 
 std::vector<uint64_t> WebAnimationManager::viewTransitionAnimations(const Element* root) const {

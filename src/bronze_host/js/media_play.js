@@ -136,28 +136,46 @@
         }
     }
 
+    // What else srcObject takes goes by a blob: URL here: {url, end()}, and
+    // null for what it does not take. (media_source.js has the first two.)
+    const givenTo = new WeakMap();   // element -> {stream, url, end}
+    const nothing = () => {};
+    function urlOf(object) {
+        const url = M.shared.sourceUrl(object);
+        if (url) return { url, end: nothing };
+        if (!(object instanceof g.Blob)) return null;
+        const made = g.URL.createObjectURL(object);
+        return { url: made, end: () => g.URL.revokeObjectURL(made) };
+    }
+    M.shared.givenUrl = (element) => { const given = givenTo.get(element); return given ? given.url : ''; };
+
     if (typeof g.HTMLMediaElement === 'function') {
         Object.defineProperty(g.HTMLMediaElement.prototype, 'srcObject', {
             enumerable: true,
             configurable: true,
             get() {
-                const p = playerOf.get(this);
+                const p = playerOf.get(this) || givenTo.get(this);
                 return p ? p.stream : null;
             },
             set(stream) {
                 const none = stream === null || stream === undefined;
-                if (!none && !(stream instanceof streamClass())) {
-                    throw new TypeError('srcObject: needs a MediaStream or null');
+                const source = none ? null : urlOf(stream);
+                if (!none && !source && !(stream instanceof streamClass())) {
+                    throw new TypeError('srcObject: needs a MediaStream, a MediaSource, its handle, a Blob or null');
                 }
-                const old = playerOf.get(this);
+                const old = playerOf.get(this), had = givenTo.get(this);
                 if (old) {
                     playerOf.delete(this);
                     drop(old);
                 }
+                givenTo.delete(this);
+                if (old && (none || source)) M.playEnd(this);
+                if (source) givenTo.set(this, { stream, url: source.url, end: source.end });
+                if (source || had) M.playGiven(this, source ? source.url : '');
+                if (had) had.end();
+                if (source) return;
                 if (none) {
-                    if (!old) return;
-                    M.playEnd(this);
-                    if (this.getAttribute('src')) this.load();
+                    if ((old || had) && this.getAttribute('src')) this.load();
                     return;
                 }
                 M.playBegin(this);

@@ -15,4 +15,10 @@ namespace bro::pdf::write {
 /// they had. Empty when it cannot be made.
 std::string subsetFont(const gfx::Face& face, std::span<const uint16_t> glyphs, bool cff);
 
+/// A font file for text of these characters, for a program that shapes it
+/// itself: with the glyphs, ligatures, kerning and names they need. A variable
+/// face is fixed where it stands. Empty when it cannot be made, or the font's
+/// OS/2 table says that it is not to be embedded, or not in part.
+std::string subsetForText(const gfx::Face& face, std::span<const char32_t> characters);
+
 } // namespace bro::pdf::write

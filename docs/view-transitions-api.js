@@ -26,6 +26,12 @@
  *       ::view-transition-image-pair(name)
  *         ::view-transition-old(name)          fades out
  *         ::view-transition-new(name)          fades in
+ *       ::view-transition-group-children(name) the groups in this one, if any
+ *   Every group is in ::view-transition itself unless `view-transition-group`
+ *   puts it in another's: `nearest` in that of the nearest named element
+ *   around its own, a name in that one's, and `contain` keeps those of the
+ *   element's named descendants in its own. A group in another moves with it,
+ *   and is clipped where ::view-transition-group-children() clips.
  *   Style them as any others; `*` names all, `.class` those whose element has
  *   that `view-transition-class` (`card.tile` asks for both), `:only-child` an
  *   old or new picture without the other. The default is 0.25 s, ease; the
@@ -47,8 +53,8 @@
  *
  * LIMITS: only the page of the main window is animated; in an iframe, an
  * appview or a secondary window the callback runs and the transition is
- * skipped. Input goes to the page beneath as ever. There are no nested groups
- * (view-transition-group) and no transitions between documents
+ * skipped. Input goes to the page beneath as ever. There are no transitions of
+ * one element (element.startViewTransition) and none between documents
  * (@view-transition).
  *
  * Headless: advanceTime(ms) drives it; it is captured at the next flush.

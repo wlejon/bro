@@ -41,7 +41,8 @@ const std::vector<std::string> sourcesOf(const htmlayout::css::FontFaceRule& ff)
 std::string keyOf(const htmlayout::css::FontFaceRule& ff) {
     std::string key = ff.family + '\n' + std::to_string(ff.weight) + '-' + std::to_string(ff.weightMax) +
                       (ff.italic ? "i\n" : "\n") + htmlayout::css::unicodeRangeText(ff.unicodeRange);
-    for (const float v : {ff.stretch, ff.stretchMax, ff.sizeAdjust,ff.ascentOverride, ff.descentOverride, ff.lineGapOverride}) key += ' ' + std::to_string(v);
+    for (const float v : {ff.stretch, ff.stretchMax, ff.sizeAdjust, ff.ascentOverride, ff.descentOverride, ff.lineGapOverride})
+        key += ' ' + std::to_string(v);
     key += '\n' + ff.featureSettings + '\n' + ff.variationSettings + '\n' + ff.display + '\n' + ff.baseUrl;
     for (const std::string& src : sourcesOf(ff)) key += '\n' + src;
     return key;
@@ -122,12 +123,16 @@ void Engine::Impl::syncPageFonts() {
 
 // Make `next` the page's fonts: nothing when they are the ones it has.
 void Engine::Impl::setLoadedFonts(std::vector<LoadedFont> next) {
-    if (std::equal(next.begin(), next.end(), loadedFonts_.begin(), loadedFonts_.end(),
-                   [](const LoadedFont& a, const LoadedFont& b) { return a.id == b.id; }))
+    render::FamilyRules rules;
+    if (document_) rules = {document_->cascade().fontPalettes(), document_->cascade().fontFeatureValues()};
+    const bool sameRules = rules == (fontFaces_ && fontFaces_->rules ? *fontFaces_->rules : render::FamilyRules{});
+    if (sameRules && std::equal(next.begin(), next.end(), loadedFonts_.begin(), loadedFonts_.end(),
+                                [](const LoadedFont& a, const LoadedFont& b) { return a.id == b.id; }))
         return;
     auto faces = std::make_shared<render::FontFaceList>();
+    faces->rules = std::make_shared<const render::FamilyRules>(std::move(rules));
     for (const LoadedFont& lf : next)
-        faces->push_back({lf.family, lf.says.weight, lf.says.weightMax, lf.says.italic, lf.page, lf.says.stretch, lf.says.stretchMax});
+        faces->faces.push_back({lf.family, lf.says.weight, lf.says.weightMax, lf.says.italic, lf.page, lf.says.stretch, lf.says.stretchMax});
     loadedFonts_ = std::move(next);
     {
         std::lock_guard<std::mutex> flk(loadedFontsMu_);

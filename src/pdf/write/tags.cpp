@@ -37,6 +37,11 @@ std::string displayOf(const dom::Element* el) {
     return it == style.end() ? std::string("inline") : std::string(it->second);
 }
 
+// Whether it is in a line of text, as a formula is that is no block.
+bool isInLine(const dom::Element* el, const std::string& display) {
+    return display == "inline" || (dom::isFormula(el) && !display.starts_with("block"));
+}
+
 // The structure type of an element; empty for one that only holds others.
 std::string typeOf(const dom::Element* el, const std::string& tag) {
     if (isDecoration(el)) return {};
@@ -166,10 +171,10 @@ void Tags::putWhole(int at, const dom::Element* block, const dom::Element* el, s
                        kind == dom::ControlKind::Select || kind == dom::ControlKind::Terminal;
     if (!field)
         if (const std::string name = dom::accessibleName(el, el->document()); !name.empty()) more += " /Alt " + textString(name);
-    const bool flows = field || displayOf(el) == "inline";
+    const bool formula = dom::isFormula(el), flows = field || isInLine(el, displayOf(el));
     const bool filled = field && annotationsOf_.count(std::pair<const dom::Element*, bool>(el, false)) != 0;
     const int in = add(flows ? lineIn(at, block) : at,
-                       filled ? "Form" : field ? "Span" : el->layoutBox().math ? "Formula" : "Figure", std::move(more));
+                       filled ? "Form" : field ? "Span" : formula ? "Formula" : "Figure", std::move(more));
     put(in, block, el, '\0');
     putAnnotations(in, el, false);
 }
@@ -188,7 +193,7 @@ void Tags::walk(const dom::Element* el, int at, const dom::Element* block, const
     const std::string display = displayOf(el);
     if (display == "none" || el->getAttribute("aria-hidden") == "true") return;
     if (dom::pagedRole(el).starts_with("running")) return;
-    if (display != "inline" && display != "contents") block = el;
+    if (!isInLine(el, display) && display != "contents") block = el;
     const std::string tag = dom::lowerTagName(el);
 
     std::string more;
@@ -242,7 +247,8 @@ void Tags::walk(const dom::Element* el, int at, const dom::Element* block, const
         } else if (child->nodeType() == dom::NodeType::Element) {
             const auto* e = static_cast<const dom::Element*>(child);
             if (e->hasFootnoteCall()) {
-                const int call = add(lineIn(at, block), "Reference");
+                int call = add(lineIn(at, block), "Reference");
+                if (annotationsOf_.count(std::pair<const dom::Element*, bool>(e, true))) call = add(call, "Link");
                 put(call, block, e, 'f');
                 putAnnotations(call, e, true);
             }

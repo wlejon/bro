@@ -7,6 +7,7 @@
 
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace bro::dom {
@@ -30,5 +31,9 @@ bool activeViewTransitionHasType(const Document* doc, std::string_view type);
 std::string viewTransitionNameOf(const Element* el);
 // Its view-transition-class, as the classes it holds.
 std::vector<std::string> viewTransitionClassesOf(const Element* el);
+// Which group its own is in, by its view-transition-group and those of the
+// elements it is in: the name of the nearest of them that `taking` (who takes
+// part, and as what) holds and the property chooses, "" for none.
+std::string viewTransitionOuterOf(const Element* el, const std::unordered_map<const Element*, std::string>& taking);
 
 } // namespace bro::dom

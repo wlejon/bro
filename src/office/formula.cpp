@@ -147,6 +147,13 @@ std::vector<Token> formulaTokens(std::string_view s) {
             return out;
         }
         const char c = s[p];
+        // Where what is on another workbook's sheet begins: after the '!' of [1]Rates!A1.
+        size_t other = 0;
+        if (c == '[') {
+            size_t q = closeBracket(s, p);
+            while (q < s.size() && (isNameChar(s[q]) || s[q] == ':')) ++q;
+            if (q < s.size() && s[q] == '!') other = q + 1;
+        }
         const auto one = [&](Token::Kind k) {
             t.kind = k;
             t.to = p + 1;
@@ -196,10 +203,10 @@ std::vector<Token> formulaTokens(std::string_view s) {
                 t.text += s[p + 1];
                 t.to = p + 2;
             }
-        } else if (c == '[') {
+        } else if (c == '[' && !other) {
             const size_t end = closeBracket(s, p);
             if (end == std::string_view::npos) return bad(p, "a '[' is not closed");
-            if (end < s.size() && (isNameChar(s[end]) || s[end] == '!')) return bad(p, "a reference to another workbook");
+            if (end < s.size() && isNameChar(s[end])) return bad(p, "a reference to another workbook");
             t.kind = Token::Kind::Struct;
             t.text.clear();
             t.sheet = std::string(s.substr(p + 1, end - p - 2));
@@ -213,7 +220,11 @@ std::vector<Token> formulaTokens(std::string_view s) {
         } else if (t.kind == Token::Kind::End) {
             // A sheet's name first, quoted or not, then what is on it.
             size_t q = p;
-            if (c == '\'') {
+            if (other) {
+                t.sheet = std::string(s.substr(p, other - 1 - p));
+                t.onSheet = true;
+                q = other;
+            } else if (c == '\'') {
                 ++q;
                 for (;; ++q) {
                     if (q >= s.size()) return bad(p, "a sheet's name does not end");
@@ -239,6 +250,7 @@ std::vector<Token> formulaTokens(std::string_view s) {
                     ++q;
                 }
             }
+            t.external = t.onSheet && t.sheet.find('[') != std::string::npos;
             if (t.kind != Token::Kind::Ref) {
                 if (t.onSheet && s.substr(q).starts_with("#REF!")) {
                     t.kind = Token::Kind::Error;
@@ -261,7 +273,6 @@ std::vector<Token> formulaTokens(std::string_view s) {
                     }
                 }
             }
-            if (t.sheet.find('[') != std::string::npos && t.onSheet) return bad(p, "a reference to another workbook");
         }
         p = t.to;
         out.push_back(std::move(t));
@@ -447,6 +458,7 @@ private:
     ExprPtr primary() {
         const Token t = take();
         Expr e;
+        if (t.external) return fail("a reference to another workbook");
         switch (t.kind) {
             case Token::Kind::Number:
                 e.kind = Expr::Kind::Number;
@@ -807,6 +819,15 @@ bool formulaFits(const Book& book, std::string_view text) {
     if (text.find_first_of("![") == std::string_view::npos) return true;
     for (const Token& t : formulaTokens(text)) {
         if (t.kind == Token::Kind::Bad) return false;
+        if (t.external) {  // [1]Rates!A1 or '[1]My rates'!A1, by the link's number
+            std::string_view at = text.substr(t.from);
+            if (at[0] == '\'') at.remove_prefix(1);
+            uint32_t link = 0;
+            if (at.empty() || at[0] != '[') return false;
+            const auto r = std::from_chars(at.data() + 1, at.data() + at.size(), link);
+            if (r.ec != std::errc{} || r.ptr == at.data() + at.size() || *r.ptr != ']' || link > book.links) return false;
+            continue;
+        }
         if (t.kind == Token::Kind::Struct && !t.text.empty() && !book.table(t.text)) return false;
         if (!t.onSheet) continue;
         const size_t colon = t.sheet.find(':');  // 'Jan:Mar'!A1 is on each from one to the other
@@ -819,7 +840,7 @@ bool formulaFits(const Book& book, std::string_view text) {
 std::string renameFormulaSheet(std::string_view text, std::string_view from, std::string_view to) {
     const std::string old = foldCase(from);
     return rewrite(text, [&](const Token& t, const Token&, bool& keep) -> std::string {
-        if (!t.onSheet) return {};
+        if (!t.onSheet || t.external) return {};
         std::string name(to);
         if (const size_t colon = t.sheet.find(':'); colon != std::string::npos) {  // Jan:Mar!A1
             const std::string a = t.sheet.substr(0, colon), b = t.sheet.substr(colon + 1);

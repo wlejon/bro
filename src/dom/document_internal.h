@@ -61,8 +61,7 @@ inline uint8_t propFlags(const std::string& p) {
             "translate", "rotate", "scale",
             "offset-path", "offset-distance", "offset-rotate", "offset-anchor", "offset-position",
             "animation-timeline", "animation-range-start", "animation-range-end",
-            "scroll-timeline-name", "scroll-timeline-axis", "view-timeline-name", "view-timeline-axis",
-            "view-timeline-inset", "timeline-scope",
+            // (What names a timeline is not: the timelines are settled with the layout.)
             "perspective", "perspective-origin", "backface-visibility",
             "transition", "transition-property", "transition-duration",
             "transition-timing-function", "transition-delay",

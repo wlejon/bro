@@ -44,15 +44,16 @@ gfx::Paint blurred(Color c, float blur) {
 } // namespace
 
 void CanvasRenderer::startCanvas(std::unique_ptr<gfx::DisplayList> list, int width, int height) {
-    canvas_.reset();
+    own_.reset();
     list_ = std::move(list);
-    canvas_.emplace(*list_, width, height);
+    canvas_ = &own_.emplace(*list_, width, height);
     minSaveCount_ = 1;
 }
 
 std::unique_ptr<gfx::DisplayList> CanvasRenderer::finishCanvas() {
     if (canvas_) canvas_->restoreToCount(1);
-    canvas_.reset();
+    canvas_ = nullptr;
+    own_.reset();
     return std::move(list_);
 }
 

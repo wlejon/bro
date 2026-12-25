@@ -68,7 +68,7 @@ void ElVideo::postSeek(Seek to) {
 bool ElVideo::land() {
     if (seekAt_.at < 0.0 || pipeline_->isLanding()) return false;
     // To a part of a page's stream that is still to come.
-    if (stream_ && !stream_->holds(static_cast<bro::video::TimeNs>(seekAt_.at * 1e9), 0)) return false;
+    if (stream_ && !stream_->holds(std::llround(seekAt_.at * 1e9), 0)) return false;
     const Seek was = std::exchange(seekAt_, {});
     if (next_.at >= 0.0) {
         postSeek(next_);
@@ -81,7 +81,9 @@ bool ElVideo::land() {
 void ElVideo::advancePipeline() {
     if (!pipeline_) return;
     do {
-        if (!held_) pipeline_->flush();
+        // Nor for a picture the page has not appended yet.
+        const bool toCome = stream_ && seekAt_.at >= 0.0 && !stream_->holds(std::llround(seekAt_.at * 1e9), 0);
+        if (!held_ && !toCome) pipeline_->flush();
         pipeline_->advance();
     } while (land());
 }

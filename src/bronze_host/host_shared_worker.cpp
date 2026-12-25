@@ -181,6 +181,7 @@ Value connectNative(Value, std::span<const Value> a) {
     script.mounts = eng ? &eng->assetMounts() : nullptr;
     script.module = module;
     script.gpu = mayDrawWithGpu();
+    script.grants = currentOwnGrants();
 
     const Value port = argAt(a, 4);
     auto msg = std::make_shared<Message>();

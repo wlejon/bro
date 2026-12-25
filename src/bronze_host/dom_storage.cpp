@@ -18,7 +18,9 @@
 #include "engine/engine.h"
 #include "util/storage_file.h"
 
+#include <cstdlib>
 #include <filesystem>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -304,9 +306,9 @@ void broadcastStorageChange(bool isSession, std::optional<std::string> key, std:
     }
 }
 
-// The key a Storage proxy answers with its kind ("local" / "session"), which
-// Storage.prototype's members read to find their map. Not a key a page can
-// write: the proxy answers it before the items.
+// The key a Storage proxy answers with what it is (StorageRef: "l" or "s", and
+// the window's number), which Storage.prototype's members read to find their
+// map. Not a key a page can write: the proxy answers it before the items.
 constexpr const char* kStorageKindKey = "\x01bro:storage";
 
 StorageState& storageOf(bool isSession) { return isSession ? currentSessionStorage() : currentStorage(); }
@@ -336,13 +338,46 @@ void removeItem(bool isSession, const std::string& key) {
     broadcastStorageChange(isSession, key, std::move(oldVal), std::nullopt);
 }
 
-// Which storage `self` is; throws "Illegal invocation" for anything else.
-bool storageKindOf(Value self) {
+// A Storage object: which of the two, and the window it is of. A script of
+// another of the app's documents may hold it (`frame.contentWindow.localStorage`),
+// and runs in its own realm as it calls.
+struct StorageRef {
+    bool session = false;
+    uint64_t home = 0;
+};
+
+// Runs `body` as the storage's own document; nothing once that has gone.
+template <class Body>
+void atHome(const StorageRef& ref, Body&& body) {
+    if (ref.home == currentCompartmentId()) {
+        body();
+        return;
+    }
+    Compartment* c = compartmentById(ref.home);
+    if (!c || c->dying) return;
+    CompartmentScope scope(c);
+    if (scope.entered()) body();
+}
+
+// What `self` is; throws "Illegal invocation" for anything but a Storage.
+StorageRef storageRefOf(Value self) {
     if (ev::isObject(self)) {
         Value kind = ev::getProperty(self, kStorageKindKey);
-        if (ev::isString(kind)) return ev::toUtf8(kind) == "session";
+        if (ev::isString(kind)) {
+            const std::string text = ev::toUtf8(kind);  // makeStorageValue's
+            return {text[0] == 's', std::strtoull(text.c_str() + 1, nullptr, 10)};
+        }
     }
     ev::throwTypeError("Illegal invocation");
+}
+
+std::optional<std::string> readItem(const StorageRef& ref, const std::string& key) {
+    std::optional<std::string> out;
+    atHome(ref, [&] {
+        const StorageState& st = storageOf(ref.session);
+        if (const auto it = st.items.find(key); it != st.items.end()) out = it->second;
+    });
+    return out;
 }
 
 std::string argString(std::span<const Value> a, size_t i) {
@@ -351,40 +386,48 @@ std::string argString(std::span<const Value> a, size_t i) {
 
 void decorateStorageProto(ObjectBuilder& b) {
     b.def("getItem", 1, [](Value self, std::span<const Value> a) {
-        StorageState& st = storageOf(storageKindOf(self));
-        auto it = st.items.find(argString(a, 0));
-        return it == st.items.end() ? ev::null() : ev::fromUtf8(it->second);
+        const StorageRef ref = storageRefOf(self);
+        return textOrNull(readItem(ref, argString(a, 0)));
     });
     b.def("setItem", 2, [](Value self, std::span<const Value> a) {
-        const bool session = storageKindOf(self);
-        writeItem(session, argString(a, 0), argString(a, 1));
+        const StorageRef ref = storageRefOf(self);
+        const std::string key = argString(a, 0), value = argString(a, 1);
+        atHome(ref, [&] { writeItem(ref.session, key, value); });
         return ev::undefined();
     });
     b.def("removeItem", 1, [](Value self, std::span<const Value> a) {
-        const bool session = storageKindOf(self);
-        removeItem(session, argString(a, 0));
+        const StorageRef ref = storageRefOf(self);
+        const std::string key = argString(a, 0);
+        atHome(ref, [&] { removeItem(ref.session, key); });
         return ev::undefined();
     });
     b.def("clear", 0, [](Value self, std::span<const Value>) {
-        const bool session = storageKindOf(self);
-        StorageState& st = storageOf(session);
-        if (!st.items.empty()) {
+        const StorageRef ref = storageRefOf(self);
+        atHome(ref, [&] {
+            StorageState& st = storageOf(ref.session);
+            if (st.items.empty()) return;
             st.items.clear();
-            if (!session) scheduleSaveStorage(st);
-            broadcastStorageChange(session, std::nullopt, std::nullopt, std::nullopt);
-        }
+            if (!ref.session) scheduleSaveStorage(st);
+            broadcastStorageChange(ref.session, std::nullopt, std::nullopt, std::nullopt);
+        });
         return ev::undefined();
     });
     b.def("key", 1, [](Value self, std::span<const Value> a) {
-        StorageState& st = storageOf(storageKindOf(self));
+        const StorageRef ref = storageRefOf(self);
         const int idx = i32At(a, 0);
-        if (idx < 0 || static_cast<size_t>(idx) >= st.items.size()) return ev::null();
-        auto it = st.items.begin();
-        std::advance(it, idx);
-        return ev::fromUtf8(it->first);
+        std::optional<std::string> key;
+        atHome(ref, [&] {
+            const StorageState& st = storageOf(ref.session);
+            if (idx < 0 || static_cast<size_t>(idx) >= st.items.size()) return;
+            key = std::next(st.items.begin(), idx)->first;
+        });
+        return textOrNull(key);
     });
     b.accessor("length", [](Value self, std::span<const Value>) {
-        return ev::fromDouble(static_cast<double>(storageOf(storageKindOf(self)).items.size()));
+        const StorageRef ref = storageRefOf(self);
+        size_t count = 0;
+        atHome(ref, [&] { count = storageOf(ref.session).items.size(); });
+        return ev::fromDouble(static_cast<double>(count));
     }, nullptr);
 }
 
@@ -394,35 +437,34 @@ HostClass g_storageClass;
 // items (`localStorage.k = v`, `Object.keys(localStorage)`), its members on
 // Storage.prototype as on the web.
 Value makeStorageValue(bool isSession) {
+    const StorageRef ref{isSession, currentCompartmentId()};
     HostProxyTraps t;
     t.proto = g_storageClass.prototype();
-    t.get = [isSession](const std::string& key, Value& out) {
+    t.get = [ref](const std::string& key, Value& out) {
         if (key == kStorageKindKey) {
-            out = ev::fromUtf8(isSession ? "session" : "local");
+            out = ev::fromUtf8((ref.session ? "s" : "l") + std::to_string(ref.home));
             return true;
         }
-        StorageState& st = storageOf(isSession);
-        auto it = st.items.find(key);
-        if (it == st.items.end()) return false;
-        out = ev::fromUtf8(it->second);
+        const std::optional<std::string> item = readItem(ref, key);
+        if (!item) return false;
+        out = ev::fromUtf8(*item);
         return true;
     };
-    t.set = [isSession](const std::string& key, Value v) {
-        writeItem(isSession, key, ev::isUndefined(v) ? "undefined" : ev::toUtf8(v));
+    t.set = [ref](const std::string& key, Value v) {
+        const std::string value = ev::isUndefined(v) ? "undefined" : ev::toUtf8(v);
+        atHome(ref, [&] { writeItem(ref.session, key, value); });
     };
-    t.has = [isSession](const std::string& key) {
-        const StorageState& st = storageOf(isSession);
-        return st.items.find(key) != st.items.end();
-    };
-    t.ownKeys = [isSession]() {
+    t.has = [ref](const std::string& key) { return readItem(ref, key).has_value(); };
+    t.ownKeys = [ref]() {
         std::vector<std::string> keys;
-        for (const auto& [k, v] : storageOf(isSession).items) {
-            (void)v;
-            keys.push_back(k);
-        }
+        atHome(ref, [&] {
+            for (const auto& [k, v] : storageOf(ref.session).items) keys.push_back(k);
+        });
         return keys;
     };
-    t.remove = [isSession](const std::string& key) { removeItem(isSession, key); };
+    t.remove = [ref](const std::string& key) {
+        atHome(ref, [&] { removeItem(ref.session, key); });
+    };
     return makeHostProxy(std::move(t));
 }
 

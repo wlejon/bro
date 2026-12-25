@@ -6,6 +6,7 @@
 
 #include "video/codec_session.h"
 #include "video/live_encoders.h"
+#include "video/media_packet.h"
 
 #include <array>
 #include <cstddef>
@@ -49,7 +50,7 @@ struct CallPicturesOut {
     std::function<void(uint64_t encodeUs, Limit)> spent;   // on each picture, and what keeps it from being better
 };
 
-/// Picture jobs into VP8 or VP9.
-std::unique_ptr<CodecWork> callLayersWork(bool vp8, CallPicturesOut out);
+/// Picture jobs into VP8, VP9, or H.264 where callSendsH264() (call_h264.h).
+std::unique_ptr<CodecWork> callLayersWork(Codec codec, CallPicturesOut out);
 
 } // namespace bro::video

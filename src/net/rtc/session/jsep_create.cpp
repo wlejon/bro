@@ -44,6 +44,25 @@ void renumberRed(std::vector<RtpCodec>& codecs) {
     }
 }
 
+/// Ours of an H.264 that both have. Unless both say that the two directions may
+/// be of different levels (RFC 6184, 8.2.2), the lower one is for both.
+void agreeLevel(RtpCodec& ours, const RtpCodec& theirs) {
+    constexpr std::string_view kKey = "profile-level-id=";
+    if (!ours.isNamed("H264")) return;
+    if (ours.parameter("level-asymmetry-allowed") == "1" && theirs.parameter("level-asymmetry-allowed") == "1") return;
+    const std::string id = theirs.parameter("profile-level-id").value_or("42000a");
+    const size_t at = ours.fmtp.find(kKey);
+    if (id.size() != 6 || at == std::string::npos || ours.fmtp.size() < at + kKey.size() + 6) return;
+    const auto level = [](std::string_view digits) {
+        int v = 0;
+        for (const char d : digits) v = v * 16 + (d >= '0' && d <= '9' ? d - '0' : (d | 0x20) - 'a' + 10);
+        return v;
+    };
+    const size_t digits = at + kKey.size() + 4;
+    if (level(std::string_view(id).substr(4)) < level(std::string_view(ours.fmtp).substr(digits, 2)))
+        ours.fmtp.replace(digits, 2, id.substr(4));
+}
+
 MediaSection refused(const MediaSection& of) {
     MediaSection s;
     s.kind = of.kind;
@@ -185,6 +204,7 @@ std::vector<RtpCodec> JsepSession::commonCodecs(const Transceiver& t, const std:
         if (our == ours.end()) continue;
         RtpCodec c = *our;
         c.payloadType = their.payloadType;
+        agreeLevel(c, their);
         std::erase_if(c.feedback, [&](const std::string& f) {
             return std::find(their.feedback.begin(), their.feedback.end(), f) == their.feedback.end();
         });
@@ -237,7 +257,7 @@ MediaSection JsepSession::offerMedia(const Transceiver& t, const std::string& mi
     s.rtcpReducedSize = true;
     const std::vector<RtpCodec> ours = allowedCodecs(t);
     for (const RtpCodec& c : ours) {
-        if (c.isNamed("rtx")) continue;
+        if (c.isNamed("rtx") || (c.receiveOnly && s.direction == Direction::SendOnly)) continue;
         const std::optional<uint8_t> type = numbers.codec(c);
         if (!type) continue;
         s.codecs.push_back(c);
@@ -276,6 +296,10 @@ void JsepSession::answerMedia(const Transceiver& t, const MediaSection& theirs, 
     s.rtcpMux = true;
     s.rtcpReducedSize = theirs.rtcpReducedSize;
     s.codecs = commonCodecs(t, theirs.codecs);
+    if (s.direction == Direction::SendOnly) {
+        s.codecs = sendableCodecs(std::move(s.codecs));
+        if (std::all_of(s.codecs.begin(), s.codecs.end(), isHelper)) return s.codecs.clear();
+    }
     std::set<uint16_t> used;
     for (const HeaderExtension& e : theirs.extensions) {
         const auto ours = std::find_if(t.extensions.begin(), t.extensions.end(),

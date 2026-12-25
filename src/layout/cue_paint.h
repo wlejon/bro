@@ -48,6 +48,9 @@ struct Cue {
     bromath::Color back{0, 0, 0, 0.8f};
     float lineTimes = 0, linePx = 0;   // line-height; both 0: the font's
     bool wrap = true, keepSpaces = false;
+    bool balance = true;               // lines of about one length, where there are several
+    float outlineTimes = 0, outlinePx = 0;   // how thick; both 0: none
+    bromath::Color outline{1, 1, 1, 1};
     std::vector<CueRun> runs;          // the first is empty: the cue's own font
 };
 
@@ -64,7 +67,25 @@ public:
     std::vector<CueRegion> regions;
 
     /// A cue that was shown by `old` stays where it was.
-    void follow(const CueOverlay& old) { kept_ = old.kept_; }
+    void follow(const CueOverlay& old) {
+        kept_ = old.kept_;
+        regionKept_ = old.regionKept_;
+    }
+
+    /// The video's time, by which the lines of a region with `scroll` slide.
+    /// Paused, all of them are where they end.
+    void setTime(double seconds, bool playing = true) {
+        now_ = seconds;
+        playing_ = playing;
+    }
+
+    /// So much of the bottom is covered by the controls: the cues go above it,
+    /// and back once it is free.
+    void keepClear(float covered) {
+        if (covered == covered_) return;
+        covered_ = covered;
+        w_ = -1;   // laid out again
+    }
 
     void draw(render::Renderer& r, float x, float y, float width, float height);
 
@@ -96,7 +117,16 @@ private:
         float thick = 0;               // all the lines
     };
     /// Where a cue was, and what it was then.
-    struct Kept { double serial = 0; float w = 0, h = 0, along = 0, extent = 0, thick = 0, at = 0; double line = 0; bool snap = true; };
+    struct Kept { double serial = 0; float w = 0, h = 0, along = 0, extent = 0, thick = 0, at = 0; double line = 0; bool snap = true; float covered = 0; };
+
+    /// Lines that came up by `by`, since `from`.
+    struct Slide { float by = 0; double from = 0; };
+    /// Where a cue in a region was, from the region's bottom.
+    struct RegionKept { double serial = 0; float w = 0, h = 0, at = 0; Slide slide; };
+    /// How much of it is still to go.
+    float slideLeft(const Slide& s) const;
+    void startSlides(const std::vector<float>& full);
+    void drawCue(render::Renderer& r, const Placed& p, const std::vector<Rect>& boxes, bool outline) const;
 
     void layOut(render::Renderer& r);
     void setLines(render::Renderer& r, Placed& p) const;
@@ -105,6 +135,7 @@ private:
     void place(Placed& p, std::vector<Rect>& taken) const;
     std::vector<Rect> rects(const Placed& p, float at) const;
     void drawLine(render::Renderer& r, const Cue& cue, const Line& line, float x, float y) const;
+    void drawOutline(render::Renderer& r, const Cue& cue, const Line& line, float x, float y) const;
     void drawPiece(render::Renderer& r, const CueRun& run, const Piece& piece, float x, float base) const;
     void drawText(render::Renderer& r, const CueRun& run, const std::string& text, float x, float y, float size,
                   render::TextDirection direction) const;
@@ -112,9 +143,14 @@ private:
     render::FontRef fontOf(const CueRun& run) const;
 
     float w_ = -1, h_ = -1;
+    float covered_ = 0;
     uint64_t fonts_ = 0;
     std::vector<Placed> laid_;
     std::vector<Kept> placed_, kept_;
+    double now_ = 0;
+    bool playing_ = true;
+    std::vector<Slide> slides_;          // of each region
+    std::vector<RegionKept> regionKept_;
 };
 
 }  // namespace bro::layout

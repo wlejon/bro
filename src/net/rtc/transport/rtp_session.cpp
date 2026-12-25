@@ -183,6 +183,11 @@ void RtpSession::receiveRtcp(ByteView packet, Micros now) {
             }
         } else if (const auto* const request = std::get_if<KeyFrameRequest>(&item)) {
             if (callbacks_.keyFrame && out_.contains(request->media)) callbacks_.keyFrame(request->media);
+        } else if (const auto* const time = std::get_if<ReceiverTime>(&item)) {
+            if (asked_.size() < kMostInReport || asked_.contains(time->ssrc))
+                asked_.insert_or_assign(time->ssrc, Asked{static_cast<uint32_t>(time->ntp >> 16), now});
+        } else if (const auto* const answer = std::get_if<ReceiverTimeAnswer>(&item)) {
+            take(*answer, now);
         } else if (const auto* const bye = std::get_if<Goodbye>(&item)) {
             for (const uint32_t ssrc : bye->ssrcs)
                 if (in_.erase(ssrc) != 0 && callbacks_.goodbye) callbacks_.goodbye(ssrc);
@@ -198,11 +203,30 @@ void RtpSession::take(const ReportBlock& b, Micros now) {
     o.stats.fractionLost = static_cast<float>(b.fractionLost) / 256;
     o.stats.lost = b.lost;
     o.stats.jitter = int64_t{b.jitter} * kSecond / o.clockRate;
-    if (b.lastReport == 0) return;
-    const auto there = static_cast<uint32_t>(ntp(now) >> 16) - b.lastReport - b.sinceReport;
-    if (there > 10u << 16) return;  // clocks and packets that make no sense
-    o.stats.rtt = std::max<Micros>(int64_t{there} * kSecond >> 16, 1);
-    rtt_ = (rtt_ * 7 + o.stats.rtt) / 8;
+    const auto rtt = roundTrip(b.lastReport, b.sinceReport, now);
+    if (!rtt) return;
+    o.stats.rtt = *rtt;
+    rtt_ = (rtt_ * 7 + *rtt) / 8;
+}
+
+// The same for an end that need not send anything itself.
+void RtpSession::take(const ReceiverTimeAnswer& a, Micros now) {
+    if (a.to != receiverSsrc_ && !out_.contains(a.to)) return;
+    const auto rtt = roundTrip(a.last, a.since, now);
+    if (!rtt) return;
+    for (auto& [ssrc, in] : in_) {
+        in.stats.rtt = *rtt;
+        in.stats.rttInAll += *rtt;
+        ++in.stats.rtts;
+    }
+    rtt_ = (rtt_ * 7 + *rtt) / 8;
+}
+
+std::optional<Micros> RtpSession::roundTrip(uint32_t last, uint32_t since, Micros now) const {
+    if (last == 0) return std::nullopt;
+    const auto there = static_cast<uint32_t>(ntp(now) >> 16) - last - since;
+    if (there > 10u << 16) return std::nullopt;  // clocks and packets that make no sense
+    return std::max<Micros>(int64_t{there} * kSecond >> 16, 1);
 }
 
 // --- Asking and reporting ---
@@ -285,6 +309,7 @@ void RtpSession::report(Micros now) {
         if (o.sentSince) sending.push_back(ssrc);
     std::vector<ReportBlock> heard = blocks(now);
     if (sending.empty() && heard.empty()) return;
+    const bool receives = !heard.empty();
     std::vector<RtcpItem> items;
     for (size_t i = 0; i < std::min(sending.size(), kMostInReport); ++i) {
         const uint32_t ssrc = sending[(turn_ + i) % sending.size()];
@@ -308,6 +333,9 @@ void RtpSession::report(Micros now) {
         const uint32_t ssrc = std::get<SenderReport>(items[i]).ssrc;
         items.push_back(SourceDescription{ssrc, config_.cname});
     }
+    if (receives) items.push_back(ReceiverTime{ourSsrc(), ntp(now)});
+    for (const auto& [to, asked] : std::exchange(asked_, {}))
+        items.push_back(ReceiverTimeAnswer{ourSsrc(), to, asked.last, static_cast<uint32_t>((now - asked.at) * 65536 / kSecond)});
     turn_ += static_cast<uint32_t>(kMostInReport);
     callbacks_.sendRtcp(writeRtcp(items));
 }

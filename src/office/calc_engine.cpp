@@ -241,6 +241,9 @@ void CalcEngine::build(Book& book) {
                 auto bad = std::make_shared<Expr>();
                 bad->kind = Expr::Kind::Error;
                 bad->error = CellError::Name;
+                // What a file has from another workbook stays.
+                for (const Token& t : formulaTokens(n.text))
+                    if (t.external) bad->text = n.text;
                 n.expr = bad;
             }
         }

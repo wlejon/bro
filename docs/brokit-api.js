@@ -115,6 +115,9 @@ fs.linkSync(existingPath, newPath);      // newPath becomes a second name of the
 fs.accessSync(path, mode);               // throws when path cannot be reached so; mode: fs.constants (default F_OK)
 fs.opendirSync(path);                    // → Dir: readSync() → Dirent or null at the end, closeSync(), and
                                          //   `for await (const entry of dir)`, which closes it
+fs.globSync(patterns, options);          // → string[], the paths that fit a pattern or one of several ('src/**', '*.{png,jpg}');
+                                         //   options: { cwd, exclude, withFileTypes }: exclude is patterns or a function that is true
+                                         //   for what to leave out; withFileTypes gives Dirents. Relative to cwd, with the system's separator
 
 // ── File descriptors (sync) ──
 //
@@ -191,7 +194,8 @@ fs.readlink(path, callback?);
 fs.link(existingPath, newPath, callback?);
 fs.opendir(path, callback?);             // callback(err, dir)
 fs.cp(src, dest, options, callback?);    // cpSync's options
-fs.watchFile(path, options, listener);   // listener(now, before), the file's Stats, when it changes; options.interval ms
+fs.glob(patterns, options, callback);    // globSync's options; callback(err, paths)
+fs.watchFile(path, options, listener);  // listener(now, before), the file's Stats, when it changes; options.interval ms
 fs.unwatchFile(path, listener?);
 
 // ── Streams (Node's, of require('stream')) ──
@@ -221,6 +225,7 @@ fs.promises.readlink(path);
 fs.promises.link(existingPath, newPath);
 fs.promises.opendir(path);              // → Dir
 fs.promises.cp(src, dest, options);
+fs.promises.glob(patterns, options);    // → async iterator: for await (const path of fs.promises.glob('src/**'))
 
 // ── Constants ──
 
@@ -439,7 +444,8 @@ dec.stdin.end();                           // EOF - tools reading pipe:0 need th
 //
 // SECURITY: server.listen() binds 127.0.0.1 (loopback) unless a host is given
 // explicitly. A listener is a real port on the user's machine. Pass
-// '0.0.0.0' (or an interface address) only when you mean to expose it.
+// '0.0.0.0', '::' (IPv6 and IPv4 both) or an interface address only when you
+// mean to expose it.
 //
 // Notes:
 //   - A socket is a Duplex of require('stream'): write() → false when what waits
@@ -447,7 +453,8 @@ dec.stdin.end();                           // EOF - tools reading pipe:0 need th
 //   - allowHalfOpen is false unless given, as in Node: a received FIN auto-ends
 //     the write side once pending data flushes.
 //   - DNS in connect() resolves synchronously (instant for IPs/localhost; a
-//     remote hostname blocks the JS thread for the lookup).
+//     remote hostname blocks the JS thread for the lookup), unless the options
+//     have a `lookup`. Each address of a name is tried, 250 ms apart.
 //   - Sockets are pumped from the engine frame loop (headless: advanceTime).
 
 const net = require('net');
@@ -476,7 +483,7 @@ sock.on('error', (err) => {});     // followed by close(true)
 sock.setTimeout(ms, fn?);          // 'timeout' after so long with nothing sent or received
 sock.pause(); sock.resume();
 sock.ref(); sock.unref();          // whether it keeps a bare script waiting
-// setNoDelay and setKeepAlive are taken and change nothing.
+// Small writes always go at once: setNoDelay and setKeepAlive change nothing.
 
 net.isIP(s);                       // → 4 | 6 | 0
 net.isIPv4(s); net.isIPv6(s);      // → boolean
@@ -527,7 +534,7 @@ tx.send('hello', rx.address().port);          // → rx 'message' fires
 // -----------------------------------------------------------------------------
 //
 // SECURITY: server.listen() binds 127.0.0.1 unless a host is passed explicitly;
-// pass '0.0.0.0' (or an interface IP) to expose a LAN service.
+// pass '0.0.0.0' (or '::', or an interface IP) to expose a LAN service.
 
 const http = require('http');
 
@@ -1004,6 +1011,21 @@ new FormData(form, submitter?);   // what the form would submit, with the button
                                   // A hidden `_charset_` is 'UTF-8', a `dirname` adds the text's 'ltr' or 'rtl',
                                   // and an image button is `name.x` and `name.y`, where its picture was clicked
 // Methods: append, set, get, getAll, has, delete, entries, forEach, keys, values
+
+
+// -----------------------------------------------------------------------------
+// URLPattern
+// -----------------------------------------------------------------------------
+
+// Throws a TypeError for what is no pattern, or a relative one without a base.
+// A ? after a group makes it optional; one that begins the search is escaped
+// there: '/files/:name\\?q=:q'.
+new URLPattern(pattern, baseURL?, { ignoreCase }?);       // '/books/:id(\\d+)', 'https://*.example.com/files/*'
+new URLPattern({ protocol, hostname, port, pathname, search, hash, username, password, baseURL }, { ignoreCase }?);
+urlPattern.test(url, baseURL?);     // boolean; url is a string or an object as above
+urlPattern.exec(url, baseURL?);     // null, or { inputs, pathname: { input, groups: { id: '42' } }, search: ..., ... }
+urlPattern.pathname;                // each part's pattern; '*' for one that was not given
+urlPattern.hasRegExpGroups;
 
 
 // -----------------------------------------------------------------------------

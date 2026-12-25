@@ -14,6 +14,7 @@
 #include "dom/value_composition.h"
 #include "dom/web_animations.h"
 
+#include <css/canonical_value.h>
 #include <css/check.h>
 #include <css/math_functions.h>
 #include <css/properties.h>
@@ -85,32 +86,6 @@ uint32_t lengthOf(const ev::Persistent& arr) {
     uint32_t n = 0;
     if (!ev::isNumber(len) || !lengthWithin(ev::toDouble(len), kMaxHostListLength, n)) return 0;
     return n;
-}
-
-// `rgb(1,2,3)` as CSS writes it back: `rgb(1, 2, 3)`. Text in quotes and
-// url()s stays.
-std::string tidied(const std::string& in) {
-    std::string out;
-    out.reserve(in.size() + 8);
-    char quote = 0;
-    bool url = false;
-    for (size_t i = 0; i < in.size(); ++i) {
-        const char c = in[i];
-        out.push_back(c);
-        if (quote) {
-            if (c == '\\' && i + 1 < in.size()) out.push_back(in[++i]);
-            else if (c == quote) quote = 0;
-            continue;
-        }
-        if (url) {
-            url = c != ')';
-            continue;
-        }
-        if (c == '"' || c == '\'') quote = c;
-        else if (c == '(' && i >= 3 && in.compare(i - 3, 3, "url") == 0) url = true;
-        else if (c == ',' && i + 1 < in.size() && in[i + 1] != ' ') out.push_back(' ');
-    }
-    return out;
 }
 
 dom::TimingFunction easingOf(const std::string& text) {
@@ -213,7 +188,7 @@ std::vector<dom::WebAnimKeyframe> readKeyframes(Value source) {
             if (!name.starts_with("--")) {
                 if (value.empty() || htmlayout::css::checkDeclaration(name, value) != htmlayout::css::DeclarationProblem::None)
                     continue;
-                value = tidied(value);
+                value = htmlayout::css::canonicalValue(name, value);
             }
             given.emplace_back(std::move(name), std::move(value));
         }

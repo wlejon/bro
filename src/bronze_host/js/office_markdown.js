@@ -378,7 +378,7 @@
                 default: return start(spans(runs));
             }
         };
-        const body = list(office.doc.settle(content && content.blocks ? content.blocks : blocksOf(content), ['math', 'check'])).join('\n\n').replace(/^---$(?=\n)/, '***');
+        const body = list(office.doc.settle(content && content.blocks ? content.blocks : blocksOf(content), ['math', 'check'], options.numbering || (content && content.blocks && !content.type ? content.numbering : undefined))).join('\n\n').replace(/^---$(?=\n)/, '***');
         let out = body;
         for (let i = 0; i < notes.length; i++) out += (i ? '\n' : '\n\n') + '[^' + (i + 1) + ']: ' + spans(notes[i], true);
         return out + '\n';
@@ -470,7 +470,7 @@
             if (out.style) out.style = key(out.style);
             return out;
         };
-        const blocks = mark(office.doc.settle(read ? read.blocks : typeof content === 'string' ? (/<[a-z][^>]*>/i.test(content) ? doc.fromHTML(content, { base: options.base }) : blocksOf(content)) : blocksOf(content), ['math', 'check', 'section', 'textbox']));
+        const blocks = mark(office.doc.settle(read ? read.blocks : typeof content === 'string' ? (/<[a-z][^>]*>/i.test(content) ? doc.fromHTML(content, { base: options.base }) : blocksOf(content)) : blocksOf(content), ['math', 'check', 'section', 'textbox'], o.numbering));
         const body = office.doc.sectioned(blocks, read ? read.columns : undefined, (b) => {
             if (b.type === 'pageBreak') return '<div class="bro-break"></div>';
             if (b.type !== 'toc') return doc.toHTML([b]);
@@ -515,12 +515,16 @@
         },
         write: (content, options) => encode(doc.toHTML(contentOf(content, options), { page: true })),
     });
-    const contentOf = (content, options) => typeof content === 'string' ? { blocks: /<[a-z][^>]*>/i.test(content) ? doc.fromHTML(content, options) : blocksOf(content), properties: options.properties } : content && content.blocks && !content.type ? content : { blocks: blocksOf(content), properties: options.properties };
+    const contentOf = (content, options) => {
+        const { properties, numbering, language } = options, more = { properties, ...(numbering ? { numbering } : {}), ...(language ? { language } : {}) };
+        if (content && content.blocks && !content.type) return numbering || language ? { ...content, ...more, properties: properties || content.properties } : content;
+        return { ...more, blocks: typeof content === 'string' && /<[a-z][^>]*>/i.test(content) ? doc.fromHTML(content, options) : blocksOf(content) };
+    };
     office.contentOf = contentOf;
     // The same with its blocks made plain but for what the format has too (office_doc_more.js).
     office.settled = (content, options, keep) => {
         const c = contentOf(content, options);
-        return { ...c, blocks: office.doc.settle(blocksOf(c.blocks), keep) };
+        return { ...c, blocks: office.doc.settle(blocksOf(c.blocks), keep, c.numbering) };
     };
     office.addFormat('doc', { ext: ['md', 'markdown'], is: (p) => p.ext === 'md' || p.ext === 'markdown', read: (p, options) => office.documentOf(fromMarkdown(text(p), options)), write: (content, options) => encode(toMarkdown(contentOf(content, options), options)) });
     office.addFormat('doc', { ext: ['txt'], is: (p) => p.ext === 'txt', read: (p) => office.documentOf(blocksOf(text(p).replace(/\r\n?/g, '\n'))), write: (content, options) => encode(doc.toText(contentOf(content, options)) + '\n') });

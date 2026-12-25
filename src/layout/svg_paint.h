@@ -5,6 +5,7 @@
 #include <string>
 
 namespace bro::dom { class Element; }
+namespace bro::gfx { struct Filter; }
 namespace bro::render { class Renderer; struct DecodedImage; }
 
 namespace bro::layout {
@@ -27,5 +28,11 @@ using SvgImageResolver =
 void paintSvgSubtree(render::Renderer* r, const dom::Element* svgRoot,
                      float x, float y, float w, float h,
                      const SvgImageResolver& images = {});
+
+// The <filter> with this id in the document of `from`, as it is now, of what
+// `source` makes (null: of the layer it is given), for something `width` by
+// `height` at the origin: a canvas's context. `source` when there is none.
+std::shared_ptr<const gfx::Filter> svgFilterById(const dom::Element* from, const std::string& id, float width,
+                                                 float height, std::shared_ptr<const gfx::Filter> source);
 
 } // namespace bro::layout

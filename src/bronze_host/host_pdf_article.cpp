@@ -2,14 +2,19 @@
 // of or as Markdown, its figures as pictures, and held against another.
 
 #include "bronze_host/host_globals_internal.h"
+#include "bronze_host/host_ocr.h"
 #include "bronze_host/host_pdf_internal.h"
 #include "bronze_host/native_office.h"
 #include "broimage/encode.h"
+#include "gfx/canvas.h"
 #include "gfx/paint.h"
 #include "pdf/read/article.h"
 #include "pdf/read/compare.h"
+#include "pdf/read/vectors.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <system_error>
@@ -31,6 +36,61 @@ Value placeValue(const rd::Place& p) {
 }
 Value placesValue(const std::vector<rd::Place>& all) {
     return hostArrayOf(all.size(), [&](size_t i) { return placeValue(all[i]); });
+}
+
+/// The page as shapes, letters and pictures, these as fine as 144 to the inch.
+rd::Vectors vectorsOf(const OpenedRef& o, int page) {
+    rd::Document& doc = *o->doc;
+    const rd::Page& p = doc.pages()[static_cast<size_t>(page)];
+    const float s = std::min(2.0f, 4000 / std::max({p.width(), p.height(), 1.0f}));
+    rd::Vectors out;
+    rd::Collected letters;
+    gfx::DisplayList list;
+    gfx::Canvas canvas(list, std::max(1, static_cast<int>(std::ceil(p.width() * s))), std::max(1, static_cast<int>(std::ceil(p.height() * s))));
+    rd::Interpreter run(doc, p, &canvas, gfx::Matrix::scale(s, s), &letters);
+    run.withoutText();
+    run.record(&out);
+    run.contents();
+    run.annotations();
+    if (!out.whole) doc.problem("page " + std::to_string(page + 1) + " draws more than is kept of it as shapes");
+    return out;
+}
+
+Value chartValue(const rd::Chart& c) {
+    using Scale = rd::Chart::Axis::Scale;
+    using Kind = rd::Chart::Series::Kind;
+    const auto axis = [](const rd::Chart::Axis& a) {
+        ObjectBuilder b;
+        b.set("title", a.title);
+        b.set("scale", std::string(a.scale == Scale::Names ? "names" : a.scale == Scale::Log ? "log" : "linear"));
+        if (a.scale == Scale::Names) {
+            b.set("names", hostArrayOf(a.names.size(), [&](size_t i) { return ev::fromUtf8(a.names[i]); }));
+        } else {
+            b.set("from", a.from);
+            b.set("to", a.to);
+        }
+        return b.get();
+    };
+    const auto place = [](const rd::Chart::Axis& a, double v) {
+        const auto i = static_cast<size_t>(std::max(v, 0.0));
+        return a.scale == Scale::Names && i < a.names.size() ? ev::fromUtf8(a.names[i]) : ev::fromDouble(v);
+    };
+    ObjectBuilder b;
+    b.set("x", axis(c.x));
+    b.set("y", axis(c.y));
+    b.set("series", hostArrayOf(c.series.size(), [&](size_t i) {
+        const rd::Chart::Series& s = c.series[i];
+        const auto byte = [](float v) { return static_cast<int>(std::clamp(v, 0.0f, 1.0f) * 255 + 0.5f); };
+        char color[8];
+        std::snprintf(color, sizeof color, "#%02x%02x%02x", static_cast<unsigned>(byte(s.color.r) & 255), static_cast<unsigned>(byte(s.color.g) & 255), static_cast<unsigned>(byte(s.color.b) & 255));
+        ObjectBuilder v;
+        v.set("name", s.name);
+        v.set("type", std::string(s.kind == Kind::Bars ? "bars" : s.kind == Kind::Points ? "points" : "line"));
+        v.set("color", std::string(color));
+        v.set("points", hostArrayOf(s.values.size(), [&](size_t k) { return hostArrayOf(2, [&](size_t j) { return j ? place(c.y, s.values[k].y) : place(c.x, s.values[k].x); }); }));
+        return v.get();
+    }));
+    return b.get();
 }
 
 Value nodeValue(const OpenedRef& o, const rd::Node& n) {
@@ -67,15 +127,53 @@ Value nodeValue(const OpenedRef& o, const rd::Node& n) {
         const PageRef page = pageRef(o, n.places[0].page);
         const gfx::Rect box = n.places[0].box;
         b.def("render", 2, [page, box](Value, std::span<const Value> a) -> Value { return renderPage(page, argAt(a, 0), argAt(a, 1), &box); });
+        b.def("svg", 0, [page, box, title = !n.caption.empty() ? n.caption : n.alt](Value, std::span<const Value>) -> Value {
+            const int at = placeOf(page);
+            return ev::fromUtf8(rd::svgOf(vectorsOf(page.o, at), box, title));
+        });
+        b.def("chart", 0, [page, box](Value, std::span<const Value>) -> Value {
+            const int at = placeOf(page);
+            const std::shared_ptr<const rd::PageText> text = textOf(page.o, at);
+            const std::optional<rd::Chart> chart = rd::chartOf(vectorsOf(page.o, at), *text, box);
+            return chart ? chartValue(*chart) : ev::null();
+        });
     }
     if (n.kind == Kind::Document || n.kind == Kind::Section || n.kind == Kind::List)
         b.set("children", hostArrayOf(n.children.size(), [&](size_t i) { return nodeValue(o, n.children[i]); }));
     return b.get();
 }
 
+/// The document with every page that shows no text of its own read from its picture.
+rd::Article scannedArticle(const OpenedRef& o, const std::vector<int>& pages, const std::string& language) {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::minutes(5);
+    std::map<int, std::shared_ptr<const rd::PageText>> texts;
+    std::vector<rd::PageOf> all;
+    for (const int n : pages) {
+        rd::Document& doc = begin(o);
+        if (std::chrono::steady_clock::now() > until) {
+            doc.problem("reading the scans stopped before page " + std::to_string(n + 1) + ": it took too long");
+            break;
+        }
+        std::shared_ptr<const rd::PageText> text = textOf(o, n);
+        if (std::all_of(text->words.begin(), text->words.end(), [](const rd::Word& w) { return w.hidden; })) {
+            const ocr::Result r = scanPage(o, n, language);
+            if (!r.whole) doc.problem("page " + std::to_string(n + 1) + " is not read to its end: it took too long");
+            text = r.text;
+        }
+        texts[n] = text;
+        all.push_back({text, doc.pages()[static_cast<size_t>(n)].height()});
+    }
+    return rd::readArticle(begin(o), pages, [&](int page) {
+        const auto it = texts.find(page);
+        return it != texts.end() ? it->second : nullptr;
+    }, rd::stylesOf(all), false);
+}
+
 rd::Article articleOf(const OpenedRef& o, Value opts) {
-    const bool tags = flag(opts, "tags", true);
+    const bool tags = flag(opts, "tags", true), scan = flag(opts, "scan", false);
+    const std::string language = languageOption(opts);
     const std::vector<int> pages = pagesOption(o, opts);
+    if (scan) return scannedArticle(o, pages, language);
     rd::Document& doc = begin(o);
     const rd::Styles& styles = stylesOf(o);
     rd::Article article = rd::readArticle(doc, pages, textsOf(o), styles, tags);

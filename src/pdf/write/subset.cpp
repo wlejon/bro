@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <vector>
 
 namespace bro::pdf::write {
 
@@ -190,6 +191,31 @@ std::string subsetFont(const gfx::Face& face, std::span<const uint16_t> glyphs, 
     } else {
         out = bytesOf(hb_face_reference_blob(made));
     }
+    hb_face_destroy(made);
+    return out;
+}
+
+std::string subsetForText(const gfx::Face& face, std::span<const char32_t> characters) {
+    // fsType: 2 alone is a licence that must be asked for, 0x100 forbids
+    // subsets and 0x200 anything but bitmaps.
+    if (const std::vector<uint8_t> os2 = face.table(HB_TAG('O', 'S', '/', '2')); os2.size() >= 10) {
+        const unsigned type = unsigned(os2[8]) << 8 | os2[9];
+        if ((type & 0xF) == 2 || (type & 0x300)) return {};
+    }
+    const HeldFace held(face.harfbuzz());
+    hb_face_t* source = held.get();
+    hb_subset_input_t* input = hb_subset_input_create_or_fail();
+    if (!input) return {};
+    hb_set_t* keep = hb_subset_input_unicode_set(input);
+    for (const char32_t c : characters) hb_set_add(keep, hb_codepoint_t(c));
+    if (hb_ot_var_has_data(source)) {
+        hb_subset_input_pin_all_axes_to_default(input, source);
+        for (const auto& [tag, value] : face.axes()) hb_subset_input_pin_axis_location(input, source, tag, value);
+    }
+    hb_face_t* made = hb_subset_or_fail(source, input);
+    hb_subset_input_destroy(input);
+    if (!made) return {};
+    std::string out = bytesOf(hb_face_reference_blob(made));
     hb_face_destroy(made);
     return out;
 }

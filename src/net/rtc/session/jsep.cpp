@@ -404,7 +404,7 @@ std::vector<MediaPlan> JsepSession::media() const {
         plan.mid = ours.mid;
         plan.kind = ours.kind;
         plan.direction = t->currentDirection.value_or(Direction::Inactive);
-        plan.sendCodecs = commonCodecs(*t, theirs->codecs);
+        plan.sendCodecs = sendableCodecs(commonCodecs(*t, theirs->codecs));
         plan.receiveCodecs = ours.codecs;
         for (const HeaderExtension& e : ours.extensions) {
             const bool both = std::any_of(theirs->extensions.begin(), theirs->extensions.end(),

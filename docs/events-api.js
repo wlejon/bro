@@ -284,12 +284,30 @@ class KeyboardEvent extends UIEvent {
 
 /**
  * Text/content input event.
+ *
+ * An edit by the user in an <input>, a <textarea> or a contenteditable host
+ * fires `beforeinput`, then `input` once it is done: typing, deleting
+ * ('deleteContentBackward', 'deleteWordBackward' ...), Enter, undo and redo,
+ * paste ('insertFromPaste'), cut ('deleteByCut') and a drop of text
+ * ('insertFromDrop'). Cancelling `beforeinput` stops the edit, except of an
+ * IME's provisional text ('insertCompositionText'). For what a key typed,
+ * `textInput` (a TextEvent) comes between the two and can be cancelled too.
  */
 class InputEvent extends UIEvent {
-  /** @readonly @type {string|null} */ data;
+  /** The text; null for a paste or drop into a contenteditable host.
+   *  @readonly @type {string|null} */ data;
   /** @readonly @type {string} */ inputType;
   /** @readonly @type {boolean} */ isComposing;
-  /** @readonly @type {Object|null} */ dataTransfer;
+  /** What a paste or drop into a contenteditable host brings, else null.
+   *  @readonly @type {Object|null} */ dataTransfer;
+
+  /**
+   * What the edit is about to change. Empty for an <input> or <textarea>, for
+   * `input`, outside the shadow tree the edit is in, and once the event has
+   * been dispatched.
+   * @returns {StaticRange[]}
+   */
+  getTargetRanges() {}
 }
 
 /**
@@ -550,8 +568,9 @@ window.postMessage({ kind: 'ping' }, '*');
 
 // ── Navigation / form event classes ──────────────────────────────────────────
 //
-// Constructible for dispatching and for code that sniffs them. bro has no
-// history navigation, so nothing fires hashchange / popstate on its own.
+// popstate fires at the window when history goes to another entry of the page
+// it shows, and at once on a navigation to a fragment; hashchange follows as a
+// task when the fragment changed. The classes are constructible too.
 
 new HashChangeEvent('hashchange', { oldURL: '', newURL: '' });   // oldURL, newURL
 new PopStateEvent('popstate', { state: null });                  // state, hasUAVisualTransition

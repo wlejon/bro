@@ -292,7 +292,9 @@ const std::string& Engine::documentReadyState() const {
 void Engine::dispatchDocumentReadyEvents() {
     if (!impl_->document_ || impl_->document_->readyState() == "complete") return;
     dom::completeDocumentLoad(impl_->document_.get(), [this] {
-        if (impl_->aotBuildDir_.empty()) impl_->iframes_->syncDocument(impl_->document_.get());
+        if (!impl_->aotBuildDir_.empty()) return;
+        hostBridge().runQueuedTasks();
+        if (impl_->document_) impl_->iframes_->syncDocument(impl_->document_.get());
     });
     noteDocumentLoaded();  // the next presented frame is the page's first
 

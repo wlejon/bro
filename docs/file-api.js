@@ -484,7 +484,9 @@ class URL {
   constructor(url, base) {}
 
   /**
-   * Mint an object URL naming the given Blob's bytes (e.g. "blob:bro/17").
+   * Mint an object URL naming the given Blob's bytes ("blob:brokit/<uuid>").
+   * The page and its workers all read it, whichever of them made it, until it
+   * is revoked or the one that made it ends.
    *
    * @param {Blob} obj - The Blob to expose
    * @returns {string} Object URL string

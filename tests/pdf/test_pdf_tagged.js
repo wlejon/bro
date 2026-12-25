@@ -47,6 +47,24 @@ const again = bro.pdf.print(document);
 assert(bytes.length === again.length && bytes.every((b, i) => b === again[i]), 'printed twice, it is the same');
 assert(!textOf(bro.pdf.print(document, { tagged: false })).includes('/StructTreeRoot'), 'not when it is not wanted');
 
+// ── A formula is one thing with its text, and a footnote's call a link ──
+{
+    const root = document.getElementById('root'), was = root.innerHTML, note = document.createElement('style');
+    note.textContent = '.note { float: footnote; }';
+    document.head.appendChild(note);
+    root.innerHTML = `<div>Say <math alttext="a over b, and c"><mfrac><mi>a</mi><mi>b</mi></mfrac><mo>+</mo><mi>c</mi></math> now.</div>
+        <math display="block" alttext="d over e"><mfrac><mi>d</mi><mi>e</mi></mfrac></math>
+        <p>Called<span class="note">The note</span> here.</p>`;
+    flush();
+    const raw = textOf(bro.pdf.print(document));
+    assert(count(raw, '/S /Formula ') === 2 && raw.includes('/Alt (a over b, and c)') && raw.includes('/Alt (d over e)'), 'formulas are whole');
+    assert(count(raw, '/S /P ') === 2, `the text about one is one paragraph: ${count(raw, '/S /P ')}`);
+    assert(count(raw, '/S /Link ') === 1 && /\/S \/Reference \/P \d+ 0 R \/K \[ \d+ 0 R \]/.test(raw), 'the call and its link are in a Link');
+    root.innerHTML = was;
+    note.remove();
+    flush();
+}
+
 // ── For keeping ──
 {
     const kept = textOf(bro.pdf.print(document, { archive: true, title: 'Kept & <safe>', date: Date.UTC(2026, 0, 2, 3, 4, 5) }));

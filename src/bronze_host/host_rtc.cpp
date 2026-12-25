@@ -2,8 +2,8 @@
 //   open({servers: [{url, user, password}], relayOnly, bundlePolicy, certificate}) -> a connection
 //   server(url)        0 for no URL of RTCIceServer, 1 for STUN, 2 for TURN
 //   certificate(bits)  one of RSA with so many bits, or of ECDSA with 0; print() is its fingerprint in SDP's form
-//   codecs(kind)       what is sent and received: {mimeType, clockRate, channels, sdpFmtpLine}
-//   extensions()       the header extensions' URIs
+//   codecs(kind, sending)      {mimeType, clockRate, channels, sdpFmtpLine}; `sending`: without what is only received
+//   extensions(kind, sending)  the header extensions' URIs
 //
 // A connection's calls are below. Those that can fail return {error, message,
 // line}, the DOMException's name first, and otherwise what they are for. What
@@ -20,8 +20,11 @@
 #include "bronze_host/host_video_frame.h"
 #include "bronze_host/host_extensions.h"
 #include "engine/app_permissions.h"
+#include "video/call_h264.h"
+#include "video/media_support.h"
 
 #include <algorithm>
+#include <future>
 #include <map>
 #include <memory>
 #include <string>
@@ -468,7 +471,10 @@ void decorateTransceivers(ObjectBuilder& b) {
             const std::string mime = textOf(v, "mimeType");
             const size_t slash = mime.find('/');
             const std::string name = slash == std::string::npos ? mime : mime.substr(slash + 1);
-            const auto it = std::find_if(known.begin(), known.end(), [&](const RtpCodec& c) { return c.isNamed(name); });
+            const std::string fmtp = textOf(v, "sdpFmtpLine");
+            const auto it = std::find_if(known.begin(), known.end(), [&](const RtpCodec& c) {
+                return c.isNamed(name) && (c.isNamed("rtx") || c.fmtp == fmtp);
+            });
             if (it == known.end()) all = false;
             else wanted.push_back(*it);
         });
@@ -855,9 +861,32 @@ void decorateReceiver(ObjectBuilder& b) {
     });
 }
 
+// Whether the system encodes H.264 is found out by trying, which takes a while:
+// begun with the module, and waited for where it has to be known.
+std::shared_future<bool>& h264Sends() {
+    static auto* known = new std::shared_future<bool>();   // waited for by closeRtcConnections
+    return *known;
+}
+
+void learnWhatIsSent() {
+    if (!h264Sends().valid()) h264Sends() = std::async(std::launch::async, [] { return video::callSendsH264(); }).share();
+}
+
+void knowVideoAbilities() {
+    static bool told = false;
+    if (std::exchange(told, true)) return;
+    learnWhatIsSent();
+    VideoAbilities can;
+    can.h264 = video::decodesVideo(video::Codec::H264);
+    can.h264Sends = can.h264 && h264Sends().get();
+    can.av1 = video::decodesVideo(video::Codec::AV1);
+    setVideoAbilities(can);
+}
+
 Value openConnection(Value, std::span<const Value> a) {
     const ev::Persistent from(argAt(a, 0));
     if (!ev::isObject(from.get())) return ev::throwTypeError("needs a configuration");
+    knowVideoAbilities();
     requireNetAccess("webrtc://peer");
     ConnectionConfig c;
     c.servers = serversOf(ev::getProperty(from.get(), "servers"));
@@ -889,6 +918,7 @@ void installRtcModule() {
     const ev::Persistent media(ev::globalValue("__bro_media").value);
     if (!ev::isObject(media.get()) || !ev::isObject(ev::getProperty(media.get(), "capture"))) return;
 
+    learnWhatIsSent();
     g_connectionClass.install("RtcConnection", 0, nullptr, decorateConnection, /*global=*/false);
     g_sendingClass.install("RtcSending", 0, nullptr, decorateSending, /*global=*/false);
     g_receiverClass.install("RtcReceiver", 0, nullptr, decorateReceiver, /*global=*/false);
@@ -910,12 +940,15 @@ void installRtcModule() {
         if (!made) return ev::throwValue(hostMakeDomError("OperationError", "the certificate could not be made"));
         return g_certificateClass.createInstance(std::make_unique<CertificateRef>(std::move(made)));
     });
-    b.def("codecs", 1, [](Value, std::span<const Value> a) {
+    b.def("codecs", 2, [](Value, std::span<const Value> a) {
         const MediaKind kind = kindNamed(textAt(a, 0));
+        knowVideoAbilities();
+        std::vector<RtpCodec> all = kind == MediaKind::Video ? rtcVideoCodecs() : rtcAudioCodecs();
+        if (boolAt(a, 1)) all = sendableCodecs(std::move(all));
         // RTX once, as browsers have it, whatever it repeats.
         std::vector<RtpCodec> codecs;
         bool repeats = false;
-        for (RtpCodec c : kind == MediaKind::Video ? rtcVideoCodecs() : rtcAudioCodecs()) {
+        for (RtpCodec c : all) {
             if (c.isNamed("rtx")) {
                 if (std::exchange(repeats, true)) continue;
                 c.fmtp.clear();
@@ -929,8 +962,8 @@ void installRtcModule() {
         if (ev::microtasksPending()) ev::drainMicrotasks();
         return ev::undefined();
     });
-    b.def("extensions", 0, [](Value, std::span<const Value>) {
-        const auto& all = rtcHeaderExtensions();
+    b.def("extensions", 2, [](Value, std::span<const Value> a) {
+        const auto& all = kindNamed(textAt(a, 0)) == MediaKind::Video && !boolAt(a, 1) ? rtcVideoExtensions() : rtcHeaderExtensions();
         return hostArrayOf(all.size(), [&](size_t i) { return ev::fromUtf8(all[i].uri); });
     });
     ev::registerGlobal("__bro_rtc", b.get());
@@ -947,6 +980,7 @@ void installRtcModule() {
 }
 
 void closeRtcConnections() {
+    if (h264Sends().valid()) h264Sends().wait();
     for (const auto& weak : std::exchange(connections(), {}))
         if (const HeldRef held = weak.lock()) held->close();
 }

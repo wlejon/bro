@@ -18,8 +18,16 @@ bool runButtonCommand(dom::Element* button);
 /// written, "" for any other.
 std::string buttonCommand(const dom::Element* button);
 
-/// A press on `pressed` (null: on nothing) closes the auto popovers it is outside of.
+/// A press on `pressed` (null: on nothing) closes the auto popovers it is
+/// outside of, and the newest dialog as its closedby says (dismissDialog).
 void dismissPopovers(dom::Document* doc, dom::Element* pressed);
+
+/// The element an invoker's interestfor names, or null. Interest in it shown and
+/// lost: an event there, then the popover it is shown or hidden. False when a
+/// listener prevented that.
+dom::Element* interestTarget(dom::Element* invoker);
+bool showInterest(dom::Element* invoker);
+bool loseInterest(dom::Element* invoker);
 
 /// Closes the auto popovers a dialog that opens is not inside of.
 void hidePopoversOutside(dom::Element* dialog);

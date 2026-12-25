@@ -228,7 +228,8 @@ void decorateMediaProto(ObjectBuilder& b) {
         [](Value self, std::span<const Value>) -> Value {
             auto* el = getElement(self);
             if (!el) return ev::fromUtf8("");
-            if (auto* v = el->videoControl()) {
+            // (What srcObject gave it has no URL.)
+            if (auto* v = el->videoControl(); v && v->given().empty()) {
                 return ev::fromUtf8(v->currentSrc());
             }
             return ev::fromUtf8("");
@@ -255,7 +256,7 @@ void decorateMediaProto(ObjectBuilder& b) {
             auto* el = getElement(self);
             if (!el) return ev::fromDouble(std::numeric_limits<double>::quiet_NaN());
             auto* v = el->videoControl();
-            if (!v || !v->hasPipeline()) return ev::fromDouble(std::numeric_limits<double>::quiet_NaN());
+            if (!v || (!v->hasPipeline() && !v->hasStream())) return ev::fromDouble(std::numeric_limits<double>::quiet_NaN());
             return ev::fromDouble(v->duration());
         }, nullptr);
 
@@ -302,6 +303,8 @@ void decorateMediaProto(ObjectBuilder& b) {
             const std::string src = layout::ElVideo::sourceOf(el);
             if (src.empty()) return ev::fromDouble(0);
             auto* v = el->videoControl();
+            // What srcObject gave it is taken up in the next task.
+            if (v && !v->given().empty() && v->isBeginning()) return ev::fromDouble(3);
             if (v && v->isFetching()) return ev::fromDouble(2);
             if (v && v->hasPipeline()) return ev::fromDouble(1);
             return ev::fromDouble(3);

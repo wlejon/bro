@@ -46,6 +46,7 @@ extern "C" void bro_office_doc_binary_main();
 extern "C" void bro_office_mail_main();
 extern "C" void bro_office_odp_main();
 extern "C" void bro_office_ppt_main();
+extern "C" void bro_calendar_main();
 
 namespace bro::bronze_host {
 
@@ -341,6 +342,11 @@ void installSlidesModule() {
     installFormatModules();
     ev::runEntry(bro_office_odp_main);
     ev::runEntry(bro_office_ppt_main);  // has the formats opened: the last
+}
+
+void installCalendarModule() {
+    installOfficeHooks();  // its files
+    ev::runEntry(bro_calendar_main);
 }
 
 }  // namespace bro::bronze_host

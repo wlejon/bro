@@ -12,7 +12,10 @@
 #include "render/recording_renderer.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <iterator>
+#include <unordered_map>
 #include <utility>
 
 namespace bro::engine {
@@ -42,6 +45,31 @@ std::string number(float v) {
 }
 
 std::string px(float v) { return number(v) + "px"; }
+
+// The transform of a `w` x `h` box that `m` places from its corner, about its
+// centre (transform-origin's initial value).
+std::string matrixText(const float (&m)[6], float w, float h) {
+    const float ox = w / 2, oy = h / 2;
+    return "matrix(" + number(m[0]) + ", " + number(m[1]) + ", " + number(m[2]) + ", " + number(m[3]) + ", " +
+           number(m[4] + m[0] * ox + m[2] * oy - ox) + ", " + number(m[5] + m[1] * ox + m[3] * oy - oy) + ")";
+}
+
+using Taking = std::unordered_map<const dom::Element*, std::string>;
+
+// The captured elements that have a name, and it.
+Taking takingPart(const std::vector<layout::DrawTraversal::CapturedPicture>& pictures, const std::vector<std::string>& names) {
+    Taking out;
+    for (size_t i = 0; i < pictures.size(); ++i)
+        if (!names[i].empty()) out.emplace(pictures[i].element, names[i]);
+    return out;
+}
+
+const layout::TransitionBox* boxOf(const layout::TransitionBox& in, dom::PseudoId pseudo) {
+    if (in.pseudo == pseudo) return &in;
+    for (const layout::TransitionBox& c : in.children)
+        if (const layout::TransitionBox* found = boxOf(c, pseudo)) return found;
+    return nullptr;
+}
 
 }  // namespace
 
@@ -153,13 +181,26 @@ ViewTransitions::Placement ViewTransitions::placementOf(dom::Element* root, dom:
         }
     }
     ty -= scrollY;
-    // The group turns about its centre (transform-origin's initial value).
-    const float ox = p.w / 2, oy = p.h / 2;
-    tx += a * ox + c * oy - ox;
-    ty += b * ox + d * oy - oy;
-    p.transform = "matrix(" + number(a) + ", " + number(b) + ", " + number(c) + ", " + number(d) + ", " + number(tx) +
-                  ", " + number(ty) + ")";
+    const float m[6] = {a, b, c, d, tx, ty};
+    std::copy(std::begin(m), std::end(m), p.m);
+    p.transform = matrixText(p.m, p.w, p.h);
     return p;
+}
+
+ViewTransitions::Placement ViewTransitions::within(const Placement& p, const Placement& outer) {
+    const float* o = outer.m;
+    const float det = o[0] * o[3] - o[1] * o[2];
+    if (std::fabs(det) < 1e-12f) return p;
+    const auto linear = [&](float x, float y, float& ox, float& oy) {
+        ox = (o[3] * x - o[2] * y) / det;
+        oy = (o[0] * y - o[1] * x) / det;
+    };
+    Placement in = p;
+    linear(p.m[0], p.m[1], in.m[0], in.m[1]);
+    linear(p.m[2], p.m[3], in.m[2], in.m[3]);
+    linear(p.m[4] - o[4], p.m[5] - o[5], in.m[4], in.m[5]);
+    in.transform = matrixText(in.m, in.w, in.h);
+    return in;
 }
 
 void ViewTransitions::readOwn(Group& group, const dom::Element* el) {
@@ -239,10 +280,12 @@ void ViewTransitions::capture() {
     }
     held_ = std::move(whole);
 
+    const Taking taking = takingPart(pictures, names);
     for (size_t i = 0; i < pictures.size(); ++i) {
         if (names[i].empty()) continue;
         const auto& p = pictures[i];
         Group g;
+        g.outer = dom::viewTransitionOuterOf(p.element, taking);
         g.name = names[i];
         g.hasOld = true;
         g.before = {p.commands, p.x, p.y, p.w, p.h};
@@ -279,6 +322,7 @@ void ViewTransitions::activate() {
     const auto pictures = recordPictures(r, w, h, scrollY, named(r));
     std::vector<std::string> names;
     if (!namesOf(pictures, names)) return;
+    const Taking taking = takingPart(pictures, names);
     for (size_t i = 0; i < pictures.size(); ++i) {
         if (names[i].empty()) continue;
         auto g = std::find_if(groups_.begin(), groups_.end(), [&](const Group& o) { return o.name == names[i]; });
@@ -288,12 +332,14 @@ void ViewTransitions::activate() {
             g->name = names[i];
         }
         g->hasNew = true;
+        g->outer = dom::viewTransitionOuterOf(pictures[i].element, taking);
         g->live.assign(doc_, pictures[i].element);
         readOwn(*g, pictures[i].element);
     }
     for (Group& g : groups_) {
         g.group = dom::viewTransitionPseudo("view-transition-group", g.name);
         g.pair = dom::viewTransitionPseudo("view-transition-image-pair", g.name);
+        g.inner = dom::viewTransitionPseudo("view-transition-group-children", g.name);
         g.oldId = dom::viewTransitionPseudo("view-transition-old", g.name);
         g.newId = dom::viewTransitionPseudo("view-transition-new", g.name);
     }
@@ -416,7 +462,7 @@ void ViewTransitions::end() {
         if (phase_ == Phase::Animating) {
             dropOne(dom::viewTransitionPseudo("view-transition", {}));
             for (const Group& g : groups_)
-                for (const dom::PseudoId p : {g.group, g.pair, g.oldId, g.newId}) dropOne(p);
+                for (const dom::PseudoId p : {g.group, g.pair, g.inner, g.oldId, g.newId}) dropOne(p);
         }
         im.webAnimationManager_.dropViewTransition(r);
     }
@@ -509,29 +555,49 @@ void ViewTransitions::resolveTree() {
                     {"--ua-vt-fill", valueOr(s, "animation-fill-mode", "none")}};
     };
 
-    layout::TransitionBox tree;
-    tree.style = resolve("view-transition", dom::viewTransitionPseudo("view-transition", {}), root()->computedStyle(), {});
-    tree.children.reserve(groups_.size());
+    // The groups in each, and those in none (view-transition-group).
+    std::unordered_map<const Group*, std::vector<const Group*>> inside;
     for (const Group& g : groups_) {
+        const auto outer = std::find_if(groups_.begin(), groups_.end(), [&](const Group& o) { return o.name == g.outer; });
+        inside[g.outer.empty() || outer == groups_.end() ? nullptr : &*outer].push_back(&g);
+    }
+
+    std::function<layout::TransitionBox(const Group&, const Group* in, const Style& parent, bool alone)> groupBox;
+    // The groups of `in`, or of ::view-transition itself, into `box`.
+    const std::function<void(layout::TransitionBox&, const Group*)> addGroups = [&](layout::TransitionBox& box, const Group* in) {
+        const std::vector<const Group*>& those = inside[in];
+        box.children.reserve(those.size());
+        for (const Group* g : those) box.children.push_back(groupBox(*g, in, box.style, those.size() == 1));
+    };
+
+    const auto groupOf = [&](const Group& g, const Group* in, const Style& parent, bool alone) {
         const bool both = g.hasOld && g.hasNew;
         const std::string named = "(" + g.name + g.classes + ")";
-        const Placement& at = g.hasNew ? g.to : g.from;
+        const auto nested = inside.find(&g);
+        const bool holds = nested != inside.end() && !nested->second.empty();
+        // As the group it is in sees it, that one's own ends beside its.
+        Placement at = g.hasNew ? g.to : g.from, from = g.from;
+        if (in) {
+            at = within(at, in->hasNew ? in->to : in->from);
+            from = within(from, in->hasOld ? in->from : in->to);
+        }
 
         layout::TransitionBox group;
-        group.style = resolve("view-transition-group" + named + (groups_.size() == 1 ? ":only-child" : ""), g.group,
-                              tree.style,
+        group.pseudo = g.group;
+        group.style = resolve("view-transition-group" + named + (alone ? ":only-child" : ""), g.group, parent,
                               {{"--ua-vt-width", px(at.w)},
                                {"--ua-vt-height", px(at.h)},
                                {"--ua-vt-transform", at.transform},
                                {"--ua-vt-animation", both ? kGroupKeyframes : "none"},
                                {"--ua-vt-blend", g.blend},
                                {"--ua-vt-backdrop", g.backdrop}},
-                              both ? &g.from : nullptr);
+                              both ? &from : nullptr);
 
         layout::TransitionBox pair;
+        pair.pseudo = g.pair;
         Vars vars = timing(group.style);
         vars.emplace_back("--ua-vt-isolation", both ? "isolate" : "auto");
-        pair.style = resolve("view-transition-image-pair" + named, g.pair, group.style, vars);
+        pair.style = resolve("view-transition-image-pair" + named + (holds ? ":first-child" : ""), g.pair, group.style, vars);
 
         const auto image = [&](const char* part, dom::PseudoId pseudo, const char* animation, const Picture& p, bool page) {
             Vars own = timing(pair.style);
@@ -539,6 +605,7 @@ void ViewTransitions::resolveTree() {
             // Added together, the two of a picture that does not change are it.
             own.emplace_back("--ua-vt-blend", both ? "plus-lighter" : "normal");
             layout::TransitionBox box;
+            box.pseudo = pseudo;
             box.style = resolve(part + named + (both ? "" : ":only-child"), pseudo, pair.style, own);
             box.picture = p.commands;
             box.picX = p.x;
@@ -554,25 +621,29 @@ void ViewTransitions::resolveTree() {
         if (g.hasNew) image("view-transition-new", g.newId, "-ua-view-transition-fade-in", g.now, isPage(g.now));
 
         group.children.push_back(std::move(pair));
-        tree.children.push_back(std::move(group));
-    }
+        if (holds) {
+            layout::TransitionBox children;
+            children.pseudo = g.inner;
+            children.style = resolve("view-transition-group-children" + named, g.inner, group.style, {});
+            addGroups(children, &g);
+            group.children.push_back(std::move(children));
+        }
+        return group;
+    };
+    groupBox = groupOf;
+
+    layout::TransitionBox tree;
+    tree.pseudo = dom::viewTransitionPseudo("view-transition", {});
+    tree.style = resolve("view-transition", tree.pseudo, root()->computedStyle(), {});
+    addGroups(tree, nullptr);
     tree_ = std::move(tree);
 }
 
 const Style* ViewTransitions::styleOf(dom::PseudoId pseudo) {
     if (phase_ != Phase::Animating || !root()) return nullptr;
     resolveTree();
-    if (pseudo == dom::viewTransitionPseudo("view-transition", {})) return &tree_.style;
-    for (size_t i = 0; i < groups_.size() && i < tree_.children.size(); ++i) {
-        const Group& g = groups_[i];
-        const layout::TransitionBox& group = tree_.children[i];
-        const layout::TransitionBox& pair = group.children.front();
-        if (pseudo == g.group) return &group.style;
-        if (pseudo == g.pair) return &pair.style;
-        if (pseudo == g.oldId && g.hasOld) return &pair.children.front().style;
-        if (pseudo == g.newId && g.hasNew) return &pair.children.back().style;
-    }
-    return nullptr;
+    const layout::TransitionBox* box = pseudo == dom::PseudoId::None ? nullptr : boxOf(tree_, pseudo);
+    return box ? &box->style : nullptr;
 }
 
 void ViewTransitions::record(int w, int h, float scrollY) {

@@ -263,7 +263,7 @@ private:
             }
             if (p.off < good || n >= 96) break;
         }
-        if (p.off > 2e-3 * p.rows[0].size) fail("the edge between " + called(p.a) + " and " + called(p.b) + " bends too tightly for a fillet or chamfer of this size");
+        if (p.off > 2e-3 * p.rows[0].size) fail("the edge between " + called(p.a) + " and " + called(p.b) + " bends too tightly for a fillet or chamfer of this size: its surface would be " + std::to_string(p.off) + " off");
         for (size_t i = 0; i < p.rows.size(); i += std::max<size_t>(1, n / 4))
             for (const auto& [q, f] : {std::pair{p.rows[i].pa, p.a}, std::pair{p.rows[i].pb, p.b}}) {
                 const double bend = face(f).s->bend(), size = p.rows[i].size;

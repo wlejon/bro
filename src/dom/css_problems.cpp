@@ -75,7 +75,7 @@ bool checkInlineDeclaration(const Element* element, const std::string& property,
                  says(property, bare, problem, "the style of " + (element ? nameOf(element) : std::string("an element"))).c_str(),
                  line.empty() ? "" : "\n    at ", line.c_str());
     }
-    return problem != DeclarationProblem::BadValue;
+    return false;
 }
 
 }  // namespace bro::dom

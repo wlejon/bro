@@ -121,14 +121,28 @@ void toRequest(Host& h, const CallPtr& c) {
 }
 
 // ---- cookies ------------------------------------------------------------------
-// The app's page has an origin of its own, "app", and its cookies are the only
-// ones: requests carry none.
+// The app's pages have an origin of their own, "app", and its cookies are the
+// only ones: requests carry none. Each browser context has its own of them.
+
+// The jar of the context the call names, or of its page's.
+bool cookieJar(Host& h, const CallPtr& c, std::string& jar) {
+    const std::string context = c->str("browserContextId", h.contextOf(h.sessionOf(c)->targetId));
+    if (context == h.browserContext()) {
+        const bronze_host::CompartmentScope realm(h.engine().document());
+        jar = bronze_host::currentWebOrigin().key();
+        return true;
+    }
+    if (const std::string* folder = contextFolder(context)) return jar = *folder, true;
+    h.fail(c, kInvalidParams, "Failed to find browser context for id " + context);
+    return false;
+}
 
 void getCookies(Host& h, const CallPtr& c) {
-    const bronze_host::CompartmentScope realm(h.engine().document());
+    std::string jar;
+    if (!cookieJar(h, c, jar)) return;
     h.reply(c, object([&](JsonOut& j) {
         j.key("cookies").beginArray();
-        for (const bronze_host::CookieRecord& k : bronze_host::originCookies()) {
+        for (const bronze_host::CookieRecord& k : bronze_host::originCookies(jar)) {
             j.beginObject().key("name").string(k.name).key("value").string(k.value).key("domain").string("app");
             j.key("path").string(k.path).key("expires").raw(k.expires < 0 ? std::string("-1") : number(k.expires / 1000));
             j.key("size").integer(static_cast<int64_t>(k.name.size() + k.value.size())).key("httpOnly").boolean(false);
@@ -174,8 +188,9 @@ void setCookies(Host& h, const CallPtr& c) {
         for (const JsonValue& v : c->param("cookies").array)
             if (const char* why = read(v)) return h.fail(c, kInvalidParams, why);
     }
-    const bronze_host::CompartmentScope realm(h.engine().document());
-    for (const bronze_host::CookieRecord& k : made) bronze_host::putOriginCookie(k);
+    std::string jar;
+    if (!cookieJar(h, c, jar)) return;
+    for (const bronze_host::CookieRecord& k : made) bronze_host::putOriginCookie(jar, k);
     h.reply(c, one ? "{\"success\":true}" : "{}");
 }
 
@@ -183,11 +198,12 @@ void setCookies(Host& h, const CallPtr& c) {
 void deleteCookies(Host& h, const CallPtr& c) {
     const bool all = c->method != "Network.deleteCookies";
     const std::string name = c->str("name"), path = c->str("path");
-    const bronze_host::CompartmentScope realm(h.engine().document());
-    for (bronze_host::CookieRecord& k : bronze_host::originCookies()) {
+    std::string jar;
+    if (!cookieJar(h, c, jar)) return;
+    for (bronze_host::CookieRecord& k : bronze_host::originCookies(jar)) {
         if (!all && (k.name != name || (!path.empty() && k.path != path))) continue;
         k.expires = 0;
-        bronze_host::putOriginCookie(k);
+        bronze_host::putOriginCookie(jar, k);
     }
     h.reply(c);
 }
@@ -249,7 +265,7 @@ void registerNetworkMethods(Host& h) {
     h.on("Network.getResponseBody", getResponseBody);
     h.on("Network.getRequestPostData", toRequest);
     h.on("Network.setExtraHTTPHeaders", [](Host& h, const CallPtr& c) {
-        h.extraHeaders = object([&](JsonOut& j) {
+        h.networkAt[h.pageOf(c)].headers = object([&](JsonOut& j) {
             for (const auto& [name, value] : c->param("headers").object)
                 if (value.isString()) j.key(name).string(value.string);
         });
@@ -260,7 +276,7 @@ void registerNetworkMethods(Host& h) {
     h.on("Network.emulateNetworkConditions", [](Host& h, const CallPtr& c) {
         if (c->num("latency") > 0 || c->num("downloadThroughput", -1) > 0 || c->num("uploadThroughput", -1) > 0)
             return h.fail(c, kServerError, "bro can take the page offline, not slow its network");
-        h.offline = c->flag("offline");
+        h.networkAt[h.pageOf(c)].offline = c->flag("offline");
         h.syncAgents();
         h.reply(c);
     });

@@ -99,6 +99,7 @@ public:
     std::vector<TableRef> tables;
     std::vector<uint8_t> dateStyles;  // by cell format: 1 a date's, 2 a time's alone
     bool date1904 = false;
+    uint32_t links = 0;  // the other workbooks formulas may name: [1] to [links]
 
     uint32_t intern(std::string_view text);
     const std::string& text(uint32_t id) const { return texts_[id]; }
@@ -154,6 +155,10 @@ public:
     void sheetData(uint32_t s, std::string& out);
     std::string sharedStrings() const;
     size_t textCount() const { return order_.size(); }
+
+    /// The cell metadata (from 1) that marks a formula which spills; 0 for none.
+    uint32_t dynamic = 0;
+    bool spilled = false;  // one was written with it
 
 private:
     const Book& book_;
