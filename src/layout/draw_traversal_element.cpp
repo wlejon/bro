@@ -25,6 +25,7 @@
 #include "dom/text_node.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cctype>
 #include <optional>
 #include <sstream>
@@ -547,13 +548,16 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
                     }
                 } else if (listType == "disc" || listType == "circle" ||
                     listType == "square") {
-                    // Bullet centered on roughly half the x-height above the
-                    // baseline. Outside: right edge gap px left of the content
-                    // box. Inside: at the content-box left, within the space
-                    // layout reserved.
-                    float r = 3.0f;
-                    float cy = baselineY - am.ascent * 0.30f;
-                    float cx = outside ? (bx - gap - r) : (bx + r);
+                    // Blink's symbol (list_marker.cc), in whole pixels of the
+                    // rounded ascent, so that it grows with the font. Outside:
+                    // its left edge stands two thirds of the ascent and the
+                    // padding before the box. Inside: at the content-box left,
+                    // within the space layout reserved.
+                    const int ascent = static_cast<int>(std::lround(am.ascent));
+                    const int offset = ascent * 2 / 3;
+                    const float r = static_cast<float>((offset + 1) / 2) * 0.5f;
+                    const float cy = baselineY - static_cast<float>(ascent - 3 * (ascent - offset) / 2) + r;
+                    const float cx = (outside ? bx - gap - static_cast<float>(offset) : bx) + r;
                     if (listType == "disc") {
                         renderer_->drawCircle(cx, cy, r, mc, mc, 0);
                     } else if (listType == "circle") {
