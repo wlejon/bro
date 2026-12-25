@@ -74,14 +74,14 @@ bad.onerror = (e) => { failed = e; };
 assert(until(() => failed) && failed.message.includes('on purpose'), 'a script that throws is an error');
 
 // ---- `connect` as any other event of its global
-const events = script(`const log = [];
+const events = script(`const log = [], born = crypto.randomUUID();
 addEventListener('connect', () => log.push('once'), { once: true });
 const gone = new AbortController();
 addEventListener('connect', () => log.push('never'), { signal: gone.signal });
 gone.abort();
 onerror = (message) => { log.push('error ' + /thrown/.test(message)); return true; };
 onconnect = (e) => {
-    e.ports[0].onmessage = (m) => m.data === 'close' ? close() : e.ports[0].postMessage(log);
+    e.ports[0].onmessage = (m) => m.data === 'close' ? close() : e.ports[0].postMessage(m.data === 'who' ? born : log);
     log.push('on ' + (e.source === e.ports[0]) + ' ' + location.protocol);
     throw new Error('thrown');
 };`);
@@ -95,16 +95,18 @@ const secondHeard = listen(second.port);
 second.port.postMessage('');
 assert(until(() => secondHeard.length === 1) && secondHeard[0].length === 5, 'once was once: ' + secondHeard[0]);
 // One that closed itself takes no more: the next of its name is a new one.
+first.port.postMessage('who');
+assert(until(() => firstHeard.length === 2), 'it says which it is');
 first.port.postMessage('close');
 let fresh = null;
 assert(until(() => {
     // (What reaches the old one as it closes is never answered.)
-    if (!fresh || (fresh.heard.length ? fresh.heard[0].length !== 3 : performance.now() - fresh.at > 1000)) {
+    if (!fresh || (fresh.heard.length ? fresh.heard[0] === firstHeard[1] : performance.now() - fresh.at > 1000)) {
         const port = new SharedWorker(events, 'events').port;
         fresh = { heard: listen(port), at: performance.now() };
-        port.postMessage('');
+        port.postMessage('who');
     }
-    return fresh.heard.length && fresh.heard[0].length === 3;
+    return fresh.heard.length && fresh.heard[0] !== firstHeard[1];
 }), 'a new worker after close()');
 
 // ---- locks, held against the worker

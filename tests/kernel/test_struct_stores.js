@@ -57,6 +57,8 @@ if (!bro.kernel.available) {
     kFast.exportNative('bro.__testMixNative');
     const dynRes = eval('bro.__testMixNative(10.0, 20.0, 0.3)');
     assert(Math.abs(dynRes - 13.0) < 1e-5, 'exportNative result accurate via eval: ' + dynRes);
+    const byValue = bro['__testMix' + 'Native'];
+    assert(typeof byValue === 'function' && Math.abs(byValue(10, 20, 0.3) - 13) < 1e-5, 'and it is a function of the object it is named on');
     let dupThrew = false;
     try {
         kFast.exportNative('bro.__testMixNative');

@@ -503,6 +503,8 @@ if (bro.kernel.gpu) {
 // Point/store/helper kernels can also be exported as direct Bronze native
 // functions via JIT trampolines (callable from subsequent scripts / eval / new Function):
 //   kernel.exportNative('bro.myFastFn')
+// Written out like that it is the native itself. The object it is named on (here `bro`)
+// also gets a function of that name, for a program that comes to it another way.
 //
 // `.bk` files can also be imported directly as ES modules (registering transitive
 // dependencies and exporting `__source`, entry kernels via `.kernel()`, and `pub fn` via `.fn()`):
