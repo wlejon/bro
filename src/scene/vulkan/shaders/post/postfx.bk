@@ -265,28 +265,9 @@ fn sharpened(tex: sampler2d<vec4<f32>>, px: vec2<i32>, exposure: f32, amount: f3
     return c / ((1.0 - max(c.x, max(c.y, c.z))) * exposure);
 }
 
-@fragment fn tonemap_frag(
-    @location(0) in_uv: vec2<f32>,
-    @binding(0, 0) tex_hdr: sampler2d<vec4<f32>>,
-    @binding(0, 1) tex_bloom: sampler2d<vec4<f32>>,
-    @binding(0, 2) tex_lut: sampler3d<vec4<f32>>,
-    @binding(0, 3) exposure_state: read_buffer<vec4<f32>>,
-    u: TonemapPush
-) {
-    let src = tex_hdr.sample(in_uv);
-    if (u.tonemap_mode == 3) {
-        set_frag_output(0, vec4<f32>(clamp(src.xyz, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0));
-        return;
-    }
-    var c: vec3<f32> = src.xyz;
-    if (u.sharpen > 0.0 && exposure_state[0].z > 0.0) {
-        let fc = frag_coord().xy;
-        c = sharpened(tex_hdr, vec2<i32>(fc.x as i32, fc.y as i32), exposure_state[0].z, u.sharpen);
-    }
-    if (u.bloom_intensity > 0.0) {
-        c += tex_bloom.sample(in_uv).xyz * u.bloom_intensity;
-    }
-    c *= exposure_state[0].z * vec3<f32>(u.white_r, u.white_g, u.white_b);
+// Exposed light as it is shown: the rods' sight, the curve, the display's gamma, the look.
+fn shown(light: vec3<f32>, tex_lut: sampler3d<vec4<f32>>, u: TonemapPush) -> vec3<f32> {
+    var c: vec3<f32> = light;
     if (u.night > 0.0) {
         c = night_vision(c, u.night);
     }
@@ -309,7 +290,60 @@ fn sharpened(tex: sampler2d<vec4<f32>>, px: vec2<i32>, exposure: f32, amount: f3
     }
     c = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
     if (u.hdr > 0.0) {
-        set_frag_output(0, vec4<f32>(to_hdr(c, exposed, u.gamma, u.tonemap_mode), src.w));
+        c = to_hdr(c, exposed, u.gamma, u.tonemap_mode);
+    }
+    return c;
+}
+
+@fragment fn tonemap_frag(
+    @location(0) in_uv: vec2<f32>,
+    @binding(0, 0) tex_hdr: sampler2d<vec4<f32>>,
+    @binding(0, 1) tex_bloom: sampler2d<vec4<f32>>,
+    @binding(0, 2) tex_lut: sampler3d<vec4<f32>>,
+    @binding(0, 3) exposure_state: read_buffer<vec4<f32>>,
+    u: TonemapPush
+) {
+    let src = tex_hdr.sample(in_uv);
+    if (u.tonemap_mode == 3) {
+        set_frag_output(0, vec4<f32>(clamp(src.xyz, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0));
+        return;
+    }
+    var c: vec3<f32> = src.xyz;
+    let cover = clamp(src.w, 0.0, 1.0);
+    if (u.sharpen > 0.0 && exposure_state[0].z > 0.0 && cover >= 1.0) {
+        let fc = frag_coord().xy;
+        c = sharpened(tex_hdr, vec2<i32>(fc.x as i32, fc.y as i32), exposure_state[0].z, u.sharpen);
+    }
+    var glow: vec3<f32> = vec3<f32>(0.0);
+    if (u.bloom_intensity > 0.0) {
+        glow = tex_bloom.sample(in_uv).xyz * u.bloom_intensity;
+    }
+    let gain = exposure_state[0].z * vec3<f32>(u.white_r, u.white_g, u.white_b);
+    if (cover >= 1.0) {
+        c = shown((c + glow) * gain, tex_lut, u);
+    } else {
+        // Where the page shows through (a silhouette's edge, glass over nothing),
+        // the light is what covers it times how much it covers. The curve is of
+        // the surface, and the cover comes after it: of the two multiplied it
+        // would lift an edge to white. Light far above what such a cover could
+        // send (sparks, a glare, which cover little or nothing) is shown as
+        // light alone.
+        c *= gain;
+        glow *= gain;
+        let most = 2.0 / (1.0 - cover) * cover;
+        let own = min(1.0, most / max(max(c.x, max(c.y, c.z)), 1e-6));
+        let beside = c * (1.0 - own) + glow;
+        var out: vec3<f32> = vec3<f32>(0.0);
+        if (cover > 0.0) {
+            out = shown(c * (own / cover) + glow, tex_lut, u) * cover;
+        }
+        if (max(beside.x, max(beside.y, beside.z)) > 0.0) {
+            out += shown(beside, tex_lut, u) * (1.0 - cover);
+        }
+        c = out;
+    }
+    if (u.hdr > 0.0) {
+        set_frag_output(0, vec4<f32>(c, src.w));
         return;
     }
     if (u.dither > 0.0) {

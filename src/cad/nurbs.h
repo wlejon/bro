@@ -46,10 +46,17 @@ struct NurbsSurface {
     V2 nearest(V3 p, const V3* way) const;
     /// The same, begun at a place that is known to be close by.
     V2 nearest(V3 p, V2 from) const;
-    bool closedU() const;
-    bool closedV() const;
+    /// Whether it comes round to where it began, to within `gap`.
+    bool closedU(double gap = kTol) const;
+    bool closedV(double gap = kTol) const;
     /// Works out what `nearest` starts from. Call once when made.
     void prepare();
+    /// Known once prepared: it goes all the way round, though its ends may be a hair
+    /// apart, as they are where it was laid beside another.
+    bool roundU() const { return roundU_; }
+    bool roundV() const { return roundV_; }
+    /// The same surface elsewhere, prepared.
+    NurbsSurface moved(const Motion& m) const;
     void reverseU();
     /// How far it may be from the surface that it was laid along.
     double off = 0;

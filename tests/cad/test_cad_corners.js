@@ -60,8 +60,12 @@ const attempt = (what, f) => {
         assert(false, `${what}: ${e && e.message}`);
     }
 };
-throws(() => cube.fillet('all', 2).shell(0.5), 'the faces no longer meet', 'a rounded cube is not hollowed');
-throws(() => cube.fillet('all', 2).shell(0.5, { outward: true }), 'the faces no longer meet', 'nor walled round');
+{
+    // `a` wide, rounded all over by `r`.
+    const rounded = (a, r) => a ** 3 - 8 * r ** 3 * (1 - Math.PI / 6) - 12 * (a - 2 * r) * r * r * (1 - Math.PI / 4), q = cube.fillet('all', 2);
+    attempt('a rounded cube, hollowed', () => near(good(q.shell(0.5), 'a rounded cube, hollowed').volume, rounded(10, 2) - rounded(9, 1.5), 1e-6, 'a rounded cube, hollowed'));
+    attempt('walled round', () => near(good(q.shell(0.5, { outward: true }), 'walled round').volume, rounded(11, 2.5) - rounded(10, 2), 1e-6, 'walled round'));
+}
 
 // Through three circles alike: a spline that is a cylinder.
 const tube = good(c.loft([0, 10, 20].map((offset) => ({ outline: c.circle(10), offset })), { name: 'tube' }), 'loft');
@@ -95,7 +99,11 @@ throws(() => cross.subtract(c.cylinder(4, 100, { axis: 'y', at: [10, -50, 26] })
 // ---- STEP there and back ----
 
 const kinds = (s) => s.faces().map((f) => f.type).sort().join(), names = (s) => s.faces().map((f) => [...f.tags].sort().join()).sort().join('|');
-for (const name of ['hollow cube', 'cube in a skin', 'loft']) {
+attempt('more to read back', () => Object.assign(made, {
+    'rounded cube, hollow': cube.fillet('all', 2).shell(0.5), 'slotted plate, rounded': slot, 'hollow loft': tube.shell(1), 'open loft': tube.shell(1, { open: '>z' }),
+    'wider loft': tube.offsetFaces({ type: 'spline' }, 1), 'thin vase': vase.shell(0.8, { open: '>z' }),
+}));
+for (const name of ['hollow cube', 'cube in a skin', 'loft', 'rounded cube, hollow', 'slotted plate, rounded', 'hollow loft', 'open loft', 'wider loft', 'thin vase']) {
     const s = made[name];
     if (!s) continue;  // told of above
     const r = c.read(c.encode({ [name]: s }, 'step'));
@@ -106,12 +114,17 @@ for (const name of ['hollow cube', 'cube in a skin', 'loft']) {
     assert(r.parts[0].name === name, `${name} is called ${r.parts[0].name}`);
     assert(kinds(b) === kinds(s), `${name}'s faces: ${kinds(b)}, not ${kinds(s)}`);
     assert(names(b) === names(s), `${name}'s names: ${names(b)}, not ${names(s)}`);
-    near(b.volume, s.volume, 1e-4 * s.volume, `${name}'s volume`);
+    near(b.volume, s.volume, 1e-4 * Math.max(s.volume, 2 * s.area), `${name}'s volume`);  // a wall is as good as its two sides
 }
 
-// Colours are written in an assembly where one solid has two of them.
+// Colours go with an assembly where one solid has two of them, there and back.
 const red = [0.8, 0.1, 0], blue = [0, 0.25, 1];
 const asm = c.assembly('pair').add('left', cube, { color: red }).add('right', cube, { at: [30, 0, 0], color: blue }).add('again', cube, { at: [60, 0, 0], color: red }).add('bare', tube, { at: [0, 40, 0] });
 const once = c.encode(asm, 'step', { schema: 'AP242' });
 assert(once.split('MANIFOLD_SOLID_BREP(').length === 4, 'the cube is written once in each colour, and the tube once');
 assert(once.split('STYLED_ITEM(').length === 3,'two solids have a colour, and the tube none');
+{
+    const got = Object.fromEntries(c.read(once).parts.map((p) => [p.name, p.color]));
+    for (const [name, want] of Object.entries({ left: red, right: blue, again: red })) assert(got[name] && want.every((v, i) => Math.abs(got[name][i] - v) < 1 / 255), `${name} is ${got[name]}, not ${want}`);
+    assert('bare' in got && got.bare === undefined, `the tube has no colour: ${got.bare}`);
+}

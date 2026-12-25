@@ -2289,6 +2289,7 @@ declare class CadSolid {
   overhangs(...args: any[]): any;
   reach(...args: any[]): any;
   rotate(...args: any[]): any;
+  sameAs(...args: any[]): any;
   scale(...args: any[]): any;
   section(...args: any[]): any;
   shell(...args: any[]): any;

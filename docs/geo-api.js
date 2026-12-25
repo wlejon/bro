@@ -381,9 +381,11 @@ bro.geo.graticule = function(options) {};
 
 /**
  * Those of the labels that fit without overlap, and where: `x` and `y` are the
- * middle of the text, for textAlign 'center' and textBaseline 'middle'.
+ * middle of the text, for textAlign 'center' and textBaseline 'middle'. Outside
+ * `bounds` there are none; with `cut` a label that nowhere fits within them may
+ * run over their edge.
  * @param {Array<GeoLabel>} labels
- * @param {{context?: CanvasRenderingContext2D, bounds?: GeoBox, padding?: number, spots?: Array<string>, avoid?: Array<GeoBox>}} [options]
+ * @param {{context?: CanvasRenderingContext2D, bounds?: GeoBox, cut?: boolean, padding?: number, spots?: Array<string>, avoid?: Array<GeoBox>}} [options]
  * @returns {Array<{index: number, label: GeoLabel, x: number, y: number, width: number, height: number, spot: string}>}
  */
 bro.geo.placeLabels = function(labels, options) {};

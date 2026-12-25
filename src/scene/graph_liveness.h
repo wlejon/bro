@@ -16,6 +16,7 @@
 // binding layer already uses keeps working (see scene_bindings_internal.h).
 
 #include <cstdint>
+#include <memory>
 
 namespace bro::scene {
 
@@ -24,6 +25,16 @@ class SceneGraph;
 struct GraphLivenessToken {
     SceneGraph* graph = nullptr;
     uint64_t destroyGeneration = 1;
+    /// How often a script took hold of the graph or one of its nodes (reach):
+    /// while it does not grow, no script changed the scene (SceneStillness).
+    uint64_t reached = 0;
 };
+
+/// The token, for a script's call on the graph: lock(), counted.
+inline std::shared_ptr<GraphLivenessToken> reach(const std::weak_ptr<GraphLivenessToken>& token) {
+    auto t = token.lock();
+    if (t) ++t->reached;
+    return t;
+}
 
 } // namespace bro::scene

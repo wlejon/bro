@@ -5,6 +5,7 @@
 #include "scene/nodes/shared_geometry.h"
 #include "scene/scene_node.h"
 #include "scene/scene_renderer.h"
+#include "scene/scene_stillness.h"
 
 #include <algorithm>
 #include <array>
@@ -172,7 +173,7 @@ public:
     // --- Rendering ---
 
     /// Set the canvas scene this graph renders into.
-    void setCanvasScene(canvas::CanvasScene* scene) { canvasScene_ = scene; }
+    void setCanvasScene(canvas::CanvasScene* scene) { canvasScene_ = scene, clearedLayer_ = nullptr; }
     canvas::CanvasScene* canvasScene() const { return canvasScene_; }
 
     /// Moving the graph to another canvas element, or parking it on none
@@ -211,6 +212,9 @@ public:
     /// Hold), so a capture in a window is the one headless takes. Drawn again
     /// when it had more blended surface than there was room for.
     void renderForRead();
+    /// The same after a render as before it only while the picture is
+    /// (scene_stillness.h): what the compositor keys the scene's layer by.
+    uint64_t pictureGeneration() const { return stillness_.generation(); }
 
     /// Returns true if any MeshNodes were rendered this frame.
     bool hasMeshContent() const { return renderer_.hasMeshContent(); }
@@ -737,6 +741,8 @@ private:
     std::vector<uint32_t> tweenIdScratch_;
 
     canvas::CanvasScene* canvasScene_ = nullptr;
+    canvas::CanvasScene* clearedLayer_ = nullptr;   // the canvas whose 2D layer is known to be empty
+    std::vector<SceneNode*> flatScratch_;           // the 2D nodes one render draws
     CanvasRebinder rebinder_;
     bool parked_ = false;
     bool keepAlive_ = false;
@@ -791,6 +797,11 @@ private:
     std::vector<ScreenHtml> screenHtml_;
     std::shared_ptr<const htmlayout::css::Stylesheet> htmlSheet_;
     uint64_t htmlSheetGeneration_ = 0;
+
+    // Whether the render just drawn may show something new (scene_graph_still.cpp).
+    void noteStillness();
+    SceneStillness stillness_;
+    uint64_t reachedAtRender_ = 0;
 
     // Scene-as-texture liveness token (lazily created; see
     // outputTextureSource()). Consumers hold weak_ptrs only.

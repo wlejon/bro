@@ -122,7 +122,7 @@ Value js_tapeBindSceneNode(Value self, std::span<const Value> args) {
             const auto& p = node->position();
             init = {p.x, p.y, p.z};
             pullImpl = [tok, nodeId](brotensor::Tensor* t) {
-                auto tk = tok.lock();
+                auto tk = scene::reach(tok);
                 if (!tk || !tk->graph) return;
                 if (auto* n = tk->graph->resolveNode(nodeId)) {
                     float v[3] = {n->position().x, n->position().y, n->position().z};
@@ -130,7 +130,7 @@ Value js_tapeBindSceneNode(Value self, std::span<const Value> args) {
                 }
             };
             pushImpl = [tok, nodeId](brotensor::Tensor* t) {
-                auto tk = tok.lock();
+                auto tk = scene::reach(tok);
                 if (!tk || !tk->graph) return;
                 if (auto* n = tk->graph->resolveNode(nodeId)) {
                     float v[3] = {}; readTensorFloats(t, v, 3);
@@ -142,7 +142,7 @@ Value js_tapeBindSceneNode(Value self, std::span<const Value> args) {
             const auto& r = node->rotationEuler();
             init = {r.x, r.y, r.z};
             pullImpl = [tok, nodeId](brotensor::Tensor* t) {
-                auto tk = tok.lock();
+                auto tk = scene::reach(tok);
                 if (!tk || !tk->graph) return;
                 if (auto* n = tk->graph->resolveNode(nodeId)) {
                     float v[3] = {n->rotationEuler().x, n->rotationEuler().y, n->rotationEuler().z};
@@ -150,7 +150,7 @@ Value js_tapeBindSceneNode(Value self, std::span<const Value> args) {
                 }
             };
             pushImpl = [tok, nodeId](brotensor::Tensor* t) {
-                auto tk = tok.lock();
+                auto tk = scene::reach(tok);
                 if (!tk || !tk->graph) return;
                 if (auto* n = tk->graph->resolveNode(nodeId)) {
                     float v[3] = {}; readTensorFloats(t, v, 3);
@@ -162,7 +162,7 @@ Value js_tapeBindSceneNode(Value self, std::span<const Value> args) {
             const auto& s = node->scale();
             init = {s.x, s.y, s.z};
             pullImpl = [tok, nodeId](brotensor::Tensor* t) {
-                auto tk = tok.lock();
+                auto tk = scene::reach(tok);
                 if (!tk || !tk->graph) return;
                 if (auto* n = tk->graph->resolveNode(nodeId)) {
                     float v[3] = {n->scale().x, n->scale().y, n->scale().z};
@@ -170,7 +170,7 @@ Value js_tapeBindSceneNode(Value self, std::span<const Value> args) {
                 }
             };
             pushImpl = [tok, nodeId](brotensor::Tensor* t) {
-                auto tk = tok.lock();
+                auto tk = scene::reach(tok);
                 if (!tk || !tk->graph) return;
                 if (auto* n = tk->graph->resolveNode(nodeId)) {
                     float v[3] = {}; readTensorFloats(t, v, 3);
@@ -185,7 +185,7 @@ Value js_tapeBindSceneNode(Value self, std::span<const Value> args) {
                 auto* mn = static_cast<scene::MeshNode*>(node);
                 init = {mn->color()[0], mn->color()[1], mn->color()[2]};
                 pullImpl = [tok, nodeId](brotensor::Tensor* t) {
-                    auto tk = tok.lock();
+                    auto tk = scene::reach(tok);
                     if (!tk || !tk->graph) return;
                     if (auto* n = tk->graph->resolveNode(nodeId); n && n->type() == scene::SceneNode::Type::Mesh) {
                         auto* m = static_cast<scene::MeshNode*>(n);
@@ -194,7 +194,7 @@ Value js_tapeBindSceneNode(Value self, std::span<const Value> args) {
                     }
                 };
                 pushImpl = [tok, nodeId](brotensor::Tensor* t) {
-                    auto tk = tok.lock();
+                    auto tk = scene::reach(tok);
                     if (!tk || !tk->graph) return;
                     if (auto* n = tk->graph->resolveNode(nodeId); n && n->type() == scene::SceneNode::Type::Mesh) {
                         auto* m = static_cast<scene::MeshNode*>(n);
@@ -208,7 +208,7 @@ Value js_tapeBindSceneNode(Value self, std::span<const Value> args) {
                 auto* ln = static_cast<scene::LightNode*>(node);
                 init = {ln->color().x, ln->color().y, ln->color().z};
                 pullImpl = [tok, nodeId](brotensor::Tensor* t) {
-                    auto tk = tok.lock();
+                    auto tk = scene::reach(tok);
                     if (!tk || !tk->graph) return;
                     if (auto* n = tk->graph->resolveNode(nodeId); n && n->type() == scene::SceneNode::Type::Light) {
                         auto* l = static_cast<scene::LightNode*>(n);
@@ -217,7 +217,7 @@ Value js_tapeBindSceneNode(Value self, std::span<const Value> args) {
                     }
                 };
                 pushImpl = [tok, nodeId](brotensor::Tensor* t) {
-                    auto tk = tok.lock();
+                    auto tk = scene::reach(tok);
                     if (!tk || !tk->graph) return;
                     if (auto* n = tk->graph->resolveNode(nodeId); n && n->type() == scene::SceneNode::Type::Light) {
                         auto* l = static_cast<scene::LightNode*>(n);
@@ -239,7 +239,7 @@ Value js_tapeBindSceneNode(Value self, std::span<const Value> args) {
             float v0 = (prop == "roughness") ? mn->roughness() : (prop == "metallic" ? mn->metallic() : mn->emissive());
             init = {v0};
             pullImpl = [tok, nodeId, prop](brotensor::Tensor* t) {
-                auto tk = tok.lock();
+                auto tk = scene::reach(tok);
                 if (!tk || !tk->graph) return;
                 if (auto* n = tk->graph->resolveNode(nodeId); n && n->type() == scene::SceneNode::Type::Mesh) {
                     auto* m = static_cast<scene::MeshNode*>(n);
@@ -248,7 +248,7 @@ Value js_tapeBindSceneNode(Value self, std::span<const Value> args) {
                 }
             };
             pushImpl = [tok, nodeId, prop](brotensor::Tensor* t) {
-                auto tk = tok.lock();
+                auto tk = scene::reach(tok);
                 if (!tk || !tk->graph) return;
                 if (auto* n = tk->graph->resolveNode(nodeId); n && n->type() == scene::SceneNode::Type::Mesh) {
                     auto* m = static_cast<scene::MeshNode*>(n);
@@ -267,7 +267,7 @@ Value js_tapeBindSceneNode(Value self, std::span<const Value> args) {
             rows = 1; cols = 3;
             init = {ln->direction().x, ln->direction().y, ln->direction().z};
             pullImpl = [tok, nodeId](brotensor::Tensor* t) {
-                auto tk = tok.lock();
+                auto tk = scene::reach(tok);
                 if (!tk || !tk->graph) return;
                 if (auto* n = tk->graph->resolveNode(nodeId); n && n->type() == scene::SceneNode::Type::Light) {
                     auto* l = static_cast<scene::LightNode*>(n);
@@ -276,7 +276,7 @@ Value js_tapeBindSceneNode(Value self, std::span<const Value> args) {
                 }
             };
             pushImpl = [tok, nodeId](brotensor::Tensor* t) {
-                auto tk = tok.lock();
+                auto tk = scene::reach(tok);
                 if (!tk || !tk->graph) return;
                 if (auto* n = tk->graph->resolveNode(nodeId); n && n->type() == scene::SceneNode::Type::Light) {
                     auto* l = static_cast<scene::LightNode*>(n);
@@ -292,7 +292,7 @@ Value js_tapeBindSceneNode(Value self, std::span<const Value> args) {
             rows = 1; cols = 1;
             init = {ln->intensity()};
             pullImpl = [tok, nodeId](brotensor::Tensor* t) {
-                auto tk = tok.lock();
+                auto tk = scene::reach(tok);
                 if (!tk || !tk->graph) return;
                 if (auto* n = tk->graph->resolveNode(nodeId); n && n->type() == scene::SceneNode::Type::Light) {
                     float v = static_cast<scene::LightNode*>(n)->intensity();
@@ -300,7 +300,7 @@ Value js_tapeBindSceneNode(Value self, std::span<const Value> args) {
                 }
             };
             pushImpl = [tok, nodeId](brotensor::Tensor* t) {
-                auto tk = tok.lock();
+                auto tk = scene::reach(tok);
                 if (!tk || !tk->graph) return;
                 if (auto* n = tk->graph->resolveNode(nodeId); n && n->type() == scene::SceneNode::Type::Light) {
                     float v = 0.0f; readTensorFloats(t, &v, 1);
@@ -317,7 +317,7 @@ Value js_tapeBindSceneNode(Value self, std::span<const Value> args) {
             rows = 1; cols = 1;
             init = {cn->fovRadians()};
             pullImpl = [tok, nodeId](brotensor::Tensor* t) {
-                auto tk = tok.lock();
+                auto tk = scene::reach(tok);
                 if (!tk || !tk->graph) return;
                 if (auto* n = tk->graph->resolveNode(nodeId); n && n->type() == scene::SceneNode::Type::Camera) {
                     float v = static_cast<scene::CameraNode*>(n)->fovRadians();
@@ -325,7 +325,7 @@ Value js_tapeBindSceneNode(Value self, std::span<const Value> args) {
                 }
             };
             pushImpl = [tok, nodeId](brotensor::Tensor* t) {
-                auto tk = tok.lock();
+                auto tk = scene::reach(tok);
                 if (!tk || !tk->graph) return;
                 if (auto* n = tk->graph->resolveNode(nodeId); n && n->type() == scene::SceneNode::Type::Camera) {
                     float v = 1.0f; readTensorFloats(t, &v, 1);

@@ -219,9 +219,11 @@ fn not_lit() -> gbuffer::Lit {
     return gbuffer::Lit { color: vec4<f32>(0.0, 0.0, 0.0, -1.0), own: vec4<f32>(0.0, 0.0, 0.0, -1.0) };
 }
 
-// A FINAL pixel's colour stands as it is, and is all its own light.
+// A FINAL pixel's colour stands as it is, and is all its own light. It covers
+// its pixel, as any surface here does: its alpha has cut it by now (or is 0,
+// for one SSR leaves alone).
 fn final_lit(g0: vec4<f32>) -> gbuffer::Lit {
-    return gbuffer::Lit { color: g0, own: vec4<f32>(g0.xyz, -1.0) };
+    return gbuffer::Lit { color: vec4<f32>(g0.xyz, select(g0.w > 0.0, 1.0, 0.0)), own: vec4<f32>(g0.xyz, -1.0) };
 }
 
 // The pixel's surface (single-sample).

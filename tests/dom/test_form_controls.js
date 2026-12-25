@@ -38,4 +38,12 @@ const seen = []; for (let i = 0; i < 9; i++) { press('Tab'); seen.push(document.
 is(seen, 'o,n,b,c,i,l,m,far,o', 'Tab\'s order'); press('Tab', { shiftKey: true }); is(document.activeElement.id, 'far', 'and back');
 assert($('#far').getBoundingClientRect().bottom <= innerHeight, 'what it goes to is in view');
 $('#d').focus(); press('Tab'); is(document.activeElement.id, 'i', 'from something no stop itself');
+
+// A field filled and focused as it is made owes no change until something is typed.
+for (const tag of ['input', 'textarea']) {
+    S('', '<button id=x>x</button>');
+    const field = document.createElement(tag), told = []; field.value = 'as it was'; field.addEventListener('change', () => told.push(field.value));
+    document.body.append(field); field.focus(); field.select(); $('#x').focus(); is(told, '', tag + ' left as it was');
+    field.focus(); field.select(); textInput('new'); $('#x').focus(); is(told, 'new', tag + ' typed in');
+}
 console.log('form controls ok');

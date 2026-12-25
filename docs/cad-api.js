@@ -43,17 +43,8 @@
  *    proud fillet does when its radius is no more than the wall within it: shell
  *    first and fillet then. Also when a spline face is bent more tightly than the
  *    distance, for a thread's faces, and for some solids with a rolled fillet: a
- *    cylinder with a branch filleted on to it is not hollowed, nor is a box with
- *    all its edges rounded: shell first and round after.
- *
- * What `bro.cad.read` does not bring back from a STEP file that `bro.cad` wrote:
- *  - A loft that was hollowed, closed or with an open end, comes back filled, as a
- *    mesh that is not `exact`, and `warnings` does not tell of it. Compare `volume`
- *    and look at `check()`.
- *  - A loft whose side was moved by `offsetFaces` is left out, and `warnings` says so.
- *  - A plate with a slot and all its edges filleted comes back in several lumps, with
- *    other faces and some without names; `check()` tells of it.
- *  - Colours: they are in the file, but `color` is undefined.
+ *    cylinder with a branch filleted on to it is not hollowed: shell first and round
+ *    after.
  *
  * @example
  *   // A bracket: a plate, a boss, a hole for an M6 screw at each corner, a bore.
@@ -303,6 +294,8 @@ class CadSolid {
   interference(other) {}
   /** @param {CadPoint} point @returns {boolean} */
   contains(point) {}
+  /** Whether the other is the same solid in the same place, but for the names of its faces: one that was given names, or moved away and back. Quick, for it measures nothing; one made in another way is not found the same. @param {CadSolid} other @returns {boolean} */
+  sameAs(other) {}
   /** For a mould opened along `pull`: each face's angles to it, its draft, and the share that neither half lets go. `ok` with `min` degrees (1) and no undercut. @param {CadDirection} [pull='z'] @param {{min?: number}} [options] @returns {Array<{face: number, tags: Array<string>, min: number, max: number, draft: number, undercut: number, ok: boolean}>} */
   draftAngles(pull, options) {}
   /** Faces that hang over more than `angle` from upright, printed as it stands. For flat ones, the widest gap bridged between two supports and the furthest reach held at one side alone. `ok`: a bridge of `bridge` (10) or less. @param {{up?: CadDirection, angle?: number, bridge?: number}} [options] @returns {Array<{face: number, tags: Array<string>, area: number, angle: number, at: CadPoint, bridge: number, cantilever: number, ok: boolean}>} */

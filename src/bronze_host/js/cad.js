@@ -732,6 +732,7 @@
     });
     method('interference', function (other) { return N.clash(this, solidOf(other)); });
     method('contains', function (p) { return N.inside(this, p); });
+    method('sameAs', function (other) { return N.same(this, solidOf(other)); });
     method('draftAngles', function (pull, options) {
         const min = num(options && options.min, 1), all = known(this).faces;
         return N.pulled(this, direction(pull || 'z')).map((r) => {

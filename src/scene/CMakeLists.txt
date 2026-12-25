@@ -108,6 +108,7 @@ add_library(bro_scene STATIC
     scene_node.cpp
     scene_graph.cpp
     scene_graph_html.cpp
+    scene_graph_still.cpp
     scene_renderer.cpp
     camera_comfort.cpp
     quality_override.cpp

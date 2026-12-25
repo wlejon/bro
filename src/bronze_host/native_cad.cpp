@@ -296,6 +296,8 @@ Value insideFn(Value, std::span<const Value> a) {
     return ev::fromBool(s.tree(1e-4 * s.b.scale()).inside({p[0], p[1], p[2]}));
 }
 
+Value sameFn(Value, std::span<const Value> a) { return ev::fromBool(cad::sameShape(cadSolidAt(a, 0).b, cadSolidAt(a, 1).b, 1e-7)); }
+
 // What keeps the mesh from bounding a solid, or "".
 Value closedFn(Value, std::span<const Value> a) {
     try {
@@ -309,6 +311,9 @@ Value closedFn(Value, std::span<const Value> a) {
 }  // namespace
 
 Value makeCadSolid(Body b) { return g_solidClass.createInstance(std::make_unique<CadSolid>(std::move(b))); }
+Value makeCadSolid(Body b, const CadSolid& like, const cad::Motion& m) {
+    return g_solidClass.createInstance(std::make_unique<CadSolid>(std::move(b), like, m));
+}
 
 CadSolid& cadSolidAt(std::span<const Value> a, size_t i) {
     auto* p = hasArg(a, i) && ev::isObject(a[i]) ? static_cast<CadSolid*>(g_solidClass.unwrap(a[i])) : nullptr;
@@ -446,6 +451,7 @@ void installCadModule() {
     b.def("overhangs", 3, overhangsFn);
     b.def("reached", 4, reachedFn);
     b.def("inside", 2, insideFn);
+    b.def("same", 2, sameFn);
     b.def("closed", 1, closedFn);
     installCadMake(b);
     installCadFiles(b);

@@ -16,10 +16,19 @@
 
 namespace bro::scene {
 
+inline std::atomic<uint64_t>& resourceGenerationCounter() {
+    static std::atomic<uint64_t> counter{0};
+    return counter;
+}
+
 /// A fresh, never-before-returned generation (never 0).
 inline uint64_t nextResourceGeneration() {
-    static std::atomic<uint64_t> counter{0};
-    return counter.fetch_add(1, std::memory_order_relaxed) + 1;
+    return resourceGenerationCounter().fetch_add(1, std::memory_order_relaxed) + 1;
+}
+
+/// The newest one given out: the same twice, and no image changed between.
+inline uint64_t latestResourceGeneration() {
+    return resourceGenerationCounter().load(std::memory_order_relaxed);
 }
 
 struct NodeTexture {

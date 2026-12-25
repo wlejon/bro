@@ -131,16 +131,18 @@ Value movedFn(Value, std::span<const Value> a) {
     const auto v = cadNumbersAt(a, 1, 12);
     cad::Motion m;
     m.x = v3(v, 0), m.y = v3(v, 3), m.z = v3(v, 6), m.t = v3(v, 9);
-    return makeCadSolid(cad::moved(cadSolidAt(a, 0).b, m));
+    const CadSolid& s = cadSolidAt(a, 0);
+    return makeCadSolid(cad::moved(s.b, m), s, m);
 }
 Value lumpsFn(Value, std::span<const Value> a) {
     auto l = cad::lumps(cadSolidAt(a, 0).b);
     return hostArrayOf(l.size(), [&](size_t i) -> Value { return makeCadSolid(std::move(l[i])); });
 }
 Value taggedFn(Value, std::span<const Value> a) {
-    Body b = cadSolidAt(a, 0).b;
+    const CadSolid& s = cadSolidAt(a, 0);
+    Body b = s.b;
     b.tag(cadTextAt(a, 1));
-    return makeCadSolid(std::move(b));
+    return makeCadSolid(std::move(b), s, {});
 }
 
 // blend(solid, edges, round, r or width, other width, along what goes on)

@@ -22,6 +22,17 @@ function waitFor(pred, what, ms) {
     return false;
 }
 
+/// The child says its size when it reads a byte, and a new size may reach it
+/// after the byte does: so it is asked again until it says the one meant.
+function askUntil(t, size) {
+    let asked = -Infinity;
+    waitFor(() => {
+        if (t.screenText().includes(size)) return true;
+        if (Date.now() - asked > 500) { asked = Date.now(); t.write('x'); }
+        return false;
+    }, 'the child to see ' + size);
+}
+
 assert(bro.terminal && bro.terminal.available, '<terminal> is available');
 
 if (!fs.existsSync(CHILD)) {
@@ -56,8 +67,7 @@ if (!fs.existsSync(CHILD)) {
     const last = resizes[resizes.length - 1];
     assert(last && last.cols === 60 && last.rows === 15, 'resize detail ' + JSON.stringify(last));
 
-    t.write('x');
-    waitFor(() => t.screenText().includes('SIZE 15x60'), 'the child to see 15x60, ' + JSON.stringify(t.screenText()));
+    askUntil(t, 'SIZE 15x60');
 
     // Narrower again, through a class change.
     const style = document.createElement('style');
@@ -68,8 +78,7 @@ if (!fs.existsSync(CHILD)) {
     advanceTime(16);
     advanceTime(16);
     assert(t.cols === 30, 'a stylesheet change resizes too: ' + t.cols);
-    t.write('x');
-    waitFor(() => t.screenText().includes('SIZE 15x30'), 'the child to see 15x30, ' + JSON.stringify(t.screenText()));
+    askUntil(t, 'SIZE 15x30');
 
     t.write('q');
     waitFor(() => !t.running, 'the child to exit');
