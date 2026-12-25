@@ -479,41 +479,6 @@ void decorateCanvasProto(ObjectBuilder& b) {
                    return ev::undefined();
                });
 
-    b.accessor("clientWidth",
-               [](Value self, std::span<const Value>) {
-                   dom::Element* el = hostElementOf(self);
-                   CanvasState* cs = canvasStateFor(el);
-                   if (!cs || !cs->el) return ev::fromDouble(0);
-                   if (auto* eng = hostEngine()) {
-                       eng->flushLayoutForRead(cs->el->document());
-                   }
-                   auto& box = cs->el->layoutBox();
-                   double w = box.contentRect.width;
-                   return ev::fromDouble(w > 0 ? w : canvasWidthOf(cs));
-               },
-               nullptr);
-    b.accessor("clientHeight",
-               [](Value self, std::span<const Value>) {
-                   dom::Element* el = hostElementOf(self);
-                   CanvasState* cs = canvasStateFor(el);
-                   if (!cs || !cs->el) return ev::fromDouble(0);
-                   if (auto* eng = hostEngine()) {
-                       eng->flushLayoutForRead(cs->el->document());
-                   }
-                   auto& box = cs->el->layoutBox();
-                   double h = box.contentRect.height;
-                   return ev::fromDouble(h > 0 ? h : canvasHeightOf(cs));
-               },
-               nullptr);
-
-    b.def("getBoundingClientRect", 0, [](Value self, std::span<const Value>) {
-        dom::Element* el = hostElementOf(self);
-        CanvasState* cs = canvasStateFor(el);
-        if (!cs || !cs->el) return makeHostRectValue(0, 0, 0, 0);
-        dom::AbsoluteRect r = borderBoxOf(cs->el);
-        r.y -= viewportScrollOf(cs->el);   // client coordinates
-        return makeHostRectValue(r.x, r.y, r.width, r.height);
-    });
     b.def("setAttribute", 2, [](Value self, std::span<const Value> a) {
         dom::Element* el = hostElementOf(self);
         CanvasState* cs = canvasStateFor(el);
