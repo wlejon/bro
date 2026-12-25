@@ -4,6 +4,7 @@
 #include "cad/body.h"
 
 #include <unordered_map>
+#include <unordered_set>
 
 namespace bro::cad {
 
@@ -70,8 +71,12 @@ void split(std::vector<std::array<uint32_t, 3>>& tri, std::vector<uint32_t>* of,
 // Turns the edges within a flat outline until no triangle's circle holds the corner
 // beyond its edge. A triangulation may join three places of one arc of the border;
 // on a ball such a triangle lies in the plane of the arc, on what is there, and the
-// middles of its edges fall on the border again.
-void turnEdges(const std::vector<V2>& p, std::vector<std::array<uint32_t, 3>>& tri) {
+// middles of its edges fall on the border again. `id` is which vertex each place is:
+// where a face goes once round, one vertex has two, and no two are joined twice.
+void turnEdges(const std::vector<V2>& p, const std::vector<uint32_t>& id, std::vector<std::array<uint32_t, 3>>& tri) {
+    std::unordered_set<uint64_t> joined;
+    for (const auto& t : tri)
+        for (size_t i = 0; i < 3; ++i) joined.insert(pairKey(id[t[i]], id[t[(i + 1) % 3]]));
     const auto key = [](uint32_t a, uint32_t b) { return static_cast<uint64_t>(a) << 32 | b; };
     std::unordered_map<uint64_t, uint32_t> at;   // the triangle to the left of an edge
     std::vector<std::pair<uint32_t, uint32_t>> todo;
@@ -99,7 +104,8 @@ void turnEdges(const std::vector<V2>& p, std::vector<std::array<uint32_t, 3>>& t
         const double in = uu * cross(v, w) - vv * cross(u, w) + ww * cross(u, v);
         if (!(in > 1e-10 * size * size)) continue;
         if (!(cross(p[d] - p[a], p[c] - p[a]) > 1e-12 * size && cross(p[b] - p[d], p[c] - p[d]) > 1e-12 * size)) continue;
-        if (at.count(key(c, d)) || at.count(key(d, c))) continue;
+        if (id[c] == id[d] || !joined.insert(pairKey(id[c], id[d])).second) continue;
+        joined.erase(pairKey(id[a], id[b]));
         at.erase(key(a, b));
         at.erase(key(b, a));
         tri[s] = {a, d, c};
@@ -210,8 +216,8 @@ void meshFace(const Surface& s, int sense, const std::vector<std::vector<uint32_
     } else {
         double pu = 0, pv = 0;  // how far round each way is once round
         if (s.kind == SurfaceKind::Nurbs) {
-            if (s.n->closedU()) pu = s.n->u1() - s.n->u0();
-            if (s.n->closedV()) pv = s.n->v1() - s.n->v0();
+            if (s.n->roundU()) pu = s.n->u1() - s.n->u0();
+            if (s.n->roundV()) pv = s.n->v1() - s.n->v0();
         } else if (!s.flat() && s.kind != SurfaceKind::Helix) {
             pu = kTau;
             if (s.kind == SurfaceKind::Torus) pv = kTau;
@@ -336,7 +342,7 @@ void meshFace(const Surface& s, int sense, const std::vector<std::vector<uint32_
     if (!s.flat()) {
         std::vector<V2> places;
         for (const auto& r : flat) places.insert(places.end(), r.begin(), r.end());
-        turnEdges(places, plain);
+        turnEdges(places, all, plain);
     }
     for (const auto& t : plain) {
         const std::array<uint32_t, 3> v{all[t[0]], all[t[1]], all[t[2]]};

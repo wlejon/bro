@@ -6,6 +6,7 @@
 #include <cctype>
 #include <charconv>
 #include <map>
+#include <set>
 #include <unordered_map>
 
 namespace bro::cad {
@@ -381,14 +382,15 @@ private:
         }
         return 1;
     }
-    // The colour that a style leads to, -1 where it has none.
-    int colorIn(const Item& style, int deep) const {
-        if (deep > 12) return -1;
+    // The colour that a style leads to, -1 where it has none; `deep` references on,
+    // none of them gone to twice.
+    int colorIn(const Item& style, int deep, std::set<int>& seen) const {
         if (style.kind == Item::Ref) {
+            if (deep > 12 || !seen.insert(style.ref).second) return -1;
             const auto it = all_.find(style.ref);
             if (it == all_.end()) return -1;
             for (const Item& e : it->second)
-                if (const int c = colorIn(e, deep + 1); c >= 0) return c;
+                if (const int c = colorIn(e, deep + 1, seen); c >= 0) return c;
             return -1;
         }
         if (style.kind == Item::Entity && style.text == "COLOUR_RGB" && style.list.size() > 3) {
@@ -402,7 +404,7 @@ private:
             return it == known.end() ? -1 : it->second;
         }
         for (const Item& k : style.list)
-            if (const int c = colorIn(k, deep + 1); c >= 0) return c;
+            if (const int c = colorIn(k, deep, seen); c >= 0) return c;
         return -1;
     }
     // The colours of what is styled, by its number.
@@ -411,7 +413,8 @@ private:
         for (const auto& [id, e] : all_)
             for (const Item& i : e) {
                 if ((i.text != "STYLED_ITEM" && i.text != "OVER_RIDING_STYLED_ITEM") || i.list.size() < 3) continue;
-                if (const int c = colorIn(i[1], 0); c >= 0) r[i[2].ref] = c;
+                std::set<int> seen;
+                if (const int c = colorIn(i[1], 0, seen); c >= 0) r[i[2].ref] = c;
             }
         return r;
     }

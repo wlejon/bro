@@ -241,8 +241,11 @@ void NurbsSurface::prepare() {
         }
         for (size_t i = 0; i <= su_; ++i) ball.r = std::max(ball.r, len(row[i] - ball.o));
     }
-    roundU_ = closedU();
-    roundV_ = closedV();
+    Bounds all;
+    for (const V3& p : points) all.add(p);
+    const double gap = std::max(kTol, 1e-3 * all.size());
+    roundU_ = closedU(gap);
+    roundV_ = closedV(gap);
     reach_.assign(sv_ + 1, 0);
     for (size_t j = 0; j <= sv_; ++j) {
         const V3* row = &seeds_[j * (su_ + 1)];
@@ -382,14 +385,14 @@ V2 NurbsSurface::nearest(V3 p, V2 from) const {
     return {u, v};
 }
 
-bool NurbsSurface::closedU() const {
+bool NurbsSurface::closedU(double gap) const {
     for (size_t j = 0; j < nv; ++j)
-        if (len(points[j] - points[(nu - 1) * nv + j]) > kTol) return false;
+        if (len(points[j] - points[(nu - 1) * nv + j]) > gap) return false;
     return true;
 }
-bool NurbsSurface::closedV() const {
+bool NurbsSurface::closedV(double gap) const {
     for (size_t i = 0; i < nu; ++i)
-        if (len(points[i * nv] - points[i * nv + nv - 1]) > kTol) return false;
+        if (len(points[i * nv] - points[i * nv + nv - 1]) > gap) return false;
     return true;
 }
 
