@@ -4,10 +4,13 @@
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_bro_namespaces.h"
 #include "engine/engine.h"
+#include "layout/hyphenate.h"
+#include "layout/text_breaks.h"
 #include "render/bidi.h"
 #include "render/renderer.h"
 #include "render/shaped_run.h"
 
+#include <algorithm>
 #include <span>
 #include <string>
 #include <vector>
@@ -199,6 +202,29 @@ Value makeBroTextValue() {
         return hostArrayOf(order.size(), [&order](size_t i) -> Value {
             return ev::fromDouble(order[i]);
         });
+    });
+
+    t.def("hyphenate", 2, [](Value, std::span<const Value> a) -> Value {
+        if (a.empty() || !ev::isString(a[0])) return ev::throwTypeError("hyphenate: the word is a string");
+        const std::string word = ev::toUtf8(a[0]);
+        std::string lang = a.size() > 1 && ev::isString(a[1]) ? ev::toUtf8(a[1]) : "en";
+        // Rules go by the first subtag, as `hyphens: auto` reads them.
+        lang.resize(std::min(lang.size(), lang.find_first_of("-_")));
+        for (char& c : lang) c = c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c;
+        htmlayout::layout::BreakRules rules;
+        rules.autoHyphens = htmlayout::layout::canHyphenate(lang);
+        rules.lang = std::move(lang);
+        std::vector<htmlayout::layout::TextBreak> breaks;
+        htmlayout::layout::findTextBreaks(word, rules, breaks);
+        std::vector<std::string> parts;
+        size_t from = 0;
+        for (const auto& b : breaks) {
+            if (!b.hyphen) continue;
+            parts.push_back(word.substr(from, b.at - from));
+            from = b.at;
+        }
+        parts.push_back(word.substr(from));
+        return hostArrayOf(parts.size(), [&parts](size_t i) -> Value { return ev::fromUtf8(parts[i]); });
     });
 
     return t.get();
