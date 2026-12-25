@@ -45,6 +45,10 @@ for (const deck of [bro.slides.read(bytes), bro.slides.read(bro.slides.toBytes(b
     const [s] = own.slides, { title } = s.frames, cells = s.items[0].table;
     eq([s.title, title.text[0].runs[0].size, title.x, title.w, Object.keys(s).includes('frames')], ['Small', 24, 1, 8, false], 'the title as a shape');
     eq([look(cells[1][0]), look(cells[0][0])], [['#112233', 20, true, 'right', 'bottom'], ['#FFFFFF', 14, true, undefined, 'middle']], 'the look of cells');
+    // Where a text stands in its box: a title's, and an item's.
+    const stands = bro.slides.toBytes([{ title: { text: 'Low', x: 1, y: 1, w: 8, h: 2, valign: 'bottom', padding: 0 }, items: [{ text: 'mid', x: 1, y: 4, w: 4, h: 2, valign: 'middle' }, { text: 'up', x: 6, y: 4, w: 4, h: 2 }] }, { title: 'As the layout has it' }]), back = bro.slides.read(stands).slides;
+    eq([back[0].frames.title.valign, back[0].items.map((i) => i.valign), back[1].frames.title.valign], ['bottom', ['middle', undefined], undefined], 'where a text stands');
+    eq(/<a:bodyPr lIns="0" tIns="0" rIns="0" bIns="0" anchor="b">/.test(bro.zip.open(stands).text('ppt/slides/slide1.xml')), true, "a title's padding");
     cells[1][0].text = 'other';
     const [t] = bro.slides.read(bro.slides.toBytes(own)).slides;
     eq([t.items[0].table[1][0].text, look(t.items[0].table[1][0]), t.frames.title.text[0].runs[0].size], ['other', look(cells[1][0]), 24], 'after a change');
