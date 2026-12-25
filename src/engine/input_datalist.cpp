@@ -145,6 +145,7 @@ void Engine::Impl::updateDatalist(dom::Element* el, bool explicitOpen) {
     auto overlay = std::make_unique<DatalistOverlay>(
         el, std::move(anchor), static_cast<float>(engine_.contentHeight()), std::move(rows),
         std::move(family), fontSize, std::move(onPick));
+    overlay->setPalette(listPaletteOf(el));
     overlayMgr_->open(std::move(overlay), OverlayContext::App, recordingRenderer_.get());
     markAppBaseDirty();
 }

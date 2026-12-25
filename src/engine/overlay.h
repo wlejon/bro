@@ -14,6 +14,21 @@ enum class OverlayContext {
     System, // drawn by the system renderer over system panels
 };
 
+/// The colors of a control's list, a select's or a field's suggestions: light
+/// by default, the control's own by listPaletteOf (replaced_elements.h).
+struct ListPalette {
+    bromath::Color background{1.0f, 1.0f, 1.0f, 1.0f};
+    bromath::Color border{0.18f, 0.18f, 0.18f, 1.0f};
+    bromath::Color text{0.0f, 0.0f, 0.0f, 1.0f};
+    bromath::Color highlight{0.0f, 0.19f, 0.68f, 1.0f};
+    bromath::Color highlightText{1.0f, 1.0f, 1.0f, 1.0f};
+};
+
+inline bromath::Color faded(bromath::Color c, float by) {
+    c.a *= by;
+    return c;
+}
+
 /// Base class for an engine-level overlay (dropdown, color picker, etc.).
 ///
 /// Overlays sit on top of the DOM tree and own hit-testing for their
