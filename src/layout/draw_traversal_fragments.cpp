@@ -6,15 +6,15 @@
 
 namespace bro::layout {
 
-void DrawTraversal::paintFragmentedDecorations(const PaintBox& pb, const std::vector<htmlayout::layout::Rect>& pieces,
-                                               bool acrossLines) {
+void DrawTraversal::paintFragments(BoxPainter paint, const PaintBox& pb,
+                                   const std::vector<htmlayout::layout::Rect>& pieces, bool acrossLines) {
     const auto is = [&](const char* name, const char* value) {
         const auto it = pb.style.find(name);
         return it != pb.style.end() && it->second == value;
     };
     // clone: a whole box each.
     if (is("box-decoration-break", "clone")) {
-        for (const auto& r : pieces) paintBoxDecorations(pb, r.x, r.y, r.width, r.height);
+        for (const auto& r : pieces) (this->*paint)(pb, r.x, r.y, r.width, r.height);
         return;
     }
     // slice: the pieces of one box as long as all of them, cut where they part.
@@ -33,12 +33,12 @@ void DrawTraversal::paintFragmentedDecorations(const PaintBox& pb, const std::ve
             const float from = r.x - (openLeft ? 0.0f : kOut), to = r.x + r.width + (openRight ? 0.0f : kOut);
             renderer_->setClip(from, r.y - kOut, to - from, r.height + 2 * kOut);
             const float left = rtl ? whole - before - r.width : before;
-            paintBoxDecorations(pb, r.x - left, r.y, whole, r.height);
+            (this->*paint)(pb, r.x - left, r.y, whole, r.height);
             before += r.width;
         } else {
             const float from = r.y - (first ? kOut : 0.0f), to = r.y + r.height + (last ? kOut : 0.0f);
             renderer_->setClip(r.x - kOut, from, r.width + 2 * kOut, to - from);
-            paintBoxDecorations(pb, r.x, r.y - before, r.width, whole);
+            (this->*paint)(pb, r.x, r.y - before, r.width, whole);
             before += r.height;
         }
         renderer_->restore();

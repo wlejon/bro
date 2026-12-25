@@ -165,6 +165,25 @@ flush();
 assert(!isOpen(), 'Tab closes the list');
 assert(document.activeElement !== f, 'and moves the focus on');
 
+// More than fit are scrolled to: +deltaY goes towards the last, as on the page.
+// The list has its field's colours.
+h.style.cssText = 'font: 16px Arial; background: rgb(20, 24, 30); color: white';
+document.getElementById('nothing').outerHTML =
+  '<datalist id="nothing">' + Array.from({ length: 20 }, (_, i) => `<option value="Row ${i}"></option>`).join('') + '</datalist>';
+h.focus();
+keyDown('ArrowDown'); keyUp('ArrowDown');
+flush();
+{
+  const r = h.getBoundingClientRect();
+  const p = getPixel(Math.round(r.right - 12), Math.round(r.bottom + 13));
+  assert(p.r + p.g + p.b < 150, 'a dark field has a dark list: ' + JSON.stringify(p));
+  for (let i = 0; i < 3; i++) wheel(r.left + 20, r.bottom + 40, 1);
+  flush();
+  click(r.left + 20, r.bottom + 13);
+  flush();
+  assert(h.value === 'Row 3', 'three wheel steps down: the first row is Row 3, got ' + h.value);
+}
+
 // The page hovers as usual away from the list while it is open.
 f.focus();
 f.value = '';

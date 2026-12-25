@@ -49,6 +49,30 @@ static void safeStopTextInput(platform::Window* window) {
     if (window) window->textInput().stop();
 }
 
+ListPalette listPaletteOf(const dom::Element* control) {
+    ListPalette pal;
+    auto& style = control->computedStyle();
+    auto colorOf = [&](const char* prop, bromath::Color& out) {
+        auto it = style.find(prop);
+        bromath::Color c;
+        if (it != style.end() && !it->second.empty() && it->second != "auto" &&
+            layout::DrawTraversal::tryParseColor(it->second, c) && c.a > 0.0f) out = c;
+    };
+    auto light = [](const bromath::Color& c) { return 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b > 0.3f; };
+    colorOf("color", pal.text);
+    // A list covers what is under it: a see-through background is laid over
+    // one its text can be read on.
+    bromath::Color back{0, 0, 0, 0};
+    colorOf("background-color", back);
+    const float under = light(pal.text) ? 0.015f : 1.0f;
+    pal.background = {under + (back.r - under) * back.a, under + (back.g - under) * back.a,
+                      under + (back.b - under) * back.a, 1.0f};
+    colorOf("border-top-color", pal.border);
+    colorOf("accent-color", pal.highlight);
+    pal.highlightText = light(pal.highlight) ? bromath::Color{0, 0, 0, 1} : bromath::Color{1, 1, 1, 1};
+    return pal;
+}
+
 // True when the element sits inside a contenteditable host (attribute set to
 // anything other than "false") — such hosts take text input too, even though
 // they are not replaced-element controls.
@@ -422,9 +446,21 @@ void focusNewControl(
         if (ctx.overlays) {
             auto dp = newSelect->lastDrawPos();
             auto opts = newSelect->getOptions();
+            const std::vector<dom::Element*> optionEls = dom::optionsOf(target);
             std::vector<DropdownOverlay::Option> ddOpts;
             ddOpts.reserve(opts.size());
-            for (auto& o : opts) ddOpts.push_back({o.value, o.text});
+            const dom::Element* group = nullptr;
+            for (size_t i = 0; i < opts.size(); ++i) {
+                DropdownOverlay::Option o{opts[i].text};
+                if (i < optionEls.size()) {
+                    const dom::Element* in = dom::optgroupOf(optionEls[i]);
+                    o.disabled = dom::isOptionDisabled(optionEls[i]);
+                    o.grouped = in != nullptr;
+                    if (in && in != group) o.group = in->getAttribute("label");
+                    group = in;
+                }
+                ddOpts.push_back(std::move(o));
+            }
 
             // Resolve font family / size from computed style.
             std::string family = "Arial";
@@ -449,25 +485,27 @@ void focusNewControl(
             }
 
             bool* dirtyFlag = ctx.dirtyFlag;
-            dom::Element* elem = target;
-            std::vector<DropdownOverlay::Option> optsCopy = ddOpts;
-            layout::ElSelect* sel = newSelect;
+            // The page may take the select away while its list is open, or in
+            // its own `input` listener.
+            const dom::ElementHandle handle(target->document(), target);
 
             // A pick of another option: input, then change (HTML's "send
             // select update notifications"); the one already selected fires
             // nothing.
-            auto onSelect = [dirtyFlag, elem, optsCopy, sel](int index) {
-                if (index < 0 || index >= static_cast<int>(optsCopy.size())) return;
-                if (index == sel->selectedIndex()) return;
+            auto onSelect = [dirtyFlag, handle](int index) {
+                dom::Element* elem = handle.get();
+                if (!elem || index == dom::selectedIndexOf(elem)) return;
                 const std::vector<dom::Element*> options = dom::optionsOf(elem);
-                if (index < static_cast<int>(options.size()) && dom::isOptionDisabled(options[index])) return;
-                sel->setSelectedIndex(index);
+                if (index < 0 || index >= static_cast<int>(options.size()) || dom::isOptionDisabled(options[index])) return;
+                layout::setSelectedIndex(elem, index);
                 dom::InputEvent inputEvt("input");
                 inputEvt.setIsTrusted(true);
                 dom::dispatchDomEvent(elem, inputEvt);
-                dom::Event changeEvt("change", true, false);
-                changeEvt.setIsTrusted(true);
-                dom::dispatchDomEvent(elem, changeEvt);
+                if (dom::Element* still = handle.get()) {
+                    dom::Event changeEvt("change", true, false);
+                    changeEvt.setIsTrusted(true);
+                    dom::dispatchDomEvent(still, changeEvt);
+                }
                 if (dirtyFlag) *dirtyFlag = true;
             };
 
@@ -480,29 +518,7 @@ void focusNewControl(
                 std::move(family), fontSize,
                 std::move(onSelect));
             dd->setShownScale(shownScale);
-            {
-                // The list in the select's own colors: a dark-styled select
-                // opens a dark list.
-                DropdownOverlay::Palette pal;
-                auto& style = target->computedStyle();
-                auto colorOf = [&](const char* prop, bromath::Color& out) {
-                    auto it = style.find(prop);
-                    bromath::Color c;
-                    if (it == style.end() || it->second.empty() || it->second == "auto" ||
-                        !layout::DrawTraversal::tryParseColor(it->second, c) || c.a <= 0.0f) return false;
-                    out = c;
-                    return true;
-                };
-                colorOf("background-color", pal.background);
-                colorOf("color", pal.text);
-                colorOf("border-top-color", pal.border);
-                colorOf("accent-color", pal.highlight);
-                // Text on the highlight: white unless the highlight is light.
-                const auto& h = pal.highlight;
-                const float lum = 0.2126f * h.r + 0.7152f * h.g + 0.0722f * h.b;
-                pal.highlightText = lum > 0.5f ? bromath::Color{0, 0, 0, 1} : bromath::Color{1, 1, 1, 1};
-                dd->setPalette(pal);
-            }
+            dd->setPalette(listPaletteOf(target));
             ctx.overlays->open(std::move(dd), ctx.overlayContext, ctx.renderer);
         }
         safeStopTextInput(ctx.window);

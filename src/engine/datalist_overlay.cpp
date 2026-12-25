@@ -91,16 +91,9 @@ void DatalistOverlay::draw(render::Renderer* r) {
 
     render::FontRef font{fontFamily_, fontSize_, 400, false};
     const float padX = 6.0f, padY = 4.0f;
-    const auto bg = bromath::cfromColor8({255, 255, 255, 255});
-    const auto border = bromath::cfromColor8({118, 118, 118, 255});
-    const auto selBg = bromath::cfromColor8({0, 120, 215, 255});
-    const auto text = bromath::cfromColor8({0, 0, 0, 255});
-    const auto selText = bromath::cfromColor8({255, 255, 255, 255});
-    const auto dim = bromath::cfromColor8({110, 110, 110, 255});
-    const auto selDim = bromath::cfromColor8({220, 230, 245, 255});
-
-    r->fillRect(x, y, w, h, bg);
-    r->drawRect(x, y, w, h, border);
+    const ListPalette& p = palette_;
+    r->fillRect(x, y, w, h, p.background);
+    r->drawRect(x, y, w, h, p.border);
 
     const int rows = visibleRows();
     const bool scrolls = static_cast<int>(options_.size()) > rows;
@@ -111,17 +104,18 @@ void DatalistOverlay::draw(render::Renderer* r) {
         const auto& o = options_[i];
         const float ry = y + 1.0f + static_cast<float>(row) * rowH_;
         const bool on = i == highlighted_;
-        if (on) r->fillRect(x + 1, ry, w - 2 - barW, rowH_, selBg);
+        if (on) r->fillRect(x + 1, ry, w - 2 - barW, rowH_, p.highlight);
         r->save();
         r->setClip(x + 1, ry, w - 2 - barW, rowH_);
         const float base = ry + padY + ascent_;
-        r->drawText(o.value, x + padX, base, font, on ? selText : text);
+        const bromath::Color color = on ? p.highlightText : p.text;
+        r->drawText(o.value, x + padX, base, font, color);
         if (!o.label.empty() && o.label != o.value) {
             // The label right-aligned, as far as it does not run into the value.
             const float vw = r->measureText(o.value, font).width;
             const float lw = r->measureText(o.label, font).width;
             const float lx = std::max(x + padX + vw + 2 * padX, x + w - barW - padX - lw);
-            r->drawText(o.label, lx, base, font, on ? selDim : dim);
+            r->drawText(o.label, lx, base, font, faded(color, 0.65f));
         }
         r->restore();
     }
@@ -131,8 +125,7 @@ void DatalistOverlay::draw(render::Renderer* r) {
         const float thumbH = std::max(12.0f, trackH * static_cast<float>(rows) / n);
         const float thumbY = y + 1.0f + (trackH - thumbH) * static_cast<float>(scrollTop_) /
                                  std::max(1.0f, n - static_cast<float>(rows));
-        r->fillRect(x + w - 1 - barW, thumbY, barW, thumbH,
-                    bromath::cfromColor8({160, 160, 160, 255}));
+        r->fillRect(x + w - 1 - barW, thumbY, barW, thumbH, faded(p.text, 0.4f));
     }
 }
 
@@ -151,7 +144,7 @@ bool DatalistOverlay::onMouseMove(float x, float y) {
 bool DatalistOverlay::onWheel(float, float, float, float dy) {
     const int n = static_cast<int>(options_.size());
     const int maxTop = std::max(0, n - kMaxRows);
-    const int step = dy > 0 ? 1 : (dy < 0 ? -1 : 0);
+    const int step = dy > 0 ? -1 : (dy < 0 ? 1 : 0);   // +dy: away from the user, up
     scrollTop_ = std::clamp(scrollTop_ + step, 0, maxTop);
     return true;
 }

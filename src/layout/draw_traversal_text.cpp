@@ -377,8 +377,11 @@ void DrawTraversal::drawPseudo(dom::Element* host, const std::string& which,
     {
         if (bw > 0.0f && bh > 0.0f && !maskText_) {
             auto visIt = style.find("visibility");
-            if (visIt == style.end() || visIt->second != "hidden")
-                paintBoxDecorations(PaintBox{style, pbox, nullptr, host}, bx, by, bw, bh);
+            if (visIt == style.end() || visIt->second != "hidden") {
+                const PaintBox paint{style, pbox, nullptr, host};
+                paintBoxDecorations(paint, bx, by, bw, bh);
+                paintOutline(paint, bx, by, bw, bh);
+            }
         }
     }
 

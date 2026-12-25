@@ -185,8 +185,12 @@ void DrawTraversal::paintBoxDecorations(const PaintBox& pb, float bx, float by, 
     if (!isCollapsedTable(elem)) {
         drawBorders(pb, bx, by, bw, bh);
     }
+}
 
-    // Draw outline (outside the border box)
+void DrawTraversal::paintOutline(const PaintBox& pb, float bx, float by, float bw, float bh) {
+    auto& style = pb.style;
+    const PaintFont font(style);
+    // (outside the border box)
     auto olwIt = style.find("outline-width");
     auto olsIt = style.find("outline-style");
     if (olwIt != style.end() && olsIt != style.end() && olsIt->second != "none") {
@@ -401,11 +405,32 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
                             elem->webgpuContext();
     const SubjectScope subject(*this, ownPicture ? elem : nullptr);
 
+    std::vector<htmlayout::layout::Rect> frags;
+    bool acrossLines = false;
+    const auto paintBox = [&](BoxPainter paint) {
+        if (frags.empty()) (this->*paint)(paintBoxOf(elem), bx, by, bw, bh);
+        else paintFragments(paint, paintBoxOf(elem), frags, acrossLines);
+    };
+
+    bool needsClip = false;
+    // What every way out of here does: the outline goes over the content,
+    // outside its clip, and the wrappers opened above are closed.
+    const auto finish = [&] {
+        if (needsClip) {
+            renderer_->restore();
+            popClipRect();
+        }
+        if (visible) paintBox(&DrawTraversal::paintOutline);
+        if (hasClipPath) renderer_->restore();
+        endFilter();
+        if (hasOpacity) renderer_->restore();
+        if (hasTransform) renderer_->restore();
+    };
+
     if (visible) {
         // A `display: inline` element that wraps is a box per line, not one
         // box around all of them: painted as its union, a wrapped badge's
         // background covered whole lines of the text beside it.
-        std::vector<htmlayout::layout::Rect> frags;
         {
             auto dIt = style.find("display");
             if (dIt == style.end() || dIt->second == "inline" || dIt->second == "ruby")
@@ -413,17 +438,13 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
         }
         // A block divided over columns has its pieces from layout, about its
         // border box.
-        const bool acrossLines = !frags.empty();
+        acrossLines = !frags.empty();
         if (!acrossLines) frags = box.fragments;
-        if (frags.empty()) {
-            paintBoxDecorations(paintBoxOf(elem), bx, by, bw, bh);
-        } else {
-            for (auto& f : frags) {
-                f.x += acrossLines ? offsetX : bx;
-                f.y += acrossLines ? offsetY : by;
-            }
-            paintFragmentedDecorations(paintBoxOf(elem), frags, acrossLines);
+        for (auto& f : frags) {
+            f.x += acrossLines ? offsetX : bx;
+            f.y += acrossLines ? offsetY : by;
         }
+        paintBox(&DrawTraversal::paintBoxDecorations);
 
         // Column rules for multicol containers: one rule centered in each
         // column gap, spanning the content height. Geometry mirrors the
@@ -608,7 +629,6 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
     // Check for overflow clipping. Per CSS spec, when one axis is non-visible
     // and the other is visible, the visible axis is treated as auto — i.e. both
     // axes effectively clip. So clip if EITHER axis is non-visible.
-    bool needsClip = false;
     std::string overflowY = getOverflowY(style);
     std::string overflowX = getOverflowX(style);
     const auto& axisClips = overflowAxisClips;
@@ -646,14 +666,7 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
             elem->svgControl()->draw(renderer_, elem, box, offsetX, offsetY, images);
             if (svgcommon::takeReadOutside()) noteVolatile(SpanMiss::SvgReference);
         }
-        if (needsClip) {
-            renderer_->restore();
-            popClipRect();
-        }
-        if (hasClipPath) renderer_->restore();
-        endFilter();
-        if (hasOpacity) renderer_->restore();
-        if (hasTransform) renderer_->restore();
+        finish();
         return;
     }
 
@@ -702,21 +715,13 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
         } else {
             emit(render::IframeLayerSource{elem->iframeDocId()});
         }
-        if (needsClip) { renderer_->restore(); popClipRect(); }
-        if (hasClipPath) renderer_->restore();
-        endFilter();
-        if (hasOpacity) renderer_->restore();
-        if (hasTransform) renderer_->restore();
+        finish();
         return;
     }
 
     // <canvas> fallback DOM children are never painted (even before a context is acquired).
     if (elem->tagName() == "canvas" || elem->tagName() == "CANVAS") {
-        if (needsClip) { renderer_->restore(); popClipRect(); }
-        if (hasClipPath) renderer_->restore();
-        endFilter();
-        if (hasOpacity) renderer_->restore();
-        if (hasTransform) renderer_->restore();
+        finish();
         return;
     }
 
@@ -724,12 +729,7 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
     // its content is recorded into the layer, and what follows it here (its
     // replaced content, a collapsed table's border) it cannot have.
     if (needsClip && scrollLayerHost_ && paintScrollLayer(elem, style, box, visible, x, y, bw, bh)) {
-        renderer_->restore();
-        popClipRect();
-        if (hasClipPath) renderer_->restore();
-        endFilter();
-        if (hasOpacity) renderer_->restore();
-        if (hasTransform) renderer_->restore();
+        finish();
         return;
     }
 
@@ -750,15 +750,7 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
         drawCollapsedTableBorders(elem, x - dom::clampedScrollLeftOf(elem),
                                   y - dom::clampedScrollTopOf(elem));
     }
-
-    if (needsClip) {
-        renderer_->restore();
-        popClipRect();
-    }
-    if (hasClipPath) renderer_->restore();
-    endFilter();
-    if (hasOpacity) renderer_->restore();
-    if (hasTransform) renderer_->restore();
+    finish();
 }
 
 } // namespace bro::layout

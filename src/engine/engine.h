@@ -755,6 +755,9 @@ public:
     /// the same reason as window() above: a host that has to act on the app's
     /// own files is handed the Engine, not the config that built it.
     const std::string& appDir() const;
+    /// The folder the app's relative paths are looked for in: appDir(), or
+    /// the folder of the file where the app is one script or one page.
+    const std::string& appFolder() const;
     /// EngineConfig::aotDir / aotBuildDir (empty when not set).
     const std::string& aotDir() const;
     bool aotRequired() const;

@@ -168,6 +168,9 @@ inline layout::ElSelect* getElSelect(dom::Element* el) {
     return el && !dom::isBaseSelect(el) ? el->selectControl() : nullptr;
 }
 
+/// A control's own colors for the list it opens: a dark field, a dark list.
+ListPalette listPaletteOf(const dom::Element* control);
+
 /// Dispatch an "input" DOM event on an element.
 void dispatchInputEvent(const ControlContext& ctx, dom::Element* el,
                         const std::string& data = "",

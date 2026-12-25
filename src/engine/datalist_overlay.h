@@ -39,6 +39,8 @@ public:
     /// The field the list belongs to (identity only, never dereferenced).
     const void* owner() const { return owner_; }
 
+    void setPalette(const ListPalette& p) { palette_ = p; }
+
     /// The rows after the text changed: the highlight and scroll start over.
     void setOptions(std::vector<Option> options);
     const std::vector<Option>& options() const { return options_; }
@@ -68,6 +70,7 @@ private:
     std::string fontFamily_;
     float fontSize_;
     PickFn onPick_;
+    ListPalette palette_;
 
     int highlighted_ = -1;
     int scrollTop_ = 0;     // first visible row

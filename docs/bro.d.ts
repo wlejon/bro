@@ -1305,6 +1305,7 @@ declare namespace bro {
     byteOffsetToX: any;
     cacheStats: any;
     clusterRange: any;
+    hyphenate: any;
     shape: any;
     xToByteOffset: any;
     [key: string]: any;

@@ -229,7 +229,7 @@ void initAppCompartment(engine::Engine& engine) {
     app.permissions = &engine::processPermissions();
     app.name = app.permissions->appName();
     app.appDir = engine.appDir();
-    app.basePath = engine.appDir();
+    app.basePath = engine.appFolder();
     st.byRealm[app.realm] = &app;
     engine::setPermissionsResolver(&resolvePermissions);
     ev::addRealmDestroyHook(&forgetRealmKeys);

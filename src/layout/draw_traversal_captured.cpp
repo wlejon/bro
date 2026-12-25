@@ -270,7 +270,11 @@ void DrawTraversal::paintTransitionBox(dom::Element* host, const TransitionBox& 
     open += beginPseudoEffects(host, style, bx, by, bw, bh);
 
     const bool visible = valueOf(style, "visibility") != "hidden";
-    if (visible && bw > 0 && bh > 0) paintBoxDecorations(PaintBox{style, box, nullptr, host}, bx, by, bw, bh);
+    if (visible && bw > 0 && bh > 0) {
+        const PaintBox paint{style, box, nullptr, host};
+        paintBoxDecorations(paint, bx, by, bw, bh);
+        paintOutline(paint, bx, by, bw, bh);
+    }
 
     if (overflowAxisClips(valueOf(style, "overflow-x")) || overflowAxisClips(valueOf(style, "overflow-y"))) {
         renderer_->save();

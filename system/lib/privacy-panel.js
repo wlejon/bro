@@ -19,19 +19,17 @@
     }
 
     var tab = PP.addTab('app', 'This app', { what: 'permissions' });
-    var head, capsBody, pathsBody;
+    var head, capsBody, pathsBody, reset;
     (function() {
-        var g = PP.group(tab.page, { title: 'This app',
-            hint: 'What it may reach outside itself. It asks the first time it needs one; you can change your answer here at any time, and a permission taken back stops working at once.' });
+        var g = PP.group(tab.page, { title: 'What ' + __bro.privacy.state().app + ' may do' });
         head = el('div', 'none', g.body);
         head.id = 'privacy-app';
         capsBody = el('div', null, g.body);
         capsBody.id = 'privacy-caps';
-        var rr = PP.row(g.body, '');
-        UI.button(rr, 'Forget every answer', function() { __bro.privacy.reset(); draw(); }, 'small ghost').id = 'privacy-reset';
+        reset = UI.button(el('div', 'cap', g.body), 'Ask me again about all of them', function() { __bro.privacy.reset(); draw(); }, 'small');
+        reset.id = 'privacy-reset';
 
-        var p = PP.group(tab.page, { title: 'Files and folders',
-            hint: 'Ones you picked for it, which it may use without the files permission.' });
+        var p = PP.group(tab.page, { title: 'Files and folders you opened in it' });
         pathsBody = el('div', null, p.body);
         pathsBody.id = 'privacy-paths';
     })();
@@ -42,20 +40,21 @@
         var key = JSON.stringify(st);
         if (key === last) return;
         last = key;
-        head.textContent = st.app + (st.devMode ? ' (developer mode: everything it declares is allowed)' : '');
+        head.textContent = st.devMode ? 'Developer mode: all of this is allowed' : '';
         capsBody.innerHTML = '';
-        if (!st.capabilities.length) el('div', 'none', capsBody, 'It asks for nothing beyond itself.');
+        if (!st.capabilities.length) el('div', 'none', capsBody, 'It needs nothing outside itself.');
+        reset.style.setProperty('display', st.capabilities.some(function(c) { return c.decision !== 'ask'; }) ? 'inline-block' : 'none');
         st.capabilities.forEach(function(c) {
             var r = el('div', 'cap', capsBody);
             r.setAttribute('data-cap', c.name);
             el('span', 'name', r, c.summary.charAt(0).toUpperCase() + c.summary.slice(1));
+            el('span', 'used', r, ago(c.lastUsed));
             UI.seg(r, { options: [['allow', 'Allow'], ['ask', 'Ask'], ['deny', 'Deny']],
                         get: function() { return c.decision; },
                         set: function(v) { __bro.privacy.set(c.name, v); c.decision = v; } }).refresh();
-            el('span', 'used', r, ago(c.lastUsed));
         });
         pathsBody.innerHTML = '';
-        if (!st.picked.length) el('div', 'none', pathsBody, 'None.');
+        if (!st.picked.length) el('div', 'none', pathsBody, 'None');
         st.picked.forEach(function(path) {
             var r = el('div', 'path', pathsBody);
             el('span', 'p', r, path);

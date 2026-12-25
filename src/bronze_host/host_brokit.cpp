@@ -238,14 +238,14 @@ void installBrokitGlobals(engine::Engine& engine) {
         bk::addFsPrefixMount(prefix, target);
     }
     if (!engine.appDir().empty()) {
-        bk::addFsBasePath(engine.appDir());
-        bk::addFetchBasePath(engine.appDir());
+        bk::addFsBasePath(engine.appFolder());
+        bk::addFetchBasePath(engine.appFolder());
         // The page's own URLs (`bro://app/...`, what `new URL(x, location.href)`
         // makes) fetch the app folder's files, as a page's same-origin URLs do.
         bk::addFetchUrlMount("bro://app", engine.appDir());
         // require('./x.js') from a page script (or a handler it left) has
         // no calling file on brokit's stack; it resolves against the app
-        const std::string& app = engine.appDir();
+        const std::string& app = engine.appFolder();
         bk::setRequireBasePath(std::filesystem::path(std::u8string(app.begin(), app.end())));
         // brokit keeps one folder for the thread, so a window with storage of
         // its own (Compartment::storageFolder) has the app's databases.

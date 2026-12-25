@@ -375,7 +375,8 @@ drops a request for anything that is not an ask capability.
 **In the app's own Preferences.** Preferences > Privacy (Ctrl+,) shows the
 running app's declared capabilities with the user's answer to each, when
 each was last used, and the paths picked for it, and changes them: Allow,
-Ask or Deny per capability, Forget per path, Forget every answer. Only the
+Ask or Deny per capability, Forget per path, and once there are answers a
+button that takes them all back. Only the
 user's own clicks there change anything (docs/system-panels.md,
 `__bro.privacy`); the app's script cannot.
 

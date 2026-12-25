@@ -123,6 +123,7 @@ struct Engine::Impl {
     AppManifest manifest_;
     bool manifestFresh_ = false;
     std::string appDir_;
+    std::string appFolder_;   // Engine::appFolder
     std::string titleOverride_;
     std::string fallbackTitle_ = "Bro";   // the window's title while the page has none
     std::function<void(Engine&)> installHostBindings_;

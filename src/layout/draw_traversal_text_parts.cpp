@@ -190,8 +190,12 @@ void DrawTraversal::paintPartBoxes(dom::Element* elem, const htmlayout::layout::
             const float bw = b.fullWidth(), bh = b.fullHeight();
             if (!(bw > 0 && bh > 0)) continue;
             const PaintBox paint{*holder->partStyle(part), b, nullptr, holder};
-            if (part == htmlayout::layout::kFirstLine) drawBackground(paint, bx, by, bw, bh);
-            else paintBoxDecorations(paint, bx, by, bw, bh);
+            if (part == htmlayout::layout::kFirstLine) {
+                drawBackground(paint, bx, by, bw, bh);
+            } else {
+                paintBoxDecorations(paint, bx, by, bw, bh);
+                paintOutline(paint, bx, by, bw, bh);
+            }
         }
     }
 }

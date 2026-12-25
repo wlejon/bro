@@ -4,6 +4,7 @@
 
 #include "layout/text_case.h"
 
+#include <hb-aat.h>
 #include <hb-ot.h>
 #include <hb.h>
 
@@ -18,6 +19,34 @@ namespace {
 constexpr float kSmaller = 0.7f;
 
 char32_t capitalOf(char32_t c) { return static_cast<char32_t>(htmlayout::layout::upperCase(static_cast<uint32_t>(c))); }
+
+bool hasAppleSetting(hb_face_t* face, unsigned type, unsigned setting) {
+    for (unsigned from = 0;;) {
+        hb_aat_layout_feature_selector_info_t found[16];
+        unsigned count = static_cast<unsigned>(std::size(found));
+        hb_aat_layout_feature_type_get_selector_infos(face, static_cast<hb_aat_layout_feature_type_t>(type), from, &count,
+                                                      found, nullptr);
+        for (unsigned i = 0; i < count; ++i)
+            if (static_cast<unsigned>(found[i].enable) == setting) return true;
+        if (count < std::size(found)) return false;
+        from += count;
+    }
+}
+
+// The same features where a font has Apple's tables (Hoefler Text, Baskerville),
+// which HarfBuzz goes by before OpenType's: a type and its setting, numbered as
+// HarfBuzz's own table has them.
+bool hasAppleFeature(hb_face_t* face, uint32_t feature) {
+    constexpr unsigned kLetterCase = 3, kLowerCase = 37, kUpperCase = 38;
+    switch (feature) {
+        case HB_TAG('s', 'm', 'c', 'p'): return hasAppleSetting(face, kLowerCase, 1) || hasAppleSetting(face, kLetterCase, 3);
+        case HB_TAG('p', 'c', 'a', 'p'): return hasAppleSetting(face, kLowerCase, 2);
+        case HB_TAG('c', '2', 's', 'c'): return hasAppleSetting(face, kUpperCase, 1);
+        case HB_TAG('c', '2', 'p', 'c'): return hasAppleSetting(face, kUpperCase, 2);
+        case HB_TAG('u', 'n', 'i', 'c'): return hasAppleSetting(face, kLetterCase, 14);
+        default: return false;
+    }
+}
 
 } // namespace
 
@@ -42,6 +71,7 @@ bool SmallCaps::has(const gfx::Face& face, uint32_t feature) {
     const auto [it, fresh] = has_.try_emplace(static_cast<uint64_t>(face.id()) << 32 | feature, false);
     if (!fresh) return it->second;
     hb_face_t* const hb = face.harfbuzz();
+    if (hb_aat_layout_has_substitution(hb)) return it->second = hasAppleFeature(hb, feature);
     for (unsigned from = 0;;) {
         hb_tag_t tags[32];
         unsigned count = static_cast<unsigned>(std::size(tags));
