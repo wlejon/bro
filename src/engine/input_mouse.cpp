@@ -97,7 +97,10 @@ bool Engine::Impl::iframeHandleMouseDown(dom::Element* frameEl, float docX, floa
         applyMouseOffset(evt, sub);
         ControlContext cctx{dp->document.get(), renderer_.get(), window_.get(),
                             &uiDirty_, overlayMgr_.get(), OverlayContext::App, dp->boxW, dp->boxH};
-        dispatchDocMousePress(cctx, dp->mouseState, sub, evt, lx, ly);
+        PressIntent intent;
+        intent.ordinal = pressOrdinal(dp->mouseState, sub, lx, ly, clickClockMs(), input_.config.doubleClickThresholdMs,
+                                      input_.config.doubleClickDistancePx);
+        dispatchDocMousePress(cctx, dp->mouseState, sub, evt, lx, ly, intent);
     }
     return true;
 }
