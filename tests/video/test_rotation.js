@@ -153,6 +153,7 @@ assert(bluer(s.top) && redder(s.bottom),
 
 assert(quarter.duration > 0, 'a rotated clip still reports a duration');
 quarter.currentTime = 3 / FPS;
+assert(waitUntil(() => !quarter.seeking), 'its seek lands');
 assert(Math.abs(quarter.currentTime - 3 / FPS) < 0.02,
        'and still seeks (' + quarter.currentTime.toFixed(3) + 's)');
 assert(quarter.videoWidth === H,

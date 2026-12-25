@@ -304,7 +304,8 @@ static void pumpDocumentVideos(dom::Document* doc, bool& anyPlaying,
             continue;
         }
         v->inDocument = here;
-        if (v->isPlaying()) {
+        const bool landing = v->isLanding();
+        if (v->isPlaying() || landing) {
             if (advancePicture) {
                 v->advancePipeline();
             } else if (auto* p = v->pipeline(); p && advanceClock && p->hasVideo()) {
@@ -314,9 +315,9 @@ static void pumpDocumentVideos(dom::Document* doc, bool& anyPlaying,
                 p->advance();
             }
         }
-        // One that is paused may still be waiting for its first picture.
-        // Redrawn as a playing one is.
-        if (v->takeFirstPicture()) anyPlaying = true;
+        // One that is paused may still be waiting for its first picture, or for
+        // the one it was sent to. Redrawn as a playing one is.
+        if (v->takeFirstPicture() || landing) anyPlaying = true;
         v->pumpEvents(advanceClock);
         if (v->isPlaying()) anyPlaying = true;
     }

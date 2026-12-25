@@ -42,12 +42,18 @@ assert(v.videoWidth === W, `videoWidth ${v.videoWidth} = ${W}`);
 const FRAME = 1 / FPS;
 const near = (a, b, tol) => Math.abs(a - b) <= (tol === undefined ? 0.002 : tol);
 
-// ── a seek shows the frame the instant falls inside ───────────────────────
-v.currentTime = 5 * FRAME + FRAME / 2;          // halfway through frame 5
-assert(near(v.currentTime, 5 * FRAME),
-       `seek mid-frame shows frame 5 (${v.currentTime.toFixed(3)}s)`);
+const seekTo = (t) => {
+    v.currentTime = t;
+    assert(waitUntil(() => !v.seeking), 'the seek lands');
+};
 
-v.currentTime = 7 * FRAME;                       // exactly on frame 7
+// ── a seek shows the frame the instant falls inside ───────────────────────
+seekTo(5 * FRAME + FRAME / 2);                  // halfway through frame 5
+assert(near(v.currentTime, 5 * FRAME + FRAME / 2), `it reads where it was sent (${v.currentTime.toFixed(3)}s)`);
+assert(v.stepFrame(1) === 1 && near(v.currentTime, 6 * FRAME),
+       `and shows frame 5: the next is 6 (${v.currentTime.toFixed(3)}s)`);
+
+seekTo(7 * FRAME);                               // exactly on frame 7
 assert(near(v.currentTime, 7 * FRAME),
        `seek on a boundary shows that frame (${v.currentTime.toFixed(3)}s)`);
 
@@ -86,7 +92,7 @@ assert(near(v.currentTime, before),
 // one nanosecond earlier, which rounds to nothing in the container's timebase,
 // so the seek landed back on the frame it was trying to leave and the walk
 // stopped dead there.
-v.currentTime = v.duration * 0.8;
+seekTo(v.duration * 0.8);
 let prev = v.currentTime;
 let walked = 0;
 while (v.stepFrame(-1) === 1) {
@@ -100,16 +106,21 @@ assert(near(prev, 0), `walked ${walked} frames back to the start (${prev.toFixed
 assert(walked >= N / 2, `and that was most of the file (${walked} frames)`);
 
 // ── the ends of the file report honestly ──────────────────────────────────
-v.currentTime = 0;
+seekTo(0);
 assert(near(v.currentTime, 0), 'seek to 0 shows the first frame');
 assert(v.stepFrame(-1) === 0, 'no frame before the first');
 assert(near(v.currentTime, 0), 'a refused step leaves the picture alone');
 
-v.currentTime = v.duration;
+seekTo(v.duration);
 const atEnd = v.currentTime;
 assert(atEnd > 0, `seek to duration lands on a real frame (${atEnd.toFixed(3)}s)`);
 assert(v.stepFrame(1) === 0, 'no frame after the last');
 assert(near(v.currentTime, atEnd), 'a refused step leaves the picture alone');
+
+// ── a step made while a seek is under way is one from where it lands ──────
+v.currentTime = 7 * FRAME;
+assert(v.stepFrame(1) === 1 && near(v.currentTime, 8 * FRAME),
+       `one on from the seek's frame (${v.currentTime.toFixed(3)}s)`);
 
 // ── frameRate is reported for display, when the container declares one ────
 assert(typeof v.frameRate === 'number', 'frameRate is a number');

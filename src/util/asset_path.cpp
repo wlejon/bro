@@ -66,6 +66,18 @@ std::string pathForAppUrl(const std::string& url) {
     return p.string();
 }
 
+std::string pathForFileUrl(const std::string& url) {
+    if (url.rfind("file://", 0) != 0) return {};
+    std::string path = url.substr(7);
+    if (path.rfind("localhost/", 0) == 0) path.erase(0, 9);
+    if (path.empty() || path[0] != '/') return {};
+    if (const size_t cut = path.find_first_of("?#"); cut != std::string::npos) path.erase(cut);
+    path = percentDecode(path);
+    if (path.find('\0') != std::string::npos) return {};
+    if (isDrivePath(path.substr(1))) path.erase(0, 1);
+    return path;
+}
+
 std::string appUrlPath(const std::string& url) {
     static const std::string kRoot = "bro://app/";
     if (url.compare(0, kRoot.size(), kRoot) != 0) return {};

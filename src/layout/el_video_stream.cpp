@@ -35,26 +35,9 @@ void ElVideo::endStream() {
     if (stream_) stream_->attach(false);
     stream_.reset();
     streamTold_ = held_ = false;
-    startAt_ = 0.0;
 }
 
 double ElVideo::streamDuration() const { return stream_->duration(); }
-
-/// Before there is anything to play, a seek is where it will start; one to
-/// what is not there yet is posted, and nobody waits. True when it can be made now.
-bool ElVideo::seekStream(double seconds) {
-    if (!std::isfinite(seconds)) return false;
-    seconds = std::max(0.0, seconds);
-    if (!pipeline_) {
-        startAt_ = seconds;
-        return false;
-    }
-    if (stream_->holds(nsOf(seconds), kEnough)) return true;
-    const bool deferAudio = !pipeline_->isPlaying();
-    pipeline_->seekTo(nsOf(seconds));
-    reanchorAudio(seconds, deferAudio);
-    return false;
-}
 
 std::vector<std::pair<double, double>> ElVideo::bufferedRanges() const {
     if (!stream_) {
@@ -120,7 +103,6 @@ bool ElVideo::pumpStream() {
         streamReopened_ = stream->reopened();
         const double length = duration();
         pipeline_->setDurationNs(std::isfinite(length) ? nsOf(length) : 0);
-        if (startAt_ > 0.0) seekTo(startAt_);
         if (play) this->play();
         playWhenHere_ = false;
         return true;
@@ -136,9 +118,7 @@ bool ElVideo::pumpStream() {
     // What had read it to its end begins again from here.
     if (const int times = stream->reopened(); times != streamReopened_) {
         streamReopened_ = times;
-        const double at = currentTime();
-        pipeline_->seekTo(nsOf(at));
-        reanchorAudio(at, !pipeline_->isPlaying());
+        postSeek(next_.at >= 0.0 ? next_ : seekAt_.at >= 0.0 ? seekAt_ : Seek{currentTime()});
     }
 
     const bro::video::TimeNs now = pipeline_->clockNs();

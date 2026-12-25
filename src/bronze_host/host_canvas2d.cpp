@@ -17,7 +17,6 @@
 #include "bronze_host/host_html_interfaces.h"
 #include "bronze_host/host_video_frame.h"
 #include "bronze_host/webgpu_bindings.h"
-#include "bronze_host/host_video_picture.h"
 #include "canvas/canvas2d.h"
 #include "canvas/canvas_scene.h"
 #include "dom/element.h"
@@ -685,7 +684,7 @@ void installCanvas2DContextClass() {
                 if (readWebGPUCanvas(srcEl, px, w, h))
                     img = gfx::Image::copy(px.data(), w, h, static_cast<size_t>(w) * 4, false);
             } else if (auto* vc = srcEl->videoControl()) {
-                img = videoPicture(*vc);
+                img = vc->picture();
                 turned = vc->videoRotation();
             }
         }

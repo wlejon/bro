@@ -68,7 +68,7 @@ public:
     bool isFetching() const { return fetch_.valid() || (stream_ && !pipeline_ && !errorCode_); }
     /// Events are due, or a source is: the element is kept until they were told.
     bool hasPendingEvents() const {
-        return isFetching() || pendingLoadStart_ || pendingLoadedMetadata_ || pendingCanPlayThrough_ || pendingEmptied_ || pendingError_;
+        return isFetching() || seeking_ || pendingLoadStart_ || pendingLoadedMetadata_ || pendingCanPlayThrough_ || pendingEmptied_ || pendingError_;
     }
 
     /// Whether the element was in the document when it was last looked at: one
@@ -91,10 +91,19 @@ public:
     void play();
     void pause();
     bool isPlaying() const;
-    void seekTo(double seconds);
-    /// `HTMLMediaElement.fastSeek`: the keyframe at or before `seconds`, one
-    /// picture decoded instead of a GOP. Returns where it landed.
-    double fastSeek(double seconds);
+
+    // ── Seeking (el_video_seek.cpp) ────────────────────────────────────────
+    //
+    /// A page's own seek. Waits for nothing: the picture shown stays until the
+    /// one at `seconds` is there, and `seeking`, then `timeupdate` and `seeked`
+    /// come from pumpEvents. `near` lands on the keyframe at or before it, one
+    /// picture decoded instead of a GOP (fastSeek). With nothing loaded yet it
+    /// is where the media will begin.
+    void seek(double seconds, bool near = false);
+    /// From seek() until `seeked` is told.
+    bool isSeeking() const { return seeking_; }
+    /// The picture sought is still to come: the element wants looking at.
+    bool isLanding() const { return seekAt_.at >= 0.0; }
 
     /// Move `frames` pictures forward (positive) or back (negative), landing
     /// on real decoded frames rather than on a computed time. Returns how many
@@ -103,7 +112,11 @@ public:
     /// should pause first.
     int stepFrame(int frames);
 
+    /// Where it is: while it plays, the time of the picture shown; after a
+    /// seek, where it was sent.
     double currentTime() const;
+    /// The time of the picture shown, by the file.
+    double pictureTime() const;
     double duration() const;
 
     /// Container-declared frames per second, 0 when unknown. For timecode,
@@ -111,7 +124,8 @@ public:
     double frameRate() const;
     bool isReady() const;   // have a decoded frame and tracks
     bool isEnded() const;   // pipeline has drained and decoded last frame
-    bool isSeeking() const;
+    /// The resource has sound to play.
+    bool hasSound() const;
     /// There is a resource: an open source, or a live one.
     bool hasPipeline() const { return pipeline_ || live_ || streamTold_; }
 
@@ -136,6 +150,10 @@ public:
     void showLive(std::shared_ptr<const bro::video::Picture> picture);
     /// The live picture to draw, the same image while it is shown. Null for none.
     gfx::ImageRef liveImage();
+    /// The picture shown, as an image over the decoder's own planes: one, for
+    /// the element's box and every canvas it is drawn on. As decoded: a turned
+    /// one (videoRotation) is still to be turned. Null for none.
+    gfx::ImageRef picture();
 
     // Resolved URL of the currently-loaded resource. Empty when no resource
     // has been selected. Matches HTMLMediaElement.currentSrc.
@@ -192,7 +210,8 @@ public:
     // a script asks for a screenshot, so without this a playing <video> sits
     // at 0:00 through any amount of flush() — the clock runs but nothing ever
     // consumes it. Safe there precisely because nothing else is touching the
-    // pipeline concurrently; the windowed engine must NOT call it.
+    // pipeline concurrently; the windowed engine must NOT call it. A seek under
+    // way is waited for, so that a step of the virtual clock has its picture.
     void advancePipeline();
 
     // The first picture, once the worker has made it: it can take longer than
@@ -213,8 +232,23 @@ private:
     bool beginStream(const std::string& url);
     void endStream();
     double streamDuration() const;
-    bool seekStream(double seconds);
     bool pumpStream();
+
+    struct Seek {
+        double at = -1.0;    // seconds; negative for none
+        bool near = false;
+    };
+    Seek seekAt_;                // posted, and still to land
+    Seek next_;                  // asked for since, posted when that one has
+    // Where the last seek was sent, which its picture may have begun a little
+    // before: the position until playing has passed it. Negative for none.
+    double rest_ = -1.0;
+    bool seeking_ = false;       // a page's seek, until `seeked` is told
+    bool seekUntold_ = false;    // `seeking` is still to be told of it
+    void seekTo(double seconds, bool near = false);
+    void postSeek(Seek to);
+    /// Has it landed, starts the sound there, or the next. True for a next.
+    bool land();
 
     std::unique_ptr<Live> live_;
     void drawLive(render::Renderer* renderer, float x, float y, float w, float h, const std::string& objectFit);
@@ -230,6 +264,9 @@ private:
     // a picture keeps its id for as long as it is the one shown.
     std::shared_ptr<const void> drawnFrame_;
     gfx::ImageRef drawnPicture_;
+    // What picture() made, and of which planes.
+    std::shared_ptr<const std::vector<uint8_t>> planes_;
+    gfx::ImageRef planesPicture_;
     void invalidateCachedFrame();
 
     int intrinsicWidth_ = 300;
@@ -289,7 +326,7 @@ private:
     bool createAudioRing();
     void closeStreamingAudio();
     void pumpStreamingAudio();
-    void restartStreamingAudio(double fromSeconds, bool seekPicture = true);
+    void restartStreamingAudio(double fromSeconds);
 
     /// Start the sound at `fromSeconds`, or hold it until the picture is there.
     void armAudio(double fromSeconds);
@@ -300,9 +337,9 @@ private:
     /// seeking again.
     void dropAudioGate() { audioGateAt_ = -1.0; }
 
-    /// Shared tail of seekTo()/stepFrame(): put the sound back where the
+    /// Shared tail of a seek and stepFrame(): put the sound back where the
     /// picture now is, or note that it owes us a move once playback resumes.
-    void reanchorAudio(double seconds, bool deferAudio, bool seekPicture = true);
+    void reanchorAudio(double seconds, bool deferAudio);
 
     void stopAudioPlayback();
     void applyAudioVolume();

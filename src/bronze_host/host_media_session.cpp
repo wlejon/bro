@@ -74,7 +74,7 @@ struct Session {
 Session g_session;
 
 bool plays(const layout::ElVideo* v) {
-    if (!v || !v->hasPipeline() || v->muted()) return false;
+    if (!v || !v->hasSound() || v->muted()) return false;
     const double d = v->duration();
     return !std::isfinite(d) || d <= 0 || d >= kShortestSeconds;
 }

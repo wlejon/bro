@@ -58,6 +58,21 @@ ElVideo::~ElVideo() {
 void ElVideo::invalidateCachedFrame() {
     drawnFrame_.reset();
     drawnPicture_.reset();
+    planes_.reset();
+    planesPicture_.reset();
+}
+
+gfx::ImageRef ElVideo::picture() {
+    if (live_) return liveImage();
+    if (!pipeline_ || !pipeline_->hasVideo()) return nullptr;
+    auto lock = pipeline_->lockCaller();
+    if (!pipeline_->currentI420()) pipeline_->advance();
+    const auto planes = pipeline_->currentI420();
+    if (planes && planes_ != planes) {
+        planes_ = planes;
+        planesPicture_ = gfx::Image::video(planes->data(), pipeline_->frameWidth(), pipeline_->frameHeight(), pipeline_->currentColour(), planes);
+    }
+    return planes ? planesPicture_ : nullptr;
 }
 
 void ElVideo::abandonFetch() {
@@ -95,9 +110,15 @@ void ElVideo::unload() {
     errorMessage_.clear();
     endedFired_ = false;
     waiting_ = false;
+    seeking_ = seekUntold_ = false;
+    seekAt_ = next_ = {};
+    rest_ = -1.0;
     lastTimeUpdateSec_ = -1.0;
     lastDurationSec_ = -1.0;
-    if (hadResource) pendingEmptied_ = true;
+    if (hadResource) {
+        startAt_ = 0.0;
+        pendingEmptied_ = true;
+    }
 }
 
 std::string ElVideo::sourceOf(const dom::Element* el) {
@@ -129,6 +150,7 @@ bool ElVideo::load(const std::string& path) {
     // The bytes of a blob: or data: URL are the page's own.
     const bool own = path.rfind("blob:", 0) == 0 || path.rfind("data:", 0) == 0;
     std::string resolved = util::pathForAppUrl(path);
+    if (resolved.empty()) resolved = util::pathForFileUrl(path);
     if (resolved.empty()) resolved = elem_ && !own && !util::isHttpUrl(path) ? elem_->resolveUrl(path) : path;
     currentSrc_ = resolved;
     pendingLoadStart_ = true;
@@ -191,6 +213,7 @@ bool ElVideo::openFile(const std::string& resolved) {
     // and drops audio packets, so the file is opened a second time.
     OpenedSource opened = audioOpen.valid() ? audioOpen.get() : OpenedSource{};
     if (audioEngine_ && pipeline_->audioDecoder()) openStreamingAudio(resolved, std::move(opened));
+    if (const double at = std::exchange(startAt_, 0.0); at > 0.0) seekTo(at);
     return true;
 }
 
@@ -291,8 +314,7 @@ void ElVideo::pumpStreamingAudio() {
 // Seek: drop everything queued and re-anchor the decoder at the new position.
 // The ring has no seek of its own, so it is torn down and rebuilt — cheaper
 // than it sounds, and the alternative is half a second of stale audio.
-// `seekPicture` false: the picture is there already (a loop's next round).
-void ElVideo::restartStreamingAudio(double fromSeconds, bool seekPicture) {
+void ElVideo::restartStreamingAudio(double fromSeconds) {
     if (!audioEngine_ || audioStreamId_ < 0 || !audioReader_) return;
 
     const bool wasPlaying = pipeline_ && pipeline_->isPlaying();
@@ -303,9 +325,7 @@ void ElVideo::restartStreamingAudio(double fromSeconds, bool seekPicture) {
     if (!createAudioRing()) return;
 
     updateClockSelection();
-    if (pipeline_ && seekPicture) {
-        pipeline_->seekTo(static_cast<bro::video::TimeNs>(fromSeconds * 1e9));
-    }
+    if (pipeline_ && pipeline_->clock()) pipeline_->clock()->seekTo(static_cast<bro::video::TimeNs>(fromSeconds * 1e9));
 
     pumpStreamingAudio();
     // Held until the picture has caught up with the seek — see `armAudio`. The
@@ -385,6 +405,7 @@ void ElVideo::play() {
     if (isEnded() && !pipeline_->isPlaying()) seekTo(0.0);
     if (!pipeline_->isPlaying()) pendingPlaying_ = true;
     pipeline_->play();
+    if (seekAt_.at >= 0.0) return;   // the sound starts where it lands
     if (audioStreamId_ >= 0 && audioEngine_) {
         // Pay for any seeks made while paused, once, here. It arms the gate
         // itself, from the position it is putting the sound at.
@@ -412,80 +433,6 @@ void ElVideo::pause() {
 bool ElVideo::isPlaying() const {
     if (live_) return live_->playing;
     return pipeline_ ? held_ || pipeline_->isPlaying() : playWhenHere_;
-}
-
-// `settleAt` and not `advanceTo`: an element's seek is a question somebody
-// asked, and the documented answer is the frame the instant falls inside, read
-// back off `currentTime` on the line after the assignment. `advanceTo` shows
-// whatever the worker has handed over, which for a seek posted one statement
-// earlier is nothing at all — so the position read back was the number that had
-// just been assigned, and the picture was still the one from before the seek
-// until some later frame happened to collect it.
-//
-// This is the same trade a frame step already makes and for the same reason:
-// the decode has to happen before there is an answer, so the caller either
-// waits for it or is told something untrue. A drag is dozens of these a second
-// and pays for exactly the pictures it displays; what it does NOT pay for is
-// the audio ring, which `reanchorAudio` still defers while paused.
-void ElVideo::seekTo(double seconds) {
-    if (stream_ && !seekStream(seconds)) return;
-    if (!pipeline_ || !std::isfinite(seconds)) return;
-    seconds = std::max(0.0, seconds);
-    if (duration() > 0.0) seconds = std::min(seconds, duration());
-    auto ns = static_cast<bro::video::TimeNs>(seconds * 1e9);
-    const bool deferAudio = !pipeline_->isPlaying();
-    pipeline_->seekTo(ns);
-    pipeline_->settleAt(ns);
-    reanchorAudio(seconds, deferAudio);
-}
-
-double ElVideo::fastSeek(double seconds) {
-    if (stream_ && !seekStream(seconds)) return currentTime();
-    if (!pipeline_ || !std::isfinite(seconds)) return currentTime();
-    seconds = std::max(0.0, seconds);
-    if (duration() > 0.0) seconds = std::min(seconds, duration());
-    const bool deferAudio = !pipeline_->isPlaying();
-    const auto landed = pipeline_->seekNear(static_cast<bro::video::TimeNs>(seconds * 1e9));
-    const double at = landed / 1e9;
-    reanchorAudio(at, deferAudio);
-    return at;
-}
-
-int ElVideo::stepFrame(int frames) {
-    if (!pipeline_ || frames == 0) return 0;
-    const bool deferAudio = !pipeline_->isPlaying();
-    const int dir = frames > 0 ? 1 : -1;
-    const int64_t want = frames > 0 ? frames : -static_cast<int64_t>(frames);
-    int64_t done = 0;
-    while (done < want && pipeline_->stepFrame(dir)) ++done;
-    if (done > 0) reanchorAudio(currentTime(), deferAudio);
-    return static_cast<int>(done);
-}
-
-// Shared tail of every deliberate jump in the timeline.
-void ElVideo::reanchorAudio(double seconds, bool deferAudio, bool seekPicture) {
-    // Seek can move playback away from the end; let ended fire again if the
-    // stream is re-played past its tail, and force the next timeupdate.
-    endedFired_ = false;
-    lastTimeUpdateSec_ = -1.0;
-    // Tearing down and refilling the audio ring costs more than a short step
-    // is worth. While paused nothing is being heard, so the ring does not have
-    // to be rebuilt at all — just remember where it owes us and re-anchor on
-    // the next play(). This is what makes scrubbing cheap: dragging a playhead
-    // is dozens of seeks a second, and each one was tearing down an audio
-    // stream and decoding half a second of sound nobody would hear.
-    // Whichever route, a jump is a jump: nothing that was waiting for the
-    // picture at the position being left may open on this one.
-    dropAudioGate();
-    if (audioStreamId_ >= 0) {
-        if (deferAudio) audioSeekPending_ = seconds;
-        else restartStreamingAudio(seconds, seekPicture);
-    }
-}
-
-double ElVideo::currentTime() const {
-    if (live_) return live_->time;
-    return pipeline_ ? pipeline_->currentPts() / 1e9 : startAt_;
 }
 
 double ElVideo::frameRate() const {
@@ -555,8 +502,9 @@ bool ElVideo::isEnded() const {
     return pipeline_->clockStopped() && pipeline_->currentPts() + frame >= durationNs;
 }
 
-bool ElVideo::isSeeking() const {
-    return pipeline_ && pipeline_->isSeeking();
+bool ElVideo::hasSound() const {
+    if (live_) return !live_->sounds.empty();
+    return pipeline_ && pipeline_->audioDecoder();
 }
 
 void ElVideo::setVolume(double v) {
@@ -667,7 +615,7 @@ void ElVideo::draw(render::Renderer* renderer,
         if (drawnFrame_ != now) {
             drawnFrame_ = now;
             drawnPicture_ = onDevice ? gfx::Image::video(onDevice)
-                                     : gfx::Image::video(pipeline_->currentI420()->data(), frameW, frameH, pipeline_->currentColour(), now);
+                                     : picture();
         }
 
         // The picture is fitted at the size it is *shown*, which is the
@@ -737,13 +685,6 @@ bool ElVideo::takeFirstPicture() {
     return pipeline_ && pipeline_->hasVideo() && !pipeline_->hasFrame() && pipeline_->advance();
 }
 
-void ElVideo::advancePipeline() {
-    if (pipeline_) {
-        if (!held_) pipeline_->flush();
-        pipeline_->advance();
-    }
-}
-
 const uint8_t* ElVideo::currentFrameRgba(int* outW, int* outH) {
     if (live_) {
         if (!live_->picture) return nullptr;
@@ -800,6 +741,7 @@ void ElVideo::pumpEvents(bool advanceClock) {
     }
     if (live_) return pumpLive();
     if (!pipeline_) return;
+    land();
     if (graph_ && (graph_->gain != graphGain_ || graph_->pan != graphPan_ || graph_->bus != graphBus_)) {
         applyAudioVolume();
     }
@@ -842,6 +784,17 @@ void ElVideo::pumpEvents(bool advanceClock) {
             if (!fire("play")) return;
         }
     }
+    if (seekUntold_) {
+        seekUntold_ = false;
+        if (!fire("seeking")) return;
+    }
+    if (seeking_ && seekAt_.at < 0.0) {
+        seeking_ = false;
+        lastTimeUpdateSec_ = currentTime();
+        if (!fire("timeupdate")) return;
+        // Unless a listener has sent it on again.
+        if (!seeking_ && !fire("seeked")) return;
+    }
     if (pendingPlaying_ && isReady()) {
         pendingPlaying_ = waiting_ = false;
         if (!fire("playing")) return;
@@ -862,7 +815,7 @@ void ElVideo::pumpEvents(bool advanceClock) {
         waiting_ = false;
     }
 
-    if (pipeline_->isPlaying() || lastTimeUpdateSec_ < 0.0) {
+    if (!seeking_ && (pipeline_->isPlaying() || lastTimeUpdateSec_ < 0.0)) {
         if (lastTimeUpdateSec_ < 0.0 ||
             std::fabs(t - lastTimeUpdateSec_) >= kTimeUpdateIntervalSec) {
             lastTimeUpdateSec_ = t;
@@ -877,7 +830,8 @@ void ElVideo::pumpEvents(bool advanceClock) {
         endedFired_ = true;
         if (looping) {
             pipeline_->play();
-            if (pipeline_->loopBack(audioStreamId_ < 0)) reanchorAudio(0.0, false, false);
+            rest_ = -1.0;
+            if (pipeline_->loopBack(audioStreamId_ < 0)) reanchorAudio(0.0, false);
             else seekTo(0.0);
         } else {
             const bool was = pipeline_->isPlaying();

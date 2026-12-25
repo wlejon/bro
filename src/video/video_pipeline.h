@@ -47,16 +47,17 @@ public:
     void pause();
     bool isPlaying() const;
 
-    // Post a seek request to the worker thread. Flushes decoders, seeks demuxer,
-    // and decodes to target. Requests coalesce to the newest target.
-    // Non-blocking on caller thread.
+    // Post a seek to the worker thread, which decodes to the target; waits for
+    // nothing. The picture shown stays until an advance finds the target's
+    // there (`isLanding` until then), and a free-running clock goes on from the
+    // target at that moment. A later seek replaces one that has not landed.
     void seekTo(TimeNs pts);
 
-    // Seek to the keyframe at or before `pts` and settle there, without
-    // decoding on to `pts` itself: one picture decoded rather than a GOP.
-    // Blocks until that picture is staged and returns where it landed (`pts`
-    // itself with no video track). What `HTMLMediaElement.fastSeek` is.
-    TimeNs seekNear(TimeNs pts);
+    // The same to the keyframe at or before `pts`, without decoding on to `pts`
+    // itself: one picture rather than a GOP. Where that is, `currentPts` says
+    // once it has landed. What `HTMLMediaElement.fastSeek` is.
+    void seekNear(TimeNs pts);
+    bool isLanding() const { return landing_.load(std::memory_order_relaxed); }
 
     // Playing round and round. While it is on, the worker that has read the file
     // to its end goes on from the start, as far ahead of the screen as anywhere
@@ -135,18 +136,15 @@ public:
     int displayWidth() const { return quarterTurned() ? frameH_ : frameW_; }
     int displayHeight() const { return quarterTurned() ? frameW_ : frameH_; }
 
+    /// There is a picture to show: while a seek is under way, the one before it.
     bool hasFrame() const {
         std::lock_guard<std::recursive_mutex> lk(callerMu_);
-        return cur_.valid || pendingSeekPts_.load(std::memory_order_relaxed) >= 0 || !staged_.empty();
+        return cur_.valid || !staged_.empty() || shown_ || shownDevice_;
     }
     /// Acquire caller-side lock across advance() + currentI420() when draw()
     /// runs on the raster thread concurrently with main-thread seek/pump.
     std::unique_lock<std::recursive_mutex> lockCaller() const {
         return std::unique_lock<std::recursive_mutex>(callerMu_);
-    }
-    bool isSeeking() const {
-        return pendingSeekPts_.load(std::memory_order_relaxed) >= 0 ||
-               workerSeeking_.load(std::memory_order_relaxed);
     }
     TimeNs durationNs() const { return duration_; }
     /// For a source whose length changes as it is played (a page's stream).
@@ -253,6 +251,11 @@ private:
     // like.
     TimeNs pendingTarget_ = -1;
     TimeNs lastPts_ = -1;
+    // A seek is posted and its picture has not been placed. Set and cleared by
+    // the caller's side; `landingNear_` says it was a `seekNear`.
+    std::atomic<bool> landing_{false};
+    bool landingNear_ = false;
+    bool landingIsHere() const;
     // How long a picture lasts, measured, for the files that do not say — the
     // smallest positive gap between two pictures this pipeline has staged. See
     // `frameIntervalNs`, which is the only reader.

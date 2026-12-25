@@ -1,7 +1,7 @@
 // video.fastSeek(t) — HTMLMediaElement's approximate seek.
 //
 // `currentTime = t` is exact: the pipeline seeks the source to the keyframe at
-// or before t and decodes every picture from there to t before it answers. Deep
+// or before t and decodes every picture from there to t before it lands. Deep
 // in a long file with a long GOP that is a whole GOP decoded before anything is
 // shown, which a player resuming where a file was left does not need. fastSeek
 // lands on that keyframe itself: one picture decoded, and currentTime reads
@@ -38,30 +38,37 @@ const near = (a, b, tol) => Math.abs(a - b) <= (tol === undefined ? 0.002 : tol)
 let seeking = 0, seeked = 0;
 v.addEventListener('seeking', () => { seeking++; });
 v.addEventListener('seeked', () => { seeked++; });
+const landed = () => assert(waitUntil(() => !v.seeking), 'the seek lands');
 
 // ── it lands on the keyframe at or before the target ──────────────────────
 v.fastSeek(2.55);
+assert(near(v.currentTime, 2.55), 'until it is there it reads where it was sent');
+landed();
 assert(near(v.currentTime, 2.0),
        `fastSeek(2.55) lands on the keyframe at 2.0 (${v.currentTime.toFixed(3)}s)`);
 assert(seeking === 1 && seeked === 1, `it fires seeking and seeked (${seeking}, ${seeked})`);
 
 v.fastSeek(0.95);
+landed();
 assert(near(v.currentTime, 0.0),
        `fastSeek(0.95) lands on the first keyframe (${v.currentTime.toFixed(3)}s)`);
 
 v.fastSeek(3.0);
+landed();
 assert(near(v.currentTime, 3.0),
        `on a keyframe it lands there (${v.currentTime.toFixed(3)}s)`);
 
 // ── the exact seek is unchanged ───────────────────────────────────────────
 v.currentTime = 2.55;
-assert(near(v.currentTime, 2.5),
-       `currentTime = 2.55 still shows the frame it falls inside (${v.currentTime.toFixed(3)}s)`);
+landed();
+assert(near(v.currentTime, 2.55) && v.stepFrame(1) === 1 && near(v.currentTime, 2.6),
+       `currentTime = 2.55 still shows the frame it falls inside, so the next is 2.6 (${v.currentTime.toFixed(3)}s)`);
 
 // ── and playback carries on from where it landed ──────────────────────────
 function pump(ms) { wallSleep(ms); flush(); }
 
 v.fastSeek(1.7);
+landed();
 assert(near(v.currentTime, 1.0), `fastSeek(1.7) lands on 1.0 (${v.currentTime.toFixed(3)}s)`);
 v.play();
 pump(300);
@@ -71,6 +78,7 @@ v.pause();
 
 // ── and a step from the landing is the next frame ─────────────────────────
 v.fastSeek(2.95);
+landed();
 assert(near(v.currentTime, 2.0), `fastSeek(2.95) lands on 2.0 (${v.currentTime.toFixed(3)}s)`);
 assert(v.stepFrame(1) === 1 && near(v.currentTime, 2.1),
        `stepFrame(1) from it is frame 2.1 (${v.currentTime.toFixed(3)}s)`);

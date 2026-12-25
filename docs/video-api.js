@@ -340,7 +340,7 @@ gif.addViewportFrame();
 // play out of the document. One that is taken out of the document pauses.
 //
 // Sources: files, resolved like other element URLs (relative to the document
-// base; asset mounts like /lib and /system work), blob: and data: URLs, and
+// base; asset mounts like /lib and /system work), file:, blob: and data: URLs, and
 // http(s) URLs, which are fetched whole before they open (a stream without an
 // end never does), and the URL of a MediaSource, whose pieces the page appends
 // itself (docs/media-source-api.js). Without `src`, the first <source> child whose `type` can be
@@ -421,12 +421,20 @@ v.pause();
 // Time and seeking
 // ---------------------------------------------------------------------------
 //
-// v.currentTime, playback position in seconds. Assigning seeks
-//                          SYNCHRONOUSLY: the pipeline decodes up to the
-//                          target before the setter returns, firing
-//                          'seeking' → 'seeked' → 'timeupdate' in one go.
-//                          Because seeks complete inline, v.seeking always
-//                          reads false.
+// v.currentTime, playback position in seconds. Assigning it seeks and
+//                          returns at once, whatever there is to decode:
+//                          v.seeking is true, currentTime reads the target,
+//                          and the picture there was stays on screen and is
+//                          what drawImage draws. 'seeking' comes with the
+//                          next frame; 'timeupdate' and 'seeked' with the one
+//                          that has the new picture. Assigned again meanwhile,
+//                          the seek under way is let land and then the last
+//                          one asked for is made: a playhead dragged along
+//                          shows pictures all the way. A playing video goes on
+//                          from the target, its sound too, when the picture is
+//                          there. Before anything is loaded it is where the
+//                          media will begin. Headless, a step of advanceTime
+//                          waits for the picture, so it is there by its end.
 // v.duration, how long the resource is, in seconds; NaN until one
 //                          is loaded. The LONGEST track in it, not the video
 //                          track's own length - a soundtrack routinely runs
@@ -450,14 +458,14 @@ v.pause();
 // v.played, same shape, [0, currentTime] once playback has
 //                          advanced past 0.
 
-v.currentTime = 2.5;                    // seek, synchronous
-console.log(v.currentTime, '/', v.duration);
+v.currentTime = 2.5;
+v.addEventListener('seeked', () => console.log(v.currentTime, '/', v.duration), { once: true });
 
 // v.fastSeek(t), the approximate seek: to the keyframe at or before t, one
 //                          picture decoded rather than every one from that
-//                          keyframe to t. Synchronous like the setter, the
-//                          same seeking → seeked → timeupdate; currentTime
-//                          reads back where it landed. For a jump nobody is
+//                          keyframe to t. The same events as the setter;
+//                          from 'seeked' on, currentTime reads where it
+//                          landed. For a jump nobody is
 //                          counting frames on (resuming a long file where it
 //                          was left), where an exact seek deep in a long-GOP
 //                          file decodes the GOP first.
@@ -465,8 +473,9 @@ console.log(v.currentTime, '/', v.duration);
 v.fastSeek(2.55);                       // keyframes every second: lands on 2.0
 
 // Seeking shows the frame the instant falls INSIDE - the last picture at or
-// before the target - so currentTime reads back snapped to that frame's own
-// timestamp, not the value you assigned.
+// before the target - and currentTime goes on reading the value assigned, until
+// playing passes it. The picture's own time is a frame callback's `mediaTime`.
+// While it plays, and after a step or a fastSeek, currentTime is the picture's.
 
 // ---------------------------------------------------------------------------
 // Frame stepping (bro extension)
@@ -475,8 +484,10 @@ v.fastSeek(2.55);                       // keyframes every second: lands on 2.0
 // v.stepFrame(n), move n decoded pictures forward (positive) or back
 //                          (negative). Returns how many steps happened -
 //                          short of what you asked at either end of the file,
-//                          0 if it could not move at all. Fires
-//                          'seeking' → 'seeked' → 'timeupdate' like a seek.
+//                          0 if it could not move at all. Waits for the
+//                          picture, and for a seek under way, and fires
+//                          'seeking' → 'seeked' → 'timeupdate' before it
+//                          returns.
 //                          Does not pause: a transport that wants the picture
 //                          to stay put should pause first.
 // v.frameRate, container-declared frames per second, 0 when it
@@ -610,7 +621,7 @@ v.playbackRate = 2.0;
 //   loadeddata, canplay, canplaythrough, one after another once the first
 //                     picture is decoded.
 //   play / pause, state transitions from play()/pause().
-//   seeking, seeked, around a currentTime assignment (same tick).
+//   seeking, seeked, a seek was asked for / its picture is there.
 //   timeupdate, while playing, throttled to ~250 ms of media time;
 //                     also once after each seek.
 //   waiting/playing, decoder stall at the edge of decoded data / recovery.

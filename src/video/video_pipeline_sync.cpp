@@ -99,7 +99,7 @@ bool VideoPipeline::allHandedOver() const {
 
 bool VideoPipeline::isEnded() const {
     std::lock_guard<std::recursive_mutex> lk(callerMu_);
-    return pendingSeekPts_.load(std::memory_order_relaxed) < 0 &&
+    return !landing_ && pendingSeekPts_.load(std::memory_order_relaxed) < 0 &&
            !workerSeeking_.load(std::memory_order_acquire) &&
            allHandedOver() && staged_.empty();
 }
@@ -141,6 +141,8 @@ void VideoPipeline::postSeek(TimeNs pts, bool near) {
         advanceTo(pts);
         return;
     }
+    landing_ = true;
+    landingNear_ = near;
 
     while (!staged_.empty()) {
         recycleCaller(std::move(staged_.front()));
@@ -214,25 +216,15 @@ bool VideoPipeline::loopBack(bool carry) {
     return true;
 }
 
-TimeNs VideoPipeline::seekNear(TimeNs pts) {
-    std::lock_guard<std::recursive_mutex> lk(callerMu_);
-    if (!source_) return pts;
-    if (!vdec_) {
-        seekTo(pts);
-        return pts;
-    }
-    postSeek(pts, true);
-    // The first picture there is: the keyframe the source landed on.
-    drainThrough(-1, kWaitCeiling);
-    TimeNs landing = pts;
-    if (!staged_.empty() && staged_.front().pts <= pts) landing = staged_.front().pts;
-    // From here it is an ordinary seek that has arrived: the clock, the
-    // decode licence and the picture are all at the landing.
-    pendingTarget_ = landing;
-    decodeCeiling_.store(static_cast<int64_t>(landing) + leadNs(), std::memory_order_relaxed);
-    if (clock_) clock_->seekTo(landing);
-    presentNext(landing);
-    return landing;
+void VideoPipeline::seekNear(TimeNs pts) { postSeek(pts, true); }
+
+/// The picture a seek is waiting for is staged, or no more are coming.
+bool VideoPipeline::landingIsHere() const {
+    if (pendingSeekPts_.load(std::memory_order_relaxed) >= 0) return false;
+    // A near one's is the first there is, the keyframe the source went to.
+    if (landingNear_ && !staged_.empty()) return true;
+    if (workerSeeking_.load(std::memory_order_acquire)) return false;
+    return allHandedOver() || (!staged_.empty() && staged_.back().pts >= pendingTarget_);
 }
 
 /// Let the worker decode `kLeadFrames` past `from`. Raised and never lowered:
@@ -377,6 +369,12 @@ void VideoPipeline::flush(TimeNs through) {
     // fast-forwards time in steps a real decode would take much longer than, so
     // waiting only for a seek left a playing element showing the frame it had
     // when the step began.
+    // A seek is waited for, however long it takes, and lands with the advance
+    // after this: how far the clock has run on meanwhile is not its business.
+    if (landing_) {
+        drainThrough(landingNear_ ? -1 : pendingTarget_, kWaitCeiling);
+        return;
+    }
     TimeNs want = through;
     if (pendingTarget_ > want) want = pendingTarget_;
     if (clock_) {
@@ -434,6 +432,7 @@ bool VideoPipeline::stepFrame(int direction) {
         for (int attempt = 0; attempt < 6; ++attempt) {
             const TimeNs target = was > guard ? was - guard : 0;
             seekTo(target);
+            landing_ = false;   // the search below says where it lands
             // Through `was` and not merely "until something arrived": stopping
             // at the first candidate answers with whatever the worker had got
             // to, so a back step jumped several frames and sixty forward
@@ -607,6 +606,20 @@ bool VideoPipeline::advanceTo(TimeNs nowNs) {
         stage(std::move(incoming));
     }
     cvWorker_.notify_one();
+
+    // A seek shows its own picture and none on the way to it, at the instant it
+    // was sent to however long it took: a clock that runs by itself goes on from
+    // there. One slaved to the sound has stood, as the sound was held.
+    if (landing_) {
+        if (!landingIsHere()) return false;
+        landing_ = false;
+        if (landingNear_ && !staged_.empty()) {
+            pendingTarget_ = std::min(pendingTarget_, staged_.front().pts);
+            decodeCeiling_.store(static_cast<int64_t>(pendingTarget_) + leadNs(), std::memory_order_relaxed);
+        }
+        if (clock_ && (landingNear_ || clock_->runsPastEnd())) clock_->seekTo(pendingTarget_);
+        nowNs = pendingTarget_;
+    }
 
     bool changed = false;
 

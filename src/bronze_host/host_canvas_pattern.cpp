@@ -9,7 +9,6 @@
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_video_frame.h"
 #include "bronze_host/webgpu_bindings.h"
-#include "bronze_host/host_video_picture.h"
 #include "canvas/canvas_scene.h"
 #include "dom/element.h"
 #include "engine/engine.h"
@@ -172,7 +171,7 @@ PatternSource resolvePatternSource(Value srcIn) {
             return out;
         }
         if (auto* vc = el->videoControl()) {
-            out.image = videoPicture(*vc);
+            out.image = vc->picture();
             if (!out.image) out.bad = true;  // HAVE_NOTHING: no frame yet
             return out;
         }

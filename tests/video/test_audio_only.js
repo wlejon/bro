@@ -154,8 +154,9 @@ assert(v2.videoWidth === W && v2.videoHeight === H,
        'a file with a picture still reports its size');
 assert(v2.readyState === 4, 'and is ready');
 v2.currentTime = 5 / FPS;
+assert(waitUntil(() => !v2.seeking), 'and its seek lands');
 assert(Math.abs(v2.currentTime - 5 / FPS) < 0.002,
-       'and still reads its position back snapped to a frame boundary (' +
+       'and still reads its position back (' +
        v2.currentTime.toFixed(3) + 's)');
 assert(v2.stepFrame(1) === 1, 'and still steps by pictures');
 

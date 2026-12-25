@@ -31,6 +31,9 @@ void setAppUrlRoot(const std::string& appDir);
 /// The file a `bro://app/<path>` URL names (percent-decoded, query and
 /// fragment dropped), or "" for any other URL or a path outside the folder.
 std::string pathForAppUrl(const std::string& url);
+/// The path a `file:` URL of this machine names ("file:///C:/a%20b.mp4" is
+/// "C:/a b.mp4"), or "" for any other URL.
+std::string pathForFileUrl(const std::string& url);
 // The absolute path a `bro://app/` URL spells ("/a/b.png" for
 // "bro://app/a/b.png?v=1"), "" for another URL. An absolute path attribute
 // (`img.src = "/tmp/x.jpg"`, a mount or a filesystem path: resolveAssetPath)

@@ -1,5 +1,5 @@
-// A <video>'s pictures as a page takes them: onto a canvas, and one by one
-// with requestVideoFrameCallback (docs/video-api.js).
+// A <video>'s pictures one by one, with requestVideoFrameCallback
+// (docs/video-api.js).
 
 #include "bronze_host/host_video_picture.h"
 
@@ -10,7 +10,6 @@
 #include "dom/document.h"
 #include "dom/element.h"
 #include "layout/el_video.h"
-#include "util/time.h"
 #include "video/video_pipeline.h"
 
 #include <algorithm>
@@ -20,19 +19,6 @@
 namespace bro::bronze_host {
 
 namespace {
-
-using Planes = std::shared_ptr<const std::vector<uint8_t>>;
-
-// The pictures handed out lately. One not asked for in a second is let go.
-struct Handed {
-    const std::vector<uint8_t>* planes;
-    gfx::ImageRef image;
-    double usedMs;
-};
-std::vector<Handed>& handed() {
-    static thread_local std::vector<Handed> list;
-    return list;
-}
 
 struct FrameCallback {
     int32_t id;
@@ -57,27 +43,6 @@ std::shared_ptr<const void> shownBy(dom::Element* el) {
 }
 
 }  // namespace
-
-gfx::ImageRef videoPicture(layout::ElVideo& video) {
-    if (video.live()) return video.liveImage();
-    auto* p = video.pipeline();
-    if (!p || !p->hasVideo()) return nullptr;
-    auto lock = p->lockCaller();
-    if (!p->currentI420()) p->advance();
-    const Planes planes = p->currentI420();
-    if (!planes) return nullptr;
-    auto& list = handed();
-    const double now = util::currentTimeMs();
-    std::erase_if(list, [now](const Handed& h) { return now - h.usedMs > 1000.0; });
-    for (Handed& h : list) {
-        if (h.planes != planes.get()) continue;
-        h.usedMs = now;
-        return h.image;
-    }
-    auto image = gfx::Image::video(planes->data(), p->frameWidth(), p->frameHeight(), p->currentColour(), planes);
-    list.push_back({planes.get(), image, now});
-    return image;
-}
 
 void decorateVideoFrameCallbacks(ObjectBuilder& b) {
     b.def("requestVideoFrameCallback", 1, [](Value self, std::span<const Value> a) -> Value {
@@ -113,7 +78,7 @@ void fireVideoFrameCallbacks(double nowMs) {
         const FrameCallback c = std::move(*it);
         g_callbacks.erase(it);
         auto* v = c.el->videoControl();
-        const double mediaTime = v->currentTime();
+        const double mediaTime = v->pictureTime();
         const int width = v->videoWidth(), height = v->videoHeight();
         ++g_presented;
         runEntry(c.doc, EntryKind::Async, [fn = c.fn, nowMs, mediaTime, width, height] {

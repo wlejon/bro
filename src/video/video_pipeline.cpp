@@ -75,6 +75,7 @@ bool VideoPipeline::adoptSource(const MediaBackend& backend,
     drained_ = false;
     pendingSeekPts_ = -1;
     pendingTarget_ = -1;
+    landing_ = false;
     lastPts_ = -1;
     workerInSeek_ = false;
     workerNewestPts_ = -1;

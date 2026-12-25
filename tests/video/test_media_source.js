@@ -90,9 +90,11 @@ for (const [name, file] of Object.entries(files)) {
     assert(v.readyState >= 1, `${name} loads (${v.error && v.error.message})`);
     assert(colourOf(v) === 'red', `${name} begins red: ${colourOf(v)}`);
     v.currentTime = 1.55;
-    near(v.currentTime, 1.5, 0.01, `${name}: the frame at 1.55`);
+    assert(waitUntil(() => !v.seeking), `${name}: the seek lands`);
+    near(v.currentTime, 1.55, 0.001, `${name}: where it was sent`);
     assert(colourOf(v) === 'blue', `${name} is blue there: ${colourOf(v)}`);
     v.currentTime = 0.35;
+    assert(waitUntil(() => !v.seeking), `${name}: and back`);
     assert(colourOf(v) === 'red', `${name} is red again: ${colourOf(v)}`);
     v.remove();
 }

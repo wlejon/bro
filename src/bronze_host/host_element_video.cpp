@@ -102,12 +102,7 @@ bool setMediaSource(dom::Element* el,const std::string& src) {
 }
 
 void seekMedia(dom::Element* el, double seconds) {
-    auto* v = el ? el->videoControl() : nullptr;
-    if (!v || v->live()) return;
-    fireMediaEvent(el, "seeking");
-    v->seekTo(seconds);
-    fireMediaEvent(el, "seeked");
-    fireMediaEvent(el, "timeupdate");
+    if (auto* v = getVideoControl(el, true)) v->seek(seconds);
 }
 
 void decorateMediaProto(ObjectBuilder& b) {
@@ -543,12 +538,7 @@ void decorateVideoProto(ObjectBuilder& b) {
     b.def("fastSeek", 1, [](Value self, std::span<const Value> a) -> Value {
         auto* el = getElement(self);
         if (!el || a.empty()) return ev::undefined();
-        auto* v = el->videoControl();
-        if (!v) return ev::undefined();
-        fireMediaEvent(el, "seeking");
-        v->fastSeek(ev::toDouble(a[0]));
-        fireMediaEvent(el, "seeked");
-        fireMediaEvent(el, "timeupdate");
+        if (auto* v = getVideoControl(el, true)) v->seek(ev::toDouble(a[0]), true);
         return ev::undefined();
     });
 

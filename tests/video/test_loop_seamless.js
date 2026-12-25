@@ -71,16 +71,20 @@ watch(100);
 function playTo(from) {
     assert(waitUntil(() => { runFrames(1); return video.currentTime >= from && video.currentTime < 0.97; }), `the film comes to ${from}`);
 }
+function sendTo(t) {
+    video.currentTime = t;
+    assert(video.currentTime === t, `it reads where it was sent: ${video.currentTime}`);
+    assert(waitUntil(() => { runFrames(1); return !video.seeking; }), 'and gets there');
+    runFrames(1);
+}
 playTo(0.85);
-video.currentTime = 0.5;
-assert(Math.abs(video.currentTime - 0.5) < 0.02, `a seek near the end lands where it was sent: ${video.currentTime}`);
+sendTo(0.5);
 {
     const { seen } = watch(80);
     assert(seen.every((s) => s >= 29 && s <= 42), `and plays on from there: ${seen}`);
 }
 playTo(0.85);
-video.currentTime = 0;
-assert(video.currentTime === 0, `a seek to the start near the end: ${video.currentTime}`);
+sendTo(0);
 {
     const { seen } = watch(80);
     assert(seen.every((s) => s >= 0 && s <= 12), `plays the start: ${seen}`);
