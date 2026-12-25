@@ -256,8 +256,10 @@ void installWindowGlobal(engine::Engine* enginePtr) {
     });
 
     registerHostGlobal("matchMedia", ev::makeFunction(
-        [](Value, std::span<const Value> a) -> Value {
+        [home](Value, std::span<const Value> a) -> Value {
             std::string query = a.empty() || ev::isUndefined(a[0]) ? "" : ev::toUtf8(a[0]);
+            // Of this window, whoever asks: a page may ask a frame's.
+            CompartmentScope scope(compartmentDocument(home));
             return makeHostMatchMediaObject(query);
         },
         1));
