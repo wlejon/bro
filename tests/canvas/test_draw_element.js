@@ -23,7 +23,7 @@ const ink = (x, y, w, h) => {
     return n;
 };
 
-const BOX = 'width:20px;height:20px;border:5px solid rgb(0,0,255);background:rgb(255,0,0)';
+const BOX = 'box-sizing:content-box;width:20px;height:20px;border:5px solid rgb(0,0,255);background:rgb(255,0,0)';
 const CHILD = '<i style="position:absolute;left:0;top:0;width:10px;height:10px;background:rgb(0,255,0)"></i>';
 
 // Its border box at the place, what is positioned in it with it.

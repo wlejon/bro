@@ -255,6 +255,11 @@ static const ConstDef kNodeConstants[] = {
     {"DOCUMENT_POSITION_CONTAINED_BY", 16},
     {"DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC", 32},
 };
+static const ConstDef kMediaConstants[] = {
+    {"NETWORK_EMPTY", 0}, {"NETWORK_IDLE", 1},     {"NETWORK_LOADING", 2},     {"NETWORK_NO_SOURCE", 3},
+    {"HAVE_NOTHING", 0},  {"HAVE_METADATA", 1},    {"HAVE_CURRENT_DATA", 2},   {"HAVE_FUTURE_DATA", 3},
+    {"HAVE_ENOUGH_DATA", 4},
+};
 
 void decorateNodeProto(ObjectBuilder& b) {
     for (const auto& c : kNodeConstants) {
@@ -475,7 +480,11 @@ void installHtmlInterfaces() {
     // The playback surface (src, currentTime, play, readyState, ...) is
     // host_element_video.cpp; the video-only half (videoWidth, stepFrame,
     // frameRate) sits on HTMLVideoElement.
-    g_htmlMediaElementClass.install("HTMLMediaElement", 0, illegalConstructor, decorateMediaProto);
+    g_htmlMediaElementClass.install("HTMLMediaElement", 0, illegalConstructor, [](ObjectBuilder& b) {
+        decorateMediaProto(b);
+        for (const auto& c : kMediaConstants) b.set(c.name, ev::fromDouble(c.val));
+    });
+    for (const auto& c : kMediaConstants) g_htmlMediaElementClass.setStatic(c.name, ev::fromDouble(c.val));
     g_htmlMediaElementClass.inherit(g_htmlElementClass);
     installReflection("HTMLMediaElement", g_htmlMediaElementClass.prototype());
     g_htmlVideoElementClass.install("HTMLVideoElement", 0, htmlConstructor, decorateVideoProto);

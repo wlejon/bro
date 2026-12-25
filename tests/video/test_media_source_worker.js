@@ -86,7 +86,7 @@ function worker() {
 
     const v = element();
     v.srcObject = handle;
-    assert(v.srcObject === handle && v.currentSrc === '' && v.networkState === v.NETWORK_NO_SOURCE, 'taken up in a while');
+    assert(v.srcObject === handle && v.currentSrc === '' && v.networkState === v.NETWORK_NO_SOURCE, `taken up in a while: ${v.networkState} ${v.currentSrc} ${v.srcObject === handle}`);
     throwsNamed('DataCloneError', () => w.postMessage(handle, [handle]), 'it is in use');
     until(() => 'open' in got, 'the source opens');
     assert(got.open === 'DataCloneError', `the worker gave it away before: ${got.open}`);

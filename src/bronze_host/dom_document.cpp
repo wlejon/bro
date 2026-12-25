@@ -735,8 +735,16 @@ Value hostDocumentValue(dom::Document* doc) {
     // Only to the code of the compartment that owns it: a document object's
     // methods act on its document whoever holds them, so another
     // compartment's is never handed out (null, as a cross-origin frame's
-    // contentDocument is).
-    if (compartmentForDocument(doc) != currentCompartment()) return ev::null();
+    // contentDocument is), save the page of another of the same app, which is
+    // the object its own scripts have (a node of a frame, asked for its
+    // ownerDocument by the page the frame is in).
+    if (Compartment* owner = compartmentForDocument(doc); owner != currentCompartment()) {
+        const bool page = owner && owner->realm && sameApp(owner, currentCompartment()) &&
+                          compartmentDocument(owner->id) == doc;
+        if (!page) return ev::null();
+        ev::Persistent global(ev::getRealmGlobal(owner->realm));
+        return ev::getProperty(global.get(), "document");
+    }
     if (hostEngine() && doc == hostEngine()->document()) {
         if (ev::isObject(appDocumentValue().get())) return appDocumentValue().get();
         ev::GlobalValue g = ev::globalValue("document");
