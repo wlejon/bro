@@ -211,10 +211,7 @@ void markFirstLineDirty(Element* elem) {
 
 void Document::GenContentState::finishUnits(Document& doc, Element* elem, htmlayout::css::ComputedStyle& style,
                                             const htmlayout::css::ComputedStyle& over) {
-    const bool media = doc.hasMediaContext_;
-    htmlayout::css::setLengthViewport(media ? doc.mediaContext_.viewportWidth : doc.layoutViewportW_,
-                                      media ? doc.mediaContext_.viewportHeight : doc.layoutViewportH_);
-    htmlayout::css::setLengthRootFontSize(doc.rootFontSize_);
+    doc.useLengthBases();
     resolveFontUnits(doc, elem, style, &over, /*ofBox=*/true);
     if (const auto size = style.find("font-size"); size != style.end() && !size->second.ends_with("px"))
         computeFontSize(style, over);

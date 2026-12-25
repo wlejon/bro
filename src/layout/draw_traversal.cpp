@@ -97,6 +97,8 @@ bool DrawTraversal::quadClipRect(const dom::Element* elem, float& x, float& y, f
 void DrawTraversal::draw(dom::Element* root, float scrollX, float scrollY,
                          int viewportW, int viewportH, int viewportTop) {
     if (!root || !renderer_) return;
+    // Radii, gradients and the like are resolved as they are drawn.
+    if (const dom::Document* doc = root->document()) doc->useLengthBases();
     viewportW_ = viewportW;
     viewportH_ = viewportH;
     viewportTop_ = viewportTop;
