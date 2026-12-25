@@ -144,6 +144,7 @@ private:
         SceneVkBuffer storage;
         VkDeviceAddress deviceAddress = 0;
         uint64_t geometry = 0;   // MeshDraw::geometry it was built of
+        VkBuffer vertices = VK_NULL_HANDLE;
         uint32_t vertexCount = 0;
         uint32_t indexCount = 0;
         uint32_t triOffset = 0;
@@ -273,6 +274,8 @@ private:
     bool ensureAtlasTile(SceneGpu& gpu, uint32_t nodeId, const NodeTexture& tex, uint64_t frameIndex, float outUv[4]);
     void destroyAsDeferred(SceneGpu& gpu, VkAccelerationStructureKHR& as, SceneVkBuffer& storage);
     void pruneUnusedBlas(SceneGpu& gpu, uint64_t currentFrame);
+    /// Drops the BLASes of meshes whose buffers are gone (`freed`, their vertices).
+    void dropFreedBlas(SceneGpu& gpu, std::vector<VkBuffer> freed, uint64_t currentFrame);
 
     // Helpers implemented in scene_rt_hooks_and_instances.cpp
     bool ensureEmitInstPipeline(SceneGpu& gpu);

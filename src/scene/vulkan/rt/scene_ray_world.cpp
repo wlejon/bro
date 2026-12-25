@@ -9,6 +9,7 @@
 #include "scene/scene_node.h"
 #include "scene/vulkan/draw/pass_voxel_dag.h"
 #include "scene/vulkan/draw/scene_mesh_drawer.h"
+#include "scene/vulkan/frame/scene_gpu_resources.h"
 #include "scene/vulkan/frame/scene_defaults.h"
 #include "scene/vulkan/frame/scene_frame.h"
 #include "scene/vulkan/frame/scene_vk_descriptors.h"
@@ -733,6 +734,7 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
                           voxelPool, eyeWorld, primaryVoxelWorld ? primaryVoxelWorld->id() : 0u);
     recordAsyncRays(frame, cmd, set, eyeWorld);
 
+    dropFreedBlas(frame.gpu, frame.gpu.resources.takeFreedVertices(), frameSerial_);
     if ((frameSerial_ & 63u) == 0u) pruneUnusedBlas(frame.gpu, frameSerial_);
 }
 
