@@ -14,6 +14,7 @@ const four = g.raster({ width: 2, height: 2, bounds: [0, 0, 2, 2], crs: 32633, v
 near(four.at([1, 1]), 2.5, 1e-6, 'the middle of four');
 near(four.at([0.5, 1.5]), 1, 1e-6, 'the first pixel is at the top left');
 assert(four.at([5, 5]) === null, 'nothing outside');
+near(four.at([2 + 1e-9, 2 + 1e-9]), 2, 1e-6, 'the rim is in it, also when it comes out of a projection a hair beyond');
 assert(four.pixel([1, 1]).join() === '1,1' && four.place(0, 0).join() === '0,2', 'pixels and places');
 
 // There and back through a file.
