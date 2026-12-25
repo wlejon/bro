@@ -60,6 +60,24 @@ public:
     dom::Element* element() const { return elem_; }
     dom::TextNode* textNodePtr() const { return textNode_; }
 
+    /// Whether this is the layout node of `n`, an element or a text.
+    bool stands(const dom::Node* n) const { return n && (elem_ == n || textNode_ == n); }
+
+    /// The child that is the layout node of `n`. Looked for from the last one
+    /// found: a page that measures the children of one element goes along them.
+    LayoutNodeAdapter* childStanding(const dom::Node* n) const {
+        const size_t count = children_.size();
+        size_t up = std::min(lastFound_, count), down = up;
+        while (up < count || down > 0) {
+            if (up < count) {
+                if (children_[up]->stands(n)) return children_[lastFound_ = up].get();
+                ++up;
+            }
+            if (down > 0 && children_[--down]->stands(n)) return children_[lastFound_ = down].get();
+        }
+        return nullptr;
+    }
+
     std::string_view tagName() const override {
         if (pseudoHost_) return pseudoIsText_ ? std::string_view{"#text"} : std::string_view{pseudoTag_};
         if (elem_) return std::string_view{elem_->tagName()};
@@ -820,6 +838,7 @@ private:
     uint64_t gen_ = 0;
     uint64_t parkedParentGen_ = 0;
     uint64_t parkedEpoch_ = 0;
+    mutable size_t lastFound_ = 0;   // childStanding's
     mutable std::vector<LayoutNode*> childrenView_;
     mutable bool childrenStale_ = true;   // childrenView_ is not children_
     // The ::footnote-call boxes among the children, and the count of all such

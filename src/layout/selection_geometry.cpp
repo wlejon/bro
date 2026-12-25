@@ -8,31 +8,34 @@ namespace bro::layout {
 
 namespace {
 
-// Walk the persistent layout tree looking for the adapter whose textNodePtr()
-// matches `target`. Text nodes live directly under element adapters; the
-// search is O(tree size) but cheap in practice.
-LayoutNodeAdapter* findAdapterForText(LayoutNodeAdapter* root, dom::TextNode* target) {
-    if (!root) return nullptr;
-    if (root->textNodePtr() == target) return root;
-    for (auto* c : root->children()) {
-        auto* a = static_cast<LayoutNodeAdapter*>(c);
-        auto* hit = findAdapterForText(a, target);
-        if (hit) return hit;
-    }
+LayoutNodeAdapter* searchFor(LayoutNodeAdapter* root, const dom::Node* target) {
+    if (root->stands(target)) return root;
+    for (auto* c : root->children())
+        if (auto* hit = searchFor(static_cast<LayoutNodeAdapter*>(c), target)) return hit;
     return nullptr;
 }
 
-// Find adapter for an element so selection can enter/exit its subtree.
-LayoutNodeAdapter* findAdapterForElement(LayoutNodeAdapter* root, dom::Element* target) {
-    if (!root) return nullptr;
-    if (root->element() == target) return root;
-    for (auto* c : root->children()) {
-        auto* a = static_cast<LayoutNodeAdapter*>(c);
-        auto* hit = findAdapterForElement(a, target);
-        if (hit) return hit;
+// The layout node of an element or a text, by way of those of what it is in.
+// One that stands elsewhere in the layout tree than its parents say (a slot's
+// text) is searched for.
+LayoutNodeAdapter* findAdapter(LayoutNodeAdapter* root, dom::Node* target) {
+    if (!root || !target) return nullptr;
+    if (root->stands(target)) return root;
+    std::vector<const dom::Node*> path{target};
+    dom::Element* up = target->nodeType() == dom::NodeType::Element ? static_cast<dom::Element*>(target)->layoutParent()
+                                                                   : target->parentElement();
+    for (; up && !root->stands(up); up = up->layoutParent()) path.push_back(up);
+    LayoutNodeAdapter* at = up ? root : nullptr;
+    for (size_t i = path.size(); at && i-- > 0;) {
+        LayoutNodeAdapter* next = at->childStanding(path[i]);
+        if (!next && i == 0) at = nullptr;
+        else if (next) at = next;   // a <slot> has no layout node: what it shows is its parent's
     }
-    return nullptr;
+    return at ? at : searchFor(root, target);
 }
+
+LayoutNodeAdapter* findAdapterForText(LayoutNodeAdapter* root, dom::TextNode* target) { return findAdapter(root, target); }
+LayoutNodeAdapter* findAdapterForElement(LayoutNodeAdapter* root, dom::Element* target) { return findAdapter(root, target); }
 
 // Given an element and child index, return the DOM text node + offset
 // corresponding to that boundary point (used when a Range endpoint lands on
