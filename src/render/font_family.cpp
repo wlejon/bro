@@ -390,13 +390,7 @@ gfx::Font resolveFont(std::string_view cssFamily, float size, gfx::FontStyle sty
     const bool installedFace = !match.face;
     font.bold = font.mayEmbolden && (match.syntheticBold || (installedFace && style.weight >= 600 && has.weight < 600));
     if (font.mayLean && (match.syntheticItalic || (installedFace && style.italic && !has.italic))) font.skewX = kSyntheticSlant;
-#if !defined(_WIN32) && !defined(__APPLE__)
-    // What is installed follows fontconfig's slight hinting; a page's own faces
-    // are hinted in full, as Chromium has them.
-    font.hint = match.face ? gfx::Hint::Full : gfx::Hint::Slight;
-#else
     font.hint = gfx::Hint::Full;
-#endif
     // Outlines and advances as the face has them, so that drawn glyphs, their
     // widths and their paths all agree.
     if (geometric) font.hint = gfx::Hint::None;

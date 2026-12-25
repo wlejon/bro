@@ -183,11 +183,12 @@ private:
 struct Group {
     const char* name;
     float most;   // how far apart two channels may be, of 1 or of the larger of them
+    int over;     // and how many pixels may be further: where a texel ends on a pixel's middle
     void (Scene::*draw)();
 };
 constexpr Group kGroups[] = {
-    {"fill", 0.01f, &Scene::fill},   {"gradient", 0.02f, &Scene::gradient}, {"image", 0.03f, &Scene::image},
-    {"blend", 0.05f, &Scene::blend}, {"layer", 0.02f, &Scene::layer},       {"filter", 0.05f, &Scene::filter},
+    {"fill", 0.01f, 0, &Scene::fill},   {"gradient", 0.02f, 0, &Scene::gradient}, {"image", 0.03f, 64, &Scene::image},
+    {"blend", 0.05f, 0, &Scene::blend}, {"layer", 0.02f, 0, &Scene::layer},       {"filter", 0.05f, 0, &Scene::filter},
 };
 
 std::vector<float> floats(const void* px, PixelFormat format) {
@@ -199,7 +200,7 @@ std::vector<float> floats(const void* px, PixelFormat format) {
 
 void drawings(Gpu& gpu, const Group& g, PixelFormat format, int cases) {
     float furthest = 0;
-    int worst = -1, failed = 0;
+    int worst = -1, failed = 0, pixels = 0;
     const IRect all{0, 0, kSide, kSide};
     const size_t stride = size_t(kSide) * format.bytes();
     for (int k = 0; k < cases; ++k) {
@@ -223,16 +224,21 @@ void drawings(Gpu& gpu, const Group& g, PixelFormat format, int cases) {
         check(read, std::string(g.name) + ": the GPU's picture cannot be read");
         const std::vector<float> a = floats(cpu.data(), format), b = floats(its.data(), format);
         float far = 0;
-        for (size_t j = 0; j < a.size(); ++j) {
-            const float d = std::fabs(a[j] - b[j]) / std::max({1.0f, std::fabs(a[j]), std::fabs(b[j])});
-            far = std::max(far, std::isfinite(d) ? d : 1e9f);
+        int over = 0;
+        for (size_t p = 0; p < a.size(); p += 4) {
+            float pixel = 0;
+            for (size_t j = p; j < p + 4; ++j) {
+                const float d = std::fabs(a[j] - b[j]) / std::max({1.0f, std::fabs(a[j]), std::fabs(b[j])});
+                pixel = std::max(pixel, std::isfinite(d) ? d : 1e9f);
+            }
+            far = std::max(far, pixel), over += pixel > g.most;
         }
-        if (far > furthest) furthest = far, worst = k;
-        failed += far > g.most;
+        if (far > furthest) furthest = far, worst = k, pixels = over;
+        failed += over > g.over;
     }
     if (failed) ++failures;
-    std::printf("wide %-9s space %d %s  most %.4f  %d too far apart (furthest: case %d)\n", g.name, int(format.space),
-                format.wide ? "16f" : "8  ", double(furthest), failed, worst);
+    std::printf("wide %-9s space %d %s  most %.4f  %d too far apart (furthest: case %d, %d pixels)\n", g.name, int(format.space),
+                format.wide ? "16f" : "8  ", double(furthest), failed, worst, pixels);
 }
 
 }  // namespace
