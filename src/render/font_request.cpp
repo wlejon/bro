@@ -60,4 +60,10 @@ FontRequest readFontRequest(std::string_view cssFeatures) {
     return out;
 }
 
+bool readFontSlant(std::string_view cssFeatures) {
+    bool out = false;
+    forEachEntry(cssFeatures, [&](std::size_t, std::string_view entry) { out = out || entry == "ita=1"; });
+    return out;
+}
+
 } // namespace bro::render

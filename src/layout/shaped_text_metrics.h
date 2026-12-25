@@ -4,6 +4,7 @@
 #include "render/renderer.h"
 #include "render/bidi.h"
 #include "render/font_family.h"
+#include "render/font_request.h"
 #include "render/math_font.h"
 #include "render/shaped_run.h"
 #include <memory>
@@ -104,6 +105,7 @@ public:
             const render::FontFaces faces = renderer_->fontFaces();
             gfx::FontStyle style;
             style.weight = ref.weight;
+            style.italic = ref.italic;
             font = std::make_shared<render::MathFont>(
                 render::resolveFont(ref.family, ref.size, style, faces.get(), /*geometric=*/true, ref.features));
         }
@@ -353,6 +355,7 @@ private:
         // The features layout set for this box's text (FontFeatureScope), so a
         // tabular run measures as the tabular run DrawTraversal paints.
         ref.features = fontFeatures;
+        ref.italic = render::readFontSlant(fontFeatures);
         return ref;
     }
 
