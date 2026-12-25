@@ -60,6 +60,9 @@ public:
     /// Arguments that are not --options, after the command name.
     std::vector<std::string> positional() const;
     std::string arg(size_t i, const std::string& fallback = {}) const;
+    /// All the positional arguments as one: a selector of several words
+    /// (`rect .bar button`), which a shell has taken apart.
+    std::string words() const;
     /// --name=value (or --name alone, which reads as "true"); fallback when absent.
     std::string option(const std::string& name, const std::string& fallback = {}) const;
     bool flag(const std::string& name) const;

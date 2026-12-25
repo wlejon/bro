@@ -25,9 +25,14 @@ public:
     /// and the time (ms). True when what it shows changed (a redraw).
     bool update(const std::string& title, uint32_t owner, float x, float y, double nowMs);
 
-    /// A press, key or wheel: hidden, and kept hidden over the same element.
-    /// True if it was showing.
+    /// A key or wheel: hidden, and kept hidden over the same element. True if
+    /// it was showing.
     bool dismiss();
+
+    /// A press, and each frame it is held: hidden, and kept hidden over the
+    /// element the pointer is on once it is let go, which the engine may not
+    /// have named yet. True if it was showing.
+    bool press();
 
     /// Ms until a pending tooltip shows (an idle loop's wait), else infinity.
     double msUntilShow(double nowMs) const {
@@ -48,6 +53,7 @@ private:
     float x_ = 0.0f, y_ = 0.0f;  // the pointer when it showed
     bool shown_ = false;
     bool suppressed_ = false;
+    bool pressed_ = false;       // since the last update
 };
 
 }  // namespace bro::engine

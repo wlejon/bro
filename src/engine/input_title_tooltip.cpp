@@ -40,6 +40,7 @@ double Engine::Impl::interestDueInMs() const {
 
 void Engine::Impl::tickTitleTooltip() {
     if (!titleTooltip_) return;
+    if (input_.pressedButtons != 0) return pressTitleTooltip();
     dom::Element* owner = titleOwner(restedOn());
     static const std::string kNone;
     const std::string& title = owner ? owner->getAttribute("title") : kNone;
@@ -50,6 +51,10 @@ void Engine::Impl::tickTitleTooltip() {
 
 void Engine::Impl::dismissTitleTooltip() {
     if (titleTooltip_ && titleTooltip_->dismiss()) markAppBaseDirty();
+}
+
+void Engine::Impl::pressTitleTooltip() {
+    if (titleTooltip_ && titleTooltip_->press()) markAppBaseDirty();
 }
 
 double Engine::Impl::titleTooltipDueInMs() const {

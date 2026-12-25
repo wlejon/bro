@@ -152,5 +152,6 @@ const tick = () => {
 requestAnimationFrame(tick);
 ```
 
-The splash's work line and the corner status panel show the same lines
+The splash's work line and the corner status panel show the same lines but the
+last, which nothing of this launch waits for
 (docs/system-panels.md "Background work").

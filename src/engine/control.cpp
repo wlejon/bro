@@ -38,6 +38,12 @@ std::string ControlCall::arg(size_t i, const std::string& fallback) const {
     return i < p.size() ? p[i] : fallback;
 }
 
+std::string ControlCall::words() const {
+    std::string out;
+    for (const std::string& w : positional()) out += (out.empty() ? "" : " ") + w;
+    return out;
+}
+
 std::string ControlCall::option(const std::string& name, const std::string& fallback) const {
     const std::string key = "--" + name;
     for (size_t i = 1; i < argv_.size(); ++i) {

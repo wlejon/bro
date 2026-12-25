@@ -134,7 +134,7 @@ bool Engine::Impl::iframeHandleMouseUp(dom::Element* frameEl, float docX, float 
 void Engine::handleMouseDown(float x, float y, int button) {
     noteUserActivity();
     if (impl_->input_.inputAssist.swapButtons && (button == 1 || button == 3)) button = 4 - button;
-    impl_->dismissTitleTooltip();
+    impl_->pressTitleTooltip();
     dom::Document::noteInputModality(false);   // a click does not show :focus-visible
     if (impl_->input_.lockedElement.held() && !impl_->input_.lockedElement.get()) exitPointerLock();
     dom::Element* locked = impl_->input_.lockedElement.get();

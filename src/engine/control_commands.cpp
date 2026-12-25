@@ -112,18 +112,25 @@ bool controlResolvePoint(Engine& engine, const std::vector<std::string>& args, s
         return end && *end == '\0';
     };
     const std::string& a = args[index];
+    // The command's last target has all that is left, and nothing is dropped.
+    const bool last = !used;
+    const auto ends = [&](size_t n) { return !last || index + n == args.size(); };
     const size_t comma = a.find(',');
     if (comma != std::string::npos && num(a.substr(0, comma), x) && num(a.substr(comma + 1), y)) {
+        if (!ends(1)) return fail("a target is x,y alone, not with '" + args[index + 1] + "' after it");
         if (used) *used = 1;
         return true;
     }
     if (num(a, x)) {
         if (index + 1 >= args.size() || !num(args[index + 1], y)) return fail("an x coordinate needs a y after it");
+        if (!ends(2)) return fail("a target is x y alone, not with '" + args[index + 2] + "' after it");
         if (used) *used = 2;
         return true;
     }
     std::string err;
-    auto rects = controlQueryRects(engine, a, &err);
+    std::string selector = a;
+    for (size_t i = index + 1; last && i < args.size(); ++i) selector += " " + args[i];
+    auto rects = controlQueryRects(engine, selector, &err);
     if (rects.empty()) return fail(err);
     for (auto& [el, r] : rects) {
         if (r.width <= 0 || r.height <= 0) continue;
@@ -133,7 +140,7 @@ bool controlResolvePoint(Engine& engine, const std::vector<std::string>& args, s
         if (used) *used = 1;
         return true;
     }
-    return fail("'" + a + "' matches, but nothing it matches has a box (display:none or empty)");
+    return fail("'" + selector + "' matches, but nothing it matches has a box (display:none or empty)");
 }
 
 bool controlGrabScreen(Engine& engine, std::vector<uint8_t>& rgba, uint32_t& width, uint32_t& height,
@@ -282,7 +289,7 @@ void cmdTrace(ControlServer& s, const ControlCallPtr& call) {
 // ---------------------------------------------------------------------------
 
 void cmdRect(ControlServer& s, const ControlCallPtr& call) {
-    const std::string sel = call->arg(0);
+    const std::string sel = call->words();
     if (sel.empty()) return call->fail("usage: rect <selector>");
     std::string why;
     auto rects = controlQueryRects(s.engine(), sel, &why);
@@ -481,7 +488,7 @@ void cmdWaitIdle(ControlServer& s, const ControlCallPtr& call) {
 
 void cmdWait(ControlServer& s, const ControlCallPtr& call) {
     Engine& e = s.engine();
-    const std::string sel = call->arg(0);
+    const std::string sel = call->words();
     if (sel.empty()) return call->fail("usage: wait <selector> [--gone] [--timeout=ms]");
     const bool gone = call->flag("gone");
     ControlServer* server = &s;

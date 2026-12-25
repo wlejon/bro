@@ -31,6 +31,16 @@ assert(!tipAt(60, 40), 'a press hides it');
 advanceTime(800);
 assert(!tipAt(60, 40), 'and it stays hidden over the same element');
 
+// A press held for some frames, on an element the pointer has only just come to.
+mouseMove(300, 400);
+advanceTime(50);
+mouseMove(60, 40);
+mouseDown(60, 40, 0);
+advanceTime(100);
+mouseUp(60, 40, 0);
+advanceTime(800);
+assert(!tipAt(60, 40), 'a press right on arriving, and held, keeps it hidden too');
+
 mouseMove(100, 230);
 advanceTime(600);
 assert(tipAt(100, 230), 'another element\'s title shows after its own wait');
