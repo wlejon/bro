@@ -68,8 +68,9 @@ function builds(parent) {
         .map((m) => Number(m[1]));
 }
 const gone = (pid) => !builds().includes(pid);
+// (Not one still being written, <key>.tmp<...>.mod.dll, which is gone the moment it is done.)
 const modules = () => (fs.existsSync(cacheDir) ? fs.readdirSync(cacheDir) : [])
-    .filter((f) => /\.mod\.(so|dylib|dll)$/.test(f) && fs.statSync(path.join(cacheDir, f)).size > 500000).length;
+    .filter((f) => /^[^.]+\.mod\.(so|dylib|dll)$/.test(f) && fs.statSync(path.join(cacheDir, f)).size > 500000).length;
 
 function finish(run) {
     fs.writeFileSync(stop, '');
