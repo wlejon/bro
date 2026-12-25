@@ -26,6 +26,7 @@ void PassEnvironment::declare(const SceneFrame& frame, PassIO& io) const {
 void PassEnvironment::record(SceneFrame& frame) {
     frame.gpu.environment.drawSky(frame.gpu, frame.cmd, frame.hdrTarget, frame.cameraSet, frame.lightingSet,
                                   frame.renderer);
+    frame.drewContent = true;   // (a sky with nothing in it is a picture too)
 }
 
 }  // namespace bro::scene::vk
