@@ -257,8 +257,8 @@
             this.defaults = new Map();
             this.overrides = new Map();
             for (const c of kids(this.xml('[Content_Types].xml'))) {
-                if (c.name === 'Default') this.defaults.set(c.attrs.Extension.toLowerCase(), c.attrs.ContentType);
-                if (c.name === 'Override') this.overrides.set(c.attrs.PartName.replace(/^\//, '').toLowerCase(), c.attrs.ContentType);
+                if (c.name === 'Default' && c.attrs.Extension) this.defaults.set(c.attrs.Extension.toLowerCase(), c.attrs.ContentType);
+                if (c.name === 'Override' && c.attrs.PartName) this.overrides.set(c.attrs.PartName.replace(/^\//, '').toLowerCase(), c.attrs.ContentType);
             }
         }
         has(part) { return this.names.has(part.toLowerCase()); }
@@ -274,11 +274,11 @@
             return this.overrides.get(p) || this.defaults.get(p.slice(p.lastIndexOf('.') + 1)) || 'application/octet-stream';
         }
         // The relationships of a part ('' for the package's): [{ id, type, target, external }],
-        // `type` by its last word.
+        // `type` by its last word. One that does not say all three is none.
         rels(part) {
             const name = part ? relsOf(part) : '_rels/.rels';
             if (!this.has(name)) return [];
-            return kids(this.xml(name), 'Relationship').map((r) => ({
+            return kids(this.xml(name), 'Relationship').filter((r) => r.attrs.Id && r.attrs.Type && r.attrs.Target !== undefined).map((r) => ({
                 id: r.attrs.Id,
                 type: r.attrs.Type.slice(r.attrs.Type.lastIndexOf('/') + 1),
                 fullType: r.attrs.Type,

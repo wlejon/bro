@@ -31,6 +31,10 @@ function near(got, want, what, within = 0.6) {
   assert(Math.abs(got - want) <= within, `${what}: ${got}, not ${want}`);
 }
 
+// Hinted in full, as a page's faces are on Linux, each glyph's advance is whole
+// pixels: four of them at twice the size are not quite twice as wide.
+const hinted = process.platform === 'linux' ? 4 : 0.6;
+
 const letters = width('font: 40px Plain', 'nnnn'), digits = width('font: 40px Plain', '1234');
 assert(letters > 40 && digits > 40, 'the font is there');
 
@@ -44,7 +48,7 @@ near(width('font: 40px Digits, Half', '1234'), digits, 'digits, which it is for'
 near(width('font: 40px Digits, Half', '1234nnnn'), digits + letters / 2, 'both');
 // Two rules with one family are one font.
 near(width('font: 40px Split', 'nnnn'), letters, 'the letters of one rule');
-near(width('font: 40px Split', '1234'), digits * 2, 'the digits of the later one');
+near(width('font: 40px Split', '1234'), digits * 2, 'the digits of the later one', hinted);
 
 // The width picks among a family's faces.
 near(width('font: 40px Widths', 'nnnn'), letters, 'normal width');
@@ -55,7 +59,7 @@ near(width('font: 40px Plain; font-variation-settings: \'wght\' 900', 'nnnn'), l
 
 // The size goes by the height of an x.
 const adjusted = width('font: 40px Plain; font-size-adjust: 0.4', 'nnnn');
-near(width('font: 40px Plain; font-size-adjust: 0.8', 'nnnn'), adjusted * 2, 'twice the x-height');
+near(width('font: 40px Plain; font-size-adjust: 0.8', 'nnnn'), adjusted * 2, 'twice the x-height', hinted);
 near(width('font: 40px Half; font-size-adjust: 0.4', 'nnnn'), adjusted, "whatever the face's own size-adjust");
 near(width('font: 40px Digits, Half; font-size-adjust: 0.4', 'nnnn'), adjusted, 'and in the fonts after the first');
 near(width('font: 40px Plain; font-size-adjust: from-font', 'nnnn'), letters, "the font's own");

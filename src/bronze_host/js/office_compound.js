@@ -5,6 +5,16 @@
     const office = globalThis.__bro_office;
     const FREE = 0xFFFFFFFC;  // and above: not a sector to go on with
 
+    // What a reader of these files answers; what lies outside of the file, or of
+    // what a document can be, is damage.
+    office.readingOld = (what, read) => {
+        try {
+            return read();
+        } catch (e) {
+            throw e instanceof RangeError ? new Error(what + ': the file is damaged (' + e.message + ')') : e;
+        }
+    };
+
     class Compound {
         constructor(bytes) {
             this.bytes = bytes;
@@ -13,7 +23,7 @@
             if (bytes.length < 512) throw new Error('the file is cut short');
             this.size = 1 << v.getUint16(30, true);
             this.small = 1 << v.getUint16(32, true);
-            if (this.size !== 512 && this.size !== 4096) throw new Error('the file is damaged');
+            if ((this.size !== 512 && this.size !== 4096) || this.small !== 64) throw new Error('the file is damaged');
             this.sectors = Math.ceil((bytes.length - this.size) / this.size);
             this.least = v.getUint32(56, true);  // smaller streams are in the small sectors
             // The sectors the table of sectors is in: 109 here, the rest in a chain.

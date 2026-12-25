@@ -87,3 +87,24 @@ bro_add_fuzzer(bro_fuzz_table_box3d fuzz_table_box3d.cpp
     brotable
     box3d
 )
+
+# bro.office's readers are sources of bro_bronze_host; here they are built alone.
+file(GLOB _bro_office_sources CONFIGURE_DEPENDS ${bro_SOURCE_DIR}/src/office/*.cpp)
+bro_add_fuzzer(bro_fuzz_office fuzz_office.cpp
+    bro_gfx
+    bro_util
+    miniz
+)
+target_sources(bro_fuzz_office PRIVATE ${_bro_office_sources})
+
+bro_add_fuzzer(bro_fuzz_pdf fuzz_pdf.cpp
+    bro_pdf_read
+)
+
+bro_add_fuzzer(bro_fuzz_fonts fuzz_fonts.cpp
+    bro_gfx
+)
+
+bro_add_fuzzer(bro_fuzz_rtc fuzz_rtc.cpp
+    bro_net
+)

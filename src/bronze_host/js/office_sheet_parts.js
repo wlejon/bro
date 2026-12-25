@@ -300,7 +300,7 @@
             columns: kids(kid(root, 'tableColumns'), 'tableColumn').map((c) => ({
                 id: Number(c.attrs.id) || undefined,
                 // A line end in a header is written _x000a_.
-                name: c.attrs.name.replace(/_x([0-9a-fA-F]{4})_/g, (m, h) => String.fromCharCode(parseInt(h, 16))), total: c.attrs.totalsRowFunction && c.attrs.totalsRowFunction !== 'custom' ? c.attrs.totalsRowFunction : undefined,
+                name: (c.attrs.name || '').replace(/_x([0-9a-fA-F]{4})_/g, (m, h) => String.fromCharCode(parseInt(h, 16))), total: c.attrs.totalsRowFunction && c.attrs.totalsRowFunction !== 'custom' ? c.attrs.totalsRowFunction : undefined,
                 label: c.attrs.totalsRowLabel,
                 totalFormula: kid(c, 'totalsRowFormula') ? office.formulaFromFile(textOf(kid(c, 'totalsRowFormula'))) : undefined,
                 formula: kid(c, 'calculatedColumnFormula') ? office.formulaFromFile(textOf(kid(c, 'calculatedColumnFormula'))) : undefined,
