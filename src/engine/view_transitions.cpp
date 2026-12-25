@@ -128,7 +128,6 @@ std::vector<layout::DrawTraversal::CapturedPicture> ViewTransitions::recordPictu
                                      // The bars it did not come to go on the page's own.
                                      if (!pictures.empty()) walk.into(pictures.front().commands.get());
                                  });
-    im.drawSelectionHighlight(recorder, -scrollY);
     if (dom::Element* el = im.inspector_->outlined()) drawInspectorHighlight(recorder, el, scrollY, 0, 0, w, h);
     return pictures;
 }
@@ -261,7 +260,7 @@ void ViewTransitions::capture() {
     dom::Element* r = root();
     Engine::Impl& im = engine_.impl();
     engine_.flushLayoutForRead(doc_);
-    im.updateSelectionSnapshot();
+    im.updateSelectionPaint();
     const int w = engine_.contentWidth(), h = engine_.contentHeight();
     const float scrollY = im.scrollY_;
 
@@ -276,7 +275,6 @@ void ViewTransitions::capture() {
         render::RecordingRenderer* recorder = im.recordingRenderer_.get();
         im.drawWithElementScrollbars(*im.drawTraversal_, recorder, r, 0.0f, -scrollY, im.deviceScale_.render, nullptr,
                                      recorder, [&] { im.drawTraversal_->draw(r, 0.0f, -scrollY, w, h, 0); });
-        im.drawSelectionHighlight(recorder, -scrollY);
     }
     held_ = std::move(whole);
 
@@ -314,7 +312,7 @@ void ViewTransitions::activate() {
         return skip(id_, "InvalidStateError", "the document element was replaced");
     Engine::Impl& im = engine_.impl();
     engine_.flushLayoutForRead(doc_);
-    im.updateSelectionSnapshot();
+    im.updateSelectionPaint();
     const int w = engine_.contentWidth(), h = engine_.contentHeight();
     if (w != w_ || h != h_) return skip(id_, "InvalidStateError", "the viewport changed size");
     const float scrollY = im.scrollY_;
@@ -375,22 +373,20 @@ void ViewTransitions::adopt(const std::vector<layout::DrawTraversal::CapturedPic
     }
 
     Engine::Impl& im = engine_.impl();
-    const SelectionSnapshot& sel = im.input_.selectionSnapshot;
     live_.w = w;
     live_.h = h;
     live_.scrollY = scrollY;
     live_.epoch = dom::Element::paintEpoch();
-    // (The selection and the inspector's highlight are drawn over it unstamped.)
+    // (The inspector's highlight is drawn over it unstamped.)
     live_.reusable = !pictures.empty() && std::all_of(pictures.begin(), pictures.end(), [](const auto& p) { return p.still; }) &&
-                     sel.rects.empty() && !sel.hasCaret && sel.compUnderlines.empty() && !im.inspector_->visible() &&
+                     !im.inspector_->visible() &&
                      !im.inspector_->outlined();
 }
 
 void ViewTransitions::refresh(int w, int h, float scrollY) {
     dom::Element* r = root();
-    const SelectionSnapshot& sel = engine_.impl().input_.selectionSnapshot;
     if (live_.reusable && live_.w == w && live_.h == h && live_.scrollY == scrollY && r->paintStamp() < live_.epoch &&
-        sel.rects.empty() && !sel.hasCaret && sel.compUnderlines.empty() && !engine_.impl().inspector_->visible() &&
+        !engine_.impl().inspector_->visible() &&
         !engine_.impl().inspector_->outlined())
         return;
     std::unordered_set<dom::Element*> captured;

@@ -4,8 +4,8 @@
 // compositor moves the layer's picture and its scrollbar thumb. Every
 // presented frame (presentedImage) is compared with the same frame recorded
 // and rastered whole with no layers (setPaintCache(false)). A scroll the page
-// has to record for (past the window, by a fraction of a device pixel, with a
-// selection on the page) records, and is right too.
+// has to record for (past the window, by a fraction of a device pixel) records,
+// and is right too.
 
 document.body.style.margin = '0';
 document.body.style.background = 'linear-gradient(90deg, #fee, #eef)';
@@ -116,9 +116,8 @@ checkPresented('scrolled left by 30');
 scrollTo(sc, 2000, 'scrolled past the window', true);
 scrollTo(sc, 2050, 'then within it', false);
 
-// A selection on the page (dragged over the text outside the scroller): the
-// base paints selection highlights where the scrolls put them, so with one
-// a scroll records.
+// A selection, outside the scroller and in it: the highlight is painted with
+// its text, so that it moves with the layer and a scroll records nothing.
 {
     mouseMove(322, 50);
     mouseDown(322, 50);
@@ -128,7 +127,11 @@ scrollTo(sc, 2050, 'then within it', false);
     settle('a selection');
     assert(getSelection().toString().length > 0, 'the drag selected text');
     checkPresented('a selection');
-    scrollTo(sc, 2060, 'scrolled with a selection', true);
+    scrollTo(sc, 2060, 'scrolled with a selection', false);
+    getSelection().selectAllChildren(sc.children[95]);
+    settle('a selection in the scroller');
+    checkPresented('a selection in the scroller');
+    scrollTo(sc, 2065, 'scrolled with a selection in it', false);
     getSelection().removeAllRanges();
     settle('the selection gone');
     scrollTo(sc, 2070, 'the selection gone', false);

@@ -465,8 +465,7 @@ struct Engine::Impl {
                                    dom::Element* root, float offsetX, float offsetY, float scale,
                                    ScrollLayerSet* layers, render::RecordingRenderer* recorder,
                                    const std::function<void()>& draw);
-    void updateSelectionSnapshot();
-    void drawSelectionHighlight(render::Renderer* renderer, float docOffsetY);
+    void updateSelectionPaint();
     bool systemHandleKeyDown(int keycode, int scancode, int mod, bool repeat);
     void updatePresentComfort();
     bool systemHandleTextInput(const std::string& text);

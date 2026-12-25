@@ -17,6 +17,8 @@
 #include "dom/element_geometry.h"
 #include "render/image_store.h"
 
+#include "layout/selection_paint.h"
+
 #include <algorithm>
 #include <cstdlib>
 #include <sstream>
@@ -258,6 +260,11 @@ void DrawTraversal::paintContent(dom::Element* elem, const htmlayout::css::Compu
             renderer_->drawText(run.text, childOffsetX + run.x,
                                 childOffsetY + run.y + ascent, fontRef, color);
         }
+    }
+
+    if (selectionPaint_ && !maskText_) {
+        if (const auto it = selectionPaint_->blocks.find(elem); it != selectionPaint_->blocks.end())
+            for (const auto& p : it->second) renderer_->fillRect(childOffsetX + p.x, childOffsetY + p.y, p.w, p.h, p.color);
     }
 }
 

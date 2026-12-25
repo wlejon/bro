@@ -478,7 +478,7 @@ std::vector<uint8_t> Engine::Impl::capturePixelsImpl(uint64_t* held) {
     engine_.flushLayoutForRead(document_.get());
     syncDatalist();
     tickTitleTooltip();
-    updateSelectionSnapshot();
+    updateSelectionPaint();
     surfaces->beginFrame(w, h);
     recordAppLayers(appCmds, w, h,
                     insetTop, engine_.contentRight(), engine_.contentBottom(), scrollY_, nullptr, false,

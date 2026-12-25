@@ -120,6 +120,8 @@ std::vector<TextDecoration> textDecorations(const htmlayout::css::ComputedStyle*
 
 struct TransitionBox;  // layout/transition_box.h
 
+struct SelectionPaint;
+
 class DrawTraversal {
 public:
     explicit DrawTraversal(render::Renderer* renderer);
@@ -288,6 +290,10 @@ public:
     static void setPaintCacheEnabled(bool on);
     const PaintCacheStats& paintCacheStats() const { return cacheStats_; }
 
+    // What is selected (layout/selection_paint.h). A block whose pieces change
+    // is to be stamped (notePaintChanged). Null for none.
+    void setSelectionPaint(const SelectionPaint* paint) { selectionPaint_ = paint; }
+
     // Scroll layers (layout/scroll_layer.h): the pass's host, null to paint
     // every scroller in place. The engine sets it around a pass's draw().
     void setScrollLayerHost(ScrollLayerHost* host) { scrollLayerHost_ = host; }
@@ -441,6 +447,7 @@ private:
     // Span cache state for the current draw() pass (null: off).
     render::RecordingRenderer* recorder_ = nullptr;
     PaintCache* activeCache_ = nullptr;
+    const SelectionPaint* selectionPaint_ = nullptr;
     bool contextFlushed_ = false;
     // Per paint mode, so the base and promoted passes over one document (which
     // lift different boxes out of the walk) keep a cache each.

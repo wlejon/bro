@@ -16,6 +16,7 @@ namespace bro::engine::edit {
 struct CaretBox {
     float x = 0, y = 0, height = 0;
     dom::Element* in = nullptr;
+    bool ofElement = false;   // placed by its element's frame (dom::computeAbsoluteFrame), there being no text
 };
 
 // `root` is the editing host, or the body for text that is only selected.
