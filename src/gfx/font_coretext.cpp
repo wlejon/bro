@@ -9,7 +9,10 @@
 
 #include <array>
 #include <cstring>
+#include <mutex>
 #include <optional>
+#include <set>
+#include <string>
 #include <utility>
 
 namespace bro::gfx {
@@ -128,6 +131,33 @@ Ref<CTFontDescriptorRef> descriptor(CFStringRef family, FontStyle style) {
     CFDictionarySetValue(attributes.get(), kCTFontTraitsAttribute, traits.get());
     if (family) CFDictionarySetValue(attributes.get(), kCTFontFamilyNameAttribute, family);
     return Ref(CTFontDescriptorCreateWithAttributes(attributes.get()));
+}
+
+/// Whether a family of that name is on this machine. To be asked before CoreText
+/// matches a name: for one that macOS only has to download (Osaka, LiSong Pro)
+/// matching waits for the service that would, without end where nobody can be
+/// asked. A collection answers from what is installed.
+bool installed(const std::string& family) {
+    if (family.starts_with('.')) return true;   // the system's own, which no collection has
+    static std::mutex& mutex = *new std::mutex;
+    static auto& known = *new std::set<std::string>;   // that are; others may yet be installed
+    {
+        std::lock_guard lock(mutex);
+        if (known.contains(family)) return true;
+    }
+    const Ref<CFStringRef> name = cfString(family);
+    if (!name) return false;
+    const auto attributes = dictionary();
+    CFDictionarySetValue(attributes.get(), kCTFontFamilyNameAttribute, name.get());
+    const Ref<CTFontDescriptorRef> like(CTFontDescriptorCreateWithAttributes(attributes.get()));
+    const void* one[] = {like.get()};
+    const Ref<CFArrayRef> asked(CFArrayCreate(nullptr, one, 1, &kCFTypeArrayCallBacks));
+    const Ref<CTFontCollectionRef> collection(CTFontCollectionCreateWithFontDescriptors(asked.get(), nullptr));
+    const Ref<CFArrayRef> found(collection ? CTFontCollectionCreateMatchingFontDescriptors(collection.get()) : nullptr);
+    if (!found || CFArrayGetCount(found.get()) == 0) return false;
+    std::lock_guard lock(mutex);
+    known.insert(family);
+    return true;
 }
 
 // ---- Drawing ---------------------------------------------------------------------
@@ -470,7 +500,7 @@ bool systemSmoothsGlyphs() { return smooths(); }
 
 FaceRef matchFamily(const std::string& family, FontStyle style) {
     const Ref<CFStringRef> name = cfString(family);
-    if (!name) return nullptr;
+    if (!name || !installed(family)) return nullptr;
     // One of that family, or none: CoreText would sooner give another.
     const void* must[] = {kCTFontFamilyNameAttribute};
     const Ref<CFSetRef> required(CFSetCreate(nullptr, must, 1, &kCFTypeSetCallBacks));
@@ -485,7 +515,7 @@ FaceRef matchDefault(FontStyle style) {
 
 FaceRef matchCharacter(const std::string& family, FontStyle style, char32_t c, const std::string& language) {
     if (c > 0x10FFFF || (c >= 0xD800 && c < 0xE000)) return nullptr;
-    const Ref<CFStringRef> name = family.empty() ? Ref<CFStringRef>() : cfString(family);
+    const Ref<CFStringRef> name = family.empty() || !installed(family) ? Ref<CFStringRef>() : cfString(family);
     const Ref<CTFontRef> like(CTFontCreateWithFontDescriptor(descriptor(name.get(), style).get(), 0, nullptr));
     UniChar text[2];
     const CFIndex length = CoreTextFace::utf16(c, text);

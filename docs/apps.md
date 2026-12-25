@@ -772,6 +772,9 @@ modules, `new Function` and an indirect `eval`, though not on `window`. A
 script that declares such a name again throws a SyntaxError before any of it
 runs. A `const` or a class read from another script costs what a global does;
 a `let` costs a call, so a loop in one script is best kept off another's.
+`eval(text)` runs in the scope of its caller, a module's or a function's
+included, and `(0, eval)(text)` in the global one; a function with an `eval`
+in it, and the functions inside that one, run slower.
 `document.currentScript` is the classic script running (null in a module
 script and after the scripts), and a script's `src` reads as an absolute
 URL. `<base href>` is the base of the page's relative URLs (and

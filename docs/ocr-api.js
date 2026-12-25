@@ -20,10 +20,11 @@
  *   an angle or curved is read badly.
  * - Latin letters only; no formulas, and nothing written from right to left.
  * - The picture has to be sharp and large, as a clean scan at 300 to the inch is:
- *   there the words come out right, with a stray dot or a wrong comma here and
- *   there. Blur alone, a small turn or JPEG cost a few letters more; 150 to the
- *   inch with grain costs one in five to one in three. Blur and grain together,
- *   or a very strong blur, are read as rubbish where they ought to be refused.
+ *   there the words come out right, with a wrong comma or digit here and there
+ *   in a font with serifs. Some blur, a small turn or JPEG cost next to nothing;
+ *   150 to the inch, turned and with grain, costs up to one letter in ten. Strong
+ *   blur and grain together, or a very strong blur, are read as rubbish where
+ *   they ought to be refused.
  * - Where letters look the same (l, I and 1 in some fonts), the language
  *   decides, so codes and serial numbers deserve a second look.
  *

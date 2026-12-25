@@ -551,31 +551,43 @@ void WorkerInstance::threadFunc() {
     opts.moduleRegistry = true;
     applyCodeCacheOptions(opts);
 
-    // new Function in a worker of the app's own; a confined one compiles nothing
-    // from a string.
+    // What a text that comes up as the worker runs is compiled with.
+    const auto textOptions = [this](const std::string& name) {
+        bronze::eval::EvalOptions o;
+        o.filename = name;
+        o.hostGlobals = registeredHostGlobals();
+        o.moduleAccessCheck = moduleReadCheck();
+        if (mounts_) {
+            for (const auto& [prefix, target] : mounts_->mounts())
+                o.moduleRoots.push_back({prefix, std::filesystem::path(target)});
+        }
+        o.retainSource = true;
+        o.shareAcrossThreads = true;
+        o.moduleRegistry = true;
+        applyCodeCacheOptions(o);
+        return o;
+    };
+
+    // eval and new Function in a worker of the app's own; a confined one
+    // compiles nothing from a string.
     if (!confined_) {
         ev::setDynamicFunctionHook([](ev::DynamicFunctionKind kind, std::span<const Value> args) {
             return bronze::eval::evalFunction(kind, args);
+        });
+        ev::setDynamicEvalHook([textOptions](Value source, const std::string& scope) {
+            bronze::eval::EvalOptions o = textOptions("<eval>");
+            o.evalCode = scope;
+            const ev::CallResult res = bronze::eval::evalScript(ev::toUtf8(source), o);
+            return res.thrown ? ev::throwValue(res.value) : res.value;
         });
     }
 
     // import() of a path made up as it runs, answered as the page's is (eval.cpp)
     // with this worker's own mounts and globals. (The hook is this thread's.)
-    ev::setDynamicImportHook([this](Value specifier, const std::string& referrer) {
-        return answerDynamicImport(specifier, referrer, mounts_, [this](const std::string& code, const std::string& standIn) {
-            bronze::eval::EvalOptions o;
-            o.filename = standIn;
+    ev::setDynamicImportHook([this, textOptions](Value specifier, const std::string& referrer) {
+        return answerDynamicImport(specifier, referrer, mounts_, [textOptions](const std::string& code, const std::string& standIn) {
+            bronze::eval::EvalOptions o = textOptions(standIn);
             o.entryResolvesAs = std::filesystem::path(std::u8string(standIn.begin(), standIn.end()));
-            o.hostGlobals = registeredHostGlobals();
-            o.moduleAccessCheck = moduleReadCheck();
-            if (mounts_) {
-                for (const auto& [prefix, target] : mounts_->mounts())
-                    o.moduleRoots.push_back({prefix, std::filesystem::path(target)});
-            }
-            o.retainSource = true;
-            o.shareAcrossThreads = true;
-            o.moduleRegistry = true;
-            applyCodeCacheOptions(o);
             return bronze::eval::evalScript(code, o);
         });
     });
