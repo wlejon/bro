@@ -618,8 +618,9 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
 
                     std::string text = htmlayout::layout::counterText(idx, listType);
                     text += ".";
-                    auto tm = renderer_->measureText(text, font);
-                    float tx = outside ? (bx - gap - tm.width) : bx;
+                    // An outside one is followed by a space of its font, not by
+                    // the padding bullets have (Blink's suffix is ". ").
+                    float tx = outside ? (bx - renderer_->measureText(text + " ", font).width) : bx;
                     renderer_->drawText(text, tx, baselineY, font, mc);
                 }
             }

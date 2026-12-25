@@ -19,4 +19,22 @@ near(middle(padded), middle(plain) + 30, 'a triangle under the padding'); near(p
 near(middle(tall), middle(plain) + 28, 'a triangle in a tall line');
 near(middle(low), middle(bullet) + 30, 'a bullet under the padding'); near(low.left, bullet.left, 'and before it');
 near(middle(block), middle(bullet) + 30, 'a bullet beside the line of its block');
+
+// A number stands a space of its own font before the text: twice as far at twice the size.
+document.body.innerHTML = '<style>ol { margin: 0; padding: 0 0 0 200px } li { width: 100px; color: #000 } span { color: #fff }</style>' +
+    [20, 40, 80].map(s => `<ol style="font:${s}px/1.2 sans-serif"><li id="n${s}"><span>x</span></li></ol><b id="s${s}" style="font:${s}px/1.2 sans-serif;white-space:pre"> </b>`).join('');
+flush();
+/** How far the dark pixels left of the item end before it. */
+function gap(size) {
+    const r = document.getElementById('n' + size).getBoundingClientRect(), w = 190, high = Math.round(r.height), p = getPixels(Math.round(r.left) - w, Math.round(r.top), w, high);
+    let last = -1;
+    for (let y = 0; y < high; y++) for (let x = 0; x < w; x++) if (p.data[(y * w + x) * 4] < 100) last = Math.max(last, x);
+    assert(last >= 0, `a number at ${size}px`);
+    return w - 1 - last;
+}
+for (const size of [20, 40, 80]) {
+    const space = document.getElementById('s' + size).getBoundingClientRect().width, g = gap(size);
+    // (The full stop's own right side bearing is part of what is seen.)
+    assert(g >= space - 1.5 && g <= space + size * 0.15 + 1.5, `the gap of a number at ${size}px: ${g}, of a space of ${space}`);
+}
 console.log('PASS');
