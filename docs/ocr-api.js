@@ -19,7 +19,9 @@
  *   degrees. A page on its side has to be turned first. A page photographed at
  *   an angle or curved is read badly.
  * - Latin letters only; no formulas, and nothing written from right to left.
- * - Letters need some eight pixels of height or so. What is smaller is guessed.
+ * - The picture has to be sharp and large, as a clean scan at 300 to the inch is:
+ *   there the words come out right, with a stray dot or a wrong comma here and
+ *   there. Blur, noise, or 150 to the inch is read as rubbish, slowly.
  * - Where letters look the same (l, I and 1 in some fonts), the language
  *   decides, so codes and serial numbers deserve a second look.
  *
