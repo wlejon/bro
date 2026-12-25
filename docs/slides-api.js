@@ -145,7 +145,7 @@
  * @typedef {Object} Slide
  * @property {(string|Object)} [title] - text, or { text, color, size, x, y, w, h, ... }
  * @property {(string|Object)} [subtitle] - makes it a title slide
- * @property {Object} [frames] - of a read slide only, and not written: `{ title, subtitle, content }`, those there are as `{ text: SlideParagraphs, x, y, w, h }`, without a place where the layout's is taken
+ * @property {Object} [frames] - of a read slide only, and not written: `{ title, subtitle, content }`, those there are as `{ text: SlideParagraphs, x, y, w, h, valign }`, without a place where the layout's is taken
  * @property {(string|Array<(string|SlideParagraph)>|Object)} [content] - bulleted text under the title; read as SlideParagraphs
  * @property {Array<SlideItem>} [items]
  * @property {string} [notes]

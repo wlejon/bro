@@ -86,14 +86,17 @@
         spans(text, look) {
             return String(text === undefined || text === null ? '' : text).split(/\r?\n/).map((t, i) => (i ? el('a:br', {}, look) : '') + (t ? el('a:r', {}, look + '<a:t>' + esc(t) + '</a:t>') : '')).join('');
         }
-        body(tag, o, base, padding) {
-            const anchor = { top: 't', middle: 'ctr', bottom: 'b' }[o.valign || base.valign || 'top'];
-            if (!anchor) throw new TypeError("slides: valign is top, middle or bottom, not '" + o.valign + "'");
-            const pad = o.padding === undefined ? padding : inches(o.padding, 'padding');
-            const inset = pad === undefined ? {} : { lIns: emu(pad), tIns: emu(pad), rIns: emu(pad), bIns: emu(pad) };
+        // Where a text stands in its box; what is not said is the layout's.
+        stands(o, valign) {
+            const at = o.valign || valign, anchor = at && { top: 't', middle: 'ctr', bottom: 'b' }[at];
+            if (at && !anchor) throw new TypeError("slides: valign is top, middle or bottom, not '" + at + "'");
+            const pad = o.padding === undefined ? undefined : emu(inches(o.padding, 'padding'));
+            return { lIns: pad, tIns: pad, rIns: pad, bIns: pad, anchor };
+        }
+        body(tag, o, base) {
             const look = {};
             for (const k of ['size', 'bold', 'italic', 'underline', 'strike', 'color', 'font', 'align', 'bullet', 'line', 'before', 'after']) look[k] = o[k] !== undefined ? o[k] : base[k];
-            return el(tag, {}, el('a:bodyPr', { wrap: 'square', ...inset, anchor }, o.fit === false ? '<a:noAutofit/>' : '<a:normAutofit/>') + '<a:lstStyle/>' + this.paragraphs(o.text, look));
+            return el(tag, {}, el('a:bodyPr', { wrap: 'square', ...this.stands(o, base.valign || 'top') }, o.fit === false ? '<a:noAutofit/>' : '<a:normAutofit/>') + '<a:lstStyle/>' + this.paragraphs(o.text, look));
         }
         place(o, w, h) {
             const width = o.w === undefined ? w : inches(o.w, 'w'), height = o.h === undefined ? h : inches(o.h, 'h');
@@ -105,7 +108,7 @@
             const spot = own ? box('a:xfrm', this.place(o, this.w - 1.4, 1.2)) : '';
             return el('p:sp', {}, [
                 el('p:nvSpPr', {}, el('p:cNvPr', { id, name: (/itle$/.test(type || '') ? 'Title ' : 'Content ') + id }) + '<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr>' + el('p:nvPr', {}, el('p:ph', { type, idx: index }))),
-                el('p:spPr', {}, spot), el('p:txBody', {}, '<a:bodyPr><a:normAutofit/></a:bodyPr><a:lstStyle/>' + this.paragraphs(o.text, { ...base, ...o, text: undefined, runs: undefined })),
+                el('p:spPr', {}, spot), el('p:txBody', {}, el('a:bodyPr', this.stands(o), '<a:normAutofit/>') + '<a:lstStyle/>' + this.paragraphs(o.text, { ...base, ...o, text: undefined, runs: undefined })),
             ]);
         }
         text(id, o) {
@@ -442,6 +445,11 @@
         Object.defineProperty(out, 'frames', { value: frames });
         let top = null;
         const aboutOf = (node) => (kid(kids(node)[0], 'p:cNvPr') || { attrs: {} }).attrs;
+        // Where a text stands in its box, if the file says so; at the top only where that is not the rule.
+        const standing = (node, top) => {
+            const at = { ctr: 'middle', b: 'bottom', ...(top ? { t: 'top' } : {}) }[(path(node, 'p:txBody', 'a:bodyPr') || { attrs: {} }).attrs.anchor];
+            return at ? { valign: at } : {};
+        };
         const saying = (paragraphs) => Array.isArray(paragraphs) ? paragraphs.map((p) => p.runs.length > 0) : undefined;
         const place = (key, node, value, body, map) => {
             if (places[key]) places[key].top.more = true;
@@ -450,7 +458,7 @@
             top.place = key;
             if (value !== undefined) {
                 out[key] = value;
-                frames[key] = { text: body, ...spot(path(node, 'p:spPr', 'a:xfrm'), map) };
+                frames[key] = { text: body, ...spot(path(node, 'p:spPr', 'a:xfrm'), map), ...standing(node, true) };
             }
         };
         const layout = reader.related(part, 'slideLayout');
@@ -509,7 +517,7 @@
                         if (!box && !ph && kind && names.has(kind.attrs.prst)) item.shape = names.get(kind.attrs.prst);
                         if (fill) item.fill = fill;
                         if (edge) item.line = edge;
-                        if (text) item.text = body;
+                        if (text) Object.assign(item, { text: body }, standing(c, !!item.shape));
                         if (item.shape || item.text) add(item, c);
                         else top.more = true;
                     }
