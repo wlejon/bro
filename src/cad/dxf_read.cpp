@@ -29,7 +29,7 @@ struct Entity {
         return {};
     }
     double num(int code, double or_ = 0) const;
-    int flags(int code) const { return static_cast<int>(num(code)); }
+    int flags(int code) const { return wholeOf(num(code)); }
     V2 point(int code) const { return {num(code), num(code + 10)}; }
     /// Drawn on the back of the plane, so that x goes the other way.
     bool behind() const { return num(230, 1) < 0; }
@@ -118,7 +118,7 @@ private:
         Block* block = nullptr;
         for (size_t i = 0; i < all.size();) {
             if (all[i].code != 0) {
-                if (section == "HEADER" && all[i].code == 9 && all[i].text == "$INSUNITS" && i + 1 < all.size()) units(static_cast<int>(number(all[i + 1].text, 0)));
+                if (section == "HEADER" && all[i].code == 9 && all[i].text == "$INSUNITS" && i + 1 < all.size()) units(wholeOf(number(all[i + 1].text, 0)));
                 ++i;
                 continue;
             }
@@ -243,7 +243,7 @@ private:
     void spline(const Entity& e, const std::string& layer, const Place& at) {
         NurbsCurve n;
         std::vector<V2> fit;
-        n.degree = static_cast<int>(e.num(71, 3));
+        n.degree = wholeOf(e.num(71, 3));
         for (const Pair& p : e.pairs) {
             const double v = number(p.text, 0);
             if (p.code == 40) n.knots.push_back(v);
@@ -307,7 +307,7 @@ private:
         }
         if (deep > 16) fail("the file's blocks go round in a circle");
         const double a = e.num(50) * kPi / 180, sx = e.num(41, 1), sy = e.num(42, 1), c = std::cos(a), s = std::sin(a);
-        const int columns = std::clamp(static_cast<int>(e.num(70, 1)), 1, 1000), rows = std::clamp(static_cast<int>(e.num(71, 1)), 1, 1000);
+        const int columns = std::clamp(wholeOf(e.num(70, 1)), 1, 1000), rows = std::clamp(wholeOf(e.num(71, 1)), 1, 1000);
         for (int j = 0; j < rows; ++j)
             for (int i = 0; i < columns; ++i) {
                 Place p{e.point(10), V2{c, s} * sx, V2{-s, c} * sy};
@@ -327,7 +327,8 @@ private:
         // What is there twice cuts twice and closes with itself: once is enough.
         std::map<std::array<int64_t, 6>, size_t> once;
         std::vector<Seg> kept;
-        const auto key = [&](V2 p) { return std::array<int64_t, 2>{std::llround(p.x / gap_), std::llround(p.y / gap_)}; };
+        const auto cell = [&](double v) { return std::llround(std::fmax(-1e18, std::fmin(1e18, v / gap_))); };
+        const auto key = [&](V2 p) { return std::array<int64_t, 2>{cell(p.x), cell(p.y)}; };
         size_t twice = 0;
         for (Seg& s : g) {
             auto a = key(s.a), b = key(s.b);

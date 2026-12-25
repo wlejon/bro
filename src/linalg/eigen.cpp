@@ -272,6 +272,7 @@ Dense expm(const Dense& in) {
     finite(in, "expm");
     const Index n = in.n;
     const double size = norm1(in);
+    if (!std::isfinite(size)) throw Failure("input", "expm: the matrix is too large");
     const int halvings = size > 5.371920351148152 ? static_cast<int>(std::ceil(std::log2(size / 5.371920351148152))) : 0;
     if (halvings > 1000) throw Failure("input", "expm: the matrix is too large");
     Dense a = in;

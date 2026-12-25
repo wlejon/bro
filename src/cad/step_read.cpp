@@ -272,7 +272,7 @@ private:
             const auto rel = relationOf.find(id);
             const Item* by = rel == relationOf.end() ? nullptr : find(rel->second, "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION");
             const Item* two = by ? find(rel->second, "REPRESENTATION_RELATIONSHIP") : nullptr;
-            const Item* t = by ? find(by->list.back().ref, "ITEM_DEFINED_TRANSFORMATION") : nullptr;
+            const Item* t = by && !by->list.empty() ? find(by->list.back().ref, "ITEM_DEFINED_TRANSFORMATION") : nullptr;
             if (t && two && two->list.size() >= 4) {
                 // From the child's shape to the parent's, or said the other way about.
                 const Frame a = place((*t)[2]), b = place((*t)[3]);
@@ -372,7 +372,7 @@ private:
             const auto it = k.find(prefix->text);
             return it == k.end() ? 1 : it->second;
         }
-        if (const Item* c = find(ref.ref, "CONVERSION_BASED_UNIT")) {
+        if (const Item* c = find(ref.ref, "CONVERSION_BASED_UNIT"); c && !c->list.empty()) {
             const auto& m = entity(c->list.back())[0];
             return m[0].list.empty() ? 1 : m[0][0].num * unit(m[1], deep + 1);
         }
@@ -416,7 +416,7 @@ private:
             const Item* b = find(ref.ref, "B_SPLINE_CURVE");
             const size_t skip = b ? 0 : 1;  // the values stand together in a simple instance
             const Item& head = b ? *b : *c;
-            out.degree = static_cast<int>(head[skip].num);
+            out.degree = wholeOf(head[skip].num);
             for (const Item& p : head[skip + 1].list) out.points.push_back(point(p));
             const size_t k = b ? 0 : 6;
             out.knots = knots((*c)[k], (*c)[k + 1]);
@@ -518,8 +518,8 @@ private:
         const size_t skip = b ? 0 : 1, k = b ? 0 : 8;
         const Item& head = b ? *b : c;
         NurbsSurface s;
-        s.du = static_cast<int>(head[skip].num);
-        s.dv = static_cast<int>(head[skip + 1].num);
+        s.du = wholeOf(head[skip].num);
+        s.dv = wholeOf(head[skip + 1].num);
         const Item& grid = head[skip + 2];
         s.nu = grid.list.size();
         s.nv = s.nu ? grid[0].list.size() : 0;

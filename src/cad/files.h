@@ -87,6 +87,8 @@ struct DxfRead {
 /// `gap` are one.
 DxfRead readDxf(const std::string& text, double gap);
 
+/// A file's number where a count or a flag stands; 0 for what is no such thing.
+inline int wholeOf(double v) { return v > -1e9 && v < 1e9 ? static_cast<int>(v) : 0; }
 /// A number as short as it can be written and read back.
 std::string numberOf(double v);
 

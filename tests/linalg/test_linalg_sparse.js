@@ -141,6 +141,13 @@ const mass = L.sparse(600, 600, Array.from({ length: 600 }, (_, k) => k), Array.
 const slow = L.eigs(drum, { count: 3, b: mass });
 tones.slice(0, 3).forEach((w, k) => near(slow.values[k], w / 4, 1e-9, `with a mass of 4, ${k}`));
 
+// Numbers that no shift or halving gets the better of.
+for (const huge of [1e300, 1e-320]) {
+    const m = L.sparse(3, 3, [0, 1, 2, 0, 1], [0, 1, 2, 1, 0], [-huge, huge, huge, huge, huge]);
+    try { L.eigs(m, { count: 1, which: 'smallest' }); } catch (e) { assert(typeof e.kind === 'string', `eigs of ${huge}: ${e}`); }
+}
+fails(() => L.expm([[1.7e308, 1.7e308], [1.7e308, 1.7e308]]), 'input', 'expm of what is too large');
+
 // By promises.
 let settled = null;
 (async () => {

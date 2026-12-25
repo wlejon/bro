@@ -108,3 +108,20 @@ bro_add_fuzzer(bro_fuzz_fonts fuzz_fonts.cpp
 bro_add_fuzzer(bro_fuzz_rtc fuzz_rtc.cpp
     bro_net
 )
+
+bro_add_fuzzer(bro_fuzz_cad fuzz_cad.cpp
+    bro_cad
+)
+
+bro_add_fuzzer(bro_fuzz_wasm fuzz_wasm.cpp
+    bronze_wasm_text
+    bronze_wasm
+)
+
+bro_add_fuzzer(bro_fuzz_linalg fuzz_linalg.cpp
+    bro_linalg
+)
+
+bro_add_fuzzer(bro_fuzz_ocr fuzz_ocr.cpp
+    bro_ocr
+)

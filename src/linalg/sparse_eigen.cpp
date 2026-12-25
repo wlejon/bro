@@ -371,7 +371,8 @@ EigenPairs eigenPairs(const Csc& a, const Csc* b, const Preconditioner* M, const
         for (Index j = 0; j < P.n; ++j)
             for (Index q = P.a.p[static_cast<size_t>(j)]; q < P.a.p[static_cast<size_t>(j) + 1]; ++q)
                 if (P.a.i[static_cast<size_t>(q)] == j) most = std::max(most, std::fabs(P.a.x[static_cast<size_t>(q)]));
-        const double unit = most + P.sizeA > 0 ? std::max(most, P.sizeA * 1e-3) / P.sizeB : 1;
+        const double unit = std::max(most + P.sizeA > 0 ? std::max(most, P.sizeA * 1e-3) / P.sizeB : 1, 1e-300);
+        if (!std::isfinite(1e14 * unit)) throw Failure("input", "eigs: the matrix has entries that are too large, or not finite");
         s = 0;
         for (double back = 1e-6 * unit; !f; s = -back, back *= 30) {
             if (back > 1e14 * unit) throw Failure("indefinite", "eigs: no shift lies below all eigenvalues; is B positive definite?");

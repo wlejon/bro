@@ -40,6 +40,14 @@ near(c.extrude(other.layers.body, 1).volume, (4 + PI / 2) * inch, 1e-2, 'inches,
 assert(other.layers.holes.rings.length === 2, 'a block put twice, on the layer it was put on');
 assert(other.open.length === 1 && other.open[0].layer === 'bend' && Math.abs(other.open[0].points[1][0] - 50.8) < 1e-6, 'a line by itself is open');
 assert(other.warnings.length === 1 && other.warnings[0].includes('TEXT'), `what is not read is told of: ${other.warnings}`);
+{
+    const far = c.readOutlines(dxf([[0, 'SECTION', 2, 'ENTITIES'], [0, 'LINE', 8, 'a', 10, -1e300, 20, 0, 11, 1e300, 21, 1e300, 70, 1e300], [0, 'ENDSEC', 0, 'EOF']]));
+    assert(far.open.length <= 1, 'a line longer than a grid has cells');
+    // A use of a part whose transformation says nothing.
+    const bare = text.replace(/REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION\s*\(\s*#\d+\s*\)/, 'REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION()');
+    assert(bare !== text, 'the file has a transformation');
+    c.read(bare);
+}
 
 // Edges that are neither straight nor round.
 const cross = c.cylinder(10, 40, { name: 'a' }).add(c.cylinder(6, 25, { axis: 'x', at: [0, 0, 20], name: 'b' }));
