@@ -106,6 +106,7 @@
  * @property {Array<string>} tags - what made it, as 'boss:side' or 'mount:side:counterbore'
  * @property {number} area
  * @property {CadPoint} center - the middle of its area, which may be off the face
+ * @property {CadPoint} [middle] - of a flat face: the middle it has without the holes in it, which stays where it is as they are cut; what is put on the face is placed from here
  * @property {CadPoint} normal - the way out of the solid, for a round face at the point nearest its centre
  * @property {CadPoint} [axis] - of a face that turns about one
  * @property {CadPoint} [origin] - on the axis
@@ -177,7 +178,7 @@
 /**
  * @typedef {Object} CadHoleOptions
  * @property {(string|CadFacePick|CadPlane)} [on] - the face; the highest that looks up unless given
- * @property {(CadPoint|Array<CadPoint>)} [at=[0, 0]] - [x, y] from the face's centre, along its `x` as `bro.cad.plane` gives it; several for several holes
+ * @property {(CadPoint|Array<CadPoint>)} [at=[0, 0]] - [x, y] from the face's `middle`, along its `x` as `bro.cad.plane` gives it; several for several holes
  * @property {number} [diameter] - unless `thread` or `clears` says
  * @property {number} [depth] - of the full diameter; through all when left out
  * @property {number} [tip=118] - the drill's angle, below `depth`

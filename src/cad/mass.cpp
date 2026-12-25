@@ -2,6 +2,7 @@
 
 #include "cad/check.h"
 
+#include <map>
 #include <unordered_map>
 
 namespace bro::cad {
@@ -51,6 +52,65 @@ struct Along {
     uint32_t from = 0;
     double t0 = 0, t1 = 0;
 };
+
+/// The centre within the outer rim of each flat face that has more than one rim.
+void fillHoles(const Body& b, std::vector<V3>& middle) {
+    struct Rim {
+        double a = 0, x = 0, y = 0;
+    };
+    struct Part {
+        uint32_t from, to;
+        Rim r;
+    };
+    std::vector<std::vector<Part>> of(b.faces.size());
+    // What the triangles from the frame's origin to a line of points add up to.
+    const auto swept = [&](const Edge& e, const Frame& f, int n) {
+        Rim r;
+        const bool known = b.exact && e.exact && e.c.kind != CurveKind::Broken;
+        if (!known) n = static_cast<int>(e.verts.size()) - 1;
+        V3 p = f.local(known ? e.at(0) : b.x[e.verts[0]]);
+        for (int i = 1; i <= n; ++i) {
+            const V3 q = f.local(known ? e.at(static_cast<double>(i) / n) : b.x[e.verts[static_cast<size_t>(i)]]);
+            const double a = (p.x * q.y - p.y * q.x) / 2;
+            r.a += a, r.x += a * (p.x + q.x) / 3, r.y += a * (p.y + q.y) / 3;
+            p = q;
+        }
+        return r;
+    };
+    for (const Edge& e : b.edges) {
+        if (e.f0 == e.f1 || e.verts.size() < 2) continue;
+        for (const int face : {e.f0, e.f1}) {
+            if (face < 0 || !b.faces[static_cast<size_t>(face)].s->flat()) continue;
+            const Frame& f = b.faces[static_cast<size_t>(face)].s->f;
+            Rim r = swept(e, f, e.c.kind == CurveKind::Line ? 1 : 256);
+            if (e.c.kind != CurveKind::Line) {
+                // Chords are short of a curve by the square of their length, nearly: twice as many tell by how much.
+                const Rim s = swept(e, f, 128);
+                r.a += (r.a - s.a) / 3, r.x += (r.x - s.x) / 3, r.y += (r.y - s.y) / 3;
+            }
+            if (face == e.f1) r = {-r.a, -r.x, -r.y};
+            of[static_cast<size_t>(face)].push_back({e.verts.front(), e.verts.back(), r});
+        }
+    }
+    for (size_t face = 0; face < of.size(); ++face) {
+        // Edges that meet are one rim.
+        std::map<uint32_t, uint32_t> up;
+        const auto root = [&](uint32_t v) {
+            up.try_emplace(v, v);
+            while (up[v] != v) v = up[v] = up[up[v]];
+            return v;
+        };
+        for (const Part& p : of[face]) up[root(p.from)] = root(p.to);
+        std::map<uint32_t, Rim> rims;
+        for (const Part& p : of[face]) {
+            Rim& r = rims[root(p.from)];
+            r.a += p.r.a, r.x += p.r.x, r.y += p.r.y;
+        }
+        if (rims.size() < 2) continue;
+        const Rim& r = std::max_element(rims.begin(), rims.end(), [](const auto& p, const auto& q) { return std::abs(p.second.a) < std::abs(q.second.a); })->second;
+        if (std::abs(r.a) > 1e-12) middle[face] = b.faces[face].s->f.at(r.x / r.a, r.y / r.a);
+    }
+}
 
 }  // namespace
 
@@ -142,6 +202,8 @@ Mass massOf(const Body& b) {
     }
     for (size_t f = 0; f < b.faces.size(); ++f)
         if (m.faceArea[f] > 0) m.faceCentre[f] = m.faceCentre[f] * (1 / m.faceArea[f]);
+    m.faceMiddle = m.faceCentre;
+    fillHoles(b, m.faceMiddle);
     m.volume = all.v;
     m.area = all.a;
     const V3 c = all.v > 0 ? all.first * (1 / all.v) : V3{};
