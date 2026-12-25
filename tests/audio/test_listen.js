@@ -6,7 +6,7 @@ assert(typeof bro.listen === "object", "bro.listen namespace exists");
 assert(bro.listen.available === true, "bro.listen.available === true");
 
 // 1. Verify top-level API functions
-const methods = ["open", "supported", "apps", "retain", "audio", "frame", "info"];
+const methods = ["open", "supported", "apps", "retain", "audio", "frame", "info", "pause", "resume"];
 for (const m of methods) {
     assert(typeof bro.listen[m] === "function", "bro.listen." + m + " is function");
 }
@@ -57,7 +57,26 @@ assert(typeof sInfo.seconds === "number", "stream.info.seconds is number");
 assert(typeof stream.frame() === "number", "stream.frame() returns number");
 
 const feedSize = sInfo.rate > 0 ? Math.floor(sInfo.rate / 4) : 4000;
-stream.feed(new Float32Array(feedSize));
+stream.feed(new Float32Array(feedSize).fill(0.25));
+
+// Paused, a stream hears nothing and keeps what it heard; resumed, its frames
+// go on from there.
+assert(waitUntil(() => stream.frame() > 0), "the stream took the feed");
+assert(stream.info().paused === false, "a stream is not paused to begin with");
+const heardTo = stream.frame();
+stream.pause();
+stream.pause();
+assert(stream.info().paused === true && stream.valid, "pause() keeps the stream");
+stream.feed(new Float32Array(feedSize).fill(0.5));
+flush();
+assert(stream.frame() === heardTo, "a paused stream takes no feed");
+const kept = stream.audio(0, heardTo);
+assert(kept && kept.length > 0 && kept.every((v) => v === 0.25), "what was heard can still be read");
+stream.resume();
+assert(stream.info().paused === false, "resume() listens again");
+stream.feed(new Float32Array(feedSize).fill(0.5));
+assert(waitUntil(() => stream.frame() > heardTo), "the frames go on from where they stopped");
+assert(stream.audio(0, 0)[0] === 0.25, "the earlier sound is where it was");
 
 // Close stream
 stream.close();

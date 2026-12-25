@@ -102,7 +102,8 @@
 bro.mic.start = function(opts) {};
 
 /**
- * Stop active microphone capture tap and free callback references.
+ * Stop active microphone capture tap and free callback references. The
+ * microphone closes when nothing else listens to it.
  */
 bro.mic.stop = function() {};
 
