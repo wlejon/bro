@@ -101,21 +101,20 @@ public:
           basePath_(std::move(basePath)),
           inlineSource_(std::move(inlineSource)),
           moduleScript_(moduleScript),
-          mounts_(mounts),
+          ownMounts_(mounts ? *mounts : util::AssetMounts()),
+          mounts_(mounts ? &ownMounts_ : nullptr),
           workerId_(workerId),
           aotDir_(std::move(aotDir)),
           appDir_(std::move(appDir)) {}
 
+    // Waits for the thread: retireWorker is for one that may be busy.
     ~WorkerInstance() {
         terminate();
     }
 
     uint64_t id() const { return workerId_; }
 
-    void start() {
-        alive_.store(true, std::memory_order_release);
-        workerThread_ = std::thread(&WorkerInstance::threadFunc, this);
-    }
+    void start();
 
     // Build mode (WorkerAotBuild): set before start(); the thread builds and
     // ends by itself, and waitForExit() joins it.
@@ -159,31 +158,41 @@ public:
         toWorkerCv_.notify_all();
     }
 
-    void terminate() {
-        requestStop();
-        if (workerThread_.joinable()) {
-            if (std::this_thread::get_id() != workerThread_.get_id()) {
-                workerThread_.join();
-            }
+    // Has the thread end, and takes nothing more from it: what it has sent and
+    // was not delivered goes, and so does what it sends from here on. Does not
+    // wait. A thread in a native call (a model loading) ends when that comes
+    // back, and until then uses this instance, which so outlives its Worker
+    // object (retireWorker).
+    void end() {
+        std::deque<std::unique_ptr<Message>> dropped;
+        {
+            std::lock_guard<std::mutex> lock(toMainMutex_);
+            cutOff_.store(true, std::memory_order_release);
+            dropped.swap(toMainQueue_);
         }
+        requestStop();
+    }
+
+    // The same, and waits for the thread.
+    void terminate() {
+        end();
+        if (workerThread_.joinable() && std::this_thread::get_id() != workerThread_.get_id()) workerThread_.join();
         alive_.store(false, std::memory_order_release);
     }
 
-    // The page that made it is going (a reload): the thread stops, and what it
-    // already sent, its handlers (the old page's closures) and the wrapper's
-    // pin go with it, so no reply reaches code whose module is unloaded.
+    // The page that made it is going (a reload): the thread is ended, and its
+    // handlers (the old page's closures) and the wrapper's pin go, so no reply
+    // reaches code whose module is unloaded.
     void detachFromPage() {
-        terminate();
-        {
-            std::lock_guard<std::mutex> lock(toMainMutex_);
-            toMainQueue_.clear();
-        }
+        end();
         page().onmessage.set(ev::undefined());
         page().onerror.set(ev::undefined());
         page().onmessageerror.set(ev::undefined());
         page().events.clear();
         unpinWrapper();
     }
+    // The Worker object is gone. Its thread, as for all of page().
+    void dropPageSide() { page_.reset(); }
 
     void postToWorker(std::unique_ptr<Message> msg) {
         if (terminated_.load(std::memory_order_relaxed)) return;
@@ -234,6 +243,7 @@ private:
     std::string basePath_;
     std::string inlineSource_;
     bool moduleScript_ = false;
+    const util::AssetMounts ownMounts_;  // the maker's as they were: it may go first
     const util::AssetMounts* mounts_ = nullptr;
     uint64_t workerId_ = 0;
     std::string aotDir_;
@@ -248,6 +258,7 @@ private:
     std::thread workerThread_;
     std::atomic<bool> alive_{false};
     std::atomic<bool> terminated_{false};
+    std::atomic<bool> cutOff_{false};  // set under toMainMutex_ (end)
 
     std::mutex compMutex_;
     ev::Compartment* compartment_ = nullptr;
@@ -283,9 +294,14 @@ struct WorkerMaker {
 };
 // The `Worker` class of the current realm; `maker` is asked at each `new`.
 void installWorkerClass(std::function<WorkerMaker()> maker);
-// The calling worker is ending: those it made end first, and nothing of them
-// reaches its realm again.
+// The calling worker is ending: so are those it made, and nothing of them
+// reaches its realm again. Does not wait for them.
 void endWorkersMadeHere();
+// The last of a worker whose Worker object is gone: ended, and freed once its
+// thread has (reapRoleWorkers). The thread that held the object.
+void retireWorker(std::unique_ptr<WorkerInstance> worker);
+// Waits until no worker's thread runs, for so long. Any thread.
+bool waitForWorkerThreads(double ms);
 
 // An exception for the calling worker's own `error` event. False on the page.
 bool reportToWorkerScope(Value thrown);

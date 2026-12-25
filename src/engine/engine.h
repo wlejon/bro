@@ -80,6 +80,12 @@ public:
 
     void stopBackgroundServices();
     void shutdown();
+    /// After shutdown(), with EngineConfig::endsWithProcess: a Worker's thread
+    /// is still in a native call (a model loading). What the page keeps is
+    /// written, and the rest was left as it is, for that thread may use it:
+    /// the engine is not to be destroyed, and the process goes by
+    /// util::leaveProcess.
+    bool workerLeftRunning() const;
     using ContentInsets = bro::engine::ContentInsets; using LoadedFont = bro::engine::LoadedFont;
     using SceneGraphEntry = bro::engine::SceneGraphEntry;
     using EditableComposition = bro::engine::EditableComposition; using IframeDoc = bro::engine::IframeDoc;

@@ -126,6 +126,8 @@ public:
     virtual void startScriptPumpWatchdog() {}
     virtual void stopScriptPumpWatchdog() {}
     virtual void terminateAllWorkers() {}
+    // Has them end, and waits `waitMs` at most; false when one still runs.
+    virtual bool stopWorkers(double /*waitMs*/) { return true; }
     virtual void flushHostStorage() {}
     virtual void releaseDynamicsWorlds() {}
     virtual void deliverHostMediaQueryChanges() {}

@@ -187,6 +187,7 @@ void WorkerInstance::threadFunc() {
     const BootClock::time_point bootStart = BootClock::now();
     BootClock::time_point bootMarks[4] = {bootStart, bootStart, bootStart, bootStart};
     setThreadGrants(&grants_);
+    setThreadCutOff(&cutOff_);
     engine::setThreadMayAsk([this] { return terminated_.load(std::memory_order_acquire); }, grants_);
     seedWorker(workerId_);
     const ProfilerThreadScope profiled(scriptPath_);  // bro.profiler {threads: 'workers'}
@@ -333,7 +334,7 @@ void WorkerInstance::threadFunc() {
         // process.exit() ends this worker, as a Node worker's does, not the app.
         brokit::api::setProcessExitHook([this](int) {
             if (role_) role_->closing();
-            terminate();
+            requestStop();
         });
     }
     auto* eng = hostEngine();
@@ -874,7 +875,9 @@ void WorkerInstance::threadFunc() {
 
     terminated_.store(true, std::memory_order_release);
     endWorkersMadeHere();
-    // What it shares with other realms ends while its own still stands.
+    // What it shares with other realms ends while its own still stands. (Its
+    // locks and ports are given up whoever ended it: that is told.)
+    setThreadCutOff(nullptr);
     if (role_) role_->ended();
     endRealmSharing();
     dropRealmHooks(0);

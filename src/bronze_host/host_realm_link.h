@@ -17,6 +17,7 @@
 
 #include "bronze_host/host_builder.h"
 
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -71,6 +72,10 @@ RealmLink realmLinkOfCompartment(uint64_t compartment);
 // Runs `body` in the realm, on its thread, unless the realm is gone by then.
 // `body` may be destroyed on another thread: it holds no JS value.
 void postToRealm(const RealmLink& link, std::function<void()> body);
+// The calling thread's posts are dropped while `cutOff` is set: a Worker's
+// that was terminated in a native call, whose script goes on for a moment
+// when that comes back. Null: none are.
+void setThreadCutOff(const std::atomic<bool>* cutOff);
 // Has the IndexedDB installed next, in the current realm, hear of the others'
 // changes at once.
 void wakeNextIndexedDB();

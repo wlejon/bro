@@ -280,6 +280,7 @@ void Engine::Impl::construct(const EngineConfig& config) {
     installWorkerHostBindings_ = config.installWorkerHostBindings;
     onDropCompartment_ = config.onDropCompartment;
     onShutdownForReload_ = config.onShutdownForReload;
+    endsWithProcess_ = config.endsWithProcess;
     initDevLoopConfig(config);
     if (!config.manifestError.empty()) throw std::runtime_error(config.manifestError);
     // CSS animations are Web Animations records (css_transitions.h).

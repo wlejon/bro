@@ -20,6 +20,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
+#include <condition_variable>
 #include <deque>
 #include <filesystem>
 #include <functional>
@@ -75,7 +77,18 @@ static void hostWorkerDtor(void* p) {
         w->markGcFreed();
         return;
     }
-    delete w;
+    retireWorker(std::unique_ptr<WorkerInstance>(w));
+}
+
+// The threads that run, a worker's Worker object there or not.
+struct RunningThreads {
+    std::mutex mu;
+    std::condition_variable ended;
+    size_t count = 0;
+};
+static RunningThreads& runningThreads() {
+    static auto* r = new RunningThreads();  // a thread may outlive the process's statics
+    return *r;
 }
 
 static WorkerInstance* getWorker(Value v) {
@@ -166,9 +179,39 @@ std::string workerScriptFile(const std::string& url, const std::string& path, co
     return std::string(file.begin(), file.end());
 }
 
+void WorkerInstance::start() {
+    RunningThreads& running = runningThreads();
+    {
+        std::lock_guard<std::mutex> lock(running.mu);
+        ++running.count;
+    }
+    const auto ended = [&running] {
+        std::lock_guard<std::mutex> lock(running.mu);
+        if (--running.count == 0) running.ended.notify_all();
+    };
+    alive_.store(true, std::memory_order_release);
+    try {
+        workerThread_ = std::thread([this, ended] {
+            threadFunc();
+            ended();
+        });
+    } catch (...) {
+        alive_.store(false, std::memory_order_release);
+        ended();
+        throw;
+    }
+}
+
+bool waitForWorkerThreads(double ms) {
+    RunningThreads& running = runningThreads();
+    std::unique_lock<std::mutex> lock(running.mu);
+    return running.ended.wait_for(lock, std::chrono::duration<double, std::milli>(ms), [&] { return running.count == 0; });
+}
+
 void WorkerInstance::postToMain(std::unique_ptr<Message> msg) {
     {
         std::lock_guard<std::mutex> lock(toMainMutex_);
+        if (cutOff_.load(std::memory_order_relaxed)) return;
         toMainQueue_.push_back(std::move(msg));
     }
     if (wakeMaker_) wakeMaker_();
@@ -192,7 +235,7 @@ void WorkerInstance::drainMessagesToMain() {
         }
         ~DrainScope() {
             if (done && !w->gcFreed_) w->unpinWrapper();
-            if (--w->drainDepth_ == 0 && w->gcFreed_) delete w;
+            if (--w->drainDepth_ == 0 && w->gcFreed_) retireWorker(std::unique_ptr<WorkerInstance>(w));
         }
     } drainScope(this, threadDone);
     if (batch.empty()) return;
@@ -202,7 +245,8 @@ void WorkerInstance::drainMessagesToMain() {
                                [type](Value thrown) { reportHandlerError((std::string("Worker ") + type).c_str(), thrown); });
     };
     for (auto& msg : batch) {
-        if (gcFreed_) break;
+        // (An earlier one's handler may have ended the worker.)
+        if (gcFreed_ || cutOff_.load(std::memory_order_relaxed)) break;
         if (msg->isError) {
             tell(makeWorkerErrorEvent(msg->errorMessage, msg->errorFilename, msg->errorLineno), "error",
                  page().onerror.get());
@@ -235,15 +279,28 @@ void drainWorkerMessages() {
 
 uint64_t nextWorkerId() { return s_workerIdSeq.fetch_add(1, std::memory_order_relaxed); }
 
-void terminateAllWorkers() {
+bool stopWorkers(double waitMs) {
     // The shared and service workers' first: nothing starts one again.
     closeServiceWorkers();
-    stopAllRoleWorkers();
-    // (Each ends the workers it made itself: endWorkersMadeHere.)
-    for (auto* w : workersMadeHere()) {
+    requestStopOfRoleWorkers();
+    {
+        std::lock_guard<std::mutex> lock(s_workersMutex);
+        for (WorkerInstance* w : s_activeWorkers) w->end();
+    }
+    return waitForWorkerThreads(waitMs);
+}
+
+void terminateAllWorkers() {
+    closeServiceWorkers();
+    const std::vector<WorkerInstance*> workers = workersMadeHere();
+    for (auto* w : workers) w->end();
+    for (auto* w : workers) {
         w->terminate();
         w->unpinWrapper();
     }
+    // The shared and service workers, and those retired: the ones above have
+    // retired the workers they made (endWorkersMadeHere).
+    stopAllRoleWorkers();
 }
 
 void detachAllWorkersForReload() {
@@ -252,7 +309,6 @@ void detachAllWorkersForReload() {
 
 void endWorkersMadeHere() {
     const std::vector<WorkerInstance*> workers = workersMadeHere();
-    for (auto* w : workers) w->requestStop();
     for (auto* w : workers) w->detachFromPage();
     std::lock_guard<std::mutex> lock(s_workersMutex);
     std::erase_if(s_activeWorkers, [&](WorkerInstance* w) { return std::find(workers.begin(), workers.end(), w) != workers.end(); });
@@ -336,7 +392,7 @@ void installWorkerClass(std::function<WorkerMaker()> maker) {
                             if (a->id() == wid) found = a;
                     }
                     if (!found) return;
-                    found->terminate();
+                    found->end();
                     found->unpinWrapper();
                 });
             }
@@ -398,7 +454,7 @@ void installWorkerClass(std::function<WorkerMaker()> maker) {
 
             proto.def("terminate", 0, [](Value thisVal, std::span<const Value>) -> Value {
                 if (auto* w = getWorker(thisVal)) {
-                    w->terminate();
+                    w->end();
                     w->unpinWrapper();
                 }
                 return ev::undefined();

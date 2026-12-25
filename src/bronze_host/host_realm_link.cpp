@@ -70,6 +70,7 @@ void Mailbox::close() {
 namespace {
 
 thread_local std::shared_ptr<Mailbox> t_mailbox;
+thread_local const std::atomic<bool>* t_cutOff = nullptr;
 std::atomic<uint64_t> g_pageEpoch{1};
 
 struct HookTable {
@@ -134,10 +135,12 @@ RealmLink realmLinkOfCompartment(uint64_t compartment) {
     return link;
 }
 
+void setThreadCutOff(const std::atomic<bool>* cutOff) { t_cutOff = cutOff; }
+
 RealmLink currentRealmLink() { return realmLinkOfCompartment(currentCompartmentId()); }
 
 void postToRealm(const RealmLink& link, std::function<void()> body) {
-    if (!link.box) return;
+    if (!link.box || (t_cutOff && t_cutOff->load(std::memory_order_acquire))) return;
     if (!link.page) {
         link.box->post(std::move(body));
         return;

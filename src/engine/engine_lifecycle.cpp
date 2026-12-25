@@ -107,6 +107,14 @@ void Engine::shutdown() {
 
     util::beginShutdown();
 
+    // Workers, before anything one may be using goes.
+    constexpr double kWorkersStopMs = 1000.0;
+    if (impl_->endsWithProcess_ && !hostBridge().stopWorkers(kWorkersStopMs)) {
+        LOG_WARN("A Worker is still in a native call: the process ends without it");
+        impl_->workerLeftRunning_ = true;
+        return;
+    }
+
     // Sibling async registries first: they join work threads that may still
     // be driving brotensor and hold rooted JS callbacks.
     for (auto& hook : impl_->shutdownHooks_) hook();
@@ -126,6 +134,8 @@ void Engine::shutdown() {
     impl_->removeModalEventWatch();
     if (impl_->a11yBridge_) impl_->a11yBridge_->shutdown();
 }
+
+bool Engine::workerLeftRunning() const { return impl_->workerLeftRunning_; }
 
 Engine::Impl::Impl(Engine& engine, const EngineConfig& config)
     : engine_(engine)

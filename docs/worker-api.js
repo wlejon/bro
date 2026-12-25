@@ -39,7 +39,11 @@
  * Termination & fault isolation: each Worker runs inside an isolated bronze
  * compartment so `worker.terminate()` preempts tight JS loops and blocks on
  * `Atomics.wait` promptly, and any runtime fault terminates only the Worker
- * (delivering an `error` event to the host page).
+ * (delivering an `error` event to the host page). `terminate()`, a reload and
+ * the end of the page do not wait for the Worker: one in a long native call (a
+ * model loading) ends when the call returns, and nothing it does until then
+ * reaches the page. The app quitting gives its Workers a second in all to stop,
+ * and then ends without those still in such a call.
  *
  * An error nothing caught in a worker, out of its script, a message handler or a
  * listener, or given to `reportError(e)`, is an `error` event there first. Its
@@ -166,6 +170,7 @@ class Worker extends EventTarget {
    */
   postMessage(message, transfer) {}
 
+  /** Ends the worker, without waiting for it. No message of its comes after. */
   terminate() {}
 
 }

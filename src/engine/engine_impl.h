@@ -120,6 +120,8 @@ struct Engine::Impl {
     bool running_ = false;
     bool appReloading_ = false;
     bool shutdownDone_ = false;
+    bool endsWithProcess_ = false;     // EngineConfig's
+    bool workerLeftRunning_ = false;   // Engine::workerLeftRunning
     int viewportWidth_;
     int viewportHeight_;
     DeviceScale deviceScale_;

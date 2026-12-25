@@ -63,8 +63,11 @@ struct RoleWorkerScript {
 uint64_t startRoleWorker(RoleWorkerScript script, std::unique_ptr<WorkerRole> role);
 // Has it end, without waiting; a no-op for one that has. Any thread.
 void stopRoleWorker(uint64_t id);
-// Joins the threads that have ended. The page's thread, each frame.
+// Joins the threads that have ended, a page's Workers whose objects are gone
+// (retireWorker) among them. The page's thread, each frame.
 void reapRoleWorkers();
+// Has every one end, without waiting.
+void requestStopOfRoleWorkers();
 // Ends and joins every one.
 void stopAllRoleWorkers();
 

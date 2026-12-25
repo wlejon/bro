@@ -27,6 +27,7 @@
 #include "cdp/cdp.h"
 #include "render/vulkan_debug.h"
 #include "platform/desktop_notifications.h"
+#include <memory>
 #include <optional>
 
 #include "broaudio/log.h"
@@ -606,16 +607,22 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
 
     int exitCode = 0;
     bool fatal = false;
+    bool workerLeft = false;  // in a native call: Engine::workerLeftRunning
+    config.endsWithProcess = true;
     try {
         if (devToolsPort >= 0) bro::cdp::request();
-        bro::engine::Engine engine(config);
+        auto owned = std::make_unique<bro::engine::Engine>(config);
+        bro::engine::Engine& engine = *owned;
         if (devToolsPort >= 0) bro::cdp::start(engine, devToolsPort);
         engine.run();
+        engine.shutdown();
+        workerLeft = engine.workerLeftRunning();
         // An app that tests itself in a real window (tests/windowed) reports
         // the way a headless test does: a failed assert() exits 1, a
         // skipTest() 77.
         if (engine.hasTestFailure() || bro::bronze_host::hasTestFailure()) exitCode = 1;
         else if (bro::bronze_host::wasTestSkipped()) exitCode = 77;
+        if (workerLeft) (void)owned.release();
     } catch (const std::exception& e) {
         LOG_ERROR("Fatal: %s", e.what());
 #ifndef _WIN32
@@ -636,6 +643,7 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
     // The log's last line: the next launch sends a log without it as a
     // crash report (a fatal error is reported too).
     if (!fatal) bro::util::noteCleanExit();
+    if (workerLeft) bro::util::leaveProcess(exitCode);
     return exitCode;
     } catch (const std::exception& e) {
         fprintf(stderr, "bro: fatal error: %s\n", e.what());

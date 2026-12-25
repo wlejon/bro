@@ -23,6 +23,11 @@ void requestInterrupt();
 /// the flag). Engine teardown calls this before joining worker threads.
 void beginShutdown();
 
+/// Ends the process now with `code`, whatever its other threads are doing: the
+/// standard streams are flushed, and no exit handler, static destructor or
+/// library's detach code runs, which could wait for one of them.
+[[noreturn]] void leaveProcess(int code);
+
 /// Install the platform signal handler (SIGINT on Unix,
 /// SetConsoleCtrlHandler on Windows). Idempotent.
 void installSignalHandler();

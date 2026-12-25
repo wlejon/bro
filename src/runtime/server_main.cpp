@@ -200,6 +200,7 @@ int bro::runtime::runServerMain(int argc, char* argv[]) {
             bro::bronze_host::setAotRebuildCommand(std::move(rebuild));
         }
 
+        config.endsWithProcess = true;
         auto engine = std::make_unique<bro::engine::Engine>(config);
         engine->setServerTickRate(tickrate);
 
@@ -216,6 +217,11 @@ int bro::runtime::runServerMain(int argc, char* argv[]) {
         }
 
         engine->run();
+        engine->shutdown();
+        if (engine->workerLeftRunning()) {
+            (void)engine.release();
+            bro::util::leaveProcess(exitCode);
+        }
         engine.reset();
     } catch (const std::exception& e) {
         LOG_ERROR("Fatal: %s", e.what());

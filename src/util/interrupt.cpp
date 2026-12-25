@@ -3,6 +3,7 @@
 #include "util/main_loop_wake.h"
 
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
 
 #ifdef _WIN32
@@ -59,6 +60,15 @@ void requestInterrupt() {
 void beginShutdown() {
     g_interrupted.store(true, std::memory_order_relaxed);
     wakeMainLoop();
+}
+
+void leaveProcess(int code) {
+    std::fflush(stdout);
+    std::fflush(stderr);
+#ifdef _WIN32
+    TerminateProcess(GetCurrentProcess(), static_cast<UINT>(code));
+#endif
+    std::_Exit(code);
 }
 
 void installSignalHandler() {

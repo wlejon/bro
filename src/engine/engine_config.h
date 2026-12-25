@@ -83,6 +83,10 @@ struct EngineConfig {
     // harvested and built, as a page's units are. Empty: the app's own
     // script entry (server.js / main.js of an app without index.html).
     std::string serverScript;
+    // The process ends when this engine does, so shutdown() gives Workers a
+    // second in all to stop rather than waiting out whatever native call one is
+    // in (Engine::workerLeftRunning, which the host then asks). Off, it waits.
+    bool endsWithProcess = false;
     // bro.json `"watch"`: reload the app when a source file under its dir
     // changes. Only ever active for a windowed app whose scripts compile
     // in-process (docs/hot-reload.md); BRO_WATCH=0|1 overrides.

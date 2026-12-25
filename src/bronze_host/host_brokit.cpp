@@ -282,8 +282,8 @@ void resetBrokitForReload() {
     // page run after its modules were unloaded read its freed closure and
     // aborted the process (helmapps Term, which watches its settings dir); a
     // fetch or fs.promises reaction would do the same. Only the main
-    // thread's state: each worker's brokit is its own, and its thread is
-    // already stopped by detachAllWorkersForReload.
+    // thread's state: each worker's brokit is its own, and
+    // detachAllWorkersForReload has ended the worker.
     if (!brokitPumpsIfPresent()) return;
     brokit::api::resetPageState();
 }

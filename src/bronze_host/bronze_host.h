@@ -140,6 +140,9 @@ void releaseDynamicsWorlds();
 
 /// Terminate and join all active worker threads on shutdown.
 void terminateAllWorkers();
+/// Has every worker's thread end, and waits so long for them in all. False
+/// when one still runs: it is in a native call, and may use anything.
+bool stopWorkers(double waitMs);
 // A reload: every Worker the page made stops, its queued replies dropped and
 // its handlers released (a browser ends a page's dedicated workers with it).
 void detachAllWorkersForReload();

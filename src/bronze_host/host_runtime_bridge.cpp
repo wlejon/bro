@@ -204,6 +204,7 @@ public:
     void startScriptPumpWatchdog() override { bro::bronze_host::startScriptPumpWatchdog(); }
     void stopScriptPumpWatchdog() override { bro::bronze_host::stopScriptPumpWatchdog(); }
     void terminateAllWorkers() override { bro::bronze_host::terminateAllWorkers(); }
+    bool stopWorkers(double waitMs) override { return bro::bronze_host::stopWorkers(waitMs); }
     void flushHostStorage() override { bro::bronze_host::flushHostStorage(); }
     void releaseDynamicsWorlds() override { bro::bronze_host::releaseDynamicsWorlds(); }
     void deliverHostMediaQueryChanges() override { bro::bronze_host::deliverHostMediaQueryChanges(); }

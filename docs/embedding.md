@@ -363,3 +363,8 @@ int main(int argc, char* argv[]) {
   and `__dirname` is undefined in app scripts. Use `bro.appDir` and
   `bro.resolvePath()`.
 - **Teardown**: Let `~Engine()` do the teardown; don't destroy subsystems early.
+  It waits for every Worker's thread, however long the native call one is in. A
+  host whose process ends with the engine sets `EngineConfig::endsWithProcess`:
+  `shutdown()` then waits a second at most, and when `workerLeftRunning()` says
+  one still runs, the host leaves the engine undestroyed and ends the process
+  with `util::leaveProcess(code)`.

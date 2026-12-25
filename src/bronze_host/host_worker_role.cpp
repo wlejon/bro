@@ -13,6 +13,7 @@ namespace bro::bronze_host {
 namespace {
 
 std::mutex g_mu;
+// And those whose Worker object is gone (retireWorker).
 std::vector<std::unique_ptr<WorkerInstance>> g_running;
 std::atomic<size_t> g_count{0};  // so a frame with none takes no lock
 // Numbers apart from those of the page's own workers, which a seeded run counts
@@ -61,14 +62,32 @@ void reapRoleWorkers() {
     // Joined here, outside the lock.
 }
 
+void requestStopOfRoleWorkers() {
+    std::lock_guard<std::mutex> lock(g_mu);
+    for (const auto& w : g_running) w->requestStop();
+}
+
 void stopAllRoleWorkers() {
-    std::vector<std::unique_ptr<WorkerInstance>> all;
-    {
-        std::lock_guard<std::mutex> lock(g_mu);
-        all.swap(g_running);
-        g_count.store(0, std::memory_order_release);
-        for (const auto& w : all) w->requestStop();
+    // Again while there are any: one that ends retires those it made.
+    for (;;) {
+        std::vector<std::unique_ptr<WorkerInstance>> all;
+        {
+            std::lock_guard<std::mutex> lock(g_mu);
+            all.swap(g_running);
+            g_count.store(0, std::memory_order_release);
+            for (const auto& w : all) w->requestStop();
+        }
+        if (all.empty()) return;
     }
+}
+
+void retireWorker(std::unique_ptr<WorkerInstance> worker) {
+    worker->end();
+    worker->dropPageSide();
+    if (!worker->isAlive()) return;
+    std::lock_guard<std::mutex> lock(g_mu);
+    g_running.push_back(std::move(worker));
+    g_count.store(g_running.size(), std::memory_order_release);
 }
 
 }  // namespace bro::bronze_host

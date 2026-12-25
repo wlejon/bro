@@ -449,6 +449,7 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
     hostRuntimeBridge().clearTestFailure();
 
     int exitCode = 0;
+    bool workerLeft = false;  // in a native call: Engine::workerLeftRunning
 
     try {
         bro::engine::EngineConfig config;
@@ -535,6 +536,7 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
         config.installWorkerHostBindings = hooks.installWorkerHostBindings;
         config.onDropCompartment = hooks.onDropCompartment;
         config.onShutdownForReload = hooks.onShutdownForReload;
+        config.endsWithProcess = true;
         config.aotBuildDir = aotBuildDir;
         if (!aotRunDir.empty()) {
             std::ifstream summary(aotRunDir + "/aot.txt");
@@ -667,7 +669,10 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
             evaluate("writeFile(" + bro::util::jsonQuote(pdfPath) + ", bro.pdf.print(document))", "--pdf", false);
 
         if (profiling && !hooks.finishProfile()) exitCode = 1;
-        engine.reset();
+        engine->shutdown();
+        workerLeft = engine->workerLeftRunning();
+        if (workerLeft) (void)engine.release();
+        else engine.reset();
 
         // A skipped run that did not also fail is neither a pass nor a fail.
         if (exitCode == 0 && hostRuntimeBridge().wasTestSkipped()) exitCode = 77;
@@ -699,6 +704,7 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
         std::filesystem::remove(std::filesystem::path(std::u8string(s->begin(), s->end())), ec);
     }
     if (hooks.beforeExit) hooks.beforeExit();
+    if (workerLeft) bro::util::leaveProcess(exitCode);
     _exit(exitCode);
 }
 
