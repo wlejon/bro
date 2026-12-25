@@ -167,9 +167,11 @@ std::string jsString(const std::string& s) { return view::quote(s); }
 
 // The shape of every action: the view before, the input, the settle, and
 // the diff since the view before as the reply.
-void act(ControlServer& s, const ControlCallPtr& call, const std::string& target, Plan plan, double waitWindowMs) {
+void act(ControlServer& s, const ControlCallPtr& call, const std::string& target, Plan plan, double waitWindowMs,
+         std::shared_ptr<Aim> other) {
     std::string rangeMsg;
     if (!target.empty() && handleRangeError(target, rangeMsg)) return call->fail(rangeMsg);
+    if (other && handleRangeError(other->handle, rangeMsg)) return call->fail(rangeMsg);
     const bool display = aggregates(s);
     auto wins0 = display ? desktopWindows(s) : std::vector<WinInfo>{};
     const Scope def = defaultScope(wins0);
@@ -177,12 +179,16 @@ void act(ControlServer& s, const ControlCallPtr& call, const std::string& target
     const int tw = target.empty() ? -1 : view::windowOf(target);
     if (tw > 0 && !display) return call->fail("there is only w0 here (no window manager)");
     if (tw > 0) look.windows.insert(tw);
+    if (const int ow = other ? view::windowOf(other->handle) : -1; ow > 0) {
+        if (!display) return call->fail("there is only w0 here (no window manager)");
+        look.windows.insert(ow);
+    }
     const uint64_t since = parseRev(call->option("since"));
     const bool rects = call->flag("rects");
     const bool json = call->flag("json");
     const std::string actor = call->option("actor");
     ControlServer* server = &s;
-    collectView(s, look, [server, call, def, target, plan, since, rects, json, actor, waitWindowMs](Snapshot before,
+    collectView(s, look, [server, call, def, target, plan, since, rects, json, actor, waitWindowMs, other](Snapshot before,
                                                                                       std::vector<WinInfo> wins,
                                                                                       std::string err) {
         if (!err.empty()) return call->fail(err);
@@ -192,6 +198,11 @@ void act(ControlServer& s, const ControlCallPtr& call, const std::string& target
             if (it.handle == target) hit = &it;
         if (!target.empty() && !hit) return call->fail("no " + target + " in view (gone, hidden or scrolled away)");
         const WinInfo* win = target.empty() ? nullptr : findWin(wins, view::windowOf(target));
+        if (other) {
+            const auto at = std::find_if(before.begin(), before.end(), [&](const Item& it) { return it.handle == other->handle; });
+            if (at == before.end()) return call->fail("no " + other->handle + " in view (gone, hidden or scrolled away)");
+            aimAt(*at, wins, other->x, other->y);
+        }
         auto steps = std::make_shared<std::vector<std::vector<std::string>>>();
         std::string why;
         if (!plan(hit, win, *steps, why)) return call->fail(why);
@@ -268,6 +279,69 @@ void cmdClickHandle(ControlServer& s, const ControlCallPtr& call) {
         steps.push_back(std::move(c));
         return true;
     });
+}
+
+namespace {
+
+// One end of a drag, from argument `i` on: a handle, or a point as "x,y".
+// False for what is neither (a selector).
+bool dragEnd(const std::vector<std::string>& p, size_t& i, std::string& handle, std::string& at) {
+    if (i >= p.size()) return false;
+    const auto number = [](const std::string& s) {
+        char* end = nullptr;
+        std::strtof(s.c_str(), &end);
+        return !s.empty() && *end == '\0';
+    };
+    const std::string& a = p[i];
+    // Two words are the two ends, though "0.1 0.2" would read as a point too.
+    if (p.size() > 2 && number(a) && i + 1 < p.size() && number(p[i + 1])) {
+        // Of three numbers one is a handle: "0.23 500 200", "500 200 0.23".
+        if (!(p.size() == 3 && i == 0 && view::isElementHandle(a) && !view::isElementHandle(p[2]))) {
+            at = a + "," + p[i + 1];
+            i += 2;
+            return true;
+        }
+    }
+    if (view::isElementHandle(a) || view::isWindowHandle(a) || view::isHandleRange(a)) {
+        handle = a;
+    } else {
+        const size_t comma = a.find(',');
+        if (comma == std::string::npos || !number(a.substr(0, comma)) || !number(a.substr(comma + 1))) return false;
+        at = a;
+    }
+    ++i;
+    return true;
+}
+
+}  // namespace
+
+bool dragForm(const ControlCallPtr& call) {
+    const auto p = call->positional();
+    size_t i = 0;
+    std::string from, fromAt, to, toAt;
+    return dragEnd(p, i, from, fromAt) && dragEnd(p, i, to, toAt) && i == p.size() && (!from.empty() || !to.empty());
+}
+
+void cmdDragHandle(ControlServer& s, const ControlCallPtr& call) {
+    const auto p = call->positional();
+    size_t i = 0;
+    std::string from, fromAt, to, toAt;
+    dragEnd(p, i, from, fromAt);
+    dragEnd(p, i, to, toAt);
+    std::shared_ptr<Aim> other;
+    if (!to.empty()) other = std::make_shared<Aim>(Aim{to});
+    act(s, call, from, [call, fromAt, toAt, other](const Item* it, const WinInfo* w, auto& steps, std::string&) {
+        std::string start = fromAt;
+        if (it) {
+            float x, y;
+            aimAt(*it, w ? std::vector<WinInfo>{*w} : std::vector<WinInfo>{}, x, y);
+            start = point(x, y);
+        }
+        std::vector<std::string> c{"drag", start, other ? point(other->x, other->y) : toAt};
+        for (auto& o : passOptions(call, {"button", "ms", "settle"})) c.push_back(o);
+        steps.push_back(std::move(c));
+        return true;
+    }, 0, other);
 }
 
 void cmdTypeHandle(ControlServer& s, const ControlCallPtr& call, bool replace) {

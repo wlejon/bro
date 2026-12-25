@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -78,8 +79,17 @@ void collectView(ControlServer& s, const Scope& sc, ViewDone done);
 
 // Handle actions, inspection & capture (control_view_actions.cpp).
 bool handleForm(const ControlCallPtr& call);
-void act(ControlServer& s, const ControlCallPtr& call, const std::string& target, Plan plan, double waitWindowMs = 0);
+/// A second handle an action names (where a drag goes), with the point it is at once the view is taken.
+struct Aim {
+    std::string handle;
+    float x = 0, y = 0;
+};
+void act(ControlServer& s, const ControlCallPtr& call, const std::string& target, Plan plan, double waitWindowMs = 0,
+         std::shared_ptr<Aim> other = nullptr);
 void cmdClickHandle(ControlServer& s, const ControlCallPtr& call);
+/// Whether a drag names a handle at either end.
+bool dragForm(const ControlCallPtr& call);
+void cmdDragHandle(ControlServer& s, const ControlCallPtr& call);
 void cmdTypeHandle(ControlServer& s, const ControlCallPtr& call, bool replace);
 void cmdKeyHandle(ControlServer& s, const ControlCallPtr& call);
 void cmdScroll(ControlServer& s, const ControlCallPtr& call);

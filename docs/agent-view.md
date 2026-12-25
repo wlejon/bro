@@ -179,6 +179,7 @@ ctrl+l`) still drive the pointer and keyboard directly.
 
 ```
 click 3.4                       move to its visible centre and click (--button --count --hold)
+drag 3.4 3.9 | drag 3.4 500,200 press on it, glide to the other (or to a point), release (--ms --button)
 type 3.1 "snowman"              give it the keyboard, then type (appends: ctrl+end first)
 set 3.1 "snowman"               give it the keyboard, select all, type (replaces; "" clears; --submit --if-changed)
 key 3.1 enter | key w3 escape   give it the keyboard, then the combos

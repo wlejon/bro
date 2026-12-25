@@ -506,7 +506,7 @@ void registerAgentViewCommands(ControlServer& s) {
     using namespace control_view;
     ViewState& st = stateOf(s);
     // The input commands' own forms stay; a handle (or --diff) takes the agent path.
-    for (const char* name : {"click", "type", "key", "screenshot", "wait-idle", "wheel"}) {
+    for (const char* name : {"click", "drag", "type", "key", "screenshot", "wait-idle", "wheel"}) {
         std::string usage;
         if (auto h = s.handler(name, &usage)) st.originals[name] = h;
     }
@@ -531,6 +531,13 @@ void registerAgentViewCommands(ControlServer& s) {
     s.handler("click", &usage);
     wrap("click", "<N.M | wN> | " + usage + "  (a handle: the reply is the view's diff)",
          [&s, plainWithDiff](const ControlCallPtr& c) { handleForm(c) ? cmdClickHandle(s, c) : plainWithDiff(c); });
+    s.handler("drag", &usage);
+    s.registerCommand("drag", usage + "  (either end may be a handle: the reply is then the view's diff)",
+                      [&s, &st, plainWithDiff](const ControlCallPtr& c) {
+                          if (dragForm(c)) return cmdDragHandle(s, c);
+                          if (c->flag("diff")) return plainWithDiff(c);
+                          if (auto h = st.originals["drag"]) h(c);
+                      });
     s.handler("type", &usage);
     wrap("type", "<N.M> <text> | " + usage + "  (a handle: focus it, type, reply with the diff)",
          [&s, plainWithDiff](const ControlCallPtr& c) {

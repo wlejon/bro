@@ -77,6 +77,22 @@ box.addEventListener('dblclick', function() { dbl++; });
 ok('click', '#ctl-target', '--count=2');
 assert(dbl === 1, 'click --count=2 is a double click');
 
+// ── drag: between handles of the view, and points ───────────────────────────
+
+var ends = [];
+box.addEventListener('mousedown', function(e) { ends = [[e.clientX, e.clientY]]; });
+document.addEventListener('mouseup', function(e) { ends.push([e.clientX, e.clientY]); });
+var view = ok('view');
+var from = /(0\.\d+) button[^\n]*"press"/.exec(view)[1], to = /(0\.\d+) textbox/.exec(view)[1];
+var dragged = function() { ends = []; ok.apply(null, ['drag'].concat([].slice.call(arguments), '--ms=50')); return JSON.stringify(ends); };
+assert(dragged(from, to) === '[[200,90],[200,215]]', 'from a handle to a handle: ' + JSON.stringify(ends));
+assert(dragged(from, '400,300') === '[[200,90],[400,300]]', 'to a point: ' + JSON.stringify(ends));
+assert(dragged(from, '400', '300') === '[[200,90],[400,300]]', 'to a point in two words: ' + JSON.stringify(ends));
+assert(dragged('150', '60', to) === '[[150,60],[200,215]]', 'from a point: ' + JSON.stringify(ends));
+assert(dragged('150', '60', '400', '300') === '[[150,60],[400,300]]', 'and points alone: ' + JSON.stringify(ends));
+assert(dragged('#ctl-target', '#ctl-field') === '[[200,90],[200,215]]', 'and selectors: ' + JSON.stringify(ends));
+assert(/no 0\.999 in view/.test(run('drag', from, '0.999').payload), 'an end that is gone is told');
+
 // ── key / type into a focused input ─────────────────────────────────────────
 
 ok('click', '#ctl-field');
