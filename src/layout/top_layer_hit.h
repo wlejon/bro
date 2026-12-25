@@ -8,7 +8,7 @@
 // a point outside it lands on its ::backdrop, whose events go to the element
 // itself, and nothing beneath is ever hit — the page outside is inert.
 
-namespace htmlayout::layout { class LayoutNode; }
+namespace htmlayout::layout { struct LayoutNode; }
 namespace bro::dom { class Document; class Element; }
 namespace bro::render { class Renderer; }
 

@@ -6,7 +6,7 @@
 
 namespace bro::dom { class Element; }
 namespace bro::render { class Renderer; }
-namespace htmlayout::layout { class LayoutNode; }
+namespace htmlayout::layout { struct LayoutNode; }
 
 namespace bro::layout {
 
