@@ -66,7 +66,8 @@ launch. That work is shown, for every app, with no code of its own
   calling `__bro.splash.dismiss()`.
 - **After the splash**, while anything is still building for
   more than a moment (250 ms), the status panel shows the same line in a small
-  box in the bottom-right corner (`pointer-events: none`). The engine sets
+  box in the bottom-right corner (`pointer-events: none`), here too without
+  `building native code`. The engine sets
   `bro-busy` on its `<html>` while there is work; without it the box fades out
   (a CSS transition) and the engine hides the panel. Work still under way as
   the splash goes shows at once. It is shown in every window (`bro`,

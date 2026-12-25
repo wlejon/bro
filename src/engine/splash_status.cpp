@@ -43,13 +43,14 @@ constexpr double kDismissFadeMs = 450.0;
 constexpr double kBusyShownMs = 400.0;
 
 // The code cache's native modules are for the next launch: nothing of this one
-// waits on them, so the splash neither says nor waits for them.
+// waits on them, so neither the splash nor the status panel says so, and the
+// splash does not wait for them.
 bool forNextLaunch(const std::string& line) { return line.rfind("building native code", 0) == 0; }
 
-std::vector<std::string> buildingLines(bool forSplash) {
+std::vector<std::string> buildingLines() {
     std::vector<std::string> lines;
     hostRuntimeBridge().buildingWork(lines);
-    if (forSplash) std::erase_if(lines, forNextLaunch);
+    std::erase_if(lines, forNextLaunch);
     return lines;
 }
 
@@ -166,7 +167,7 @@ void SplashStatus::tickText(double nowMs) {
 void SplashStatus::writeSplash(double nowMs) {
     SystemDocument* doc = findGroup(engine_.systemPanels().docs(), "splash");
     if (!doc || !doc->document) return;
-    const std::vector<std::string> lines = buildingLines(/*forSplash=*/true);
+    const std::vector<std::string> lines = buildingLines();
     const bool running = engine_.runLoopRunning();
     // A frame long under way: the run loop is in its script or its own work.
     const bool longFrame = running && lastFrameMs_ >= 0.0 && nowMs - lastFrameMs_ >= kBusyShownMs;
@@ -251,7 +252,7 @@ void SplashStatus::tickSplash(double nowMs) {
             readyMs_ = nowMs;
             util::bootMark("splash may go", "once frames come steadily and nothing is building");
         }
-        const bool settled = framesFlowing() && buildingLines(/*forSplash=*/true).empty();
+        const bool settled = framesFlowing() && buildingLines().empty();
         ready = settled || nowMs - readyMs_ >= kWaitCapMs;
     }
     if (ready) {
@@ -300,7 +301,7 @@ void SplashStatus::tickWorkStatus(double nowMs) {
     dom::Element* root = status && status->document ? status->document->documentElement() : nullptr;
     if (!root) return;
     if (busy) {
-        const std::string text = join(buildingLines(/*forSplash=*/false), "   ");
+        const std::string text = join(buildingLines(), "   ");
         if (text != statusWorkText_) util::bootMark("status", text);
         writeText(status, "bro-work", statusWorkText_, text);
         if (!statusBusy_) {
