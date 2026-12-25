@@ -149,7 +149,7 @@ void Node::appendChild(Node* child) {
     }
     Node* prev = children_.empty() ? nullptr : children_.back();
     child->parent_ = this;
-    children_.push_back(child);
+    children_.edit().push_back(child);
     // Live ranges: boundary points past the insertion index shift (DOM "insert").
     if (auto* doc = findDocument(this))
         doc->notifyChildInserted(this, static_cast<int>(children_.size()) - 1);
@@ -172,14 +172,14 @@ void Node::removeChild(Node* child) {
         Node* next = (it + 1) == children_.end() ? nullptr : *(it + 1);
         notifyChildListMutation(this, nullptr, child, prev, next);
         (*it)->setParent(nullptr);
-        children_.erase(it);
+        children_.edit().erase(it);
         notifyChildListChanged(this);
     }
 }
 
 void Node::releaseChildren() {
     for (auto* child : children_) child->setParent(nullptr);
-    children_.clear();
+    children_.edit().clear();
 }
 
 void Node::insertBefore(Node* newChild, Node* refChild) {
@@ -199,7 +199,7 @@ void Node::insertBefore(Node* newChild, Node* refChild) {
         Node* prev = it == children_.begin() ? nullptr : *(it - 1);
         newChild->parent_ = this;
         const int index = static_cast<int>(it - children_.begin());
-        children_.insert(it, newChild);
+        children_.edit().insert(it, newChild);
         if (auto* doc = findDocument(this)) doc->notifyChildInserted(this, index);
         notifyChildListChanged(this);
         notifyChildListMutation(this, newChild, nullptr, prev, refChild);

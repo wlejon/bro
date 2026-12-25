@@ -65,7 +65,7 @@ void met(Near& c, std::int32_t body, b3ShapeId shape, const b3PlaneResult* res, 
     for (const Thin::Hold& g : c.k->holds) {
         if (g.body != b.slot) continue;
         holds = true;
-        const double by = 4 * a.radius + 2 * c.k->edges.front().rest;
+        const double by = g.through + 4 * a.radius + 2 * c.k->edges.front().rest;
         for (std::int32_t i : {c.a, c.b}) if (i >= 0 && c.k->restDistance2(i - c.o, g.point) < by * by) return;
     }
     for (int i = 0; i < count; i++) {
@@ -130,6 +130,19 @@ b3WorldTransform ThinSolve::poseNow(const Body& b) const {
 }
 
 void ThinSolve::nearBodies() {
+    constexpr double kClear = 0.1;   // m: how much further is looked, for what need not be asked again
+    std::size_t edgesAll = 0;
+    for (const auto& k : t.things) if (k) edgesAll += k->edges.size();
+    double fast = 0, bodyFast = 0, bent = 0;
+    for (const Point& p : pt) fast = std::max(fast, dot(p.v, p.v));
+    for (const Body& b : bodies) {
+        bodyFast = std::max(bodyFast, length(b.vel + b.dvel) + length(b.spin + b.dspin) * b.size);
+        bent = std::max(bent, length(b.aside) + length(b.askew) * b.size);
+    }
+    const double both = (std::sqrt(fast) + bodyFast) * h;
+    roved += both;
+    if (clear.size() != pt.size() + edgesAll || rovers != bodies.size()) clear.assign(pt.size() + edgesAll, -1.0);
+    rovers = bodies.size();
     std::int32_t edge = 0;   // over all things: several of a sheet's begin at one point, and each has what presses it
     for (std::size_t q = 0; q < t.things.size(); q++) {
         const Thin* k = t.things[q].get();
@@ -174,8 +187,24 @@ void ThinSolve::nearBodies() {
             const Point& p = pt[static_cast<std::size_t>(a)];
             const D3 along = b >= 0 ? pt[static_cast<std::size_t>(b)].x - p.x : D3{0, 1e-4 * r, 0};
             const double goes = b >= 0 ? std::max(length(p.v), length(pt[static_cast<std::size_t>(b)].v)) : length(p.v);
+            // (Each asks by its own, so that threads do not meet.)
+            double& until = clear[b >= 0 ? pt.size() + static_cast<std::size_t>(which) : static_cast<std::size_t>(which)];
+            if (until > roved + 1.5 * both + bent) return;
             Near c{this, k, o, a, b, (static_cast<std::uint64_t>(which) * 2 + (b >= 0 ? 1 : 0)) << 32, p.x, along, &out};
             const b3Pos origin{p.x.x, p.x.y, p.x.z};
+            if (until != 0) {
+                b3Capsule wide{{0, 0, 0}, toB3(along), static_cast<float>(1.5 * r + kClear)};
+                bool any = false;
+                if (movers.still) b3World_CollideMover(w.world, origin, &wide, f, [](b3ShapeId, const b3PlaneResult*, int, void* some) { *static_cast<bool*>(some) = true; return false; }, &any);
+                for (std::size_t m = 0; m < movers.list.size() && !any; m++) {
+                    const Body& u = bodies[static_cast<std::size_t>(movers.list[m])];
+                    if (length(p.x + along * 0.5 - placeOf(u)) > u.size + 1.5 * r + kClear + 0.5 * length(along)) continue;
+                    b3BodyPlaneResult one;
+                    any = b3Body_CollideMover(u.id, &one, 1, origin, &wide, f, pose[m]) > 0;
+                }
+                until = any ? 0 : roved + kClear;
+                if (until > roved + 1.5 * both + bent) return;
+            }
             b3Capsule cap{{0, 0, 0}, toB3(along), static_cast<float>(1.5 * r + std::min(0.3, 1.5 * goes * h))};
             if (movers.still) b3World_CollideMover(w.world, origin, &cap, f, nearStill, &c);
             for (std::size_t m = 0; m < movers.list.size(); m++) {
@@ -204,6 +233,22 @@ void ThinSolve::nearBodies() {
             }
         });
     }
+}
+
+// How far along a cord from where a body holds it, either way, it is inside that body: held in the middle of a
+// beam's end it goes down through the beam, and is not to be caught on it where it comes out.
+double ThinSolve::through(const Thin& k, std::size_t o, const Thin::Hold& g, const Body& b) const {
+    if (k.sheet() || !b3Body_IsValid(b.id)) return 0;
+    const b3Vec3 zero{0, 0, 0};
+    const b3ShapeProxy proxy{&zero, 1, 0};
+    double far = 0;
+    for (const std::int32_t way : {-1, 1})
+        for (std::int32_t i = g.point + way; i >= 0 && i < static_cast<std::int32_t>(k.count()); i += way) {
+            const D3 x = pt[o + static_cast<std::size_t>(i)].x;
+            if (!b3Body_OverlapShape(b.id, b3Pos{x.x, x.y, x.z}, &proxy, b3DefaultQueryFilter(), b.end)) break;
+            far = std::max(far, std::sqrt(k.restDistance2(i, g.point)));
+        }
+    return far;
 }
 
 // A point that was pushed into a body is not told of its surface any more: it goes back out the way it came.

@@ -28,6 +28,7 @@ void bro_shared_worker_main() {}
 void bro_shared_worker_scope_main() {}
 void bro_service_worker_main() {}
 void bro_service_worker_scope_main() {}
+void bro_media_session_main() {}
 void bro_image_gpu_main() {}
 void bro_eye_why_main() {}
 void bro_eye_watch_main() {}

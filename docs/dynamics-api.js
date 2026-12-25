@@ -303,6 +303,10 @@ class World {
 
     /** @returns {Float32Array} [x, y, z, qx, qy, qz, qw] */
     pose(body) {}
+    /**
+     * Puts a body somewhere at once. It keeps its velocity (`setVelocity`). Moved, it wakes, and so does what lay at
+     * rest on it, which falls if that was all that held it.
+     */
     setPose(body, pose) {}
 
     /** @returns {Float32Array} linear 3, angular 3 */
@@ -489,6 +493,26 @@ class World {
     raycast(origin, direction, maxDistance, mask) {}
 
     /**
+     * What a body would be in the way of, or in, if it stood at `pose` (left out: where it is): the numbers of
+     * the bodies, none if it fits. It is not moved, nor need the world step. Only what it collides with counts
+     * (its layers, its group), sleeping or not; -1 is a structure's standing part. Ropes and cloth are not looked at.
+     *
+     * `gap` is the room to keep about it (m). It is a little below 0, so what it only rests on or stands
+     * against is not in its way; 0.3 asks for 30 cm all round, the floor's too. A mesh is its faces: what is wholly inside a
+     * closed one meets none. The body itself is of convex shapes; one that is a mesh or a height field throws.
+     * @param {number} body
+     * @param {number[]|Float32Array} [pose] - [x, y, z, qx, qy, qz, qw]
+     * @param {{gap?: number, mask?: number}} [options] - `gap` -0.01; `mask` the layers to look at, all
+     * @returns {number[]}
+     *
+     * @example
+     * const there = w.pose(crate);
+     * there[0] += 2;
+     * if (!w.overlaps(crate, there).length) w.setPose(crate, there);
+     */
+    overlaps(body, pose, options) {}
+
+    /**
      * A kinematic capsule (a character, a probe) moved by `translation` from
      * `position` among the bodies on `mask`'s layers, which it slides along
      * rather than enters, and out of which it is pushed if it starts inside
@@ -621,6 +645,20 @@ class World {
      * rope.hold(40, { body: crate });                  // where it is, on the crate
      */
     addThin(o) {}
+
+    /**
+     * Cords as `InstancedMesh.setTubeSegments` draws them, each a round tube of its own radius that
+     * bends without a crack: all the world's cords, or those given. Ask again after each step; it goes
+     * with a rope that is hauled or cut.
+     *
+     * @example
+     * const ropes = scene.createInstancedMesh({ color: [0.3, 0.27, 0.22, 1], roughness: 0.8 });
+     * w.step(dt);
+     * ropes.setTubeSegments(w.cordTubes());
+     * @param {Thin[]} [cords]
+     * @returns {{segments: Float32Array, tangents: Float32Array}}
+     */
+    cordTubes(cords) {}
 
     /** How many times a second thin things are solved (960). Fewer is cheaper and softer. @type {number} write only */
     thinRate;
@@ -788,6 +826,9 @@ class Thin {
      * place given in the world (where it is, when left out) that then goes with the body. A point
      * held in the world is carried to a new place over the next step: hold it again each step to
      * lead it by hand. What it is held on a body by does not touch that body near there.
+     * Things held on a body at one place (four slings on a hook) do not touch each other near there.
+     * A body on joints bears what is held on it with all it is jointed to, so a light hook welded to
+     * a ceiling, or a boom on its motor, carries a load many times its own weight.
      * @param {number} point
      * @param {number[]|{body: number, at?: number[]}} [where]
      */
@@ -844,7 +885,8 @@ class Thin {
      *
      * Points come and go before the last: `count` changes, so draw the rope from `positions()` each
      * frame, and the drum's end is `count - 1`; every other point keeps its number. It stops by itself
-     * when all but two edges are in, or where the cord has parted. Set a heavy load going over some tenths
+     * when all but two edges are in, or where the cord has parted. It comes to `speed` evenly over the
+     * next step. Set a heavy load going over some tenths
      * of a second, as a winch does: at once, it takes many times its weight.
      *
      * Throws for a sheet, a `closed` cord and one that keeps its shape.

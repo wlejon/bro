@@ -228,6 +228,7 @@ GizmoManager::pick(const Vec3& rayO, const Vec3& rayD) {
         float armLen  = arrow_.length() * currentScale_;
         float pickRad = arrow_.tipRadius * currentScale_ * 2.4f;
         for (int i = 0; i < 3; ++i) {
+            if (!offers(axisIds[i])) continue;
             Vec3 tip = position_ + axes[i] * armLen;
             auto r = closestRayToSegment(rayO, rayD, position_, tip);
             if (r.rayT < 0) continue;
@@ -240,7 +241,7 @@ GizmoManager::pick(const Vec3& rayO, const Vec3& rayD) {
             const float hi = plane_.outer() * currentScale_;
             for (GizmoAxis pid : planeIds) {
                 Vec3 u, v, n;
-                if (!planeBasis(pid, axX, axY, axZ, u, v, n)) continue;
+                if (!offers(pid) || !planeBasis(pid, axX, axY, axZ, u, v, n)) continue;
                 Vec3 hit;
                 if (!rayVsPlane(rayO, rayD, position_, n, hit)) continue;
                 Vec3 rel = hit - position_;
@@ -258,13 +259,14 @@ GizmoManager::pick(const Vec3& rayO, const Vec3& rayD) {
         float armLen  = scaleGeom_.length() * currentScale_;
         float pickRad = scaleGeom_.cubeSize * 0.7f * currentScale_;
         for (int i = 0; i < 3; ++i) {
+            if (!offers(axisIds[i])) continue;
             Vec3 tip = position_ + axes[i] * armLen;
             auto r = closestRayToSegment(rayO, rayD, position_, tip);
             if (r.rayT < 0) continue;
             if (r.dist > pickRad) continue;
             consider(r.dist, r.rayT, axisIds[i], axes[i], r.segPoint);
         }
-        {
+        if (offers(GizmoAxis::Center)) {
             float rad = scaleGeom_.cubeSize * 0.9f * currentScale_;
             Vec3 diff = position_ - rayO;
             float tProj = diff.x*rayD.x + diff.y*rayD.y + diff.z*rayD.z;
@@ -282,6 +284,7 @@ GizmoManager::pick(const Vec3& rayO, const Vec3& rayD) {
         float majorR = ring_.majorRadius * currentScale_;
         float tube   = ring_.tubeRadius  * currentScale_ * 3.0f;
         for (int i = 0; i < 3; ++i) {
+            if (!offers(axisIds[i])) continue;
             Vec3 normal = axes[i];
             Vec3 hit;
             if (!rayVsPlane(rayO, rayD, position_, normal, hit)) continue;
@@ -293,7 +296,7 @@ GizmoManager::pick(const Vec3& rayO, const Vec3& rayD) {
             if (t < 0) continue;
             consider(bandDist, t, axisIds[i], normal, hit);
         }
-        {
+        if (offers(GizmoAxis::View)) {
             float viewR = majorR * kGizmoViewRingScale;
             Vec3 hit;
             if (rayVsPlane(rayO, rayD, position_, viewDir_, hit)) {
@@ -323,8 +326,12 @@ void GizmoManager::beginDrag(const PickResult& hit,
     dragAxisDir_ = hit.axisDir;
     dragLastPoint_ = hit.hitPoint;
     dragLastScale_ = Vec3(1, 1, 1);
+    dragWent_[0] = dragWent_[1] = dragGave_[0] = dragGave_[1] = 0.0f;
 
     if (isPlaneAxis(dragAxis_)) {
+        Vec3 ax, ay, az, normal;
+        resolveAxes(ax, ay, az);
+        planeBasis(dragAxis_, ax, ay, az, dragU_, dragV_, normal);
         dragNormal_ = hit.axisDir;
         dragLastPoint_ = hit.hitPoint;
         setHovered(dragAxis_);
@@ -385,6 +392,14 @@ void GizmoManager::beginDrag(const PickResult& hit,
     fireBegin();
 }
 
+float GizmoManager::stepped(int along, float by, float step) {
+    if (step <= 0.0f) return by;
+    dragWent_[along] += by;
+    const float give = std::round(dragWent_[along] / step) * step - dragGave_[along];
+    dragGave_[along] += give;
+    return give;
+}
+
 bool GizmoManager::updateDrag(const Vec3& rayO, const Vec3& rayD,
                               float screenX, float screenY,
                               Vec3& outTranslate, Quat& outRotate, Vec3& outScale) {
@@ -396,8 +411,12 @@ bool GizmoManager::updateDrag(const Vec3& rayO, const Vec3& rayD,
     if (isPlaneAxis(dragAxis_)) {
         Vec3 hit;
         if (!rayVsPlane(rayO, rayD, dragPivot_, dragNormal_, hit)) return true;
-        outTranslate = hit - dragLastPoint_;
+        const Vec3 by = hit - dragLastPoint_;
         dragLastPoint_ = hit;
+        outTranslate = config_.snapTranslate <= 0.0f
+                           ? by
+                           : dragU_ * stepped(0, bromath::vdot(by, dragU_), config_.snapTranslate) +
+                                 dragV_ * stepped(1, bromath::vdot(by, dragV_), config_.snapTranslate);
         fireTranslate(outTranslate);
         return true;
     }
@@ -415,7 +434,7 @@ bool GizmoManager::updateDrag(const Vec3& rayO, const Vec3& rayD,
         }
         float dt = t - dragLastParam_;
         dragLastParam_ = t;
-        outTranslate = dragAxisDir_ * dt;
+        outTranslate = dragAxisDir_ * stepped(0, dt, config_.snapTranslate);
         break;
     }
     case GizmoMode::Scale: {
@@ -431,6 +450,7 @@ bool GizmoManager::updateDrag(const Vec3& rayO, const Vec3& rayD,
         float ref = dragRefParam_;
         if (std::fabs(ref) < 1e-4f) ref = (ref < 0 ? -1e-4f : 1e-4f);
         float factor = t / ref;
+        if (const float step = config_.snapScale; step > 0.0f) factor = std::max(step, std::round(factor / step) * step);
         if (dragAxis_ == GizmoAxis::Center) {
             outScale = Vec3(factor, factor, factor);
         } else if (dragAxis_ == GizmoAxis::X) {
@@ -453,7 +473,7 @@ bool GizmoManager::updateDrag(const Vec3& rayO, const Vec3& rayD,
         float dy = screenY - dragLastPoint_.y;
         dragLastPoint_ = Vec3(screenX, screenY, 0.0f);
         float arcPx = dx*dragTangent_.x + dy*dragTangent_.y;
-        outRotate = quatAxisAngle(dragNormal_, arcPx / dragRadius_);
+        outRotate = quatAxisAngle(dragNormal_, stepped(0, arcPx / dragRadius_, config_.snapRotate));
         break;
     }
     }

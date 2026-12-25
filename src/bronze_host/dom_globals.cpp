@@ -38,6 +38,8 @@
 #include "bronze_host/host_brokit.h"
 #include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_media_hooks.h"
+#include "bronze_host/host_media_session.h"
+#include "bronze_host/host_video_picture.h"
 #include "bronze_host/host_notification.h"
 #include "bronze_host/host_web_globals.h"
 #include "bronze_host/host_bro_namespaces.h"
@@ -273,6 +275,7 @@ void hostFrame(double dtMs) {
     runScheduledTasks(TaskPriority::UserBlocking);       // 3g, scheduler.postTask
     fireHostTimers(fs.clockMs);                          // 4
     runScheduledTasks(TaskPriority::UserVisible);        // 4b
+    fireVideoFrameCallbacks(fs.clockMs);                 // 4c
     fireAnimationFrames();                               // 5
     drainMicrotasksAndLocalFetches(/*always=*/true);     // 6
     fireHostObserverFrame();                             // 6b
@@ -368,6 +371,7 @@ double hostTimerDueInMs() {
 }
 
 void clearHostAnimationFramesForDocument(dom::Document* doc) {
+    if (doc) clearVideoFrameCallbacks(doc);
     HostFrameState* fs = frameStateIfPresent();
     if (!fs || !doc) return;
     auto it = std::remove_if(fs->rafPending.begin(), fs->rafPending.end(),
@@ -505,6 +509,7 @@ void installWebHostGlobals(engine::Engine& engine) {
     (void)frameState();
     engine.addShutdownHook([&ctx, &engine] {
         ctx.runTeardownHooks();
+        clearVideoFrameCallbacks(nullptr);
         if (HostFrameState* fs = ctx.slotIfPresent<HostFrameState>(HostSlot::Frame)) {
             fs->rafPending.clear();
             fs->rafActiveBatchCancelled.clear();
@@ -563,6 +568,7 @@ void installWebHostGlobals(engine::Engine& engine) {
     layout::installValidityForSelectors();
     // Notification clicks and dismissals, taken from the desktop once a frame.
     installNotificationPump(engine);
+    installMediaSessionPump(engine);
     // unhandledrejection / rejectionhandled at the window: bronze's
     // end-of-drain report goes to the page from here on, not to stderr.
     installMainThreadRejectionTracking();
@@ -648,6 +654,7 @@ void installRealmHostGlobals(engine::Engine& engine, Compartment& c) {
     // Notification (js/notification.js): over bro.window.notify, read when
     // a notification is made.
     installNotificationModule();
+    installMediaSession();
     // window -> Window.prototype -> EventTarget.prototype -> Object.prototype
     // (bronze's builtin EventTarget), so String(window) and
     // window instanceof Window work.
@@ -775,6 +782,7 @@ void resetGlobalExpandos() {
     clearWindowName(0);
     clearParsedDocuments();
     clearWindowProxies(0);
+    clearVideoFrameCallbacks(nullptr);
     if (HostFrameState* fs = frameStateIfPresent()) {
         fs->rafPending.clear();
     }

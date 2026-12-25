@@ -649,21 +649,41 @@ PoseD World::poseD(std::uint32_t body) const {
 
 void World::setPose(std::uint32_t body, const Pose& pose) {
     if (!impl_->can("setPose", body, finitePose(pose), false)) return;
-    const b3Quat q = normalizedQuat(pose.q);
-    b3Body_SetTransform(impl_->bodies[body].id, b3Pos{pose.p[0], pose.p[1], pose.p[2]}, q);
-    PoseD pd;
-    pd.p[0] = pose.p[0]; pd.p[1] = pose.p[1]; pd.p[2] = pose.p[2];
-    pd.q[0] = q.v.x; pd.q[1] = q.v.y; pd.q[2] = q.v.z; pd.q[3] = q.s;
-    impl_->bodies[body].prevPose = pd;
-    impl_->bodies[body].currPose = pd;
-    impl_->snapshotDirty = true;
-    if (impl_->bodies[body].fixed) impl_->staticSnapDirty = true;
+    PoseD d;
+    std::copy(pose.p, pose.p + 3, d.p);
+    std::copy(pose.q, pose.q + 4, d.q);
+    setPoseD(body, d);
 }
 
 void World::setPoseD(std::uint32_t body, const PoseD& pose) {
     if (!impl_->can("setPose", body, finitePoseD(pose), false)) return;
+    const b3BodyId id = impl_->bodies[body].id;
     const b3Quat q = normalizedQuat(pose.q);
-    b3Body_SetTransform(impl_->bodies[body].id, b3Pos{pose.p[0], pose.p[1], pose.p[2]}, q);
+    const b3WorldTransform was = b3Body_GetTransform(id);
+    // (By more than pose() rounds: what is put back where it was read has not moved.)
+    const auto differs = [](double x, double y) { return std::abs(x - y) > 2e-7 * std::max(1.0, std::abs(x)); };
+    const bool moves = differs(was.p.x, pose.p[0]) || differs(was.p.y, pose.p[1]) || differs(was.p.z, pose.p[2]) ||
+                       differs(was.q.v.x, q.v.x) || differs(was.q.v.y, q.v.y) || differs(was.q.v.z, q.v.z) || differs(was.q.s, q.s);
+    // Moved, it wakes, and with it the bodies at rest on it; or it would hang where it is put, and they where they
+    // were. (Nothing that is fixed is awake or asleep: what sleeps against it is looked for, before and after.)
+    const bool fixed = b3Body_GetType(id) == b3_staticBody;
+    const auto wakeAbout = [&] {
+        std::vector<b3BodyId> about;
+        b3AABB box = b3Body_ComputeAABB(id);
+        constexpr float reach = 0.02f;
+        box.lowerBound = b3Sub(box.lowerBound, b3Vec3{reach, reach, reach});
+        box.upperBound = b3Add(box.upperBound, b3Vec3{reach, reach, reach});
+        b3World_OverlapAABB(impl_->world, box, b3DefaultQueryFilter(), [](b3ShapeId shape, void* to) {
+            const b3BodyId other = b3Shape_GetBody(shape);
+            if (b3Body_GetType(other) == b3_dynamicBody && !b3Body_IsAwake(other)) static_cast<std::vector<b3BodyId>*>(to)->push_back(other);
+            return true;
+        }, &about);
+        for (const b3BodyId other : about) b3Body_SetAwake(other, true);
+    };
+    if (moves && fixed) wakeAbout();
+    if (moves && !fixed) b3Body_SetAwake(id, true);
+    b3Body_SetTransform(id, b3Pos{pose.p[0], pose.p[1], pose.p[2]}, q);
+    if (moves && fixed) wakeAbout();
     PoseD norm = pose;
     norm.q[0] = q.v.x; norm.q[1] = q.v.y; norm.q[2] = q.v.z; norm.q[3] = q.s;
     impl_->bodies[body].prevPose = norm;
@@ -792,6 +812,8 @@ void World::removeThin(std::uint32_t thin) {
 Thin* World::thin(std::uint32_t thin) const {
     return thin < impl_->thin.things.size() ? impl_->thin.things[thin].get() : nullptr;
 }
+
+std::uint32_t World::thinCount() const { return static_cast<std::uint32_t>(impl_->thin.things.size()); }
 
 void World::setThinRate(float hertz) {
     if (std::isfinite(hertz)) impl_->thin.rate = std::clamp(hertz, 60.0f, 20000.0f);

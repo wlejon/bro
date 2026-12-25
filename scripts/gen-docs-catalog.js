@@ -70,6 +70,7 @@ const API_GROUPS = [
     ['service-worker-api.js', 'SharedWorker, service workers, caches (CacheStorage), navigator.locks'],
     ['clipboard-api.js', 'navigator.clipboard, ClipboardItem, and copy/cut/paste events'],
     ['video-api.js', '<video> playback, VideoEncoder (WebM or MP4), GifEncoder'],
+    ['media-session-api.js', "navigator.mediaSession: the desktop's Now Playing and the media keys"],
     ['video-output-api.js', "bro.video.output: viewer video output settings, picture/color-vision pass, and device capabilities"],
     ['media-api.js', 'VideoEncoder, GifEncoder, and bro.media (peaks, thumbnails, probe, tags)'],
     ['media-recorder-api.js', 'MediaRecorder, MediaStream and its tracks, captureStream() of canvases and media elements'],

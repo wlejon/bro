@@ -228,6 +228,7 @@ struct HostDynamicsWorld {
     bronze::embed::Value hits();
     bronze::embed::Value raycast(bronze::embed::Value origin, bronze::embed::Value direction,
                                  std::optional<double> maxDistance, std::optional<int32_t> mask);
+    bronze::embed::Value overlaps(int32_t body, std::optional<bronze::embed::Value> pose, std::optional<bronze::embed::Value> options);
     bronze::embed::Value raycastBatch(bronze::embed::Value origins, bronze::embed::Value directions,
                                       bronze::embed::Value maxDistance,
                                       std::optional<bronze::embed::Value> out,
@@ -297,6 +298,7 @@ struct HostDynamicsWorld {
     bronze::embed::Value countsGet();
     std::unique_ptr<HostDynamicsStructure> addStructure(bronze::embed::Value o);
     std::unique_ptr<HostDynamicsThin> addThin(bronze::embed::Value o);
+    bronze::embed::Value cordTubes(std::optional<bronze::embed::Value> cords);
     bronze::embed::Value thinRateGet() noexcept { return bronze::embed::undefined(); }
     void thinRateSet(double hertz) noexcept;
     // (native_dynamics_contacts.cpp)

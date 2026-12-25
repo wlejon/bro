@@ -92,7 +92,7 @@ void ShadowRoot::setInnerHTML(const std::string& html, Document* doc) {
         doc->releaseChildrenPreservingElements(this);
     } else {
         for (auto* child : children_) child->setParent(nullptr);
-        children_.clear();
+        children_.edit().clear();
     }
     if (hadChildren && host_) host_->markStructureDirty();
     if (doc) doc->forgetShadowScope(this, /*keepAdopted=*/true);
@@ -111,7 +111,7 @@ void ShadowRoot::setInnerHTML(const std::string& html, Document* doc) {
     for (auto* child : kids) {
         child->setParent(nullptr);
     }
-    temp->childNodes().clear();
+    temp->takeChildren();
 
     for (auto* child : kids) {
         appendChild(child);
@@ -315,7 +315,7 @@ std::vector<Node*> ShadowRoot::composedChildren() const {
     // The composed tree is the shadow tree, but with <slot> elements
     // replaced by their assigned nodes (or fallback content if no assignments)
     const_cast<ShadowRoot*>(this)->distributeSlots();
-    return composeNodes(children_);
+    return composeNodes(children_.nodes());
 }
 
 std::vector<Node*> ShadowRoot::composeNodes(const std::vector<Node*>& nodes) const {

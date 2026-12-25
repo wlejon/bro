@@ -493,7 +493,7 @@ void Engine::hostKeyDown(uint64_t hostId, int keycode, int scancode, int mod,
     auto evt = makeKeyboardEvent("keydown", keycode, scancode, mod, repeat);
     dom::Element* target = activeEl ? activeEl : h.document->body();
     if (target) impl_->windowHostDispatch(h, target, evt);
-    if (evt.defaultPrevented()) impl_->input_.dropTextAfterKeyDown = true;
+    if (evt.defaultPrevented()) impl_->input_.dropTextAfterKeyDown = keyTypesText(evt);
 }
 
 void Engine::hostKeyUp(uint64_t hostId, int keycode, int scancode, int mod,

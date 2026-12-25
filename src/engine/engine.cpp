@@ -12,6 +12,7 @@
 #include "engine/key_mapping.h"
 #include "layout/box.h"
 #include "layout/el_video.h"
+#include "video/video_pipeline.h"
 #include "layout/layout_node_adapter.h"
 #include "layout/pseudo_style.h"
 #include "layout/top_layer_hit.h"
@@ -303,7 +304,16 @@ static void pumpDocumentVideos(dom::Document* doc, bool& anyPlaying,
             continue;
         }
         v->inDocument = here;
-        if (advancePicture && v->isPlaying()) v->advancePipeline();
+        if (v->isPlaying()) {
+            if (advancePicture) {
+                v->advancePipeline();
+            } else if (auto* p = v->pipeline(); p && advanceClock && p->hasVideo()) {
+                // Whether or not it is painted (one a script made to draw on a
+                // canvas never is), it moves with its clock. Waits for nothing.
+                auto lock = p->lockCaller();
+                p->advance();
+            }
+        }
         // One that is paused may still be waiting for its first picture.
         // Redrawn as a playing one is.
         if (v->takeFirstPicture()) anyPlaying = true;

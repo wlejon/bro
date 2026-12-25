@@ -175,6 +175,8 @@ set(BRO_BRONZE_HOST_SOURCES
     host_app.cpp
     host_app_instance.cpp
     host_notification.cpp
+    host_media_session.cpp
+    host_video_picture.cpp
     host_bro_root.cpp
     host_permissions.cpp
     host_confine.cpp
@@ -584,6 +586,7 @@ else()
     bro_compile_js(shared_worker_scope bro_shared_worker_scope_main)
     bro_compile_js(service_worker bro_service_worker_main)
     bro_compile_js(service_worker_scope bro_service_worker_scope_main)
+    bro_compile_js(media_session bro_media_session_main)
     bro_compile_js(image_gpu  bro_image_gpu_main)
     bro_compile_js(eye_why    bro_eye_why_main)
     bro_compile_js(eye_watch  bro_eye_watch_main)

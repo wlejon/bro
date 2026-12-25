@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 #include <unordered_map>
 
 namespace bro::dom {
@@ -159,5 +160,10 @@ void hostDetachFromDocument(dom::Node* n);
 Value hostDocumentObject(dom::Document* doc);
 // A DocumentType wrapper.
 Value makeDocumentTypeValue(dom::Node* node);
+
+// Where `node` is among `kids`, or their number when it is not one of them. A
+// walk along siblings asks for one after its neighbour, so the search begins at
+// the last answer: every step of it takes the same time however many there are.
+size_t childIndexOf(const std::vector<dom::Node*>& kids, const dom::Node* node);
 
 }  // namespace bro::bronze_host

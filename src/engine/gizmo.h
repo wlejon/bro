@@ -58,6 +58,13 @@ struct GizmoConfig {
     float emissive       = 0.55f;
     float emissiveHover  = 1.40f;
 
+    // The handles shown and grabbed in each mode (by GizmoMode), a bit a GizmoAxis: what stands on a floor moves
+    // in x and z and turns about y.
+    uint16_t handles[3] = {0xFFFF, 0xFFFF, 0xFFFF};
+
+    // A drag goes by whole steps from where it was grabbed (0: freely): metres along each axis, radians, factor.
+    float snapTranslate = 0.0f, snapRotate = 0.0f, snapScale = 0.0f;
+
     // Depth behavior. When true, handles always win the depth test (drawn on
     // top of scene geometry). Matches DCC tool convention.
     bool alwaysOnTop = true;
@@ -193,6 +200,10 @@ public:
     void fireHoverChange();
 
 private:
+    bool offers(GizmoAxis a) const {
+        return (config_.handles[static_cast<size_t>(config_.mode)] >> static_cast<unsigned>(a)) & 1u;
+    }
+
     /// Build a +X-aligned arrow MeshData (shaft cylinder + cone tip + caps).
     /// Mirrors apps/scene-editor/gizmo.js::buildArrowMesh so the visuals
     /// carry over 1:1.
@@ -364,6 +375,12 @@ private:
     float       dragRadius_ = 1.0f;       // rotate: screen pixels per radian at the grab point
     float       dragLastAngle_ = 0.0f;
     bromath::Vec3 dragLastScale_{1, 1, 1};
+    // Snapped drags: the axes of a plane handle, how far the cursor has gone since the grab (along them, or the
+    // angle in x), and how much of it was given out.
+    bromath::Vec3 dragU_{1, 0, 0}, dragV_{0, 1, 0};
+    float dragWent_[2] = {0, 0}, dragGave_[2] = {0, 0};
+    /// What a drag that went `by` more gives out now, in whole steps.
+    float stepped(int along, float by, float step);
 
 
     /// Rotate axis-angle by `q` about `axisDir` through angle `delta`.

@@ -274,7 +274,8 @@ class World {
     poseD(body, out) {}
 
     /**
-     * Writes `bodies`' poses directly in C++ into a `bro.scene` `InstancedMesh`, a
+     * Writes `bodies`' poses directly in C++ into scene nodes, one for each body (an array, `null` for
+     * a body that has none: `world.syncInstances([crate, ball], [crateNode, ballNode])`), a `bro.scene` `InstancedMesh`, a
      * `KernelBuffer`, or a `Float32Array` (`format`: `'instance16'` | `'pose8'` | `'pose7'` | `'dualPose16'`),
      * subtracting optional double-precision `origin` before float32 conversion.
      *

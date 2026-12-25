@@ -20,15 +20,16 @@ const near = (a, b, by, what) => assert(Math.abs(a - b) <= by, `${what}: ${a}, n
             near(p[p.length - 2], 50, 1e-4, 'its end stays where it is held');
         }
     };
+    // (It comes to its speed over one step, and is half of that behind: 1/120 s.)
     go(1, 5);
     near(w.pose(load)[1], 13.7, 0.01, 'hauled 5 m');
-    near(rope.length, 35, 1e-3, 'so much is out');
+    near(rope.length, 35 + 1 / 120, 1e-3, 'so much is out');
     assert(rope.count < n - 5, 'with fewer points');
     go(0, 0.5);
     near(w.pose(load)[1], 13.7, 0.01, 'and stands');
     go(-2, 4);
-    near(w.pose(load)[1], 5.7, 0.01, 'paid out 8 m');
-    near(rope.length, 43, 1e-3, 'more is out than it was made with');
+    near(w.pose(load)[1], 5.7 + 2 / 120, 0.01, 'paid out 8 m');
+    near(rope.length, 43 - 2 / 120, 1e-3, 'more is out than it was made with');
     assert(rope.count > n + 1, 'and more points');
     w.destroy();
 }

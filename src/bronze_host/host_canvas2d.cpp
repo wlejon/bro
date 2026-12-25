@@ -17,6 +17,7 @@
 #include "bronze_host/host_html_interfaces.h"
 #include "bronze_host/host_video_frame.h"
 #include "bronze_host/webgpu_bindings.h"
+#include "bronze_host/host_video_picture.h"
 #include "canvas/canvas2d.h"
 #include "canvas/canvas_scene.h"
 #include "dom/element.h"
@@ -661,6 +662,7 @@ void installCanvas2DContextClass() {
 
         gfx::ImageRef img;
         gfx::PreloadRef upload;
+        int turned = 0;   // clockwise, for a video to be seen upright
         if (auto* bmp = hostImageBitmapOfMut(src)) {
             if (bmp->closed) return ev::undefined();
             img = bmp->image();
@@ -683,13 +685,13 @@ void installCanvas2DContextClass() {
                 if (readWebGPUCanvas(srcEl, px, w, h))
                     img = gfx::Image::copy(px.data(), w, h, static_cast<size_t>(w) * 4, false);
             } else if (auto* vc = srcEl->videoControl()) {
-                int vw = 0, vh = 0;
-                const uint8_t* px = vc->currentFrameRgba(&vw, &vh);
-                if (px && vw > 0 && vh > 0) img = gfx::Image::copy(px, vw, vh, static_cast<size_t>(vw) * 4, false);
+                img = videoPicture(*vc);
+                turned = vc->videoRotation();
             }
         }
         if (!img) return ev::undefined();
-        const int imgW = img->width(), imgH = img->height();
+        const bool quarter = turned == 90 || turned == 270;
+        const int imgW = quarter ? img->height() : img->width(), imgH = quarter ? img->width() : img->height();
 
         float sx = 0, sy = 0, sw = static_cast<float>(imgW), sh = static_cast<float>(imgH);
         float dx = 0, dy = 0, dw = static_cast<float>(imgW), dh = static_cast<float>(imgH);
@@ -713,6 +715,22 @@ void installCanvas2DContextClass() {
             dy = static_cast<float>(ev::toDouble(a[2]));
         }
 
+        if (turned) {
+            // The part asked for, found in the picture as it lies, and drawn
+            // about its own middle, turned.
+            const float w = static_cast<float>(img->width()), h = static_cast<float>(img->height());
+            gfx::Rect from = gfx::Rect::xywh(w - sx - sw, h - sy - sh, sw, sh);
+            if (turned == 90) from = gfx::Rect::xywh(sy, h - sx - sw, sh, sw);
+            if (turned == 270) from = gfx::Rect::xywh(w - sy - sh, sx, sh, sw);
+            if (quarter) std::swap(dw, dh);
+            const float cx = dx + (quarter ? dh : dw) / 2, cy = dy + (quarter ? dw : dh) / 2;
+            cs->save();
+            cs->translate(cx, cy);
+            cs->rotate(static_cast<float>(turned * 3.14159265358979323846 / 180.0));
+            cs->drawImage(std::move(img), from.left, from.top, from.width(), from.height(), -dw / 2, -dh / 2, dw, dh);
+            cs->restore();
+            return ev::undefined();
+        }
         cs->drawImage(std::move(img), sx, sy, sw, sh, dx, dy, dw, dh, std::move(upload));
         return ev::undefined();
     });

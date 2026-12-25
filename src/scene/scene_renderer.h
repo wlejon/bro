@@ -825,6 +825,8 @@ private:
 
     bool hasMeshContent_ = false;
 
+    int wholeFrames_ = 0;   // drawn since one that left draws out, up to kReadBack
+
     // Distance fog. Linear ramp (start/end) or, when fogDensity_ > 0,
     // exponential-squared height fog (see setFogExp).
     float fogStart_ = 0.0f;

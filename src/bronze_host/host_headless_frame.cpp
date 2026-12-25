@@ -274,6 +274,15 @@ void installHeadlessFrame(engine::Engine& engine) {
             if (!ok) {
                 return ev::throwError(std::string("screenshot: could not write ") + path);
             }
+            // (Said once: a picture without its shadows looks like a scene that casts none.)
+            static bool said = false;
+            if (!said)
+                for (const std::string& r : engine.scenePendingWork()) {
+                    if (r.rfind("exposure:", 0) == 0) continue;
+                    LOG_WARN("screenshot: %s shows a 3D scene still at work (%s): perf.settle() first draws it finished", path.c_str(), r.c_str());
+                    said = true;
+                    break;
+                }
             return ev::fromBool(true);
         }, 1, "screenshot"));
 

@@ -64,10 +64,14 @@ fn contact_shadow_rt(fc: vec2<f32>, pos: vec3<f32>, n: vec3<f32>, len_px: f32) -
         ray_dir = normalize(l + (t * cos(phi) + b * sin(phi)) * rad);
     }
     let bias = clamp(0.001 + 0.0001 * dist, 0.001, 0.008);
+    // The depth is one of the pixel's samples', the place its centre's: beside an edge, or on a face seen edge-on,
+    // that is inside what is there, and the ray would meet that itself. From there to the eye all is free: it
+    // starts that much nearer, and what stands out by less than a pixel shades nothing.
+    let start = pos + n * bias - pos * (1.5 * pix / max(dist, 1e-6));
     let reach = max(len_px * pix, 1.5 * offset / max(nl, 0.25));
     let rq = ray_query();
     rq.init(scene_tlas, RAY_FLAG_OPAQUE | RAY_FLAG_TERMINATE_ON_FIRST_HIT, 2u,
-            pos + n * bias, 0.001, ray_dir, reach);
+            start, 0.001, ray_dir, reach);
     while rq.proceed() {}
     return select(rq.committed_type() == COMMITTED_NOTHING, 1.0, 0.0);
 }

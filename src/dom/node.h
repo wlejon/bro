@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <string>
+#include <utility>
 #include <vector>
 #include <cstdint>
 
@@ -36,8 +37,10 @@ public:
     // root (Document::noteDetachCandidate). document_nodes.cpp.
     void setParent(Node* p);
 
-    std::vector<Node*>& childNodes() { return children_; }
-    const std::vector<Node*>& childNodes() const { return children_; }
+    const std::vector<Node*>& childNodes() const { return children_.nodes(); }
+    // Another number after every change of childNodes(): what was worked out
+    // from a list holds while it is the same.
+    uint32_t childListVersion() const { return children_.version(); }
 
     // Tree mutation. Each of these invalidates layout for the parent whose
     // child list moved (see notifyChildListChanged in element.cpp), so a node
@@ -76,12 +79,36 @@ public:
     // tree, and there is nothing to lay out.
     void releaseChildren();
 
+    // The children, off this list and with their parent as it is: for one who
+    // has given them another, or gives them none.
+    std::vector<Node*> takeChildren() { return std::exchange(children_.edit(), {}); }
+
     uint32_t nodeId() const { return id_; }
 
 protected:
     Node* parent_ = nullptr;
     Document* document_ = nullptr;
-    std::vector<Node*> children_;
+    // The children, read as a list. Changing them goes through edit(), which
+    // is what counts childListVersion.
+    class ChildList {
+    public:
+        const std::vector<Node*>& nodes() const { return nodes_; }
+        uint32_t version() const { return version_; }
+        std::vector<Node*>& edit() { ++version_; return nodes_; }
+        bool empty() const { return nodes_.empty(); }
+        size_t size() const { return nodes_.size(); }
+        Node* back() const { return nodes_.back(); }
+        Node* operator[](size_t i) const { return nodes_[i]; }
+        auto begin() const { return nodes_.begin(); }
+        auto end() const { return nodes_.end(); }
+        auto rbegin() const { return nodes_.rbegin(); }
+        auto rend() const { return nodes_.rend(); }
+
+    private:
+        std::vector<Node*> nodes_;
+        uint32_t version_ = 0;
+    };
+    ChildList children_;
     uint32_t id_ = nextId();
     static uint32_t nextId() {
         static std::atomic<uint32_t> counter{0};

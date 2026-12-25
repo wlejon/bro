@@ -139,6 +139,10 @@ void ThinSolve::meet(std::int32_t i, std::int32_t j, std::vector<Couple>& out) c
     const auto ui = static_cast<std::size_t>(i), uj = static_cast<std::size_t>(j);
     const bool edgeEdge = uj < edges, face = ui >= edges && ui < faces && uj >= faces;
     if (!edgeEdge && !face) return;
+    if (!knotOf.empty())
+        for (const std::int32_t p : {a.a, a.b, a.c})
+            if (const std::int32_t place = knotOf[static_cast<std::size_t>(p)]; place != kNone)
+                for (const std::int32_t q : {b.a, b.b, b.c}) if (knotOf[static_cast<std::size_t>(q)] == place) return;
     const Thin &ka = *t.things[static_cast<std::size_t>(a.thing)], &kb = *t.things[static_cast<std::size_t>(b.thing)];
     Couple p;
     p.kind = face ? Contact::Face : Contact::Edges;

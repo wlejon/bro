@@ -237,6 +237,12 @@ pub fn multi_scatter_uv(atm: Atmosphere, r: f32, mu_s: f32) -> vec2<f32> {
                      unit_to_texel(clamp((r - atm.shell.x) / (atm.shell.y - atm.shell.x), 0.0, 1.0), MULTISCATTER_H));
 }
 
+// A row of the sky-view table kept in its own half: under the horizon it has the air before the ground alone,
+// and a sample over the cut has half of that and none of the ground.
+pub fn sky_view_half(v: f32, ground: bool) -> f32 {
+    return select(ground, max(v, 0.5 + 0.5 / SKYVIEW_H), min(v, 0.5 - 0.5 / SKYVIEW_H));
+}
+
 // The sky-view table's coordinates: azimuth from the sun, zenith angle at r.
 pub fn sky_view_uv(atm: Atmosphere, r: f32, cos_z: f32, cos_az: f32) -> vec2<f32> {
     let rb = atm.shell.x;
@@ -254,7 +260,7 @@ pub fn sky_view_uv(atm: Atmosphere, r: f32, cos_z: f32, cos_az: f32) -> vec2<f32
         y = 0.5 + 0.5 * sqrt(c);
     }
     let x = sqrt(clamp(0.5 - 0.5 * cos_az, 0.0, 1.0));
-    return vec2<f32>(unit_to_texel(x, SKYVIEW_W), unit_to_texel(y, SKYVIEW_H));
+    return vec2<f32>(unit_to_texel(x, SKYVIEW_W), sky_view_half(unit_to_texel(y, SKYVIEW_H), z >= z_horizon));
 }
 
 pub fn sky_view_direction(atm: Atmosphere, r: f32, uv: vec2<f32>) -> vec2<f32> {

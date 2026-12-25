@@ -22,6 +22,8 @@ bool setMediaSource(dom::Element* el, const std::string& src);
 
 /// A TimeRanges of these, in seconds.
 Value makeTimeRanges(std::vector<std::pair<double, double>> ranges);
+/// Setting an element's currentTime: the seek and its events.
+void seekMedia(dom::Element* el, double seconds);
 
 /// What createMediaElementSource writes to for an <audio> or <video> element; null for anything else.
 std::shared_ptr<broaudio::MediaElementOutput> mediaElementOutputOf(Value element);

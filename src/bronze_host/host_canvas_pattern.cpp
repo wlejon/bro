@@ -9,6 +9,7 @@
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_video_frame.h"
 #include "bronze_host/webgpu_bindings.h"
+#include "bronze_host/host_video_picture.h"
 #include "canvas/canvas_scene.h"
 #include "dom/element.h"
 #include "engine/engine.h"
@@ -81,11 +82,6 @@ void installCanvasPatternClass() {
     g_canvasPatternClass.install("CanvasPattern", 0, nullptr, decorateCanvasPatternProto);
 }
 
-gfx::ImageRef imageFromRgba(const uint8_t* rgba, int w, int h) {
-    if (!rgba || w <= 0 || h <= 0) return nullptr;
-    return gfx::Image::copy(rgba, w, h, static_cast<size_t>(w) * 4, false);
-}
-
 // What createPattern's image argument resolves to. `bad` is the spec's
 // "not usable yet" answer, which makes createPattern return null; a thrown
 // error has already been raised when `threw` is set.
@@ -151,7 +147,8 @@ PatternSource resolvePatternSource(Value srcIn) {
             if (el->webgpuContext()) {
                 std::vector<uint8_t> px;
                 int w = 0, h = 0;
-                if (readWebGPUCanvas(el, px, w, h)) out.image = imageFromRgba(px.data(), w, h);
+                if (readWebGPUCanvas(el, px, w, h))
+                    out.image = gfx::Image::copy(px.data(), w, h, static_cast<size_t>(w) * 4, false);
                 if (!out.image) out.bad = true;
                 return out;
             }
@@ -175,9 +172,7 @@ PatternSource resolvePatternSource(Value srcIn) {
             return out;
         }
         if (auto* vc = el->videoControl()) {
-            int vw = 0, vh = 0;
-            const uint8_t* px = vc->currentFrameRgba(&vw, &vh);
-            out.image = imageFromRgba(px, vw, vh);
+            out.image = videoPicture(*vc);
             if (!out.image) out.bad = true;  // HAVE_NOTHING: no frame yet
             return out;
         }

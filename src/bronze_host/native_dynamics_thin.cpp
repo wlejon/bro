@@ -1,8 +1,11 @@
 // Ropes and cloth of a bro.dynamics world (docs/dynamics-api.js, class Thin) over dynamics/thin.h.
 
 #include "bronze_host/native_dynamics_internal.h"
+#include "embed/embed_object_builder.h"
 #include "embed/embed_typed_array.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -190,6 +193,65 @@ void HostDynamicsThin::setWind(ev::Value wind) {
 bool HostDynamicsThin::cut(int32_t edge) noexcept {
     Thin* t = get();
     return t && t->cut(edge);
+}
+
+// Cords as an InstancedMesh draws tubes: from and to with their radii, and which way each end is cut.
+ev::Value HostDynamicsWorld::cordTubes(std::optional<ev::Value> cords) {
+    World* w = worldOf(worldId);
+    std::vector<const Thin*> all;
+    if (w && cords && !ev::isUndefined(*cords) && !ev::isNull(*cords)) {
+        ev::Persistent list(*cords);
+        if (!ev::isArray(list.get())) ev::throwTypeError("bro.dynamics: cordTubes: an array of cords (addThin), or none for all there are");
+        const auto n = static_cast<std::uint32_t>(ev::toDouble(ev::getProperty(list.get(), "length")));
+        for (std::uint32_t i = 0; i < n; i++) {
+            ev::Persistent one(ev::getElement(list.get(), i));
+            const double id = ev::isObject(one.get()) ? ev::toDouble(ev::getProperty(one.get(), "id")) : -1;
+            const Thin* t = id >= 0 ? w->thin(static_cast<std::uint32_t>(id)) : nullptr;
+            if (t && t->sheet()) ev::throwRangeError("bro.dynamics: cordTubes: a cloth is drawn by its triangles, not as a tube");
+            if (t) all.push_back(t);
+        }
+    } else if (w) {
+        for (std::uint32_t i = 0; i < w->thinCount(); i++) if (const Thin* t = w->thin(i); t && !t->sheet()) all.push_back(t);
+    }
+    std::vector<float> segments, tangents;
+    for (const Thin* t : all) {
+        const std::size_t n = t->edges.size();
+        std::vector<std::array<double, 3>> way(n);
+        for (std::size_t i = 0; i < n; i++) {
+            double l = 0;
+            for (std::size_t k = 0; k < 3; k++) {
+                way[i][k] = t->x[3 * static_cast<std::size_t>(t->edges[i].b) + k] - t->x[3 * static_cast<std::size_t>(t->edges[i].a) + k];
+                l += way[i][k] * way[i][k];
+            }
+            for (double& c : way[i]) c /= std::max(1e-12, std::sqrt(l));
+        }
+        const auto cut = [&](std::size_t i, std::ptrdiff_t by) {   // between an edge and the one before or after it
+            std::array<double, 3> d = way[i];
+            const bool first = by < 0 ? i == 0 : i + 1 == n;
+            if (!first || t->desc.closed) {
+                const std::size_t j = (i + n + static_cast<std::size_t>(by)) % n;
+                double l = 0;
+                if (!t->edges[j].cut) for (std::size_t k = 0; k < 3; k++) d[k] += way[j][k];
+                for (double c : d) l += c * c;
+                if (l > 1e-6) for (double& c : d) c /= std::sqrt(l);
+                else d = way[i];
+            }
+            for (double c : d) tangents.push_back(static_cast<float>(c));
+        };
+        for (std::size_t i = 0; i < n; i++) {
+            if (t->edges[i].cut) continue;
+            for (const std::int32_t p : {t->edges[i].a, t->edges[i].b}) {
+                for (std::size_t k = 0; k < 3; k++) segments.push_back(static_cast<float>(t->x[3 * static_cast<std::size_t>(p) + k]));
+                segments.push_back(t->desc.radius);
+            }
+            cut(i, -1);
+            cut(i, 1);
+        }
+    }
+    ev::ObjectBuilder out;
+    out.set("segments", makeF32Array(segments));
+    out.set("tangents", makeF32Array(tangents));
+    return out.build();
 }
 
 void HostDynamicsThin::haul(double speed) {

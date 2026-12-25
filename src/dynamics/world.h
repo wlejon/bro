@@ -485,6 +485,7 @@ public:
     std::uint32_t addThin(ThinDesc d);
     void removeThin(std::uint32_t thin);
     Thin* thin(std::uint32_t thin) const;
+    std::uint32_t thinCount() const;   // (removed ones among them: thin() has none for those)
     // The substeps a second they are solved in (960).
     void setThinRate(float hertz);
 
@@ -520,6 +521,11 @@ public:
     // A structure's side of it: a blow one of its members took (and spent as a dent), a hit
     // of this step like any other.
     void reportHit(const Hit& hit);
+
+    // What `body` would meet standing at `pose`, its shapes grown by `gap` m (under 0: shrunk): the bodies, each once and
+    // in order, last kWorld for what is none (a structure's standing part). Only what it collides with, on the layers of
+    // mask. False if it has a shape that is not convex.
+    bool overlaps(std::uint32_t body, const PoseD& pose, double gap, std::uint32_t mask, std::vector<std::uint32_t>& out) const;
 
     // The nearest body on the layers of mask along a ray; dir need not be unit.
     RayHit raycast(const float origin[3], const float dir[3], float maxDistance, std::uint32_t mask) const;

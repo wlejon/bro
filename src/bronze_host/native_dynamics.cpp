@@ -357,17 +357,42 @@ static void wrongPose(const char* what) {
     ev::throwTypeError(std::string("bro.dynamics: ") + what + ": a pose is [x, y, z, qx, qy, qz, qw]");
 }
 
-void HostDynamicsWorld::setPose(int32_t body, ev::Value poseVal) {
-    World* w = worldOf(worldId);
-    if (!w) return;
-    if (!ev::isObject(poseVal)) wrongPose("setPose");
+static bro::dynamics::PoseD readPose(ev::Value poseVal, const char* what) {
+    if (!ev::isObject(poseVal)) wrongPose(what);
     ev::Persistent vp(poseVal);
     const uint32_t len = static_cast<uint32_t>(std::max(0.0, ev::toDouble(ev::getProperty(vp.get(), "length"))));
-    if (len < 7) wrongPose("setPose");
+    if (len < 7) wrongPose(what);
     bro::dynamics::PoseD p;
     for (int i = 0; i < 3; ++i) p.p[i] = ev::toDouble(ev::getElement(vp.get(), i));
     for (int i = 0; i < 4; ++i) p.q[i] = static_cast<float>(ev::toDouble(ev::getElement(vp.get(), 3 + i)));
-    w->setPoseD(rawId(body), p);
+    return p;
+}
+
+void HostDynamicsWorld::setPose(int32_t body, ev::Value poseVal) {
+    World* w = worldOf(worldId);
+    if (w) w->setPoseD(rawId(body), readPose(poseVal, "setPose"));
+}
+
+ev::Value HostDynamicsWorld::overlaps(int32_t body, std::optional<ev::Value> poseVal, std::optional<ev::Value> options) {
+    ev::Persistent at(poseVal.value_or(ev::undefined())), o(options.value_or(ev::undefined()));
+    ev::ArrayBuilder out;
+    World* w = worldOf(worldId);
+    if (!w) return out.build();
+    if (body < 0 || !w->hasBody(rawId(body))) ev::throwRangeError("bro.dynamics: overlaps: there is no such body");
+    const bool here = ev::isUndefined(at.get()) || ev::isNull(at.get());
+    const bro::dynamics::PoseD pose = here ? w->poseD(rawId(body)) : readPose(at.get(), "overlaps");
+    double gap = -0.01, mask = -1;
+    if (!ev::isUndefined(o.get()) && !ev::isNull(o.get())) {
+        if (!ev::isObject(o.get())) ev::throwTypeError("bro.dynamics: overlaps: { gap, mask }");
+        gap = readNumProp(o.get(), "gap", gap);
+        mask = readNumProp(o.get(), "mask", mask);
+    }
+    if (!std::isfinite(gap)) ev::throwRangeError("bro.dynamics: overlaps: gap is in m");
+    std::vector<std::uint32_t> met;
+    if (!w->overlaps(rawId(body), pose, gap, static_cast<std::uint32_t>(static_cast<std::int64_t>(mask)), met))
+        ev::throwTypeError("bro.dynamics: overlaps: the body is a mesh or a height field, which only others can be asked about");
+    for (const std::uint32_t b : met) out.push(b == bro::dynamics::kWorld ? -1.0 : static_cast<double>(b));
+    return out.build();
 }
 
 ev::Value HostDynamicsWorld::velocity(int32_t body) {
@@ -594,6 +619,7 @@ void installDynamicsApi(ev::Value broRoot) {
         .method<&W::addCompound>("addCompound")
         .method<&W::addHeightField>("addHeightField")
         .method<&W::addThin>("addThin")
+        .method<&W::cordTubes>("cordTubes")
         .prop<&W::thinRateGet, &W::thinRateSet>("thinRate")
         .method<&W::removeBody>("removeBody")
         .method<&W::hasBody>("hasBody")
@@ -634,6 +660,7 @@ void installDynamicsApi(ev::Value broRoot) {
         .method<&W::warnings>("warnings")
         .method<&W::showContacts>("showContacts")
         .method<&W::raycast>("raycast")
+        .method<&W::overlaps>("overlaps")
         .method<&W::raycastBatch>("raycastBatch")
         .method<&W::moveCapsule>("moveCapsule")
         .method<&W::collideCapsule>("collideCapsule")

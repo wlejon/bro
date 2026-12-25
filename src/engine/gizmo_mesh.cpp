@@ -471,6 +471,10 @@ std::vector<MeshNode*> GizmoManager::meshesForRender(scene::SceneGraph* graph) {
     };
 
     std::vector<MeshNode*> out;
+    const auto show = [&](std::initializer_list<std::pair<MeshNode*, GizmoAxis>> all) {
+        for (const auto& [node, axis] : all)
+            if (node && offers(axis)) out.push_back(node);
+    };
     switch (config_.mode) {
     case GizmoMode::Translate: {
         ensureTranslateMeshes();
@@ -486,8 +490,8 @@ std::vector<MeshNode*> GizmoManager::meshesForRender(scene::SceneGraph* graph) {
             n->setScale(s, s, s);
             n->setRotation(axisSpace);
         }
-        out = { arrowX_.get(), arrowY_.get(), arrowZ_.get(),
-                planeXY_.get(), planeYZ_.get(), planeXZ_.get() };
+        show({{arrowX_.get(), GizmoAxis::X}, {arrowY_.get(), GizmoAxis::Y}, {arrowZ_.get(), GizmoAxis::Z},
+              {planeXY_.get(), GizmoAxis::XY}, {planeYZ_.get(), GizmoAxis::YZ}, {planeXZ_.get(), GizmoAxis::XZ}});
         break;
     }
     case GizmoMode::Rotate:
@@ -496,7 +500,8 @@ std::vector<MeshNode*> GizmoManager::meshesForRender(scene::SceneGraph* graph) {
         place(ringY_.get(), axY);
         place(ringZ_.get(), axZ);
         place(ringView_.get(), viewDir_);
-        out = { ringX_.get(), ringY_.get(), ringZ_.get(), ringView_.get() };
+        show({{ringX_.get(), GizmoAxis::X}, {ringY_.get(), GizmoAxis::Y}, {ringZ_.get(), GizmoAxis::Z},
+              {ringView_.get(), GizmoAxis::View}});
         break;
     case GizmoMode::Scale:
         ensureScaleMeshes();
@@ -508,7 +513,8 @@ std::vector<MeshNode*> GizmoManager::meshesForRender(scene::SceneGraph* graph) {
             scaleCenter_->setScale(s, s, s);
             scaleCenter_->setRotation(bromath::qidentity());
         }
-        out = { scaleX_.get(), scaleY_.get(), scaleZ_.get(), scaleCenter_.get() };
+        show({{scaleX_.get(), GizmoAxis::X}, {scaleY_.get(), GizmoAxis::Y}, {scaleZ_.get(), GizmoAxis::Z},
+              {scaleCenter_.get(), GizmoAxis::Center}});
         break;
     }
     return out;

@@ -499,7 +499,7 @@ void installNodeTree(ObjectBuilder& b) {
             if (!parent && hostIsDocumentChild(st->node)) top = hostDocumentChildren(st->node->document());
             else if (!parent) return ev::null().rawBits();
             const std::vector<dom::Node*>& kids = parent ? parent->childNodes() : top;
-            auto it = std::find(kids.begin(), kids.end(), st->node);
+            auto it = kids.begin() + static_cast<std::ptrdiff_t>(childIndexOf(kids, st->node));
             if (it == kids.end() || it + 1 == kids.end()) return ev::null().rawBits();
             return hostNodeValue(*(it + 1)).rawBits();
         });
@@ -512,10 +512,19 @@ void installNodeTree(ObjectBuilder& b) {
             if (!parent && hostIsDocumentChild(st->node)) top = hostDocumentChildren(st->node->document());
             else if (!parent) return ev::null().rawBits();
             const std::vector<dom::Node*>& kids = parent ? parent->childNodes() : top;
-            auto it = std::find(kids.begin(), kids.end(), st->node);
+            auto it = kids.begin() + static_cast<std::ptrdiff_t>(childIndexOf(kids, st->node));
             if (it == kids.end() || it == kids.begin()) return ev::null().rawBits();
             return hostNodeValue(*(it - 1)).rawBits();
         });
+}
+
+size_t childIndexOf(const std::vector<dom::Node*>& kids, const dom::Node* node) {
+    static thread_local size_t last = 0;
+    for (size_t i = last > 0 ? last - 1 : 0; i < kids.size() && i <= last + 1; ++i)
+        if (kids[i] == node) return last = i;
+    const size_t at = static_cast<size_t>(std::find(kids.begin(), kids.end(), node) - kids.begin());
+    if (at < kids.size()) last = at;
+    return at;
 }
 
 // ---------------------------------------------------------------------------
@@ -634,7 +643,7 @@ Value makeCharacterDataValue(dom::Node* node) {
             // it (dom/node.h).
             if (dom::Node* parent = st->node->parentNode()) {
                 const std::vector<dom::Node*>& kids = parent->childNodes();
-                auto it = std::find(kids.begin(), kids.end(), st->node);
+                auto it = kids.begin() + static_cast<std::ptrdiff_t>(childIndexOf(kids, st->node));
                 dom::Node* after =
                     (it != kids.end() && it + 1 != kids.end()) ? *(it + 1) : nullptr;
                 parent->insertBefore(fresh, after);

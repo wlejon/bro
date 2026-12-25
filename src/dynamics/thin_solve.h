@@ -21,6 +21,19 @@ namespace thin_detail {
 
 constexpr std::int32_t kNone = -1;
 
+// How something goes and turns by a force and a torque, or the other way about: six by six, going first.
+struct Six {
+    double a[6][6] = {};
+    Six inverse() const;
+    void of(D3 go, D3 turn, D3& f, D3& m) const {
+        const double v[6] = {go.x, go.y, go.z, turn.x, turn.y, turn.z};
+        double o[6] = {};
+        for (int i = 0; i < 6; i++) for (int j = 0; j < 6; j++) o[i] += a[i][j] * v[j];
+        f = {o[0], o[1], o[2]};
+        m = {o[3], o[4], o[5]};
+    }
+};
+
 struct Body {
     std::uint32_t slot = 0;
     b3BodyId id = b3_nullBodyId;
@@ -32,6 +45,7 @@ struct Body {
     D3 push, twist;                   // all they gave it (N s, about its centre)
     D3 force, torque;                 // what was carried through its step
     D3 gain, whirl;                   // what its step changed of its speeds
+    D3 aside, askew;                  // how far its way there was from that of speeds that changed evenly
     D3 pressed, wrung;                // by what touches it, in this substep (N, N m)
     std::int32_t touches = 0;
     b3WorldTransform end = b3WorldTransform_identity;  // where its step took it
@@ -39,6 +53,20 @@ struct Body {
     double size = 0;                  // no part of it is further from its centre
     bool moves = false;
     D3 seen;                          // its turn, when what is near was last looked for
+    bool jointed = false;             // it resists with what it is jointed to (thin_joints.cpp): by `whole`, and gives by `gives`
+    Six whole, gives;
+    std::vector<std::pair<std::uint32_t, Six>> others;   // those, by slot, and how each goes and turns as this one does
+    // What a force and a torque about its centre do to its speeds, and what it takes to do that.
+    void giveBy(D3 f, D3 m, D3& go, D3& turn) const {
+        if (jointed) return gives.of(f, m, go, turn);
+        go = f * (1 / mass);
+        turn = invInertia * m;
+    }
+    void takes(D3 go, D3 turn, D3& f, D3& m) const {
+        if (jointed) return whole.of(go, turn, f, m);
+        f = go * mass;
+        m = inertia * turn;
+    }
 };
 
 struct alignas(64) Point {            // (no two threads write to one line)
@@ -168,6 +196,11 @@ struct ThinSolve {
     std::vector<Body> bodies;
     std::vector<std::int32_t> bodyAt; // slot -> bodies
     std::vector<std::int32_t> base;   // thing -> its first point
+    // By point: which place it is near where several are held as one (a shackle, a masthead, a peg), or kNone.
+    // What is near the same one does not touch there: it could not but be in one another. Empty: no such place.
+    std::vector<std::int32_t> knotOf;
+    void ties();
+    double through(const Thin& k, std::size_t o, const Thin::Hold& g, const Body& b) const;
     std::size_t thingOf(std::int32_t i) const { return static_cast<std::size_t>(std::upper_bound(base.begin(), base.end(), i) - base.begin()) - 1; }
     std::vector<Contact> contacts;
     std::vector<std::int32_t> ofPoint, first;  // the contacts of each point: ofPoint[first[i] .. first[i + 1]]
@@ -212,7 +245,7 @@ struct ThinSolve {
         std::vector<std::int32_t> pullAt, shaped, shapedAt;  // (and the bends that keep a shape, which are not so simple)
         std::vector<double> stiff;                           // against bending
     };
-    std::vector<std::uint8_t> awake;  // points of sheets that something about has moved since they were last seen to
+    std::vector<std::uint8_t> awake;  // points that something about has moved since they were last seen to
     std::vector<Lists> lists;
     std::vector<double> shifts;       // how far each point went in the substep's first pass
     void settle(std::size_t thing);
@@ -227,6 +260,7 @@ struct ThinSolve {
     D3 placeOf(const Body& b) const { return b.center + b.off - b.vel * left; }
     D3 turnOf(const Body& b) const { return b.turn - b.spin * left; }
     b3WorldTransform poseNow(const Body& b) const;
+    void ways(int n);
     // A contact's place on its body's surface, now.
     D3 surfaceOf(const Contact& c) const {
         const Body& b = bodies[static_cast<std::size_t>(c.body)];
@@ -271,6 +305,11 @@ struct ThinSolve {
     void tell();   // World::contacts
     void doubtful();  // World::warnings, as a step begins and as it ends
     void strained();
+    // Of each point, then each edge: nothing is near it until so much of `roved` has gone by, or (0) it is to be
+    // looked at closely, or (less) nothing is known. `roved`: by how much at most a point and a body came nearer.
+    std::vector<double> clear;
+    double roved = 0;
+    std::size_t rovers = 0;          // how many bodies there were when that was looked for
     std::vector<Contact> heldIn;      // what held points met as the step began
     bool sheetPoint(Thin& k, std::size_t thing, std::size_t i);  // whether it moved
     void pulls(const Thin& k, std::size_t thing, std::size_t i, D3& f, S3& s) const;
@@ -330,6 +369,9 @@ struct ThinSolve {
     S3 massOf(const Point& p) const;
     void carry(Point& p);
     void stir(std::size_t thing, std::int32_t i);   // a point has moved: what that is felt by is awake
+    void onJoints(Body& b, const world_detail::BodyRec& r) const;   // thin_joints.cpp
+    void takeAlong(std::vector<std::uint32_t>& shifted) const;
+    void place(std::uint32_t slot, D3 center, D3 go, D3 turn, D3 vel, D3 spin) const;
     void stirBy(Body& b, const std::vector<std::int32_t>& by);
     void pushBody(Body& b, D3 r, D3 force);
     void cord(Thin& k, std::size_t thing, std::size_t from, std::size_t n, bool ring);

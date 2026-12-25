@@ -68,6 +68,7 @@ public:
         std::uint32_t body = 0xffffffffu;
         double at[3] = {0, 0, 0};
         double from[3] = {0, 0, 0};
+        double through = 0;   // of a cord on a body: how far along it from here it is inside that body (found each step)
     };
 
     // Whether a description can be made: finite, points apart, indices within.
@@ -91,7 +92,7 @@ public:
     // A cord whose last point is where it is wound on: taken in there at `hauls` m/s, or paid out (less than 0).
     bool winds() const { return !sheet() && !desc.closed && !desc.keepShape; }
     // So much time of it: its last edge grows shorter or longer, no shorter than it can be.
-    void haul(double seconds);
+    void haul(double seconds, double share);
     // Its last point's neighbour taken out, or others put in before it, so that the last edge has room for
     // another `seconds` of it and is no longer than need be. Whether any was.
     bool rewind(double seconds);
@@ -120,6 +121,7 @@ public:
     std::vector<std::int32_t> source;  // a sheet's: the point as made that each is, or was torn from
     std::vector<double> inward;     // m: a sheet's point from its nearest edge, as made
     double hauls = 0;
+    double hauled = 0;              // how fast it was as the last step ended: it comes to `hauls` evenly over the next
     std::uint32_t torn = 0;         // how many times its triangles have come to have other points
 
 private:

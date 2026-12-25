@@ -26,3 +26,20 @@ is(r(-1, 'day'), '1 day ago'); is(r(-1, 'day', auto), 'yesterday'); is(r(1, 'wee
 is(r(0, 'month', auto), 'this month'); is(r(2500, 'hours'), 'in 2,500 hours'); is(r(-1.5, 'minute'), '1.5 minutes ago'); is(r(-3, 'hour', { style: 'short' }), '3 hr. ago');
 is(threw(() => r(1, 'fortnight')), 'RangeError');
 console.log('date zones ok');
+
+// The long name of a zone's time, which also ends Date's own strings.
+{
+    const jan = new Date(1767225600000), jul = new Date(1782864000000);
+    const long = (d, timeZone) => new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'long' }).formatToParts(d).find((p) => p.type === 'timeZoneName').value;
+    for (const [zone, winter, summer] of [
+        ['America/Chicago', 'Central Standard Time', 'Central Daylight Time'],
+        ['Europe/London', 'Greenwich Mean Time', 'British Summer Time'],
+        ['Australia/Lord_Howe', 'Lord Howe Daylight Time', 'Lord Howe Standard Time'],
+        ['Asia/Kolkata', 'India Standard Time', 'India Standard Time'],
+        ['UTC', 'Coordinated Universal Time', 'Coordinated Universal Time'],
+        ['Europe/Istanbul', 'GMT+03:00', 'GMT+03:00'],
+    ]) assert(long(jan, zone) === winter && long(jul, zone) === summer, `${zone}: ${long(jan, zone)}, ${long(jul, zone)}`);
+    const here = long(jul), text = jul.toString();
+    assert(/\((.*)\)/.exec(text)?.[1] === here && jul.toTimeString().endsWith(`(${here})`), `${text} names ${here}`);
+    assert(Date.parse(text) === +jul, 'and is read back: ' + text);
+}

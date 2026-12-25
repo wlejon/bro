@@ -93,14 +93,21 @@ std::string hostDomString(Value v) {
 namespace {
 
 dom::Element* siblingOf(dom::Element* el, int direction) {
-    dom::Element* parent = el->parentElement();
+    dom::Node* parent = el->parentNode();
     if (!parent) return nullptr;
-    std::vector<dom::Element*> kids = parent->children();
+    const std::vector<dom::Node*>& kids = parent->childNodes();
+    const size_t at = childIndexOf(kids, el);
+    if (at == kids.size()) return nullptr;
+    for (size_t i = at + direction; i < kids.size(); i += direction)   // (one before the first is past the end)
+        if (kids[i]->nodeType() == dom::NodeType::Element) return static_cast<dom::Element*>(kids[i]);
+    return nullptr;
+}
+
+dom::Element* endChildOf(dom::Element* el, bool last) {
+    const std::vector<dom::Node*>& kids = el->childNodes();
     for (size_t i = 0; i < kids.size(); ++i) {
-        if (kids[i] != el) continue;
-        long long want = static_cast<long long>(i) + direction;
-        if (want < 0 || want >= static_cast<long long>(kids.size())) return nullptr;
-        return kids[static_cast<size_t>(want)];
+        dom::Node* kid = kids[last ? kids.size() - 1 - i : i];
+        if (kid->nodeType() == dom::NodeType::Element) return static_cast<dom::Element*>(kid);
     }
     return nullptr;
 }
@@ -645,15 +652,13 @@ void decorateElementProto(ObjectBuilder& b) {
         [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
             HostNodeState* st = nodeStateOf(Value::fromRawBits(selfBits));
             if (!st || !st->el) return ev::null().rawBits();
-            std::vector<dom::Element*> kids = st->el->children();
-            return (kids.empty() ? ev::null() : hostElementValue(kids.front())).rawBits();
+            return hostElementValue(endChildOf(st->el, false)).rawBits();
         });
     b.accessorDirect("lastElementChild",
         [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
             HostNodeState* st = nodeStateOf(Value::fromRawBits(selfBits));
             if (!st || !st->el) return ev::null().rawBits();
-            std::vector<dom::Element*> kids = st->el->children();
-            return (kids.empty() ? ev::null() : hostElementValue(kids.back())).rawBits();
+            return hostElementValue(endChildOf(st->el, true)).rawBits();
         });
     b.accessorDirect("nextElementSibling",
         [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {

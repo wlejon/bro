@@ -14,6 +14,7 @@
 #include "engine/engine.h"
 #include "layout/image_loading.h"
 #include "bronze_host/host_bro_namespaces.h"
+#include "bronze_host/host_media_session.h"
 #include "platform/desktop_notifications.h"
 #include "platform/dialogs.h"
 #include "util/log.h"
@@ -517,6 +518,17 @@ void installHeadlessGlobals(engine::Engine& engine) {
             const uint32_t id = a.empty() ? 0u : static_cast<uint32_t>(ev::toDouble(a[0]));
             return ev::fromBool(platform::desktop::simulateNotificationActivation(id, "", true));
         }, 1, "dismissNotification"));
+    // nowPlaying() / mediaCommand(action, seconds?): what the desktop's media
+    // controls were last told, and one of their buttons (host_media_session.cpp).
+    regBoth("nowPlaying", ev::makeFunction(
+        [](Value, std::span<const Value>) -> Value { return nowPlayingValue(); }, 0, "nowPlaying"));
+    regBoth("mediaCommand", ev::makeFunction(
+        [](Value, std::span<const Value> a) -> Value {
+            const double seconds = a.size() > 1 && ev::isNumber(a[1]) ? ev::toDouble(a[1]) : 0.0;
+            if (a.empty() || !sendMediaCommand(ev::toUtf8(a[0]), seconds))
+                return ev::throwTypeError("mediaCommand: no such command");
+            return ev::undefined();
+        }, 2, "mediaCommand"));
     // notificationResponse(appDir, args, action?, close?): a click (or with
     // close, a dismissal) the desktop delivered to this process for a
     // notification the app at appDir posted, `args` its activation text, as
