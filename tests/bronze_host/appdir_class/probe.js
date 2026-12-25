@@ -251,7 +251,6 @@ say('text.treeStillWorks', typeof text.appendChild === 'function');
 
 const ac = new AudioContext();
 pinClass('ac', ac, AudioContext);
-say('ac.aliased', AudioContext === webkitAudioContext);
 say('ac.windowSameObject', window.AudioContext === AudioContext);
 
 const gain = ac.createGain();
@@ -274,7 +273,7 @@ say('gain.isNotOsc', !(gain instanceof OscillatorNode));
 // the shared base whose answer differs per node: a source has no input.
 say('node.inputsPerKind', gain.numberOfInputs === 1 && osc.numberOfInputs === 0);
 say('node.outputsPerKind', gain.numberOfOutputs === 1 &&
-                           ac.destination.numberOfOutputs === 0);
+                           ac.destination.numberOfOutputs === 1);
 
 // AudioParams are their own class, and each node owns its own.
 pinClass('param', gain.gain, AudioParam);

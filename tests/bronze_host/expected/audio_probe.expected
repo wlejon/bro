@@ -1,5 +1,4 @@
 APP global.hasAudioContext=true
-APP global.hasWebkitAudioContext=true
 APP global.hasAudioNode=true
 APP global.hasAudioParam=true
 APP global.hasGainNode=true

@@ -1,7 +1,7 @@
 // The audio probe: Web Audio integration in bronze_host.
 //
 // Tests:
-// - AudioContext & webkitAudioContext creation, currentTime, sampleRate, state, destination, listener
+// - AudioContext creation, currentTime, sampleRate, state, destination, listener
 // - createGain(), gain.value, gain.setValueAtTime(), gain.connect(), gain.disconnect()
 // - createOscillator(), osc.type, osc.frequency.value, osc.detune.value, osc.connect(), osc.start(), osc.stop()
 // - createBiquadFilter(), filter.type, filter.frequency.value, filter.Q.value, filter.gain.value, filter.connect()
@@ -26,7 +26,6 @@ function record(name, value) {
 // ---------------------------------------------------------------------------
 
 say('global.hasAudioContext', typeof AudioContext === 'function');
-say('global.hasWebkitAudioContext', typeof webkitAudioContext === 'function');
 say('global.hasAudioNode', typeof AudioNode === 'function');
 say('global.hasAudioParam', typeof AudioParam === 'function');
 say('global.hasGainNode', typeof GainNode === 'function');

@@ -56,6 +56,11 @@
  *   that cannot be allocated, is a RangeError, and a plain array (or
  *   array-like) of more than 2^26 numbers is refused where a Float32Array
  *   could be passed.
+ * - WEB AUDIO'S OWN ARGUMENTS ARE CHECKED AS IT SAYS. For a node's options, an
+ *   AudioParam's value and scheduling calls, start() and stop(): TypeError for
+ *   a number that is missing or not finite and for an unknown enumeration
+ *   value in the options, RangeError for a negative time. An unknown value
+ *   written to an attribute such as `type` is ignored.
  * - Node constructors are Web Audio's: `new GainNode(ctx, { gain: 0.5 })`, the
  *   first argument an AudioContext or OfflineAudioContext (TypeError
  *   otherwise). Options may hold the node's params by name, its other
@@ -140,10 +145,10 @@
 /**
  * The option object of `new AudioBuffer(options)`.
  * @typedef {Object} AudioBufferOptions
- * @property {number} length -  Frames; must be positive (TypeError otherwise,
- *   NaN included). numberOfChannels x length over 2^28 samples is a
- *   RangeError (Infinity and 1e10 included: they saturate to 2^31 - 1).
- * @property {number} [numberOfChannels=1] -  Clamped to 1..32.
+ * @property {number} length -  Frames, at least 1 (NotSupportedError otherwise;
+ *   TypeError when missing). numberOfChannels x length over 2^28 samples is a
+ *   RangeError.
+ * @property {number} [numberOfChannels=1] -  1..32, NotSupportedError otherwise.
  * @property {number} [sampleRate] -  Default: the context (engine) rate. The
  *   rate the frames are at; see AudioBuffer.
  */
@@ -161,19 +166,19 @@
  * An automatable value. Every node param is one of these.
  *
  * The timeline is Web Audio's, followed frame by frame ('a-rate') or once a
- * quantum ('k-rate'); audio connected to the param is added to it. Differs
- * from Web Audio: setting `.value` clears the whole timeline; every value is
- * clamped into [minValue, maxValue]; a curve that overlaps other events does
- * not throw. A ramp with no earlier event starts from `.value` at the call's
- * `currentTime`.
+ * quantum ('k-rate'); audio connected to the param is added to it, and the sum
+ * is clamped into [minValue, maxValue]. A time already past counts from now. A
+ * ramp with no earlier event starts from `.value` at the call's `currentTime`.
+ * NotSupportedError for an event inside a value curve, or a curve over events.
  */
 class AudioParam {
 
   /**
    * Reading returns the timeline evaluated at `currentTime` (the value set
    * when nothing is scheduled; what is connected to the param is not in it).
-   * Writing clears the timeline and takes effect from the next quantum, as a
-   * step: to change a level that is heard, ramp it.
+   * Writing is a setValueAtTime(value, currentTime): a step, from the next
+   * quantum. What is scheduled later still happens (cancelScheduledValues takes
+   * it away). To change a level that is heard, ramp it.
    * @type {number}
    */
   value;
@@ -209,7 +214,8 @@ class AudioParam {
   linearRampToValueAtTime(value, endTime) {}
 
   /**
-   * Falls back to a linear ramp when either end is not positive.
+   * RangeError for a value of 0. From 0, or from the other sign, there is no
+   * such ramp: the old value holds until `endTime`.
    * @param {number} value
    * @param {number} [endTime=0]
    * @returns {AudioParam} this
@@ -368,8 +374,8 @@ class OscillatorNode extends AudioNode {
 
   /**
    * Starts at `when` (context seconds), at that frame; a time already past, or
-   * none, is now. InvalidStateError on a second call; RangeError for a negative
-   * or NaN `when` (a rejected call does not count as the start).
+   * none, is now. InvalidStateError on a second call; RangeError for a negative `when`,
+   * TypeError for one not finite (a rejected call does not count as the start).
    * @param {number} [when=0]
    */
   start(when) {}
@@ -377,7 +383,7 @@ class OscillatorNode extends AudioNode {
   /**
    * Stops at `when`, at that frame; again before then moves the stop. A stop
    * before the start means it never sounds (it still ends). InvalidStateError
-   * when it was never started; RangeError for a negative or NaN `when`.
+   * when it was never started; RangeError for a negative `when`, TypeError for one not finite.
    * @param {number} [when=0]
    */
   stop(when) {}
@@ -546,7 +552,7 @@ class AudioBuffer {
   /**
    * The channel's Float32Array. The same array is returned on every call,
    * and writes into it are what `start()`, `createClip` and
-   * `copyFromChannel` read. RangeError for a bad index. The view is held on
+   * `copyFromChannel` read. IndexSizeError for a bad index. The view is held on
    * the buffer's native side, not as a property of the AudioBuffer, so no
    * script write can swap what the engine reads.
    * @param {number} channel
@@ -581,8 +587,8 @@ class AudioBufferSourceNode extends AudioNode {
   /**
    * An AudioBuffer, or null (the initial value); anything else throws
    * TypeError. InvalidStateError for a second buffer: a source is given one
-   * once (null, and then another, is allowed). A source already started plays
-   * the buffer it is given then.
+   * once (null, and then another, is allowed). Give it before the source starts
+   * to play: one without a buffer has then already ended.
    * @type {AudioBuffer|null}
    */
   buffer;
@@ -592,7 +598,7 @@ class AudioBufferSourceNode extends AudioNode {
 
   /**
    * Seconds into the buffer, default 0. With `loopEnd`, the loop window. The
-   * window applies only when 0 <= loopStart < loopEnd; each end is clamped to
+   * window applies only when 0 <= loopStart < loopEnd; loopEnd is clamped to
    * the buffer's length. Otherwise (including the default loopEnd of 0) the
    * whole buffer loops, and loopStart is not used.
    * @type {number}
@@ -602,7 +608,7 @@ class AudioBufferSourceNode extends AudioNode {
   /** Seconds into the buffer, default 0. See loopStart. @type {number} */
   loopEnd;
 
-  /** k-rate, default 1; it plays at 0..1024 times (never backwards). @readonly @type {AudioParam} */
+  /** k-rate, default 1, at most 1024 times either way; negative plays backwards (start at the end: `start(0, buffer.duration)`). @readonly @type {AudioParam} */
   playbackRate;
 
   /** Cents, k-rate, default 0: the rate is playbackRate * 2^(detune / 1200). @readonly @type {AudioParam} */
@@ -615,7 +621,8 @@ class AudioBufferSourceNode extends AudioNode {
    * `ctx.renderBlock()`), not on the audio thread. It is called with `this` =
    * the node and one event `{ type: 'ended', target: node, currentTarget: node }`,
    * before any `addEventListener('ended', ...)` listeners. A source without a
-   * buffer plays nothing and ends when it is stopped.
+   * buffer plays nothing and ends as soon as it starts. In an OfflineAudioContext
+   * it runs in a job of its own once the rendering stops, at a suspend or the end.
    * @type {function({type: string, target: AudioBufferSourceNode, currentTarget: AudioBufferSourceNode}): void|null}
    */
   onended;
@@ -626,7 +633,7 @@ class AudioBufferSourceNode extends AudioNode {
    * is now), `offset` into the buffer (clamped to its length), and `duration`
    * of buffer content to play before the source ends, counting content played
    * across loop wraps (so it is measured in buffer time, not wall time when
-   * playbackRate is not 1). RangeError when any argument is negative or NaN;
+   * playbackRate is not 1). RangeError when any argument is negative, TypeError when one is not finite;
    * InvalidStateError on a second call.
    * @param {number} [when=0]
    * @param {number} [offset=0]
@@ -905,7 +912,7 @@ class AudioListener {
 }
 
 /**
- * Entry point. `webkitAudioContext` is the same constructor. Takes no
+ * Entry point. Takes no
  * options (any argument is ignored). See the file header for how contexts
  * share the one engine. The engine methods (clips, playbacks, streams,
  * voices, wavetables, buses, master bus, head model, offline rendering,
@@ -1028,13 +1035,13 @@ class AudioContext {
   createBufferSource() {}
 
   /**
-   * Unlike Web Audio, a zero length does not throw (a negative one reads as
-   * 0). A buffer over 2^28 samples (numberOfChannels x length) is a
-   * RangeError, as is one that cannot be allocated.
-   * @param {number} [numberOfChannels=1]  Clamped to 1..32.
-   * @param {number} [length=0]  Frames, saturated into the int32 range.
-   * @param {number} [sampleRate]  Default: the context rate. Honoured when
-   *   the buffer plays (see AudioBuffer).
+   * NotSupportedError for what a buffer cannot be; a buffer over 2^28 samples
+   * (numberOfChannels x length) is a RangeError, as is one that cannot be
+   * allocated. All three are required.
+   * @param {number} numberOfChannels  1..32.
+   * @param {number} length  Frames, at least 1.
+   * @param {number} sampleRate  3000..768000. Honoured when the buffer plays
+   *   (see AudioBuffer).
    * @returns {AudioBuffer}
    */
   createBuffer(numberOfChannels, length, sampleRate) {}
