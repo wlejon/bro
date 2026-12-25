@@ -146,9 +146,13 @@
         return out;
     }
 
+    // Asked for one feature after the other, the layer is measured once.
+    const measured = { area: new WeakMap(), length: new WeakMap() };
     const each = (layer, what, i) => {
-        const v = N.measure(layer, what);
-        return i === undefined ? v : v[i];
+        if (i === undefined) return N.measure(layer, what);
+        let v = measured[what].get(layer);
+        if (!v) measured[what].set(layer, v = N.measure(layer, what));
+        return v[i];
     };
     const pairOf = (layer, what, i) => {
         const v = N.measure(i === undefined ? layer : layer.take([i]), what);
