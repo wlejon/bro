@@ -13,6 +13,9 @@
 //   onMutation(fn)                     fn() runs at the FIRST notice after each
 //                                      take — the JS queues its delivery
 //                                      microtask from it
+//   sizeChanged(el, box, w, h, dpr)    whether el's box (0 content, 1 border,
+//                                      2 device pixels) is of another size
+//   boxSizes(el, dpr)                  all its sizes, for a ResizeObserverEntry
 //   onFrame(fn)                        fn() runs once per frame from the frame
 //                                      seam (dom_globals.cpp hostFrame), after
 //                                      rAF and its microtask checkpoint
@@ -55,11 +58,13 @@
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_node.h"
+#include "bronze_host/host_element.h"
 #include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_builder.h"  // ObjectBuilder, argAt, boolAt
 #include "bronze_host/host_node_sweep.h"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 
 #include "dom/document.h"
@@ -368,6 +373,39 @@ Value onMutation(Value, std::span<const Value> a) {
     return ev::undefined();
 }
 
+// The size of the box named by `box` (0 content, 1 border, 2 content in device pixels).
+std::pair<double, double> sizeOf(const ObservedBox& b, int box, double dpr) {
+    if (box == 1) return {b.borderW, b.borderH};
+    if (box == 2) return {std::round(b.contentW * dpr), std::round(b.contentH * dpr)};
+    return {b.contentW, b.contentH};
+}
+
+// sizeChanged(target, box, width, height, dpr): the poll's question, asked of
+// every observed element every frame, so it makes nothing.
+Value sizeChanged(Value, std::span<const Value> a) {
+    HostNodeState* st = hostNodeStateOfValue(argAt(a, 0));
+    if (!st || !st->el || a.size() < 5) return ev::fromBool(false);
+    const auto [w, h] = sizeOf(observedBoxOf(st->el), static_cast<int>(ev::toDouble(a[1])), ev::toDouble(a[4]));
+    return ev::fromBool(w != ev::toDouble(a[2]) || h != ev::toDouble(a[3]));
+}
+
+Value boxSizes(Value, std::span<const Value> a) {
+    HostNodeState* st = hostNodeStateOfValue(argAt(a, 0));
+    const ObservedBox b = st && st->el ? observedBoxOf(st->el) : ObservedBox{};
+    const double dpr = a.size() > 1 ? ev::toDouble(a[1]) : 1.0;
+    const auto [deviceW, deviceH] = sizeOf(b, 2, dpr);
+    ObjectBuilder o;
+    o.set("contentW", ev::fromDouble(b.contentW));
+    o.set("contentH", ev::fromDouble(b.contentH));
+    o.set("borderW", ev::fromDouble(b.borderW));
+    o.set("borderH", ev::fromDouble(b.borderH));
+    o.set("padLeft", ev::fromDouble(b.padLeft));
+    o.set("padTop", ev::fromDouble(b.padTop));
+    o.set("deviceW", ev::fromDouble(deviceW));
+    o.set("deviceH", ev::fromDouble(deviceH));
+    return o.get();
+}
+
 Value onFrame(Value, std::span<const Value> a) {
     Value fn = argAt(a, 0);
     if (!ev::isFunction(fn)) {
@@ -411,6 +449,8 @@ void installObserverHooks() {
     b.def("mutationStamp", 0, mutationStamp);
     b.def("endMutationTurn", 0, endMutationTurn);
     b.def("onMutation", 1, onMutation);
+    b.def("sizeChanged", 5, sizeChanged);
+    b.def("boxSizes", 2, boxSizes);
     b.def("onFrame", 1, onFrame);
     b.def("onReset", 1, onReset);
     // The builder roots the object; registerGlobal and globalValue both

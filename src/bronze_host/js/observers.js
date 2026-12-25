@@ -14,13 +14,16 @@
 //   onMutation(fn)                      fn() runs when the first notice lands
 //                                       after a take — this file queues the
 //                                       delivery microtask from it
+//   sizeChanged(el, box, w, h, dpr)     whether el's box (0 content, 1 border,
+//                                       2 device pixels) is of another size
+//   boxSizes(el, dpr)                   every size of it a resize entry has
 //   onFrame(fn)                         fn() runs once per frame from the
 //                                       host's frame seam, after rAF and its
 //                                       microtask checkpoint — where the
 //                                       resize and intersection passes belong
 //
 // Everything else — which observer wants which record, the old-value rule,
-// the attribute filter, the record batching, the microtask timing, the sizes,
+// the attribute filter, the record batching, the microtask timing,
 // the intersection geometry, the threshold crossings — is here, in the
 // language the web specifies it in.
 //
@@ -364,40 +367,12 @@
 
     const BOX_OPTIONS = ['content-box', 'border-box', 'device-pixel-content-box'];
 
-    function px(v) {
-        const n = parseFloat(v);
-        return n === n ? n : 0;   // NaN -> 0: an unset or non-length value
-    }
 
-    // Every size an entry reports, measured once per target per pass. The
-    // border box is what getBoundingClientRect answers; the content box is
-    // what clientWidth/clientHeight answer in this host (the layout box's
-    // content rect, which is also what contentRect reports); the content
-    // rect's origin is the padding offset inside the border box, as the
-    // spec has it.
-    function measureBoxes(target) {
-        const border = target.getBoundingClientRect();
-        const contentW = target.clientWidth;
-        const contentH = target.clientHeight;
-        const cs = g.getComputedStyle(target);
-        const dpr = g.devicePixelRatio || 1;
-        return {
-            borderW: border.width, borderH: border.height,
-            contentW: contentW, contentH: contentH,
-            padLeft: px(cs.paddingLeft), padTop: px(cs.paddingTop),
-            deviceW: Math.round(contentW * dpr), deviceH: Math.round(contentH * dpr),
-        };
-    }
-
-    function sizeForBox(m, box) {
-        if (box === 'border-box') return [m.borderW, m.borderH];
-        if (box === 'device-pixel-content-box') return [m.deviceW, m.deviceH];
-        return [m.contentW, m.contentH];
-    }
-
-    // The spec's "calculate depth": parentNode hops to the root of the tree.
+    // "Calculate depth": the nodes from here to the root of the tree, this one
+    // too, so that a target taken out of the page is deeper than none and is
+    // told of its size being gone.
     function nodeDepth(node) {
-        let depth = 0;
+        let depth = 1;
         for (let p = node.parentNode; p !== null && p !== undefined; p = p.parentNode) depth++;
         return depth;
     }
@@ -418,19 +393,20 @@
     // reports.
     function gatherActiveResize(depth) {
         const batches = [];
+        const dpr = g.devicePixelRatio || 1;
         let skipped = false;
         for (const observer of activeResizeObservers) {
             const st = roState.get(observer);
             let entries = null;
             let shallowest = Infinity;
             for (const [target, obs] of st.targets) {
-                const m = measureBoxes(target);
-                const size = sizeForBox(m, obs.box);
-                if (size[0] === obs.lastW && size[1] === obs.lastH) continue;
+                // Asked of every target in every frame, and nearly always no.
+                if (!hooks.sizeChanged(target, obs.boxIndex, obs.lastW, obs.lastH, dpr)) continue;
                 const targetDepth = nodeDepth(target);
                 if (targetDepth <= depth) { skipped = true; continue; }
-                obs.lastW = size[0];
-                obs.lastH = size[1];
+                const m = hooks.boxSizes(target, dpr);
+                obs.lastW = obs.boxIndex === 0 ? m.contentW : obs.boxIndex === 1 ? m.borderW : m.deviceW;
+                obs.lastH = obs.boxIndex === 0 ? m.contentH : obs.boxIndex === 1 ? m.borderH : m.deviceH;
                 if (entries === null) entries = [];
                 entries.push(makeResizeEntry(target, m));
                 if (targetDepth < shallowest) shallowest = targetDepth;
@@ -496,7 +472,7 @@
             // initial lastReportedSizes), which is what makes the FIRST pass
             // report a rendered element's current size unprompted — and NOT
             // report an element that is not rendered at all.
-            st.targets.set(target, { box: box, lastW: 0, lastH: 0 });
+            st.targets.set(target, { box: box, boxIndex: BOX_OPTIONS.indexOf(box), lastW: 0, lastH: 0 });
             activeResizeObservers.add(this);
         }
 

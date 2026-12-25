@@ -153,6 +153,13 @@ void scrollElementTo(dom::Element* el, double left, double top, bool smooth);
 // element, the border box otherwise, none for display:none/contents. Same
 // coordinate space as borderBoxOf.
 std::vector<dom::AbsoluteRect> clientRectsOf(dom::Element* el);
+// What a ResizeObserver is told of: the content and border box in the
+// element's own px, whatever it is transformed by, and the content box's
+// place in the padding box. All 0 for what has no box or is an inline one.
+struct ObservedBox {
+    double contentW = 0, contentH = 0, borderW = 0, borderH = 0, padLeft = 0, padTop = 0;
+};
+ObservedBox observedBoxOf(dom::Element* el);
 
 // Install the constraint-validation pattern tester (layout::form_validation)
 // on top of this realm's RegExp. Called once, when the host globals go in.

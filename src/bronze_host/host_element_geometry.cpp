@@ -227,6 +227,46 @@ bool readScrollLeftArg(std::span<const Value> a, double& left) {
 
 }  // namespace
 
+ObservedBox observedBoxOf(dom::Element* el) {
+    ObservedBox out;
+    if (!el->document() || !hostEngine()) return out;
+    hostEngine()->flushLayoutForRead(el->document());
+    if (el->ns() == dom::Element::Namespace::SVG) {
+        dom::AbsoluteRect r;
+        if (layout::svgChildBoundingClientRect(el, r, hostEngine()->renderer())) {
+            out.contentW = out.borderW = r.width;
+            out.contentH = out.borderH = r.height;
+            return out;
+        }
+    }
+    const auto display = [](const dom::Element* e) -> std::string_view {
+        const auto it = e->computedStyle().find("display");
+        return it == e->computedStyle().end() ? std::string_view() : std::string_view(it->second);
+    };
+    const std::string_view own = display(el);
+    // An inline box has no size to observe, but what is replaced has one inline too.
+    static constexpr const char* kReplaced[] = {"CANVAS", "IMG", "VIDEO", "AUDIO", "IFRAME", "APPVIEW", "OBJECT", "EMBED",
+                                                "SVG", "svg", "INPUT", "TEXTAREA", "SELECT", "BUTTON", "METER", "PROGRESS",
+                                                "TERMINAL", "REMOTEVIEW"};
+    if (own == "contents") return out;
+    if ((own.empty() || own == "inline" || own == "ruby") && !el->replacedControl() &&
+        std::none_of(std::begin(kReplaced), std::end(kReplaced), [&](const char* t) { return el->tagName() == t; }))
+        return out;
+    const dom::Element* top = el;
+    for (const dom::Element* e = el; e; top = e, e = e->layoutParent())
+        if (display(e) == "none") return out;
+    if (top != el->document()->documentElement()) return out;
+    const auto& box = el->layoutBox();
+    const double zoom = zoomOf(el);
+    out.contentW = box.contentRect.width / zoom;
+    out.contentH = box.contentRect.height / zoom;
+    out.borderW = box.fullWidth() / zoom;
+    out.borderH = box.fullHeight() / zoom;
+    out.padLeft = box.padding.left / zoom;
+    out.padTop = box.padding.top / zoom;
+    return out;
+}
+
 bool hostIsConnected(dom::Node* node) {
     if (!node) return false;
     dom::Document* doc = node->document();
