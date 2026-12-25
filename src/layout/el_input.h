@@ -110,7 +110,9 @@ public:
     /// arrives and when a script writes `.value`.
     void armChange(dom::Element* el);
     /// Is there an edit to report on this element? True once per edit.
-    bool takeChange(dom::Element* el);
+    // A date that can be read is written out as one; what cannot is given up
+    // for the last one when the field is left (`leaving`), and that is a change.
+    bool takeChange(dom::Element* el, bool leaving = true);
 
     // --- IME composition (see TextComposition in text_undo.h) -------------
     bool isComposing() const { return comp_.active; }
@@ -143,6 +145,9 @@ public:
     // anchor there (`extend` = false); dragging, or a shift-click, moves only
     // the caret end (`extend` = true), leaving the anchor where the press put it.
     void caretToPoint(float px, float py, bool extend);
+    // The press that comes to a date: all of it, so that typing replaces it,
+    // until the pointer is dragged.
+    void selectAllAtPress(float px, float py);
     // Double-click: take the word under the point. Triple-click: selectAll().
     void selectWordAtPoint(float px, float py);
 
@@ -266,6 +271,8 @@ private:
     // caretIndexFromPoint adds it back to undo the shift.
     float scrollX_ = 0.0f;
     bool focused_ = false;
+    bool wholePress_ = false;    // selectAllAtPress, and not dragged since
+    float pressX_ = 0.0f, pressY_ = 0.0f;
     bool pendingCaretScroll_ = false;
     bool dragging_ = false;
     std::optional<bool> drawnAs_;

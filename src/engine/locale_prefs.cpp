@@ -1,6 +1,7 @@
 #include "engine/locale_prefs.h"
 
 #include "engine/settings.h"
+#include "layout/typed_date.h"
 #include "platform/preferred_locales.h"
 
 #include <atomic>
@@ -80,6 +81,7 @@ std::shared_ptr<const ViewerLocale> viewerLocale() {
 }
 
 void setViewerLocale(ViewerLocale locale) {
+    layout::setTypedMonthFirst(locale.data.dateOrder == 'M');
     auto next = std::make_shared<const ViewerLocale>(std::move(locale));
     std::lock_guard<std::mutex> lock(g_mu);
     g_locale = std::move(next);

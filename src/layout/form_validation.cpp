@@ -7,6 +7,7 @@
 #include "dom/element_internals.h"
 #include "layout/control_value.h"
 #include "layout/date_value.h"
+#include "layout/typed_date.h"
 #include "layout/form_control.h"
 
 #include <cmath>
@@ -167,6 +168,10 @@ ValidityReport computeValidity(dom::Element* el, const PatternTester& testPatter
 
 void installValidityForSelectors() {
     dom::setValueSanitizer(&sanitizeValue);
+    dom::setTypedReader([](const dom::Element* el, dom::InputKind kind, std::string text) {
+        const ValueKind k = valueKindOf(el);
+        return isDateKind(k) ? typedDateValue(k, text) : sanitizeValue(el, kind, std::move(text));
+    });
     dom::setFormValidityHook([](dom::Element* el) -> dom::Element::Validity {
         if (!willValidate(el)) return {};
         const ValidityReport r = computeValidity(el);

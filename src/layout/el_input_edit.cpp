@@ -2,12 +2,14 @@
 // movement and hit-testing, selection, and the undo history behind them.
 #include "layout/el_input.h"
 #include "layout/control_text.h"
+#include "layout/date_value.h"
 #include "dom/control_state.h"
 #include "dom/element.h"
 #include "platform/keys.h"
 #include "util/time.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -32,8 +34,17 @@ void ElInput::spliceValue(dom::Element* el, const std::string& value,
     armChange(el);
 }
 
-bool ElInput::takeChange(dom::Element* el) {
+bool ElInput::takeChange(dom::Element* el, bool leaving) {
     if (!el || !isTextType(el)) return false;
+    if (isDateKind(valueKindOf(el)) && dom::wasTyped(el)) {
+        const bool bad = dom::hasBadInput(el);
+        if (!bad || leaving) {
+            dom::setLiveValue(el, bad ? change_.reported() : dom::liveValue(el));
+            sel_.collapseTo(static_cast<int>(dom::editText(el).size()));
+        }
+        // (Its input events said there was no value.)
+        if (bad && leaving) return true;
+    }
     return change_.take(dom::editText(el));
 }
 
@@ -199,7 +210,7 @@ KeyHandleResult ElInput::handleKeyDown(dom::Element* el, int keycode, int mod) {
         // an application that only learns the value when the field is left
         // would sit there having been told and doing nothing. takeChange()
         // moves the baseline, so the blur that eventually follows is silent.
-        r.dispatchChange = takeChange(el);
+        r.dispatchChange = takeChange(el, /*leaving=*/false);
         r.handled = true;
     } else if (keycode == platform::kc::Escape) {
         // Escape does nothing to a text field. A browser leaves the value,
@@ -459,6 +470,11 @@ int ElInput::caretIndexFromPoint(float px, float /*py*/) {
 
 void ElInput::caretToPoint(float px, float py, bool extend) {
     if (!isTextType(nullptr)) return;
+    if (extend && wholePress_) {
+        if (std::hypot(px - pressX_, py - pressY_) < 4.0f) return;
+        sel_.collapseTo(caretIndexFromPoint(pressX_, pressY_));
+    }
+    wholePress_ = false;
     undo_.breakCoalescing();   // mouse caret/selection change ends the run
     int idx = caretIndexFromPoint(px, py);
     if (extend) sel_.caret = idx;   // anchor stays pinned where the drag began
@@ -526,6 +542,13 @@ void ElInput::setSelectionRange(int start, int end, bool backward) {
         if (backward) std::swap(sel_.anchor, sel_.caret);
     }
     ensureCaretVisible();
+}
+
+void ElInput::selectAllAtPress(float px, float py) {
+    selectAll();
+    wholePress_ = true;
+    pressX_ = px;
+    pressY_ = py;
 }
 
 void ElInput::selectAll() {
