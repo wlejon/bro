@@ -169,6 +169,8 @@ target_link_libraries(bro_engine PUBLIC bro_platform bro_render bro_dom bro_layo
 # The source watcher behind the edit loop (source_watcher.cpp) is brokit's
 # FsWatcher, the same one behind fs.watch.
 target_link_libraries(bro_engine PRIVATE brokit_api)
+# brotensor's workers are joined as the engine ends (engine_lifecycle.cpp).
+target_link_libraries(bro_engine PRIVATE brotensor_core)
 bro_pch(bro_engine)
 # The agent view asks the apps' control endpoints for their views (brolink IPC).
 target_link_libraries(bro_engine PRIVATE brolink)

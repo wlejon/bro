@@ -39,7 +39,9 @@ companion alias targets (`bro_video`, `broimage`, `brotensor`, `brosoundml`,
 that tree's `libbro.so`, the one its installed apps run on. Both `helm` and
 `ffmpeg-bro` use `-Dbro_DIR=<bro build>`. On Windows libbro.dll exports only
 bro's C entry points (`src/runtime/bro_entry.h`), so a C++ embedder links the
-static libraries.
+static libraries. One that also runs apps by bro's own command line
+(`bro::runtime::runWindowed`, `src/runtime/runtime_mains.h`) links
+`bro_windowed` with them, as `helm` does.
 
 `BRO_BUILD_EXECUTABLES` defaults OFF when bro is not the top-level project, so
 this does not also produce a `bro.exe` you did not ask for. Pass

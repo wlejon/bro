@@ -18,16 +18,15 @@
 #     maintenance burden for every header in eleven repositories. A Windows
 #     embedder links the static libraries instead (docs/embedding.md).
 
-set(BRO_RUNTIME_SOURCES
-    entry.cpp
-    bro_main.cpp
-    log_echo.cpp
-    headless_main.cpp
-    server_main.cpp
-    app_exe_main.cpp
-)
+# bro's windowed command line (runtime_mains.h: apps, app management, hooks for
+# what a host mounts), as a static library too: an embedder that links the
+# engine's static libraries runs apps through it (helm on Windows).
+add_library(bro_windowed STATIC bro_main.cpp log_echo.cpp)
+target_include_directories(bro_windowed BEFORE PRIVATE "${BRO_FENCE_NO_ENGINE_IMPL}")
+target_include_directories(bro_windowed PUBLIC ${bro_SOURCE_DIR}/src)
+target_link_libraries(bro_windowed PUBLIC bro_engine bro_bronze_host bro_bronze_js bronze::runtime_shared)
 
-add_library(libbro SHARED ${BRO_RUNTIME_SOURCES})
+add_library(libbro SHARED entry.cpp headless_main.cpp server_main.cpp app_exe_main.cpp)
 set_target_properties(libbro PROPERTIES
     OUTPUT_NAME bro
     PREFIX lib
@@ -60,7 +59,8 @@ bro_move_aside_before_link(libbro)
 # only what the entry points reach.
 set(_bro_engine_archives
     bro_util bro_platform bro_bidi bro_render bro_dom bro_layout
-    bro_canvas bro_webgl bro_webgpu bro_wgsl bro_wgsl_spirv bro_audio_inference bro_engine bro_bronze_host bro_bronze_js)
+    bro_canvas bro_webgl bro_webgpu bro_wgsl bro_wgsl_spirv bro_audio_inference bro_engine bro_bronze_host bro_bronze_js
+    bro_windowed)
 set(_bro_optional_core_archives
     bro_tile bro_tilecache brotable bro_terminal bro_a11y bro_compositor bro_dynamics bro_scene
     bro_video bro_eye bro_avif bro_pdf_read bro_pdf_write bro_pdf_edit bro_pdf_check
