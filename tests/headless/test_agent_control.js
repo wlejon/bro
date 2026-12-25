@@ -49,6 +49,8 @@ assert(rects.length === 1, 'rect finds one match');
 assert(Math.abs(rects[0].x - 100) < 0.5 && Math.abs(rects[0].y - 50) < 0.5, 'rect is the element box');
 assert(Math.abs(rects[0].width - 200) < 0.5 && Math.abs(rects[0].height - 80) < 0.5, 'rect has its size');
 assert(!run('rect', '#nothing-here').ok, 'rect with no match fails');
+var where = '#' + (box.parentNode.id || (box.parentNode.id = 'ctl-parent'));
+assert(JSON.parse(ok('rect', where, '#ctl-target')).length === 1, 'a selector of several words');
 
 // ── click by selector: the element's centre ─────────────────────────────────
 
@@ -63,6 +65,10 @@ assert(Math.abs(clicked.pointer.x - 200) < 1, 'the reply reports where the point
 // ── click by coordinates, and a double click ────────────────────────────────
 
 clicks = [];
+ok('click', where, '#ctl-target');
+assert(clicks.pop().x === 200, 'a click on a selector of several words is on what all of them name');
+assert(!run('click', where, '#nothing-here').ok, 'and on nothing when nothing has that name');
+assert(!run('click', '150', '60', '70').ok, 'a third number is not dropped');
 ok('click', '150,60');
 assert(clicks.length === 1 && Math.abs(clicks[0].x - 150) < 1 && Math.abs(clicks[0].y - 60) < 1,
        'click at x,y: ' + JSON.stringify(clicks));

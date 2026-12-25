@@ -31,7 +31,8 @@ std::vector<std::pair<dom::Element*, ControlRect>> controlQueryRects(Engine& eng
 /// Where an input command aims: "x,y", or two numbers, in CSS px; or a
 /// selector, which aims at the centre of the first match that has a box.
 /// `args` are the command's positional arguments from `index`; `used` says
-/// how many the target took.
+/// how many the target took. Without `used` it is the command's last, and all
+/// that is left is its selector's words.
 bool controlResolvePoint(Engine& engine, const std::vector<std::string>& args, size_t index, float& x, float& y,
                          size_t* used, std::string* why);
 

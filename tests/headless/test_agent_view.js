@@ -45,7 +45,7 @@ document.body.innerHTML =
     '<form aria-label="Account">' +
     '  <label for="user">User name</label><input id="user" value="ada">' +
     '  <label><input type="checkbox" id="remember" checked> Remember me</label>' +
-    '  <select id="theme"><option>Light</option><option selected>Dark</option></select>' +
+    '  <label for="theme">Theme</label><select id="theme"><option>Light</option><option selected>Dark</option></select>' +
     '  <button id="save" type="button">Save</button>' +
     '  <button id="off" type="button" disabled>Delete</button>' +
     '</form>' +
@@ -80,7 +80,7 @@ assert(/ heading "Settings"$/m.test(v1), 'a heading');
 assert(/ form "Account"$/m.test(v1), 'a named form is a group line');
 assert(/ textbox "User name" ="ada"$/m.test(v1), 'a field: its label as name, its value');
 assert(/ checkbox\* "Remember me"$/m.test(v1), 'a checked checkbox, named by its wrapping label');
-assert(/ combobox "\w*" ="Dark"$/m.test(v1) || / combobox ="Dark"$/m.test(v1), 'a select shows its selection');
+assert(/ combobox "Theme" ="Dark"$/m.test(v1), 'a select: its label as name, its selection');
 assert(/ button "Save"$/m.test(v1), 'a button');
 assert(/ button! "Delete"$/m.test(v1), 'a disabled button is flagged !');
 assert(/ text "Changes apply at once."$/m.test(v1), 'inline text is one line');

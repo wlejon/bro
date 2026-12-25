@@ -410,8 +410,9 @@ struct ViewWalk {
             if (role == "clickable" && b.interactive) return children(depth);  // a delegating container
             if (b.interactive) {
                 // An item holding controls (an option with a delete button).
-                std::string name = el->hasAttribute("aria-label") ? dom::collapseWhitespace(el->getAttribute("aria-label"))
-                                                                    : ownText(el);
+                // A select holds its options, and is named by its label.
+                const bool named = tag == "select" || el->hasAttribute("aria-label") || el->hasAttribute("aria-labelledby");
+                std::string name = named ? dom::accessibleName(el, doc, shownRole) : ownText(el);
                 if (shown && admit(depth)) {
                     emit(el, depth, shownRole, std::move(name), r);
                     return children(depth + 1);
