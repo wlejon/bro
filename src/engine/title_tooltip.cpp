@@ -44,6 +44,8 @@ std::vector<std::string> wrapLines(render::Renderer* r, const std::string& text,
 }  // namespace
 
 bool TitleTooltip::update(const std::string& title, uint32_t owner, float x, float y, double nowMs) {
+    const bool pressed = pressed_;
+    pressed_ = false;
     if (title.empty() || owner != owner_ || title != text_) {
         // Another element (or none, or its title changed): start over.
         const bool was = shown_;
@@ -51,11 +53,12 @@ bool TitleTooltip::update(const std::string& title, uint32_t owner, float x, flo
         owner_ = title.empty() ? 0 : owner;
         since_ = nowMs;
         shown_ = false;
-        suppressed_ = false;
+        suppressed_ = pressed && !title.empty();
         x_ = x;
         y_ = y;
         return was;
     }
+    suppressed_ = suppressed_ || pressed;
     if (shown_ || suppressed_) return false;
     // It shows where the pointer is once the delay is up.
     x_ = x;
@@ -70,6 +73,11 @@ bool TitleTooltip::dismiss() {
     shown_ = false;
     suppressed_ = !text_.empty();
     return was;
+}
+
+bool TitleTooltip::press() {
+    pressed_ = true;
+    return dismiss();
 }
 
 void TitleTooltip::draw(render::Renderer* r, float viewW, float viewH) const {

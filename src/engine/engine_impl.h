@@ -512,6 +512,7 @@ struct Engine::Impl {
     bool absorbLayerScroll(dom::Element* e, float scrollLeft, float scrollTop);
     void tickTitleTooltip();
     void dismissTitleTooltip();
+    void pressTitleTooltip();
     double titleTooltipDueInMs() const;
     dom::Element* restedOn();
     void tickInterest();
