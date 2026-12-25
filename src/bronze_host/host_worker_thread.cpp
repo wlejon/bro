@@ -347,7 +347,7 @@ void WorkerInstance::threadFunc() {
             brokit::api::addFetchPrefixMount(prefix, target);
         }
     }
-    const std::string& workerBase = !basePath_.empty() ? basePath_ : (eng ? eng->appDir() : basePath_);
+    const std::string& workerBase = !basePath_.empty() ? basePath_ : (eng ? eng->appFolder() : basePath_);
     if (!workerBase.empty()) {
         brokit::api::addFsBasePath(workerBase);
         brokit::api::addFetchBasePath(workerBase);

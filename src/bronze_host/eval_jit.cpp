@@ -740,7 +740,7 @@ std::filesystem::path resolveReloadModulePath(engine::Engine& engine, const std:
             candidate = std::move(p);
         } else {
             const std::string& base =
-                (comp && !comp->basePath.empty()) ? comp->basePath : engine.appDir();
+                (comp && !comp->basePath.empty()) ? comp->basePath : engine.appFolder();
             candidate = base.empty() ? p : fs::path(std::u8string(base.begin(), base.end())) / p;
         }
     }

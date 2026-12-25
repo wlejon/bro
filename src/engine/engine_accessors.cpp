@@ -129,6 +129,7 @@ bool Engine::clickThrough() const { return impl_->clickThrough_.enabled; }
 const std::vector<platform::WindowRect>& Engine::inputRegion() const { return impl_->clickThrough_.inputRegion; }
 
 const std::string& Engine::appDir() const { return impl_->appDir_; }
+const std::string& Engine::appFolder() const { return impl_->appFolder_; }
 const std::string& Engine::aotDir() const { return impl_->aotDir_; }
 bool Engine::aotRequired() const { return impl_->aotRequired_; }
 const std::string& Engine::aotBuildDir() const { return impl_->aotBuildDir_; }

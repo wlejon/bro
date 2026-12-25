@@ -419,7 +419,7 @@ void installWorkerGlobals(engine::Engine& engine) {
         // its app's script, not one from the page's folder.
         const Compartment* comp = currentCompartment();
         WorkerMaker m;
-        m.base = comp && !comp->basePath.empty() ? comp->basePath : engine.appDir();
+        m.base = comp && !comp->basePath.empty() ? comp->basePath : engine.appFolder();
         if (m.base.empty()) m.base = ".";
         m.folder = m.base;
         m.appDir = comp && comp->kind == CompartmentKind::AppView && !comp->appDir.empty() ? comp->appDir

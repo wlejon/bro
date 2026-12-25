@@ -66,7 +66,7 @@ std::string pageBase() {
     const Compartment* comp = currentCompartment();
     if (comp && !comp->basePath.empty()) return comp->basePath;
     const engine::Engine* engine = hostEngine();
-    return engine && !engine->appDir().empty() ? engine->appDir() : std::string(".");
+    return engine && !engine->appFolder().empty() ? engine->appFolder() : std::string(".");
 }
 
 bronze::embed::CallResult evalInWorklet(const std::string& code, const std::string& file, bool inlineSource) {

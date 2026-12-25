@@ -263,6 +263,15 @@ void Engine::Impl::construct(const EngineConfig& config) {
     aotBuildDir_ = config.aotBuildDir;
     server_.script = config.serverScript;
     appDir_ = config.appDir;
+    appFolder_ = appDir_;
+    {
+        const std::filesystem::path app(std::u8string(appDir_.begin(), appDir_.end()));
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(app, ec)) {
+            const std::u8string folder = app.has_parent_path() ? app.parent_path().u8string() : std::u8string(u8".");
+            appFolder_.assign(folder.begin(), folder.end());
+        }
+    }
     util::setAppUrlRoot(appDir_);
     titleOverride_ = config.title;
     fallbackTitle_ = initialWindowTitle(config);
