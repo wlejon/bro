@@ -287,6 +287,10 @@ Bounds boxOf(const Body& b) {
     // Where a ball, a tube or a spline is furthest out within a face.
     std::vector<std::vector<uint32_t>> of(b.faces.size());
     for (uint32_t t = 0; t < b.tri.size(); ++t) of[b.of[t]].push_back(t);
+    // Asked only of a point that the box does not hold yet: most rounded edges have
+    // theirs inside it, and to look through a face for a point is slow.
+    const auto holds = [&](V3 p, V3 w) { return dot(p, w) >= dot(r.lo, w) && dot(p, w) <= dot(r.hi, w); };
+    const auto held = [&](V3 p) { return holds(p, ways[0]) && holds(p, ways[1]) && holds(p, ways[2]); };
     const auto within = [&](uint32_t f, V3 p) {
         const V3 n = b.faces[f].s->normal(p);
         for (const uint32_t t : of[f]) {
@@ -306,11 +310,11 @@ Bounds boxOf(const Body& b) {
             for (const double sign : {1.0, -1.0}) {
                 const V3 e = w * sign, side = e - s.f.z * dot(e, s.f.z);
                 if (s.kind == SurfaceKind::Sphere) {
-                    if (within(f, s.f.o + e * s.r)) r.add(s.f.o + e * s.r);
+                    if (!held(s.f.o + e * s.r) && within(f, s.f.o + e * s.r)) r.add(s.f.o + e * s.r);
                 } else if (len(side) > 1e-6) {
                     const V3 p = s.f.o + norm(side) * s.r + e * s.r2;
-                    if (within(f, p)) r.add(p);
-                } else {
+                    if (!held(p) && within(f, p)) r.add(p);
+                } else if (!holds(s.f.o + e * s.r2, w)) {
                     for (const uint32_t t : of[f]) {
                         const V3 l = s.f.local(b.x[b.tri[t][0]]), p = s.f.o + norm(s.f.dir(l.x, l.y)) * s.r + e * s.r2;
                         if (!within(f, p)) continue;
