@@ -684,6 +684,18 @@ std::optional<float> resumeAt(const Flow& flow, float cut) {
     return std::max(cut, next);
 }
 
+// The forced break that comes from `at` on before anything begins or ends.
+const Flow::Break* breakNext(const Flow& flow, float at, float to) {
+    const auto next = std::find_if(flow.breaks.begin(), flow.breaks.end(), [&](const Flow::Break& b) { return b.cut >= at - kEps; });
+    if (next == flow.breaks.end() || next->cut >= to - kEps) return nullptr;
+    for (const auto* list : {&flow.lines, &flow.boxes})
+        for (const Flow::Span& s : *list) {
+            if (s.top >= next->cut - kEps) break;
+            if (s.top >= at - kEps || (s.bottom > at + kEps && s.bottom <= next->cut + kEps)) return nullptr;
+        }
+    return &*next;
+}
+
 } // namespace
 
 bool Flow::hasContent(float from, float to) const {
@@ -818,6 +830,8 @@ PageEnd cutPage(const Flow& flow, float at, float to, Side side, float above, fl
             } else {
                 end = cutAt(flow, at, at + room, full);
                 out.next = resumeAt(flow, end);
+                // With only the ground of what goes on after it left before a forced break, the page after begins at that.
+                if (const Flow::Break* b = out.next ? breakNext(flow, *out.next, to) : nullptr) out = {b->start, b->side, true};
             }
         };
         const auto open = [&](const Flow::Table& t) {
