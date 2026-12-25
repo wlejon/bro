@@ -95,6 +95,8 @@ to_win_path() {
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+# A shell that a test opens is no login over ssh, which profiles greet with menus and with the sessions of the user.
+unset SSH_CONNECTION SSH_CLIENT SSH_TTY
 export BRO_PROJECT_ROOT="$PROJECT_DIR"
 
 # Scenes start with the bounce light off (a test of it turns it on): relit

@@ -240,7 +240,7 @@ function boxHit(material, size, mass) {
     const m = bro.ear.measure(c);
     return { lufs: m.loudness == null ? -99 : m.loudness, peak: 20 * Math.log10(pk + 1e-12) };
 }
-for (const [material, density] of [['stone', 2700], ['steel', 7850], ['glass', 2500], ['wood', 700]]) {
+for (const [material, density] of [['stone', 2650], ['concrete', 2400], ['steel', 7850], ['glass', 2500], ['wood', 700]]) {
     for (const size of [0.1, 1.0]) {
         const st = boxHit(material, size, 0);
         for (const factor of [0.03, 1]) {
@@ -250,6 +250,26 @@ for (const [material, density] of [['stone', 2700], ['steel', 7850], ['glass', 2
                 'about as loud moving as static (dLUFS ' + dL.toFixed(1) + ', dPeak ' + dP.toFixed(1) + ')');
         }
     }
+}
+
+// 8. Multi-event explicit-simTime continuous slide & splintering wood fracture after clock advance
+{
+    bro.audio.startCapture();
+    const em = bro.audio.createEmitter({ material: 'wood', size: 0.5, mass: 3.0, shape: 'box', position: [0, 1.5, 0] });
+    em.excite('slide', 0.9, { simTime: 0.03 });
+    em.excite('slide', 1.1, { simTime: 0.30 });
+    em.excite('slide', 0.0, { simTime: 0.65 });
+    const capSlide = bro.audio.stopCapture();
+    em.destroy();
+    const clipSlide = bro.audio.renderReplay(capSlide, { duration: 0.85, sampleRate: 48000 });
+    const mSlide = bro.ear.measure(clipSlide);
+    assert(mSlide.rmsDb > -65 && mSlide.centroidHz > 400 && mSlide.tonality > 0.05 && mSlide.tonality < 0.80,
+        'explicit-simTime wood slide must render audible resonant friction (rms=' + mSlide.rmsDb +
+        ', centroid=' + mSlide.centroidHz + ', tonality=' + mSlide.tonality + ')');
+
+    const mWoodFrac = measureExcite('wood', 'fracture', 1.0, 0.6);
+    assert(mWoodFrac.tonality > 0.04 && mWoodFrac.tonality < 0.65,
+        'wood fracture must combine splinter modal snaps with broadband crackle, tonality=' + mWoodFrac.tonality);
 }
 
 console.log('PASS: test_physical_materials');

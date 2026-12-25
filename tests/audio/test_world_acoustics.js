@@ -51,6 +51,61 @@ console.log('early reflection window RMS:', JSON.stringify({ dryTail, reflTail }
 assert(reflTail > dryTail * 4.0 && reflTail > 0.01,
        `early reflection taps produced clear delayed arrival energy (refl=${reflTail.toFixed(4)} vs dry=${dryTail.toFixed(4)})`);
 
+// Lateral ±45 deg HRTF sources sent through Bus FDN Reverb + binaural early reflections preserve lateral azimuth.
+{
+    const prevModel = ctx.getSpatialPanningModel();
+    ctx.setSpatialPanningModel('HRTF');
+    ctx.setListenerPosition(0, 0, 0);
+    ctx.setListenerOrientation(0, 0, -1, 0, 1, 0);
+    const burstBuf = ctx.createBuffer(1, sr, sr);
+    const burstCh = burstBuf.getChannelData(0);
+    let rng = 0x12345678;
+    for (let i = 0; i < Math.floor(sr * 0.040); i++) {
+        rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
+        burstCh[i] = ((rng / 2147483648.0) - 1.0) * Math.exp(-i / (sr * 0.008));
+    }
+    const burstClip = ctx.createClip(burstBuf);
+    const revBus = ctx.createBus();
+    ctx.setBusReverbEnabled(revBus, true);
+    ctx.setBusReverbRoomSize(revBus, 0.84);
+    ctx.setBusReverbDamping(revBus, 0.40);
+    ctx.setBusReverbMix(revBus, 1.0);
+
+    function measureRoomSide(sign, withRoom) {
+        ctx.startRecording({ channels: 2, seconds: 0.45 });
+        const pb = ctx.playClip(burstClip, 0.9, false);
+        ctx.setPlaybackSpatialEnabled(pb, true);
+        ctx.setPlaybackSpatialPosition(pb, sign * 2.5, 0.0, -2.5);
+        ctx.setPlaybackSpatialPropagationDelay(pb, true);
+        if (withRoom) {
+            ctx.setPlaybackSend(pb, revBus, 0.55);
+            ctx.setPlaybackEarlyReflections(pb, [
+                { delaySeconds: 0.016, gainL: sign > 0 ? 0.018 : 0.065, gainR: sign > 0 ? 0.065 : 0.018, lpCoeff: 0.32 },
+                { delaySeconds: 0.024, gainL: sign > 0 ? 0.015 : 0.052, gainR: sign > 0 ? 0.052 : 0.015, lpCoeff: 0.40 },
+                { delaySeconds: 0.041, gainL: sign > 0 ? 0.024 : 0.010, gainR: sign > 0 ? 0.010 : 0.024, lpCoeff: 0.58 },
+            ]);
+        }
+        const blocks = Math.ceil((sr * 0.40) / 128);
+        for (let b = 0; b < blocks; b++) ctx.renderBlock(128);
+        ctx.stopClip(pb);
+        return bro.ear.spatial({ samples: ctx.stopRecording(), sampleRate: sr, channels: 2 });
+    }
+
+    const spDry = measureRoomSide(1, false);
+    const spRight = measureRoomSide(1, true);
+    const spLeft = measureRoomSide(-1, true);
+    ctx.setSpatialPanningModel(prevModel);
+    console.log('binaural FDN room spatial:', JSON.stringify({
+        dryRight: { azimuthDeg: spDry.azimuthDeg, iacc: spDry.iacc },
+        right: { azimuthDeg: spRight.azimuthDeg, iacc: spRight.iacc },
+        left: { azimuthDeg: spLeft.azimuthDeg, iacc: spLeft.iacc },
+    }));
+    assert(spRight.azimuthDeg > 35.0, 'stereo FDN reverb preserves +45 deg lateral azimuth, got ' + spRight.azimuthDeg);
+    assert(spLeft.azimuthDeg < -35.0, 'stereo FDN reverb preserves -45 deg lateral azimuth, got ' + spLeft.azimuthDeg);
+    assert(spRight.iacc < spDry.iacc - 0.05 && spLeft.iacc < spDry.iacc - 0.05,
+           'binaural FDN room reflections diffuse interaural coherence, got ' + spRight.iacc + ' vs dry ' + spDry.iacc);
+}
+
 bro.audio.setAcoustics({ enabled: true, rayBudget: 128, reflectionGain: 1.0, reverbGain: 1.0 });
 bro.audio.setListener([0, 2, 0], [0, 0, -1], [0, 1, 0]);
 

@@ -47,6 +47,7 @@ struct AudioMaterialDesc {
     float crackleRateHz = 85.0f;    // fracture micro-event impulse rate (Hz)
     float youngPa = 3.0e10f;        // Young's modulus: with a body's mass and size, how long a strike's contact lasts
     float yieldPa = 0.0f;           // contact pressure past which the material crushes or flows (0 = stays elastic)
+    float lossFactor = 0.0f;        // structural loss factor eta (t60 = 2.2 / (eta * f)); 0 uses modeDecays directly
     float stopWeight = 0.0f;        // share of the sound a moving body makes by stopping (the contact force's change)
     std::array<float, kMaterialModeCount> modeRatios = {1.0f, 1.58f, 2.31f, 3.12f, 4.08f, 5.21f, 6.48f, 7.85f};
     std::array<float, kMaterialModeCount> modeDecays = {0.22f, 0.16f, 0.11f, 0.08f, 0.055f, 0.035f, 0.024f, 0.016f};
