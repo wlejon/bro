@@ -211,8 +211,11 @@ private:
 
     static Picture pictureOf(const Pixels& px, const IRect& r) {
         Picture out(r.intersect(px.at));
-        for (int y = out.at.top; y < out.at.bottom; ++y)
-            for (int x = out.at.left; x < out.at.right; ++x) out.row(y)[x - out.at.left] = load(px.pixel(x, y));
+        eachRow(out.at, 1, [&](int y) {
+            const uint8_t* from = px.pixel(out.at.left, y);
+            Px* row = out.row(y);
+            for (int k = 0; k < out.at.width(); ++k) row[k] = load(from + 4 * k);
+        });
         return out;
     }
 
@@ -226,8 +229,9 @@ private:
             const IRect seen = op.space.map(op.filter->needs(back.map(Rect::of(op.bounds)), 1 / std::max(op.space.meanScale(), 1e-3f)))
                                    .roundOut();
             const Picture made = runFilter(*op.filter, pictureOf(to(), seen), op.space, op.bounds);
-            for (int y = op.bounds.top; y < op.bounds.bottom; ++y)
+            eachRow(op.bounds, 2, [&](int y) {
                 for (int x = op.bounds.left; x < op.bounds.right; ++x) store(t.px.pixel(x, y), made.get(x, y));
+            });
         }
         targets_.push_back(std::move(t));
     }
