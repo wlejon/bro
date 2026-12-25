@@ -71,6 +71,10 @@ set(_bro_optional_core_archives
 if(BRO_SHARED_PACKS OR WIN32)
     list(APPEND _bro_optional_core_archives brotensor_cpu brotensor_vulkan brotensor_cuda brotensor_metal)
 endif()
+# What a sidecar pack alone uses of broaudio (net: calls' playout).
+if(BRO_SHARED_PACKS)
+    list(APPEND _bro_optional_core_archives broaudio)
+endif()
 if(NOT BRO_SHARED_PACKS)
     list(APPEND _bro_optional_core_archives bro_net bro_steam brosoundml brolm)
 endif()

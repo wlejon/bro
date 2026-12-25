@@ -83,6 +83,10 @@
     {
       "file": "multi-repo-workflow.md",
       "desc": "Working across bro and its sibling repos"
+    },
+    {
+      "file": "devtools-protocol.md",
+      "desc": "`bro --remote-debugging-port=N <app>` serves the Chrome DevTools Protocol (CDP), so Puppeteer, Playwright and other CDP clients can drive a "
     }
   ],
   "apiGroups": [
@@ -142,12 +146,28 @@
           "desc": "VideoEncoder, GifEncoder, and bro.media (peaks, thumbnails, probe, tags)"
         },
         {
+          "file": "media-devices-api.js",
+          "desc": "navigator.mediaDevices: microphones and outputs, getUserMedia, echo cancellation, levels, setSinkId"
+        },
+        {
           "file": "media-recorder-api.js",
           "desc": "MediaRecorder, MediaStream and its tracks, captureStream() of canvases and media elements"
         },
         {
           "file": "media-source-api.js",
           "desc": "MediaSource and SourceBuffer: WebM and fragmented MP4 in pieces, for a <video> or <audio> to play"
+        },
+        {
+          "file": "media-tracks-api.js",
+          "desc": "audioTracks and videoTracks: which sound and which pictures of a file or a MediaSource play"
+        },
+        {
+          "file": "media-capabilities-api.js",
+          "desc": "navigator.mediaCapabilities: what plays smoothly here, and getVideoPlaybackQuality(), the pictures dropped"
+        },
+        {
+          "file": "text-track-api.js",
+          "desc": "Text tracks: subtitles and captions over a video, <track>, WebVTT and SRT, VTTCue, ::cue"
         },
         {
           "file": "webcodecs-api.js",
@@ -191,7 +211,27 @@
         },
         {
           "file": "pointer-api.js",
-          "desc": "Pointer + Touch Events: capture, compat synthesis"
+          "desc": "Pointer + Touch Events: capture, compat synthesis, pointer lock"
+        },
+        {
+          "file": "fullscreen-api.js",
+          "desc": "requestFullscreen: one element over the whole screen, :fullscreen"
+        },
+        {
+          "file": "presence-api.js",
+          "desc": "Wake lock, IdleDetector, the app badge, screen.orientation, navigator.permissions"
+        },
+        {
+          "file": "cookies-api.js",
+          "desc": "document.cookie and cookieStore"
+        },
+        {
+          "file": "broadcast-channel-api.js",
+          "desc": "BroadcastChannel: one message to every page and worker of the app"
+        },
+        {
+          "file": "devices-api.js",
+          "desc": "Serial ports, HID, MIDI and Bluetooth LE devices, and loopbacks a program makes (bro.devices)"
         },
         {
           "file": "gamepad-api.js",
@@ -204,6 +244,14 @@
         {
           "file": "locale-api.js",
           "desc": "bro.locale: the viewer's language, region, clock, units; Intl's default"
+        },
+        {
+          "file": "pdf-api.js",
+          "desc": "bro.pdf.print and window.print: a page or an element to a PDF, with real text and vector shapes; bro.pdf.validate: a PDF held to PDF/A-2 and PDF/UA-1, clause by clause"
+        },
+        {
+          "file": "pdf-read-api.js",
+          "desc": "bro.pdf.open: what a PDF says (text, tables, search, fields) and its pages drawn; forms filled, annotations, redaction, pages arranged and joined, saved; bro.pdf.view shows one"
         },
         {
           "file": "abort-api.js",
@@ -226,6 +274,26 @@
           "desc": "customElements: custom element registry and lifecycle"
         },
         {
+          "file": "form-controls-api.js",
+          "desc": "Date, month, week and time inputs and their pickers, showPicker, folders in a file input, labels"
+        },
+        {
+          "file": "scheduler-api.js",
+          "desc": "scheduler.postTask and yield, TaskController priorities, isInputPending"
+        },
+        {
+          "file": "performance-api.js",
+          "desc": "performance marks and measures, PerformanceObserver and what the engine measures of a page"
+        },
+        {
+          "file": "speech-synthesis-api.js",
+          "desc": "speechSynthesis: speak with the operating system's voices"
+        },
+        {
+          "file": "trusted-types-api.js",
+          "desc": "trustedTypes: policies for the strings that become markup or code"
+        },
+        {
           "file": "cssom-api.js",
           "desc": "CSSOM: document.styleSheets, CSSStyleSheet, adoptedStyleSheets, rules"
         },
@@ -235,7 +303,15 @@
         },
         {
           "file": "geometry-api.js",
-          "desc": "DOMRect, DOMPoint, DOMMatrix, DOMQuad, and SVG matrix helpers"
+          "desc": "DOMRect, DOMPoint, DOMMatrix, DOMQuad"
+        },
+        {
+          "file": "svg-api.js",
+          "desc": "SVG: animation (SMIL), the SVG DOM, geometry and text methods"
+        },
+        {
+          "file": "lottie-api.js",
+          "desc": "bro.lottie: Lottie animations (JSON and .lottie) played on a canvas, in an element or as <bro-lottie>"
         },
         {
           "file": "events-api.js",
@@ -311,6 +387,10 @@
           "desc": "bro.mesh I/O: loaders/savers, Draco, splats, isosurface, PolyMesh"
         },
         {
+          "file": "mesh-tetrahedra-api.js",
+          "desc": "bro.mesh.tetrahedra: a closed surface filled with tetrahedra, for finite elements"
+        },
+        {
           "file": "mesh-plants-api.js",
           "desc": "bro.mesh procedural: sweeps, leaf cards, branch trees, LSystem"
         },
@@ -378,6 +458,10 @@
         {
           "file": "audio-output-api.js",
           "desc": "bro.audio.output: the listener's output stage, what an app lets apply, meters, spectra, curve responses"
+        },
+        {
+          "file": "score-api.js",
+          "desc": "bro.score: written music, MusicXML, MIDI, ABC, theory, performance, instruments, sheet music"
         },
         {
           "file": "ear-api.js",
@@ -587,6 +671,62 @@
           "desc": "bro.table: off-heap columnar store, zero-copy views, and JIT query engine"
         },
         {
+          "file": "zip-api.js",
+          "desc": "bro.zip: zip, tar and gzip archives, read and written, whole or in pieces"
+        },
+        {
+          "file": "sheet-api.js",
+          "desc": "bro.sheet: Excel workbooks (xlsx) and CSV: cells, styles, formulas calculated, charts, tables"
+        },
+        {
+          "file": "sheet-data-api.js",
+          "desc": "bro.sheet: pivot tables, chart values, conditional formats, validation, explaining and checking formulas"
+        },
+        {
+          "file": "sheet-edit-api.js",
+          "desc": "bro.sheet: rows and columns put in and taken out, charts moved, undo by mark and rewind, evaluating a formula, conditional formats as drawn"
+        },
+        {
+          "file": "office-formats-api.js",
+          "desc": "ods, xls, odt, rtf, epub, doc, eml, msg, Markdown, odp and ppt through bro.sheet, bro.doc and bro.slides; documents to PDF"
+        },
+        {
+          "file": "doc-api.js",
+          "desc": "bro.doc: Word documents (docx), from and to blocks and HTML"
+        },
+        {
+          "file": "slides-api.js",
+          "desc": "bro.slides: PowerPoint presentations (pptx): text, pictures, shapes, tables, charts, notes, builds, transitions, templates"
+        },
+        {
+          "file": "geo-api.js",
+          "desc": "bro.geo: maps and places: map files, geometry, projections, labels, tilesets, a map view"
+        },
+        {
+          "file": "geo-raster-api.js",
+          "desc": "bro.geo rasters: elevation and satellite GeoTIFF, warp, map algebra, hillshade, viewshed, watersheds, terrain meshes"
+        },
+        {
+          "file": "geo-net-api.js",
+          "desc": "bro.geo networks: OpenStreetMap, routes, travel times, isochrones, matching GPS tracks, delivery rounds, NMEA"
+        },
+        {
+          "file": "geo-map-api.js",
+          "desc": "bro.geo.map: a finished map to canvas, SVG and PDF; buffers and polygons on the whole globe, dated datums, tileset writing"
+        },
+        {
+          "file": "geo-mesh-api.js",
+          "desc": "bro.geo.triangulate: triangles between given edges, and meshes of good ones (Ruppert)"
+        },
+        {
+          "file": "linalg-api.js",
+          "desc": "bro.linalg: matrices in double precision, dense and sparse: solving, least squares, eigenvalues, SVD, iterative solvers"
+        },
+        {
+          "file": "cad-api.js",
+          "desc": "bro.cad: exact solids and sketches for real parts: features, measures, checks, drawings, STEP, STL, 3MF, DXF, slicing"
+        },
+        {
           "file": "solve-api.js",
           "desc": "bro.solve / bro.prove / bro.fuzz: int32 SMT solver and static verification"
         },
@@ -704,10 +844,6 @@
     {
       "heading": "Other APIs",
       "items": [
-        {
-          "file": "scheduler-api.js",
-          "desc": "scheduler - Prioritized Task Scheduling"
-        },
         {
           "file": "timeline-api.js",
           "desc": "bro.timeline - Content-Addressed, Forkable Live World & App Engine"

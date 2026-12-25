@@ -119,6 +119,9 @@
                 throw new TypeError(`IdleDetector.start: threshold is at least ${LEAST} ms`);
             }
             if (this.#timer) throw domError('InvalidStateError', 'IdleDetector.start: it is running');
+            if (!native.tellsIdle()) {
+                throw domError('NotSupportedError', 'IdleDetector.start: this window system does not say when its user last did something');
+            }
             const signal = o.signal;
             if (signal !== undefined) {
                 if (!(signal instanceof g.AbortSignal)) throw new TypeError('IdleDetector.start: signal is not an AbortSignal');
@@ -165,7 +168,6 @@
         watching = false;
     });
 
-    Object.assign(g, { WakeLock, WakeLockSentinel });
-    if (native.tellsIdle) g.IdleDetector = IdleDetector;
+    Object.assign(g, { WakeLock, WakeLockSentinel, IdleDetector });
     Object.defineProperty(g.navigator, 'wakeLock', { value: wakeLock, writable: true, enumerable: true, configurable: true });
 })();

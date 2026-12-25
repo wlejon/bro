@@ -9,10 +9,6 @@
 
 namespace bro::bronze_host {
 
-// Whether the window system says when the user last did something: where it
-// does not, there is no IdleDetector. (Headless has a user the test says.)
-bool canTellUserIdle();
-
 struct PretendUser {
     double idleMs = 0;
     bool locked = false;

@@ -566,8 +566,10 @@
     async function fetchTrack(t) {
         if (!t.src) return null;
         const url = M.trackUrl(t.element);
-        const response = await g.fetch(url);
-        if (!response.ok) return null;
+        let response = await g.fetch(url).catch(() => null);
+        // A path from the root is the app's, or as in a <video>'s src the disk's.
+        if (!(response && response.ok) && /^\/(?!\/)/.test(t.src)) response = await g.fetch('file://' + encodeURI(t.src));
+        if (!response || !response.ok) return null;
         const text = await response.text();
         const vtt = M.vtt.parse(text);
         if (vtt) return vtt;

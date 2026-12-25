@@ -11,7 +11,8 @@
  * Where each is:
  *   - Wake lock: Windows, macOS and Wayland. (A fullscreen window keeps its
  *     display on without one.)
- *   - IdleDetector: Windows and macOS. Elsewhere the name is not defined.
+ *   - IdleDetector: Windows and macOS. Elsewhere start() is refused with a
+ *     NotSupportedError.
  *   - Badge: Windows (over the taskbar button) and macOS (the Dock icon).
  *     Elsewhere the two functions are not there.
  *

@@ -71,6 +71,15 @@ void eachMidiMessage(const Bytes& bytes, Each each) {
             message = Bytes();
         }
         message.push_back(b);
+        // Whole: handed on now, before a clock tick that comes after it.
+        const uint8_t status = message[0];
+        const bool twoBytes = (status >= 0xC0 && status < 0xE0) || status == 0xF1 || status == 0xF3;
+        const size_t length = status < 0x80 || status == 0xF0 ? 0
+                              : status == 0xF6 ? 1 : twoBytes ? 2 : 3;
+        if (length != 0 ? message.size() == length : status == 0xF0 && b == 0xF7) {
+            each(std::move(message));
+            message = Bytes();
+        }
     }
     if (!message.empty()) each(std::move(message));
 }
