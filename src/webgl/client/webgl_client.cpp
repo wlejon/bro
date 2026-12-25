@@ -156,18 +156,19 @@ rec::PixelRef WebGLClient::heldPixels(std::shared_ptr<const uint8_t> rgba, uint3
     return ref;
 }
 
-void WebGLClient::texImage2DSource(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height,
-                                   GLenum format, GLenum type, rec::PixelRef pixels) {
+void WebGLClient::texImageSource(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height,
+                                 GLsizei depth, bool is3D, GLenum format, GLenum type, rec::PixelRef pixels) {
     void* ref = new rec::PixelRef(std::move(pixels));
-    encodeSimple(channel_.ring, Op::TexImage2DSource, rec::kTexImage2DSource, target, level, internalformat, width, height,
-                 format, type, ref);
+    encodeSimple(channel_.ring, Op::TexImageSource, rec::kTexImageSource, target, level, internalformat, width, height,
+                 depth, is3D, format, type, ref);
 }
 
-void WebGLClient::texSubImage2DSource(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width,
-                                      GLsizei height, GLenum format, GLenum type, rec::PixelRef pixels) {
+void WebGLClient::texSubImageSource(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset,
+                                    GLsizei width, GLsizei height, GLsizei depth, bool is3D, GLenum format,
+                                    GLenum type, rec::PixelRef pixels) {
     void* ref = new rec::PixelRef(std::move(pixels));
-    encodeSimple(channel_.ring, Op::TexSubImage2DSource, rec::kTexSubImage2DSource, target, level, xoffset, yoffset, width,
-                 height, format, type, ref);
+    encodeSimple(channel_.ring, Op::TexSubImageSource, rec::kTexSubImageSource, target, level, xoffset, yoffset,
+                 zoffset, width, height, depth, is3D, format, type, ref);
 }
 
 void WebGLClient::invalidateFramebuffer(GLenum target, const GLenum* attachments, size_t n) {

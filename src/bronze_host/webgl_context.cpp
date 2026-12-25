@@ -133,6 +133,7 @@ void retireWebGLObject(webgl::WebGL2RenderingContext* c, uint32_t kind, GLuint i
                 switch (key >> 32) {
                     case WebGLCell::Shader: return gl.isShader({name, 0}) != GL_FALSE;
                     case WebGLCell::Program: return gl.isProgram({name}) != GL_FALSE;
+                    case WebGLCell::Buffer: return gl.holdsBuffer(name);
                     case WebGLCell::Texture: return gl.holdsTexture(name);
                     default: return gl.holdsRenderbuffer(name);
                 }

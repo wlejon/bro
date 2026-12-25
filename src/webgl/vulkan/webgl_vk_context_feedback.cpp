@@ -45,6 +45,7 @@ void WebGLVkContext::deleteTransformFeedback(GLuint id) {
         return;
     }
     if (boundFeedback_ == id) boundFeedback_ = 0;
+    for (IndexedBuffer& b : it->second.buffers) nameBuffer(b.buffer, 0);
     feedbacks_.erase(it);
     ++feedbackEraseSerial_;
 }
@@ -173,7 +174,10 @@ bool WebGLVkContext::bindFeedbackBuffer(GLuint index, GLuint buffer, GLintptr of
         setSyntheticError(GL_INVALID_OPERATION);
         return false;
     }
-    f.buffers[index] = {buffer, buffer != 0 ? offset : 0, buffer != 0 ? size : 0};
+    IndexedBuffer& slot = f.buffers[index];
+    nameBuffer(slot.buffer, buffer);
+    slot.offset = buffer != 0 ? offset : 0;
+    slot.size = buffer != 0 ? size : 0;
     boundTransformFeedbackBuffer_ = buffer;
     return true;
 }
@@ -212,10 +216,28 @@ bool WebGLVkContext::getTransformFeedbackVarying(GLuint program, GLuint index, V
     return true;
 }
 
-// The draw's capture, checked (ES 3.0 2.15.2, WebGL 2 5.x): the primitive
-// mode transform feedback began with, room for every record in every bound
-// buffer, and no captured buffer also read by the draw. Fills the shape's
-// capture state.
+// Whether a draw of `prog` reads a buffer of the bound transform feedback
+// object, capturing or not, or captures to one that is bound anywhere else
+// (WebGL 2 5.x forbids both).
+bool WebGLVkContext::feedbackConflicts(const VkProgramResource& prog) const {
+    const FeedbackObject* f = boundFeedbackObject();
+    if (!f) return false;
+    const bool capturing = feedbackCapturing();
+    for (const IndexedBuffer& binding : f->buffers) {
+        if (binding.buffer == 0) continue;
+        if (capturing && doubleBound(binding.buffer)) return true;
+        for (const VkVertexAttribute& attr : currentVao_->attributes)
+            if (attr.enabled && attr.bufferId == binding.buffer) return true;
+        for (GLuint point : prog.blockBindings)
+            if (point < boundUniformBuffers_.size() && boundUniformBuffers_[point].buffer == binding.buffer)
+                return true;
+    }
+    return false;
+}
+
+// The draw's capture, checked (ES 3.0 2.15.2): the primitive mode transform
+// feedback began with, and room for every record in every bound buffer.
+// Fills the shape's capture state.
 bool WebGLVkContext::prepareFeedback(GLenum mode, uint32_t count, uint32_t instances, DrawShape& shape) {
     FeedbackObject& f = feedbacks_[boundFeedback_];
     const VkProgramResource& prog = programs_[f.program];
@@ -225,7 +247,6 @@ bool WebGLVkContext::prepareFeedback(GLenum mode, uint32_t count, uint32_t insta
     }
     const uint32_t perInstance = count - count % primitiveVertices(mode);
     const uint64_t records = static_cast<uint64_t>(perInstance) * instances;
-    const VkVAOResource& vao = vaos_[currentVaoId_];
     for (uint32_t b = 0; b < prog.iface.feedbackBuffers; ++b) {
         const IndexedBuffer& binding = f.buffers[b];
         auto bIt = buffers_.find(binding.buffer);
@@ -244,20 +265,6 @@ bool WebGLVkContext::prepareFeedback(GLenum mode, uint32_t count, uint32_t insta
             LOG_ERROR("WebGLVkContext: transform feedback buffer %u has no room for the draw's records", b);
             setSyntheticError(GL_INVALID_OPERATION);
             return false;
-        }
-        for (const VkVertexAttribute& attr : vao.attributes) {
-            if (attr.enabled && attr.bufferId == binding.buffer) {
-                LOG_ERROR("WebGLVkContext: a transform feedback buffer is also a vertex array of the draw");
-                setSyntheticError(GL_INVALID_OPERATION);
-                return false;
-            }
-        }
-        for (GLuint point : prog.blockBindings) {
-            if (point < boundUniformBuffers_.size() && boundUniformBuffers_[point].buffer == binding.buffer) {
-                LOG_ERROR("WebGLVkContext: a transform feedback buffer is also a uniform buffer of the draw");
-                setSyntheticError(GL_INVALID_OPERATION);
-                return false;
-            }
         }
     }
     shape.feedback = true;

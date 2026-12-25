@@ -226,8 +226,8 @@
 #define BRO_WEBGL_CUSTOM_COMMANDS(X) \
     X(BufferData)                    \
     X(BufferSubData)                 \
-    X(TexImage2DSource)              \
-    X(TexSubImage2DSource)           \
+    X(TexImageSource)                \
+    X(TexSubImageSource)             \
     X(InvalidateFramebuffer)         \
     X(InvalidateSubFramebuffer)      \
     X(TransformFeedbackVaryings)     \

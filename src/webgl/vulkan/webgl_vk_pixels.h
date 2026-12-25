@@ -22,6 +22,11 @@ struct UnpackState {
     int32_t skipImages = 0;
     bool flipY = false;
     bool premultiplyAlpha = false;
+    // A DOM source's: the type it is converted to (a packed one keeps few of
+    // its bits), and its height if it is flipped, which is before the region
+    // is taken from it.
+    GLenum pictureType = 0;
+    uint32_t flippedHeight = 0;
 };
 
 struct PackState {

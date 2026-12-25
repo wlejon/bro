@@ -141,6 +141,8 @@ Value makeExtension(webgl::WebGL2RenderingContext* c, const std::string& name) {
         def("TIMESTAMP_EXT", 0x8E28);
         def("GPU_DISJOINT_EXT", 0x8FBB);
         o.def("queryCounterEXT", 2, [c](Value, std::span<const Value> a) {
+            if (!ev::isObject(argAt(a, 0)))
+                return ev::throwTypeError("Failed to execute 'queryCounterEXT': parameter 1 is not of type 'WebGLQuery'.");
             if (auto* cl = client(c)) cl->queryCounter(idOf(argAt(a, 0), WebGLCell::Query), u32At(a, 1));
             return ev::undefined();
         });
@@ -185,9 +187,7 @@ Value makeExtension(webgl::WebGL2RenderingContext* c, const std::string& name) {
             auto* cl = client(c);
             if (!cl) return ev::fromUtf8("");
             const webgl::WebGLShader s{cell->id, cell->shaderType};
-            return ev::fromUtf8(cl->sync([s](WebGLBackend& gl) {
-                return gl.getShaderParameter(s, GL_COMPILE_STATUS) == GL_TRUE ? gl.getShaderSource(s) : std::string();
-            }));
+            return ev::fromUtf8(cl->sync([s](WebGLBackend& gl) { return gl.getCompiledSource(s); }));
         });
     } else if (name == "WEBGL_debug_renderer_info") {
         def("UNMASKED_VENDOR_WEBGL", 0x9245);

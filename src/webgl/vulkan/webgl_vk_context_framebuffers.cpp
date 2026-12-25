@@ -387,6 +387,7 @@ GLenum WebGLVkContext::framebufferStatus(GLuint id) {
 
     bool any = false;
     int samples = -1;
+    VkExtent2D size{};
     auto check = [&](const VkFboAttachment& att, VkImageAspectFlags needs) -> GLenum {
         if (att.kind == VkFboAttachment::Kind::None) return GL_FRAMEBUFFER_COMPLETE;
         const Surface s = attachmentSurface(att);
@@ -399,6 +400,10 @@ GLenum WebGLVkContext::framebufferStatus(GLuint id) {
             return GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
         if (samples >= 0 && samples != static_cast<int>(s.samples)) return GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE;
         samples = static_cast<int>(s.samples);
+        // ES 2.0's attachments are all of one size.
+        if (webgl1() && any && (s.width != size.width || s.height != size.height))
+            return GL_FRAMEBUFFER_INCOMPLETE_DIMENSIONS;
+        size = {s.width, s.height};
         any = true;
         return GL_FRAMEBUFFER_COMPLETE;
     };

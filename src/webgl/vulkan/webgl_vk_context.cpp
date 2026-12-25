@@ -461,8 +461,10 @@ WebGLVertexArrayObject WebGLVkContext::createVertexArray(GLuint id) {
 }
 
 void WebGLVkContext::deleteVertexArray(WebGLVertexArrayObject vao) {
-    if (vao.id != 0) {
-        vaos_.erase(vao.id);
+    if (auto it = vaos_.find(vao.id); vao.id != 0 && it != vaos_.end()) {
+        for (VkVertexAttribute& a : it->second.attributes) nameBuffer(a.bufferId, 0);
+        nameBuffer(it->second.elementArrayBufferId, 0);
+        vaos_.erase(it);
         if (currentVaoId_ == vao.id) {
             currentVaoId_ = 0;
             currentVao_ = &vaos_[0];

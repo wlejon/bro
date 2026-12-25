@@ -2,8 +2,8 @@
 // drawn alternately each read their own buffers; a VAO re-pointed at another
 // buffer, or its element array rebound, reads the new one at the next draw;
 // a buffer storage re-specified by bufferData is read at its new size; and a
-// draw whose attribute or element buffer was deleted is INVALID_OPERATION,
-// also after the same VAO drew successfully before (the context resolves a
+// draw whose attribute or element buffer was deleted while its VAO was bound is
+// INVALID_OPERATION, also after the same VAO drew successfully before (the context resolves a
 // VAO's buffers once and must notice each of these).
 
 const canvas = document.createElement('canvas');
@@ -110,15 +110,18 @@ if (!gl) {
     assert(draw(vaoB) === '255,255,0,255', 'the re-specified buffer is read');
     assert(gl.getError() === gl.NO_ERROR, 'no error after re-specifying');
 
-    // Deleted buffers, after the VAO drew with them.
+    // Deleted buffers, after the VAO drew with them: one that is not bound
+    // keeps them, the bound one lets go.
     assert(draw(vaoA) === '0,0,255,255', 'VAO A before the delete');
     gl.bindVertexArray(null);
     gl.deleteBuffer(blue);
-    draw(vaoA);
-    assert(gl.getError() === gl.INVALID_OPERATION, 'an attribute buffer deleted: INVALID_OPERATION');
+    assert(draw(vaoA) === '0,0,255,255', 'VAO A keeps the buffer deleted while it was not bound');
     assert(draw(vaoB) === '255,255,0,255', 'VAO B unaffected by the delete');
-    gl.bindVertexArray(null);
+    assert(gl.getError() === gl.NO_ERROR, 'no error after the delete');
     gl.deleteBuffer(ibo);
     draw(vaoB);
-    assert(gl.getError() === gl.INVALID_OPERATION, 'the element buffer deleted: INVALID_OPERATION');
+    assert(gl.getError() === gl.INVALID_OPERATION, 'the bound element buffer deleted: INVALID_OPERATION');
+    gl.deleteBuffer(green);
+    draw(vaoB);
+    assert(gl.getError() === gl.INVALID_OPERATION, 'the bound attribute buffer deleted: INVALID_OPERATION');
 }
