@@ -3,6 +3,8 @@
 
 #import <AppKit/AppKit.h>
 
+#include <algorithm>
+
 namespace bro::platform::spelling {
 
 namespace {
@@ -17,14 +19,14 @@ NSString* named(const std::string& language) {
     return nil;
 }
 
-bool isWrong(NSString* word, NSString* language) {
-    const NSRange at = [NSSpellChecker.sharedSpellChecker checkSpellingOfString:word
-                                                                     startingAt:0
-                                                                       language:language
-                                                                           wrap:NO
-                                                         inSpellDocumentWithTag:0
-                                                                      wordCount:nullptr];
-    return at.length > 0;
+// The next word it does not know, from `from` on; its length is 0 when there is none.
+NSRange nextWrong(NSString* words, NSUInteger from, NSString* language) {
+    return [NSSpellChecker.sharedSpellChecker checkSpellingOfString:words
+                                                         startingAt:static_cast<NSInteger>(from)
+                                                           language:language
+                                                               wrap:NO
+                                             inSpellDocumentWithTag:0
+                                                          wordCount:nullptr];
 }
 
 }  // namespace
@@ -43,8 +45,30 @@ std::vector<std::string> wrong(const std::vector<std::string>& words, const std:
     @autoreleasepool {
         NSString* tag = named(language);
         if (!tag) return out;
-        for (const std::string& word : words)
-            if (isWrong(text(word), tag)) out.push_back(word);
+        // Each call goes to another process with all of its text, so they are
+        // asked about some hundred at a time, a word on each line, and what is
+        // wrong is the word it lies in.
+        constexpr size_t kAtOnce = 200;
+        std::vector<NSUInteger> ends;
+        for (size_t first = 0; first < words.size(); first += kAtOnce) {
+            const size_t count = std::min(kAtOnce, words.size() - first);
+            NSMutableString* lines = [NSMutableString string];
+            ends.clear();
+            for (size_t i = 0; i < count; ++i) {
+                [lines appendString:text(words[first + i])];
+                ends.push_back(lines.length);
+                [lines appendString:@"\n"];
+            }
+            for (size_t word = 0; word < count;) {
+                // From the line's end before it: a word that begins just where
+                // the asking does is passed over.
+                const NSUInteger from = word ? ends[word - 1] : 0;
+                const NSRange at = nextWrong(lines, from, tag);
+                if (!at.length || at.location < from) break;
+                while (word < count && ends[word] <= at.location) ++word;
+                if (word < count) out.push_back(words[first + word++]);
+            }
+        }
     }
     return out;
 }

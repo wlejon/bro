@@ -72,7 +72,8 @@ const Names kRegions = {
     {"ZA", "South Africa"}, {"ZM", "Zambia"}, {"ZW", "Zimbabwe"}};
 
 const Names kLanguages = {
-    {"af", "Afrikaans"}, {"am", "Amharic"}, {"ar", "Arabic"}, {"as", "Assamese"}, {"az", "Azerbaijani"},
+    {"af", "Afrikaans"}, {"am", "Amharic"}, {"ar", "Arabic"}, {"ars", "Najdi Arabic"}, {"as", "Assamese"},
+    {"az", "Azerbaijani"},
     {"be", "Belarusian"}, {"bg", "Bulgarian"}, {"bn", "Bangla"}, {"bo", "Tibetan"}, {"br", "Breton"},
     {"bs", "Bosnian"}, {"ca", "Catalan"}, {"co", "Corsican"}, {"cs", "Czech"}, {"cy", "Welsh"},
     {"da", "Danish"}, {"de", "German"}, {"el", "Greek"}, {"en", "English"}, {"eo", "Esperanto"},
