@@ -960,7 +960,12 @@ pub fn ground_along(ro: vec3<f32>, rd: vec3<f32>, g: f32) -> vec3<f32> {
     var up: vec3<f32> = atm.ground.xyz * (sun + sky);
     if (atm.sun_dir.w > 1.5) {
         let f = 0.02 + 0.98 * pow(1.0 - clamp(-dot(n, rd), 0.0, 1.0), 5.0);
-        up = mix(up, lighting_helpers::sky_along_eval(atm, atm_sky_view, linear, reflect(rd, n)), f);
+        // The sky over the water. The eye's own is as good only from low in the air (from high up
+        // it is black), so it goes over to what the water is lit by, as a surface's mirror does
+        // (ambient.bk).
+        let m = reflect(rd, n);
+        let over = atmosphere::sh_radiance(atmosphere::sky_light_sh(atm, atm_sky_light, linear, p - atm.origin.xyz), m, 0.25);
+        up = mix(up, mix(over, lighting_helpers::sky_along_eval(atm, atm_sky_view, linear, m), atm.sky_view.w), f);
     }
     return tr * up;
 }

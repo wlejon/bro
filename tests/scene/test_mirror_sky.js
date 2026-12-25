@@ -32,7 +32,7 @@ if (!scn) {
     const frames = (n = 3) => { flush(); for (let i = 0; i < n; i++) advanceTime(16); };
     scn.setToneMap({ mode: 'linear', gamma: 1.0 });
     scn.setAtmosphere({});
-    scn.createLight({ type: 'directional', direction: [0, -0.7, -0.7], color: [1, 1, 1], intensity: 3 });
+    const sun = scn.createLight({ type: 'directional', direction: [0, -0.7, -0.7], color: [1, 1, 1], intensity: 3 });
     scn.setCamera({ fov: 50, near: 0.5, far: 20000, position: [0, 10, 0], target: [0, 10, -100], up: [0, 1, 0] });
     const floor = scn.createMesh({ mesh: 'plane', halfW: 10000, halfD: 10000, color: [1, 1, 1], metallic: 1, roughness: 0.04 });
     frames(20);
@@ -73,4 +73,32 @@ if (!scn) {
     const dry = step(under(false)), wet = step(under(true));
     assert(wet < 0.35 && wet < 0.6 * dry, `water goes over into the sky at the horizon (${wet.toFixed(2)} of it, land ${dry.toFixed(2)})`);
     console.log(`  ground mirrored; step at the horizon: land ${dry.toFixed(2)}, water ${wet.toFixed(2)}`);
+
+    // From 80 km, where the sky about the eye is black, water still mirrors the sky over it.
+    sun.intensity = 15;
+    const high = (atmosphere) => {
+        scn.setAtmosphere({ groundAlbedo: [0, 0, 0], ...atmosphere });
+        scn.setCamera({ fov: 50, near: 10, far: 2000000, position: [0, 80000, 0], target: [0, 0, -100000], up: [0, 1, 0] });
+        frames(20);
+        return scn.captureFrame();
+    };
+    const black = rowRGB(high({ groundWater: false }), h), sea = rowRGB(high({ groundWater: true }), h);
+    sun.intensity = 3;
+    assert(sea[1] > black[1] + 0.8, `the sea from high up mirrors a sky (${fmt(sea)}, under the air alone ${fmt(black)})`);
+
+    // And stars are over the planet's edge, not in front of it.
+    const lit = (stars) => {
+        scn.setStarfield(stars ? { starCount: 4000, starSize: 200 } : null);
+        frames(6);
+        return scn.captureFrame();
+    };
+    const without = lit(false), withStars = lit(true);
+    let onGround = 0;
+    for (let i = h * S * 4; i < S * S * 4; i += 4) if (Math.abs(withStars.data[i] - without.data[i]) > 24) onGround++;
+    scn.setCamera({ fov: 50, near: 10, far: 2000000, position: [0, 80000, 0], target: [0, 180000, -100000], up: [0, 1, 0] });
+    const up = lit(true), dark = lit(false);
+    let inSky = 0;
+    for (let i = 0; i < S * S * 4; i += 4) if (Math.abs(up.data[i] - dark.data[i]) > 24) inSky++;
+    assert(inSky > 0 && onGround === 0, `stars in the sky (${inSky} pixels) and none on the ground (${onGround})`);
+    console.log(`  from 80 km: sea ${fmt(sea)}, air alone ${fmt(black)}; stars: ${inSky} pixels of sky, ${onGround} of ground`);
 }

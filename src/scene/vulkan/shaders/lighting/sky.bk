@@ -149,6 +149,11 @@ fn star_layer(d: vec3<f32>, grid: f32, thresh: f32, size: f32) -> vec3<f32> {
 }
 
 fn starfield_color(in_world_dir: vec3<f32>, sky: SkyPush) -> vec4<f32> {
+    // None in front of the planet.
+    if (lighting::atmosphere_on()) {
+        let ro = atmosphere::origin(lighting.atm, vec3<f32>(0.0));
+        if (atmosphere::ground_hit(lighting.atm, ro, normalize(in_world_dir)) >= 0.0) { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
+    }
     let d = lighting::rotate_y(normalize(in_world_dir), sky.params.z);
     let thresh = clamp(0.05 * sky.params.y, 0.0, 0.9);
     let col = star_layer(d, 90.0, thresh, 0.06) + star_layer(d, 165.0, thresh * 0.7, 0.04) * 0.6;
