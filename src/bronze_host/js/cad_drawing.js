@@ -143,7 +143,15 @@
             const out = { front, top: this.view('top', { ...o, at: [x, this.third ? y0 : y1] }) };
             // From the right it is drawn on the right in third angle, and from the left in first.
             out[this.third ? 'right' : 'left'] = this.view(this.third ? 'right' : 'left', { ...o, at: [side, front.at[1]] });
-            if (o.iso !== false) out.iso = this.view('iso', { ...o, hidden: false, scale: s * num(o.isoScale, 0.7), at: [Math.min(this.size[0] - this.margin - 45, side + b[1] / 2 + 70), this.margin + 60] });
+            if (o.iso !== false) {
+                // The slanted view where there is most room for it: right of the side view, or right of the top one; smaller where it has to be.
+                const v = out.iso = this.view('iso', { ...o, hidden: false, scale: s * num(o.isoScale, 0.7) }), [w, h] = v.size, right = this.size[0] - this.margin - 5, low = this.size[1] - this.margin - 45, room = 20;
+                const middle = this.third ? y1 - b[2] / 2 - room : y0 + b[2] / 2 + room;
+                const fits = [[side + b[1] / 2 + room, this.margin + 5, right, low], [x + b[0] / 2 + room, this.third ? this.margin + 5 : middle, right, this.third ? middle : low]].map((r) => ({ r, k: Math.min(1, (r[2] - r[0]) / w, (r[3] - r[1]) / h) }));
+                const { r, k } = fits[1].k > fits[0].k ? fits[1] : fits[0];
+                if (k > 0) v.scale *= k;
+                v.at = [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2];
+            }
             return out;
         }
         /** Cut by a plane and seen square on, the cut hatched. */

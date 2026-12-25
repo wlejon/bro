@@ -10,6 +10,7 @@
 #include <manifold/polygon.h>
 #endif
 
+#include <algorithm>
 #include <numeric>
 #include <unordered_map>
 
@@ -18,6 +19,38 @@ namespace bro::cad {
 namespace {
 
 #ifdef BRO_CAD_MANIFOLD
+
+// The boolean goes by exact places, and what was put on a face is off it by the
+// rounding of how the face was found: 4e-15 mm of air keep a boss from its block.
+// So a solid takes over the x, y and z of those before it where they are that near.
+class Levels {
+public:
+    explicit Levels(double scale) : near_(1e-10 * scale) {}
+    void add(const Body& b) {
+        for (int k = 0; k < 3; ++k) {
+            auto& l = at_[k];
+            for (const V3& p : b.p) l.push_back(part(p, k));
+            std::sort(l.begin(), l.end());
+            l.erase(std::unique(l.begin(), l.end()), l.end());
+        }
+    }
+    void take(Body& b) const {
+        for (V3& p : b.p) p = {snapped(p.x, 0), snapped(p.y, 1), snapped(p.z, 2)};
+    }
+
+private:
+    static double part(const V3& p, int k) { return k == 0 ? p.x : k == 1 ? p.y : p.z; }
+    double snapped(double v, int k) const {
+        const auto& l = at_[k];
+        const auto hi = std::lower_bound(l.begin(), l.end(), v);
+        double best = v, far = near_;
+        if (hi != l.end() && *hi - v <= far) best = *hi, far = *hi - v;
+        if (hi != l.begin() && v - *(hi - 1) < far) best = *(hi - 1);
+        return best;
+    }
+    double near_;
+    std::vector<double> at_[3];
+};
 
 manifold::Manifold toManifold(const Body& b, size_t faceFrom) {
     manifold::MeshGL64 m;
@@ -133,7 +166,11 @@ Body combine(const Body& a, const Body& b, Op op) {
         out.faces.push_back(std::move(f));
     }
     const manifold::OpType kind = op == Op::Add ? manifold::OpType::Add : op == Op::Subtract ? manifold::OpType::Subtract : manifold::OpType::Intersect;
-    meshFrom(out, toManifold(a, 0).Boolean(toManifold(b, a.faces.size()), kind));
+    Levels levels(std::max(a.scale(), b.scale()));
+    levels.add(a);
+    Body other = b;
+    levels.take(other);
+    meshFrom(out, toManifold(a, 0).Boolean(toManifold(other, a.faces.size()), kind));
     return settleOutcome(std::move(out), op == Op::Add ? "add" : op == Op::Subtract ? "subtract" : "intersect");
 }
 
@@ -142,7 +179,12 @@ Body unite(const std::vector<Body>& all) {
     if (all.size() == 1) return all[0];
     Body out;
     std::vector<manifold::Manifold> parts;
-    for (const Body& b : all) {
+    double scale = 0;
+    for (const Body& b : all) scale = std::max(scale, b.scale());
+    Levels levels(scale);
+    for (Body b : all) {
+        levels.take(b);
+        levels.add(b);
         out.tol = std::max(out.tol, b.tol);
         parts.push_back(toManifold(b, out.faces.size()));
         out.faces.insert(out.faces.end(), b.faces.begin(), b.faces.end());
