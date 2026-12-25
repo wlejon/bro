@@ -308,8 +308,9 @@
                     ? { x: w.x, y: w.y + a * w.height, width: w.width, height: (b - a) * w.height }
                     : { x: w.x + a * w.width, y: w.y, width: (b - a) * w.width, height: w.height };
                 const last = boxes[boxes.length - 1];
-                // Words of one line are marked as one.
-                if (last && last.line === w.line && Math.abs(w.angle) !== 90) {
+                // Words of one line are marked as one; a row of a table may have several under one another.
+                const beside = last && Math.min(last.y + last.height, box.y + box.height) - Math.max(last.y, box.y) > Math.min(last.height, box.height) / 2;
+                if (beside && last.line === w.line && Math.abs(w.angle) !== 90) {
                     const right = Math.max(last.x + last.width, box.x + box.width), bottom = Math.max(last.y + last.height, box.y + box.height);
                     last.x = Math.min(last.x, box.x);
                     last.y = Math.min(last.y, box.y);

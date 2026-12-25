@@ -131,9 +131,9 @@ void Interpreter::finishPath(bool fill, bool stroke, gfx::FillRule rule) {
         // What is seen: a path that only clips is no line of a table.
         const bool filled = fill && s_.fillAlpha > 0, stroked = stroke && s_.lineAlpha > 0;
         if (collected_ && !hidden_ && (filled || stroked)) {
-            noteRules(path_, !filled);
             const gfx::Color& c = s_.fill.rgb;
             const bool paper = !stroked && s_.fill.space->kind != ColorSpace::Kind::Pattern && std::min({c.r, c.g, c.b}) > 0.98f;
+            noteRules(path_, !filled, paper);
             if (const gfx::Rect r = s_.ctm.map(path_.bounds()); !paper && r.finite()) {
                 noteDrawn(r);
                 if (collected_->drawings.size() < 200'000) collected_->drawings.push_back(r);
@@ -222,7 +222,7 @@ void Interpreter::noteDrawn(const gfx::Rect& r) {
     m.drawn = true;
 }
 
-void Interpreter::noteRules(const gfx::Path& p, bool stroked) {
+void Interpreter::noteRules(const gfx::Path& p, bool stroked, bool paper) {
     if (collected_->rules.size() > 200'000) return;
     const gfx::Matrix m = s_.ctm;
     const float half = stroked ? std::max(0.25f, s_.stroke.width * m.meanScale() / 2) : 0;
@@ -249,7 +249,7 @@ void Interpreter::noteRules(const gfx::Path& p, bool stroked) {
         }
         return;
     }
-    // Filled boxes: a thin one is a line; a large one has edges a table can go by.
+    // Filled boxes: a thin one is a line; a large one has edges a table can go by, unless it is as white as the paper.
     size_t k = 0;
     gfx::Rect box;
     size_t corners = 0;
@@ -257,7 +257,7 @@ void Interpreter::noteRules(const gfx::Path& p, bool stroked) {
     const auto finish = [&] {
         if (square && corners >= 4 && corners <= 5) {
             if (std::min(box.width(), box.height()) <= 4) add(box);
-            else if (box.width() < page_.width() * 0.98f || box.height() < page_.height() * 0.98f) {
+            else if (!paper && (box.width() < page_.width() * 0.98f || box.height() < page_.height() * 0.98f)) {
                 add({box.left, box.top, box.right, box.top + 0.5f});
                 add({box.left, box.bottom - 0.5f, box.right, box.bottom});
                 add({box.left, box.top, box.left + 0.5f, box.bottom});

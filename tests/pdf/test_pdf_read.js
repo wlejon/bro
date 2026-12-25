@@ -82,6 +82,18 @@ function onePage(contents, { page = '', catalog = '', more = [], ...options } = 
     assert(u && !u.ruled && u.rows.length === 4 && u.rows[3].join() === 'Iron,40000,2023', JSON.stringify(u));
 }
 
+// ── White behind the text is paper: its edges are no table's, and the lines on it stay lines ──
+{
+    let s = '1 g 40 -500 320 850 re f 0 g 1 w\n';
+    s += text(50, 330, 'A first line') + text(50, 316, 'and a second');
+    for (const y of [280, 260, 240]) s += `40 ${y} m 360 ${y} l S\n`;
+    for (const x of [40, 200, 360]) s += `${x} 240 m ${x} 280 l S\n`;
+    [['a', 'b'], ['1', '2']].forEach((row, r) => row.forEach((t, c) => { s += text(50 + c * 160, 265 - r * 20, t); }));
+    const page = bro.pdf.open(onePage(s)).page(1), tables = page.tables();
+    assert(tables.length === 1 && tables[0].rows.join('|') === 'a,b|1,2', JSON.stringify(tables.map((t) => t.rows)));
+    assert(page.lines().map((l) => l.text).join('|') === 'A first line|and a second|a\tb|1\t2', JSON.stringify(page.lines().map((l) => l.text)));
+}
+
 // ── Information, outline, links and fields ──
 {
     const doc = bro.pdf.open(onePage(text(50, 350, 'x'), {
@@ -186,4 +198,15 @@ function onePage(contents, { page = '', catalog = '', more = [], ...options } = 
     assert(view.selection === 'Page number 3\n\nPage number', JSON.stringify(view.selection));
     view.close();
     assert(host.children.length === 0, 'and gone');
+    // A row of a table with two lines in a cell is marked by line, and not as one block.
+    let s = '1 w\n';
+    for (const y of [300, 260, 240]) s += `40 ${y} m 360 ${y} l S\n`;
+    for (const x of [40, 200, 360]) s += `${x} 240 m ${x} 300 l S\n`;
+    s += text(50, 285, 'over') + text(50, 270, 'under') + text(210, 285, 'beside') + text(50, 246, 'last') + text(210, 246, 'one');
+    const table = bro.pdf.view(host, onePage(s), { scale: 1 });
+    flush();
+    table.select({ page: 1, word: 0 }, { page: 1, word: 4, char: 3 });
+    const tall = table.selectionBoxes.flatMap((p) => p.boxes).filter((b) => b.height > 20);
+    assert(tall.length === 0, 'a line high each: ' + JSON.stringify(table.selectionBoxes));
+    table.close();
 }

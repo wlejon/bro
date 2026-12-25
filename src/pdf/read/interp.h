@@ -174,7 +174,7 @@ private:
     void recordGroup(float alpha, gfx::Blend blend);
     void recordGroupEnd();
     int maskNumber();
-    void noteRules(const gfx::Path& p, bool stroked);
+    void noteRules(const gfx::Path& p, bool stroked, bool paper);
     /// Something other than text is drawn there, in points.
     void noteDrawn(const gfx::Rect& r);
 
