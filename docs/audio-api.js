@@ -17,8 +17,8 @@
  *
  * - ONE ENGINE. The graphs of every context, and the engine's own voices and
  *   clips, are mixed by one process-wide engine. `currentTime` never restarts,
- *   `suspend()` on one context pauses all of them, and constructing a context
- *   un-pauses the engine.
+ *   `suspend()` stops one context's graph and clock; when no context is running
+ *   the engine rests too, with every clip, voice and schedule on it.
  * - CONNECTING DOES NOT CLICK. A connection made or cut while it carries sound
  *   is faded over one quantum (2.7 ms at 48 kHz). A source's own start and stop
  *   are at the exact frame, as Web Audio has them: a tone stopped in the middle
@@ -923,7 +923,12 @@ class AudioContext {
 
   // ── Properties ──────────────────────────────────────────────────────────
 
-  /** Engine time in seconds; shared by every context. @readonly @type {number} */
+  /**
+   * Seconds on the engine's clock, less what this context has been suspended
+   * while another ran. The engine's own methods (clips, voices, sequences) are
+   * scheduled on the engine's.
+   * @readonly @type {number}
+   */
   currentTime;
 
   /** The engine sample rate. @readonly @type {number} */
@@ -931,7 +936,8 @@ class AudioContext {
 
   /**
    * 'running' | 'suspended' | 'closed'. A new context is 'suspended' and turns to
-   * 'running', with a `statechange`, on the next frame tick.
+   * 'running' on the next frame tick; `statechange` follows each change a tick
+   * later, after the handlers of the promise it settles.
    * @readonly @type {string}
    */
   state;
@@ -984,13 +990,14 @@ class AudioContext {
   // ── Lifecycle ───────────────────────────────────────────────────────────
 
   /**
-   * Pauses the engine clock: every voice, clip, schedule and `currentTime`
-   * freezes (all contexts). Rejects with InvalidStateError once closed.
-   * @returns {Promise<void>}  already resolved
+   * Stops this context's graph and `currentTime` where they are. When no other
+   * context runs the engine stops with it: every voice, clip and schedule.
+   * Rejects with InvalidStateError once closed.
+   * @returns {Promise<void>}  Resolves on the next frame tick, when `state` changes.
    */
   suspend() {}
 
-  /** Unpauses the engine. Rejects with InvalidStateError once closed. @returns {Promise<void>} */
+  /** Goes on from there. Resolves and rejects as suspend(). @returns {Promise<void>} */
   resume() {}
 
   /**
