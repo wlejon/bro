@@ -145,11 +145,7 @@ bool SplashStatus::framesFlowing() const {
     return steadySinceMs_ >= 0.0 && lastFrameMs_ - steadySinceMs_ >= kSteadyForMs;
 }
 
-bool SplashStatus::backgroundWorkPending() {
-    std::vector<std::string> lines;
-    hostRuntimeBridge().buildingWork(lines);
-    return !lines.empty();
-}
+bool SplashStatus::backgroundWorkPending() { return !buildingLines().empty(); }
 
 void SplashStatus::tick(double nowMs) {
     tickWorkStatus(nowMs);
