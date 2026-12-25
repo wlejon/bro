@@ -74,6 +74,10 @@ public:
     /// as the axis goes. Null for any other face.
     virtual std::shared_ptr<const Face> varied(std::span<const std::pair<uint32_t, float>>) const { return nullptr; }
 
+    /// The face without the boldness, or the slant, that the system made for a
+    /// family that has none. Null when nothing of it is made.
+    virtual std::shared_ptr<const Face> unmade(bool /*boldness*/, bool /*slant*/) const { return nullptr; }
+
     virtual FontMetrics metrics(float size, Hint hint) const = 0;
     virtual float advance(uint16_t glyph, float size, Hint hint) const = 0;
     virtual Path outline(uint16_t glyph, float size, Hint hint) const = 0;
@@ -109,8 +113,9 @@ using FaceRef = std::shared_ptr<const Face>;
 /// The installed fonts. Null when there is none that fits.
 FaceRef matchFamily(const std::string& family, FontStyle style);
 FaceRef matchDefault(FontStyle style);
-/// One that has `c`, as like `family` as can be.
-FaceRef matchCharacter(const std::string& family, FontStyle style, char32_t c);
+/// One that has `c`, as like `family` as can be. `language` (BCP 47: "ja",
+/// "zh-Hant") tells whose form of an ideograph is meant; empty is the user's.
+FaceRef matchCharacter(const std::string& family, FontStyle style, char32_t c, const std::string& language = {});
 /// A font file's bytes: TrueType, OpenType.
 FaceRef loadFace(std::shared_ptr<const void> keep, const void* data, size_t size);
 /// The same, or one packed as WOFF or WOFF2 (woff.h).
@@ -142,6 +147,8 @@ struct Font {
     bool bold = false;             // made bolder than the face is
     Hint hint = Hint::Slight;
     std::shared_ptr<const MoreFaces> more = nullptr;   // the rest of what a page asked for
+    std::string language = {};     // of what is written in it: its BCP 47 tag
+    bool mayEmbolden = true, mayLean = true;   // a face that stands in for this one, and is not bold or italic
 
     static constexpr float kLargestMask = 256;   // beyond it glyphs are drawn as paths
     /// What leans, or is so large, is not moved onto whole pixels.

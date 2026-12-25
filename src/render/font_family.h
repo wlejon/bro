@@ -31,6 +31,7 @@ struct CustomFontFace {
 struct FontFaceList {
     std::vector<CustomFontFace> faces;
     FamilyRulesRef rules;   // null: none
+    std::string language;   // the page's: its root element's lang
 };
 using FontFaces = std::shared_ptr<const FontFaceList>;
 
@@ -62,10 +63,17 @@ struct CustomFontMatch {
 // metrics lines go by. `face` is null when no face of that family is declared.
 CustomFontMatch matchCustomFontFace(const FontFaceList& faces, std::string_view family, const gfx::FontStyle& style);
 
+// The slant browsers synthesize (gfx::Font::skewX): a quarter of the height.
+inline constexpr float kSyntheticSlant = -0.25f;
+
+// Whose ideographs a language tag means: "ja", "ko", "zh-Hans", "zh-Hant", or
+// empty where it says nothing of them and the user's language does.
+std::string_view ideographsOf(std::string_view language);
+
 // A CSS font-family value, possibly a comma-separated list with quotes and
 // spaces ("system-ui, -apple-system, Segoe UI, sans-serif"), as the font to draw
 // with. Each name is tried in order: among `faces` (a page's, or null), then as
-// a generic keyword (sans-serif, serif, monospace, cursive, fantasy, system-ui, math)
+// a generic keyword (sans-serif, serif, monospace, cursive, fantasy, system-ui, math, emoji)
 // standing for one of the platform's families, then as a family installed.
 // Failing all of them it is the platform's default. The families after the one
 // found are where a character it lacks is looked for first (gfx::Font::more).

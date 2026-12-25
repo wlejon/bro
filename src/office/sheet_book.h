@@ -28,7 +28,7 @@ bool parseCellError(std::string_view text, CellError& out);
 
 struct Cell {
     double num = 0.0;      // the number, the boolean, or the CellError
-    uint32_t str = 0;      // into Book's texts
+    uint32_t str = 0;      // into Book's texts; of an error, the file's note of what it stands for (vm)
     uint32_t formula = 0;  // 1 + the index into Sheet::formulas; 0 for none
     uint32_t style = 0;    // into the book's cell formats
     uint16_t col = 0;
@@ -102,6 +102,13 @@ public:
     uint32_t links = 0;  // the other workbooks formulas may name: [1] to [links]
 
     uint32_t intern(std::string_view text);
+    /// A text some letters of which look different, or with a reading aid: `inner` is
+    /// what its <si> holds. Never the id of the same text without them.
+    uint32_t internRich(std::string_view text, std::string_view inner);
+    const std::string* rich(uint32_t id) const {
+        const auto it = rich_.find(id);
+        return it == rich_.end() ? nullptr : &it->second;
+    }
     const std::string& text(uint32_t id) const { return texts_[id]; }
     size_t textCount() const { return texts_.size(); }
     int32_t sheetIndex(std::string_view name) const;  // letters of either case
@@ -124,6 +131,8 @@ private:
 
     std::deque<std::string> texts_;
     std::unordered_map<std::string_view, uint32_t> textIds_;
+    std::unordered_map<uint32_t, std::string> rich_;
+    std::unordered_map<std::string_view, uint32_t> richIds_;  // by what rich_ has
 };
 
 /// Text compared the way sheet and table names are.

@@ -32,9 +32,23 @@ A.configure = (text) => {
   config = parse(text);
   if (config.dom) watchDocument();
   else if (before.dom) unwatchDocument();
+  if (before.css && !config.css) releaseForced();
   if (before.fetch && !config.fetch) releasePaused();
   syncGeolocation();
+  syncOnline(true);
 };
+
+// navigator.onLine, and the event that says it changed.
+let shownOffline = false;
+function syncOnline(tell) {
+  const offline = !!config.offline;
+  if (offline === shownOffline) return;
+  shownOffline = offline;
+  Object.defineProperty(G.navigator, 'onLine', { value: !offline, configurable: true, enumerable: true, writable: true });
+  if (tell) G.setTimeout(() => G.dispatchEvent(new G.Event(offline ? 'offline' : 'online')), 0);
+}
+// The next document's navigator starts online.
+onReset.push(() => { shownOffline = false; syncOnline(false); });
 
 const headersJson = (headers) => {
   const out = {};
@@ -129,6 +143,48 @@ function fulfilled(p, url) {
   return response;
 }
 
+// `response` with another body, and what `change` says of its head.
+function remade(response, body, change) {
+  const headers = change.responseHeaders ? headersFrom(change.responseHeaders) : new G.Headers(response.headers);
+  return new G.Response(body, { status: change.responseCode || response.status, headers, url: response.url,
+                                statusText: change.responsePhrase === undefined ? response.statusText : change.responsePhrase });
+}
+
+// ---- a slow network ---------------------------------------------------------
+
+const wait = (ms) => new Promise((resolve) => { G.setTimeout(resolve, ms); });
+
+// What a request waits before it goes: the latency, and its own bytes.
+function uploadDelay(body) {
+  const size = typeof body === 'string' ? body.length : body ? body.byteLength || body.size || 0 : 0;
+  return (config.latency || 0) + (config.up > 0 ? size * 1000 / config.up : 0);
+}
+
+// The response with its body coming in at config.down bytes a second.
+function slowed(response) {
+  const perSecond = config.down;
+  if (!(perSecond > 0) || !response.body || response.status < 200) return response;
+  const reader = response.body.getReader(), step = Math.max(1024, Math.ceil(perSecond / 20));
+  let left = null;
+  const body = new G.ReadableStream({
+    async pull(controller) {
+      while (!left || left.length === 0) {
+        const { done, value } = await reader.read();
+        if (done) { controller.close(); return; }
+        left = value;
+      }
+      const piece = left.subarray(0, step);
+      left = left.subarray(piece.length);
+      await wait(piece.length * 1000 / perSecond);
+      controller.enqueue(piece);
+    },
+    cancel(reason) { return reader.cancel(reason); },
+  });
+  return remade(response, body, {});
+}
+
+const blockedUrl = (url) => (config.blocked || []).some((pattern) => patternMatches(pattern, url));
+
 )JS";
 
 const char* const kAgentRequests = R"JS(
@@ -182,11 +238,22 @@ function failed(id, entry, error) {
   entry.dropped = true;
   if (config.network) send('Network.loadingFailed', {
     requestId: id, timestamp: native.now(), type: 'Fetch', canceled,
-    errorText: canceled ? 'net::ERR_ABORTED' : (error && error.netError) || 'net::ERR_FAILED' });
+    errorText: canceled ? 'net::ERR_ABORTED' : (error && error.netError) || 'net::ERR_FAILED',
+    ...(error && error.blocked ? { blockedReason: 'inspector' } : {}) });
   entry.finish();
 }
 
-function received(id, url, response) {
+// From `asked` (when it was, in seconds) to now, as ResourceTiming: what
+// connecting took is not known here, and is part of the waiting.
+function timingSince(asked, sent) {
+  const now = native.now(), none = -1, sendAt = (sent - asked) * 1000, head = (now - asked) * 1000;
+  return { requestTime: asked, proxyStart: none, proxyEnd: none, dnsStart: none, dnsEnd: none, connectStart: none,
+           connectEnd: none, sslStart: none, sslEnd: none, workerStart: none, workerReady: none, workerFetchStart: none,
+           workerRespondWithSettled: none, sendStart: sendAt, sendEnd: sendAt, pushStart: 0, pushEnd: 0,
+           receiveHeadersStart: head, receiveHeadersEnd: head };
+}
+
+function received(id, url, response, timing) {
   const mime = (response.headers.get('content-type') || '').split(';')[0].trim();
   if (config.network) send('Network.responseReceived', {
     requestId: id, loaderId: frame.loaderId, timestamp: native.now(), type: 'Fetch', hasExtraInfo: false,
@@ -194,7 +261,7 @@ function received(id, url, response) {
       url: response.url || url, status: response.status, statusText: response.statusText || '',
       headers: headersJson(response.headers), mimeType: mime, charset: '', connectionReused: false, connectionId: 0,
       encodedDataLength: 0, fromDiskCache: false, fromServiceWorker: false, fromPrefetchCache: false,
-      protocol: 'http/1.1', securityState: /^https:/.test(url) ? 'secure' : 'neutral' } });
+      timing, protocol: 'http/1.1', securityState: /^https:/.test(url) ? 'secure' : 'neutral' } });
   return mime;
 }
 
@@ -213,7 +280,9 @@ async function tracedFetch(input, init) {
   const request = { url, method, headers: headersJson(headers), initialPriority: 'High', referrerPolicy: 'strict-origin-when-cross-origin' };
   if (bodyText !== undefined) request.postData = bodyText;
   if (body !== undefined && body !== null) request.hasPostData = true;
-  const entry = { url, postData: bodyText, mime: '', body: null, dropped: false, finish: null };
+  const entry = { url, postData: bodyText, mime: '', body: null, dropped: false, finish: null, again: [input, init] };
+  const asked = native.now();
+  let sent = asked;
   entry.done = new Promise((resolve) => {
     entry.finish = () => {
       resolve();
@@ -231,6 +300,11 @@ async function tracedFetch(input, init) {
 
   try {
     let response = null, wantsResponse = false;
+    if (blockedUrl(url)) {
+      const refused = new Refused('BlockedByClient');
+      refused.blocked = true;
+      throw refused;
+    }
     if (intercepts(url, 'Request')) {
       const decision = await pause('Request', request, id, null);
       if (decision.go === 'fail') throw new Refused(decision.reason);
@@ -247,6 +321,12 @@ async function tracedFetch(input, init) {
     }
     if (!response) {
       if (config.offline) throw new Refused('InternetDisconnected');
+      const delay = uploadDelay(body);
+      if (delay > 0) {
+        await wait(delay);
+        if (signal && signal.aborted) throw signal.reason;
+      }
+      sent = native.now();
       if (!changed) {
         response = await pageFetch(input, init);
       } else {
@@ -260,9 +340,13 @@ async function tracedFetch(input, init) {
         const decision = await pause('Response', request, id, response);
         if (decision.go === 'fail') throw new Refused(decision.reason);
         if (decision.go === 'fulfill') response = fulfilled(decision.with, url);
+        else if (decision.change && (decision.change.responseCode || decision.change.responseHeaders)) {
+          response = remade(response, response.body, decision.change);
+        }
       }
+      response = slowed(response);
     }
-    entry.mime = received(id, url, response);
+    entry.mime = received(id, url, response, timingSince(asked, sent));
     // An event stream never ends: it is the page's alone.
     if (entry.mime !== 'text/event-stream' && typeof response.clone === 'function') {
       let copy = null;
@@ -284,7 +368,8 @@ async function tracedFetch(input, init) {
 
 if (typeof pageFetch === 'function') {
   A.fetch = function fetch(input, init) {
-    const listening = config.network || config.fetch || config.offline || Object.keys(config.headers).length > 0;
+    const listening = config.network || config.fetch || config.offline || config.latency > 0 || config.down > 0 ||
+                      config.up > 0 || Object.keys(config.headers).length > 0;
     return listening ? tracedFetch(input, init) : pageFetch(input, init);
   };
 }
@@ -356,6 +441,28 @@ methods['Network.getResponseBody'] = async (p) => {
   if (!entry.body) throw new CdpError('No data found for resource with given identifier');
   if (isText(entry.mime)) return { body: new TextDecoder().decode(entry.body), base64Encoded: false };
   return { body: native.base64(entry.body), base64Encoded: true };
+};
+methods['Network.searchInResponseBody'] = async (p) => {
+  const entry = requestOf(p.requestId);
+  await entry.done;
+  if (!entry.body) throw new CdpError('No data found for resource with given identifier');
+  const query = String(p.query), result = [];
+  let wanted;
+  try {
+    wanted = new RegExp(p.isRegex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), p.caseSensitive ? '' : 'i');
+  } catch (e) { throw new CdpError('Invalid regular expression', -32602); }
+  if (isText(entry.mime)) new TextDecoder().decode(entry.body).split('\n').forEach((lineContent, lineNumber) => {
+    if (wanted.test(lineContent)) result.push({ lineNumber, lineContent });
+  });
+  return { result };
+};
+// The same request once more, as the page made it.
+methods['Network.replayXHR'] = (p) => {
+  const [input, init] = requestOf(p.requestId).again;
+  if (init && init.body && typeof init.body === 'object' && typeof init.body.getReader === 'function')
+    throw new CdpError('The request\'s body was a stream, which is read once');
+  A.fetch(typeof input === 'object' && typeof input.clone === 'function' && !input.bodyUsed ? input.clone() : input,
+          init ? { ...init, signal: undefined } : init).catch(() => {});
 };
 // As the page would fetch it, its permissions included; the page's own events
 // say nothing of it.

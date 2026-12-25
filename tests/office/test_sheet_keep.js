@@ -1,12 +1,8 @@
 // bro.sheet: a file made by hand, with a pivot table and its slicer, newer
 // conditional formats, a link to another workbook, a dynamic array, a LAMBDA and a
 // thread of comments. One word is changed; the rest is as it was.
-const eq = (got, want, what) => assert(JSON.stringify(got) === JSON.stringify(want), what + ': ' + JSON.stringify(got) + ', not ' + JSON.stringify(want));
-const refused = (f, pattern, what) => {
-    let why = null;
-    try { f(); } catch (e) { why = e.message; }
-    assert(why !== null && pattern.test(why), what + ' is refused: ' + why);
-};
+const { report } = require('./keep_report.js');
+const told = report('bro.sheet keeps'), eq = told.equal;
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n', OPEN = 'http://schemas.openxmlformats.org/', MS = 'http://schemas.microsoft.com/office/';
 const REL = OPEN + 'officeDocument/2006/relationships/', S = OPEN + 'spreadsheetml/2006/main', R = OPEN + 'officeDocument/2006/relationships', SHEET = 'application/vnd.openxmlformats-officedocument.spreadsheetml.';
 const X14 = MS + 'spreadsheetml/2009/9/main', XM = MS + 'excel/2006/main', X14DECL = ' xmlns:x14="' + X14 + '"', XMDECL = ' xmlns:xm="' + XM + '"';
@@ -79,16 +75,11 @@ const file = made.finish(), source = bro.zip.open(file);
 // ---- one word ----
 const whole = (bytes, what) => {
     const z = bro.zip.open(bytes), types = z.text('[Content_Types].xml');
-    for (const n of z.names()) if (/\.(xml|rels)$/.test(n)) assert(!new DOMParser().parseFromString(z.text(n), 'application/xml').querySelector('parsererror'), what + ': ' + n + ' is well formed');
-    // Every id a part names has its relationship, and the other way round what it leads to.
-    for (const n of z.names().filter((x) => /^xl\/(workbook|worksheets\/sheet\d+|drawings\/drawing\d+)\.xml$/.test(x))) {
-        const at = n.lastIndexOf('/') + 1, rels = n.slice(0, at) + '_rels/' + n.slice(at) + '.rels', ids = z.has(rels) ? [...z.text(rels).matchAll(/\bId="([^"]*)"/g)].map((m) => m[1]) : [];
-        for (const m of z.text(n).matchAll(/\br:(?:id|embed)="([^"]*)"/g)) assert(ids.includes(m[1]), what + ': ' + n + ' names ' + m[1]);
-    }
+    told.sound(what, z);
     for (const [name, , type] of KEPT) {
         if (!z.has(name)) continue;
         const ending = name.slice(name.lastIndexOf('.') + 1);
-        assert(types.includes('PartName="/' + name + '" ContentType="' + type + '"') || types.includes('Extension="' + ending + '" ContentType="' + type + '"'), what + ': the type of ' + name);
+        told.check(types.includes('PartName="/' + name + '" ContentType="' + type + '"') || types.includes('Extension="' + ending + '" ContentType="' + type + '"'), what, name + ' has lost its type');
     }
     return z;
 };
@@ -96,29 +87,29 @@ const book = bro.sheet.open(file), s = book.sheet('Data');
 eq([s.get('G2'), s.get('G3'), s.rows('G6:G8')], [3, 6.25, [[2], [3], [5]]], 'as the file says');
 s.set('G1', 'New note');
 eq([s.get('G2'), s.get('G3'), s.rows('G6:G8')], [3, 6.25, [[2], [3], [5]]], 'a change keeps what the other workbook gave');
-const bytes = book.toBytes(), z = whole(bytes, 'one word'), xml = z.text('xl/worksheets/sheet1.xml'), report = z.text('xl/worksheets/sheet2.xml'), main = z.text('xl/workbook.xml');
+const bytes = book.toBytes(), z = whole(bytes, 'one word'), xml = z.text('xl/worksheets/sheet1.xml'), report2 = z.text('xl/worksheets/sheet2.xml'), main = z.text('xl/workbook.xml');
 for (const [name] of KEPT) {
-    assert(z.has(name), name + ' is there');
-    eq([...z.read(name)], [...source.read(name)], name);
+    if (told.check(z.has(name), 'one word', 'the part ' + name + ' is gone') && [...z.read(name)].join() !== [...source.read(name)].join()) told.kept('one word', source, z, [[/^(?!xl\/(pivot|slicer|draw|ext|meta|pers|thr|comm))/]]);
 }
 for (const [what, part, piece] of [
     ['conditional formats', xml, RULES], ['a list over a name', xml, VALIDATION], ['bars and icons of 2010', xml, FORMATS14], ['a list on another sheet', xml, VALID14], ['the boxes of comments', xml, '<legacyDrawing r:id="rIdBoxes"/>'],
     ['a formula to another workbook', xml, '<f>[1]Rates!$B$2*2</f><v>3</v>'], ['a call of a LAMBDA', xml, 'WithTax(B3)</f><v>6.25</v>'], ['a dynamic array', xml, ' cm="1"><f t="array" ref="G6:G8">_xlfn._xlws.SORT(B2:B4)</f>'],
-    ['the slicers of a sheet', report, SLICERS], ['the slicer caches', main, CACHES], ['the LAMBDA', main, LAMBDA], ['the name of a list', main, '>Data!$A$2:$A$4<'], ['the name of a slicer', main, 'name="Slicer_Kind"'],
+    ['the slicers of a sheet', report2, SLICERS], ['the slicer caches', main, CACHES], ['the LAMBDA', main, LAMBDA], ['the name of a list', main, '>Data!$A$2:$A$4<'], ['the name of a slicer', main, 'name="Slicer_Kind"'],
     ['the link', main, '<externalReferences><externalReference r:id="rIdOther"/></externalReferences>'], ['the cache of the pivot', main, 'cacheId="9"'],
-]) assert(part.includes(piece), what + ' stay: ' + piece);
+]) told.check(part.includes(piece), 'one word', (part === xml ? 'xl/worksheets/sheet1.xml' : part === report2 ? 'xl/worksheets/sheet2.xml' : 'xl/workbook.xml') + ' lost ' + what + ': ' + piece);
 // A slicer knows its sheet by this number.
-assert(/<sheet name="Report" sheetId="5"/.test(main) && /<sheet name="Data" sheetId="3"/.test(main), 'the sheets keep their numbers');
+told.check(/<sheet name="Report" sheetId="5"/.test(main) && /<sheet name="Data" sheetId="3"/.test(main), 'one word', 'xl/workbook.xml lost the numbers of its sheets');
 eq(bro.sheet.open(bytes).sheet('Data').get('G1'), 'New note', 'and the word is changed');
 
 // ---- changes that reach them ----
 const moved = bro.sheet.open(file);
 moved.sheet('Data').insertRows(1, 2);
 const after = whole(moved.toBytes(), 'two rows more'), there = after.text('xl/worksheets/sheet1.xml');
-assert(there.includes('<xm:sqref>B4:B6</xm:sqref>') && there.includes('<xm:sqref>C4:C6</xm:sqref>') && there.includes('<xm:sqref>E4:E6</xm:sqref>'), 'the newer rules follow');
-assert(after.text('xl/pivotCache/pivotCacheDefinition1.xml').includes('ref="A3:C6"') && after.text('xl/threadedComments/threadedComment1.xml').includes('ref="A4"'), 'and the pivot and the thread');
+for (const [part, piece] of [['xl/worksheets/sheet1.xml', '<xm:sqref>B4:B6</xm:sqref>'], ['xl/worksheets/sheet1.xml', '<xm:sqref>C4:C6</xm:sqref>'], ['xl/worksheets/sheet1.xml', '<xm:sqref>E4:E6</xm:sqref>'], ['xl/pivotCache/pivotCacheDefinition1.xml', 'ref="A3:C6"'], ['xl/threadedComments/threadedComment1.xml', 'ref="A4"']])
+    told.check(after.has(part) && after.text(part).includes(piece), 'two rows more', part + ' has no ' + piece);
+told.check(there.includes('sqref="B4:B6"'), 'two rows more', 'xl/worksheets/sheet1.xml has no conditional format on B4:B6');
 const renamed = bro.sheet.open(file);
 renamed.sheet('Report').name = 'Summary';
-assert(whole(renamed.toBytes(), 'another name').text('xl/worksheets/sheet1.xml').includes('<xm:f>Summary!$D$1:$D$2</xm:f>'), 'a list on a sheet with another name');
-refused(() => bro.sheet.open(file).remove('Report'), /slicer/i, 'taking away the pivot a slicer is for');
-console.log('bro.sheet keeps ok');
+told.check(whole(renamed.toBytes(), 'another name').text('xl/worksheets/sheet1.xml').includes('<xm:f>Summary!$D$1:$D$2</xm:f>'), 'another name', 'xl/worksheets/sheet1.xml has a list still on Report');
+told.refused('taking away the pivot a slicer is for', /slicer/i, () => bro.sheet.open(file).remove('Report'));
+told.done();

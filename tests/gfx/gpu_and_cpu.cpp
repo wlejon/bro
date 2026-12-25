@@ -363,6 +363,8 @@ void save(const std::string& name, const std::vector<uint8_t>& a, const std::vec
 
 }  // namespace
 
+int wideCases(Gpu& gpu, int cases, const std::string& only);   // wide.cpp
+
 int main(int argc, char** argv) {
     const int cases = argc > 1 ? std::atoi(argv[1]) : 40;
     const std::string only = argc > 2 ? argv[2] : "";
@@ -417,6 +419,7 @@ int main(int argc, char** argv) {
         std::printf("%-10s most %3d  mean %.3f  %d too far apart (furthest: case %d, %ld pixels over 8)\n", g.name, most,
                     mean / (one >= 0 ? 1 : cases), failed, worst, worstScore / 256);
     }
+    wrong += wideCases(*gpu, cases, only);
     const uint32_t errors = render::vulkanValidationErrorCount();
     if (errors) std::printf("%u validation errors\n", errors);
     return wrong || errors ? 1 : 0;

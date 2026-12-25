@@ -37,6 +37,14 @@ int buttonOf(NSEvent* event) {
     }
 }
 
+// Which end of the pen is over the tablet. AppKit says so once, as it comes
+// near, in an event of its own or in a mouse event's subtype.
+bool g_eraser = false;
+
+void penCame(NSEvent* event) {
+    g_eraser = event.isEnteringProximity && event.pointingDeviceType == NSPointingDeviceTypeEraser;
+}
+
 }  // namespace
 
 @implementation BroView {
@@ -99,6 +107,7 @@ int buttonOf(NSEvent* event) {
 - (void)otherMouseDown:(NSEvent*)event { if (self.owner) self.owner->mouseButton(buttonOf(event), true, event); }
 - (void)otherMouseUp:(NSEvent*)event { if (self.owner) self.owner->mouseButton(buttonOf(event), false, event); }
 - (void)scrollWheel:(NSEvent*)event { if (self.owner) self.owner->wheel(event); }
+- (void)tabletProximity:(NSEvent*)event { penCame(event); }
 
 // --- Keys ---
 //
@@ -243,8 +252,8 @@ void CocoaWindow::mouseMoved(NSEvent* ns) {
     if (m_clickThrough) followPointer();
 }
 
-// A tablet's pen moves the mouse; its events carry what the pen measured. Told
-// ahead of the event itself, and once when the mouse takes over again.
+// Where the mouse was and when, told ahead of the event itself. A tablet's pen
+// moves the mouse; its events carry what the pen measured.
 void CocoaWindow::penReport(NSEvent* ns, NSPoint at) {
     // Only mouse events have a subtype; another type raises.
     const bool mouse = ns.type == NSEventTypeMouseMoved || (NSEventMaskFromType(ns.type) &
@@ -252,14 +261,15 @@ void CocoaWindow::penReport(NSEvent* ns, NSPoint at) {
          NSEventMaskRightMouseDown | NSEventMaskRightMouseUp | NSEventMaskRightMouseDragged |
          NSEventMaskOtherMouseDown | NSEventMaskOtherMouseUp | NSEventMaskOtherMouseDragged));
     if (!mouse) return;
+    if (ns.subtype == NSEventSubtypeTabletProximity) penCame(ns);
     const bool pen = ns.subtype == NSEventSubtypeTabletPoint;
-    if (!pen && !m_pen) return;
-    m_pen = pen;
     PointerSample s;
+    s.time = ns.timestamp * 1000.0;
     s.x = static_cast<float>(at.x);
     s.y = static_cast<float>(at.y);
     if (pen) {
         s.device = PointerSample::Device::Pen;
+        s.eraser = g_eraser;
         s.pressure = ns.pressure;
         // -1..1 of a right angle, y up.
         s.tiltX = static_cast<float>(ns.tilt.x * 90.0);

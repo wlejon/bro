@@ -29,8 +29,10 @@
  * list rules only those have. Macros are kept when it is saved as .xlsm. A formula
  * that names another workbook ([1]Rates!B2) stays with the value the file had; it is
  * not worked out here. What a slicer needs is not taken away: removing the sheet, rows
- * or columns of its pivot table throws. Rich text in a cell becomes plain, and form
- * controls and embedded objects on a sheet are not kept.
+ * or columns of its pivot table throws. Styles by name, text with formats of its own in
+ * a cell (until the cell is set), pictures in cells, chart sheets, form controls,
+ * embedded objects, queries, names' comments and the workbook's protection stay as they
+ * are. Chart sheets are not among `sheets`. What-if data tables become their values.
  *
  * @example
  *   bro.sheet.write('sales.xlsx', [{ item: 'Tea', price: 3.5, count: 4 }, { item: 'Cake', price: 5, count: 2 }]);

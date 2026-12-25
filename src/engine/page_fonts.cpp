@@ -6,6 +6,7 @@
 #include "engine/app_loader.h"
 
 #include "dom/document.h"
+#include "dom/element.h"
 #include "gfx/font.h"
 #include "render/font_family.h"
 #include "render/font_generation.h"
@@ -54,6 +55,11 @@ gfx::FaceRef faceOf(const uint8_t* data, size_t size) {
     auto owned = std::make_shared<std::vector<uint8_t>>(data, data + size);
     const void* at = owned->data();
     return gfx::loadFontFile(std::move(owned), at, size);
+}
+
+std::string languageOf(const dom::Document& document) {
+    const dom::Element* const root = document.documentElement();
+    return root ? root->getAttribute("lang") : std::string();
 }
 
 // A source as a log line names it: a data: URL is its first characters.
@@ -116,7 +122,11 @@ void Engine::Impl::loadCustomFonts() {
 void Engine::Impl::syncPageFonts() {
     if (!document_) return;
     const uint64_t generation = document_->cascade().generation();
-    if (generation == fontsCascadeGeneration_) return;
+    if (generation == fontsCascadeGeneration_) {
+        // Its language chooses among fonts too, and may be set anew.
+        if (renderer_ && languageOf(*document_) != (fontFaces_ ? fontFaces_->language : std::string())) setLoadedFonts(loadedFonts_);
+        return;
+    }
     fontsCascadeGeneration_ = generation;
     loadCustomFonts();
 }
@@ -126,11 +136,14 @@ void Engine::Impl::setLoadedFonts(std::vector<LoadedFont> next) {
     render::FamilyRules rules;
     if (document_) rules = {document_->cascade().fontPalettes(), document_->cascade().fontFeatureValues()};
     const bool sameRules = rules == (fontFaces_ && fontFaces_->rules ? *fontFaces_->rules : render::FamilyRules{});
-    if (sameRules && std::equal(next.begin(), next.end(), loadedFonts_.begin(), loadedFonts_.end(),
+    const std::string language = document_ ? languageOf(*document_) : std::string();
+    const bool sameLanguage = language == (fontFaces_ ? fontFaces_->language : std::string());
+    if (sameRules && sameLanguage && std::equal(next.begin(), next.end(), loadedFonts_.begin(), loadedFonts_.end(),
                                 [](const LoadedFont& a, const LoadedFont& b) { return a.id == b.id; }))
         return;
     auto faces = std::make_shared<render::FontFaceList>();
     faces->rules = std::make_shared<const render::FamilyRules>(std::move(rules));
+    faces->language = language;
     for (const LoadedFont& lf : next)
         faces->faces.push_back({lf.family, lf.says.weight, lf.says.weightMax, lf.says.italic, lf.page, lf.says.stretch, lf.says.stretchMax});
     loadedFonts_ = std::move(next);

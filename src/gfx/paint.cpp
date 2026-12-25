@@ -15,35 +15,58 @@ uint64_t Image::newId() {
 }
 
 ImageRef Image::wrap(const uint8_t* rgba, int width, int height, bool premultiplied, std::shared_ptr<const void> owner,
-                     uint64_t id) {
+                     uint64_t id, Space space) {
     if (!rgba || width <= 0 || height <= 0) return nullptr;
     std::shared_ptr<Image> out(new Image);
     out->id_ = id ? id : newId();
     out->width_ = width;
     out->height_ = height;
     out->premultiplied_ = premultiplied;
+    out->format_.space = space;
     out->pixels_ = rgba;
     out->owner_ = std::move(owner);
     return out;
 }
 
-ImageRef Image::copy(const uint8_t* rgba, int width, int height, size_t stride, bool premultiplied) {
+ImageRef Image::wide(const uint16_t* rgba, int width, int height, Space space, std::shared_ptr<const void> owner) {
+    if (!rgba || width <= 0 || height <= 0) return nullptr;
+    std::shared_ptr<Image> out(new Image);
+    out->id_ = newId();
+    out->width_ = width;
+    out->height_ = height;
+    out->format_ = {space, true};
+    out->halves_ = rgba;
+    out->owner_ = std::move(owner);
+    return out;
+}
+
+ImageRef Image::copy(const uint8_t* rgba, int width, int height, size_t stride, bool premultiplied, Space space) {
     if (!rgba || width <= 0 || height <= 0) return nullptr;
     const size_t row = size_t(width) * 4;
     auto own = std::make_shared_for_overwrite<uint8_t[]>(row * size_t(height));
     for (int y = 0; y < height; ++y) std::memcpy(own.get() + row * y, rgba + stride * y, row);
     const uint8_t* at = own.get();
-    return wrap(at, width, height, premultiplied, std::move(own));
+    return wrap(at, width, height, premultiplied, std::move(own), 0, space);
 }
 
 ImageRef Image::part(int x, int y, int width, int height) const {
     std::lock_guard lock(partsMutex_);
     for (const Part& p : parts_)
         if (p.x == x && p.y == y && p.width == width && p.height == height) return p.image;
-    const uint8_t* from = pixels();
+    const uint8_t* from = halves_ ? reinterpret_cast<const uint8_t*>(halves_) : pixels();
     if (!from || x < 0 || y < 0 || width > width_ - x || height > height_ - y) return nullptr;
-    const size_t row = size_t(width_) * 4;
-    auto made = copy(from + row * size_t(y) + size_t(x) * 4, width, height, row, premultiplied_);
+    const size_t row = size_t(width_) * format_.bytes();
+    from += row * size_t(y) + size_t(x) * format_.bytes();
+    ImageRef made;
+    if (halves_ && width > 0 && height > 0) {
+        const size_t line = size_t(width) * 4;
+        auto own = std::make_shared_for_overwrite<uint16_t[]>(line * size_t(height));
+        for (int k = 0; k < height; ++k) std::memcpy(own.get() + line * size_t(k), from + row * size_t(k), line * 2);
+        const uint16_t* at = own.get();
+        made = wide(at, width, height, format_.space, std::move(own));
+    } else {
+        made = copy(from, width, height, row, premultiplied_, format_.space);
+    }
     parts_.push_back({x, y, width, height, made});
     return made;
 }
@@ -74,6 +97,18 @@ ImageRef Image::video(std::shared_ptr<const util::DevicePicture> picture) {
 
 const uint8_t* Image::converted() const {
     std::call_once(once_, [this] {
+        if (halves_) {
+            const Conversion change{format_, {}};
+            const size_t pixels = size_t(width_) * size_t(height_);
+            rgba_ = std::make_unique_for_overwrite<uint8_t[]>(pixels * 4);
+            for (size_t k = 0; k < pixels; ++k) {
+                float c[4];
+                for (size_t j = 0; j < 4; ++j) c[j] = fromHalf(halves_[k * 4 + j]);
+                change.multiplied(c);
+                for (size_t j = 0; j < 4; ++j) rgba_[k * 4 + j] = uint8_t(std::clamp(c[j], 0.0f, 1.0f) * 255 + 0.5f);
+            }
+            return;
+        }
         const std::vector<uint8_t> back = device_ ? device_->read() : std::vector<uint8_t>();
         const uint8_t* const y = device_ ? (back.empty() ? nullptr : back.data()) : i420_;
         if (!y) return;
@@ -87,13 +122,14 @@ const uint8_t* Image::converted() const {
     return rgba_.get();
 }
 
-ImageRef Image::of(std::shared_ptr<const Texture> texture, int width, int height) {
+ImageRef Image::of(std::shared_ptr<const Texture> texture, int width, int height, PixelFormat format) {
     if (!texture || width <= 0 || height <= 0) return nullptr;
     std::shared_ptr<Image> out(new Image);
     out->id_ = newId();
     out->width_ = width;
     out->height_ = height;
     out->texture_ = std::move(texture);
+    out->format_ = format;
     return out;
 }
 

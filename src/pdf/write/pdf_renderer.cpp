@@ -72,7 +72,7 @@ gfx::ShaderRef svgShader(const GradientPaint& g, std::span<const ColorStop> stop
     if (g.kind != GradientPaint::Kind::Radial) return nullptr;
     const gfx::Point centre{g.center[0], g.center[1]};
     const gfx::Point focal = g.hasFocal ? gfx::Point{g.focal[0], g.focal[1]} : centre;
-    return gfx::Shader::radial(focal, 0, centre, std::max(g.radius, 0.0001f), stopsOf(stops), tile, local);
+    return gfx::Shader::radial(focal, std::max(g.focalRadius, 0.0f), centre, std::max(g.radius, 0.0001f), stopsOf(stops), tile, local);
 }
 
 // Fill, then stroke, each as `draw(paint)`.
@@ -270,6 +270,18 @@ void PdfRenderer::drawPicture(const gfx::ImageRef& picture, float sx, float sy, 
     gfx::Sampling how;
     if (sampling == render::ImageSampling::Pixelated) how.filter = gfx::Sampling::Filter::Nearest;
     p_.drawImage(picture, gfx::Rect::xywh(sx, sy, sw, sh), gfx::Rect::xywh(x, y, w, h), how, {});
+}
+
+// One tile after another: they are all the one image in the file.
+void PdfRenderer::drawPicturePattern(const gfx::ImageRef& tile, float tileW, float tileH, float x, float y, float w,
+                                     float h) {
+    if (!tile || !(tileW > 0) || !(tileH > 0)) return;
+    const float iw = static_cast<float>(tile->width()), ih = static_cast<float>(tile->height());
+    const double left = std::floor(static_cast<double>(x) / tileW), top = std::floor(static_cast<double>(y) / tileH);
+    const double right = std::min<double>(std::ceil((x + w) / tileW), left + 1024), bottom = std::min<double>(std::ceil((y + h) / tileH), top + 1024);
+    for (double j = top; j < bottom; ++j)
+        for (double i = left; i < right; ++i)
+            drawPicture(tile, 0, 0, iw, ih, static_cast<float>(i * tileW), static_cast<float>(j * tileH), tileW, tileH);
 }
 
 void PdfRenderer::shapes(const gfx::Path& path, Color fill, Color stroke, float strokeWidth) {

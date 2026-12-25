@@ -97,24 +97,73 @@ void takeRules(Ink& ink, int letter, bool across, std::vector<gfx::Rect>& rules)
     }
 }
 
-/// Pixels just outside of a piece are its soft edge.
+/// Pixels just outside of a piece are its soft edge, as wide as the picture is blurred.
 void grow(const Ink& ink, std::vector<int32_t>& piece) {
-    std::vector<std::pair<size_t, int32_t>> more;
-    for (int round = 0; round < 2; ++round) {
-        more.clear();
-        for (int y = 0; y < ink.h; ++y)
-            for (int x = 0; x < ink.w; ++x) {
-                if (piece[indexOf(ink, x, y)] >= 0) continue;
-                for (const auto& [dx, dy] : {std::pair{-1, 0}, std::pair{1, 0}, std::pair{0, -1}, std::pair{0, 1}}) {
-                    if (x + dx < 0 || y + dy < 0 || x + dx >= ink.w || y + dy >= ink.h) continue;
-                    if (const int32_t p = piece[indexOf(ink, x + dx, y + dy)]; p >= 0) {
-                        more.emplace_back(indexOf(ink, x, y), p);
-                        break;
-                    }
-                }
-            }
-        for (const auto& [i, p] : more) piece[i] = p;
+    const int rounds = std::clamp(static_cast<int>(std::ceil((1 + 1.6f * ink.judged.blur) * static_cast<float>(ink.enlarged))), 2, 14);
+    std::vector<std::pair<int, int>> edge, next;
+    const auto spread = [&](int x, int y) {
+        const int32_t p = piece[indexOf(ink, x, y)];
+        for (const auto& [dx, dy] : {std::pair{-1, 0}, std::pair{1, 0}, std::pair{0, -1}, std::pair{0, 1}}) {
+            const int a = x + dx, b = y + dy;
+            if (a < 0 || b < 0 || a >= ink.w || b >= ink.h || piece[indexOf(ink, a, b)] >= 0) continue;
+            piece[indexOf(ink, a, b)] = p;
+            next.emplace_back(a, b);
+        }
+    };
+    for (int y = 0; y < ink.h; ++y)
+        for (int x = 0; x < ink.w; ++x) if (ink.dark[indexOf(ink, x, y)] && piece[indexOf(ink, x, y)] >= 0) spread(x, y);
+    for (int round = 1; round < rounds; ++round) {
+        edge.swap(next);
+        next.clear();
+        for (const auto& [x, y] : edge) spread(x, y);
     }
+}
+
+/// The baseline and the height of the low letters, by how much ink each row of
+/// the line has: it drops off below the one and sets in at the other, whether
+/// the letters hang together or not.
+void level(const Ink& ink, const Layout& out, TextLine& l, int number) {
+    const int tall = l.box.height(), above = tall + tall / 4 + 3, below = tall / 2 + 3;
+    std::vector<float> rows(static_cast<size_t>(above + below));
+    for (int x = std::max(0, l.box.left); x < std::min(ink.w, l.box.right); ++x) {
+        const int base = static_cast<int>(std::lround(l.baseAt(static_cast<float>(x) + 0.5f)));
+        for (int r = -above; r < below; ++r) {
+            const int y = base + r;
+            if (y < 0 || y >= ink.h) continue;
+            const int32_t p = out.piece[indexOf(ink, x, y)];
+            if (p >= 0 && out.pieces[static_cast<size_t>(p)].line == number) rows[static_cast<size_t>(r + above)] += ink.at(x, y);
+        }
+    }
+    const auto row = [&](int r) { return r < -above || r >= below ? 0.0f : rows[static_cast<size_t>(r + above)]; };
+    // Between rows r - 1 and r: how much more ink the upper one has, its neighbours heeded.
+    const auto drop = [&](int r) { return (row(r - 1) - row(r)) + 0.5f * (row(r - 2) - row(r - 1) + row(r) - row(r + 1)); };
+    const auto finer = [&](int r, float way) {   // the peak's place between rows
+        const float a = way * drop(r - 1), b = way * drop(r), c = way * drop(r + 1), d = a - 2 * b + c;
+        return d < 0 ? static_cast<float>(r) + std::clamp(0.5f * (a - c) / d, -0.5f, 0.5f) : static_cast<float>(r);
+    };
+    int base = 0;
+    const int slack = std::max(2, tall * 3 / 10);
+    for (int r = -slack; r <= slack; ++r) if (drop(r) > drop(base)) base = r;
+    int top = 0;
+    bool any = false;
+    for (int r = -above + 2; r <= base - std::max(4, tall * 3 / 10); ++r) if (!any || -drop(r) > -drop(top)) top = r, any = true;
+    if (!any || !(drop(top) < 0)) {
+        l.high = static_cast<float>(std::max(tall, 2));
+        l.other = l.high / 1.38f;
+        return;
+    }
+    const float foot = finer(base, 1), head = finer(top, -1);
+    l.base += foot;
+    l.high = std::max(foot - head, 2.0f);
+    // Ascenders above say that these are the low letters.
+    float over = 0, in = 0;
+    int nOver = 0, nIn = 0;
+    for (int r = top - static_cast<int>(0.5f * l.high); r < base; ++r) {
+        if (r < top - static_cast<int>(0.2f * l.high)) over += row(r), ++nOver;
+        else if (r >= top) in += row(r), ++nIn;
+    }
+    const bool known = nOver && nIn && over / static_cast<float>(nOver) > 0.04f * in / static_cast<float>(nIn);
+    l.other = known ? 0.0f : l.high / 1.38f;
 }
 
 class Lines {
@@ -185,7 +234,7 @@ private:
     /// Dots, dashes and accents go to the line they are nearest to.
     void attach(int i) {
         const gfx::IRect& b = piece(i).box;
-        if (piece(i).pixels < 2) return;
+        if (piece(i).pixels < std::max(2, letter_ * letter_ / 100)) return;   // a speck
         Open* best = nullptr;
         int least = 1 << 30;
         for (Open& o : open_) {
@@ -224,31 +273,7 @@ private:
             l.slope = std::clamp(static_cast<float>((n * sxy - sx * sy) / d), -0.02f, 0.02f);
             l.base = static_cast<float>(sy / n - static_cast<double>(l.slope) * sx / n);
         }
-        heights(on, l);
         out_.lines.push_back(std::move(l));
-    }
-
-    /// Low letters and high ones: parted where the heights jump.
-    void heights(const std::vector<int>& on, TextLine& l) const {
-        std::vector<float> all;
-        for (const int i : on) all.push_back(l.baseAt(static_cast<float>(piece(i).box.left + piece(i).box.right) / 2) - static_cast<float>(piece(i).box.top));
-        std::sort(all.begin(), all.end());
-        const auto middle = [&](size_t from, size_t to) { return std::max(2.0f, all[(from + to) / 2]); };
-        size_t cut = 0;
-        float jump = 1.17f;
-        for (size_t i = 1; i < all.size(); ++i) {
-            // Of the low ones there are a few: a comma is no letter.
-            if (all[i - 1] < 0.45f * all.back()) continue;
-            if (const float r = all[i] / std::max(all[i - 1], 1.0f); r > jump) jump = r, cut = i;
-        }
-        size_t from = 0;
-        while (from < all.size() && all[from] < 0.45f * all.back()) ++from;
-        if (cut > from && middle(cut, all.size()) < 1.75f * middle(from, cut)) {
-            l.high = middle(from, cut);
-        } else {
-            l.high = middle(from, all.size());
-            l.other = l.high / 1.38f;
-        }
     }
 
     Layout& out_;
@@ -257,6 +282,12 @@ private:
 };
 
 } // namespace
+
+int letterHeight(const Ink& ink) {
+    Layout all;
+    findPieces(ink, all);
+    return commonHeight(all.pieces);
+}
 
 Layout layoutOf(Ink& ink) {
     Layout out;
@@ -270,6 +301,7 @@ Layout layoutOf(Ink& ink) {
     if (!letter) return out;
     Lines(out, letter).find();
     grow(ink, out.piece);
+    for (size_t i = 0; i < out.lines.size(); ++i) level(ink, out, out.lines[i], static_cast<int>(i));
     return out;
 }
 

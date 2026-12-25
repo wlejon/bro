@@ -5,6 +5,7 @@
 #include <vector>
 
 namespace bro::render { struct CssFilterParams; }
+namespace bro::gfx { struct Color; }
 
 namespace bro::canvas {
 
@@ -42,6 +43,9 @@ bool parseCanvasFilter(const std::string& str, std::vector<render::CssFilterPara
 // Parse CSS color: "#rgb", "#rrggbb", "#rrggbbaa", "rgb(r,g,b)", "rgba(r,g,b,a)",
 // "hsl(h,s%,l%)", "hsla(h,s%,l%,a)", named colors
 bool parseCSSColor(const std::string& str, uint8_t& r, uint8_t& g, uint8_t& b, uint8_t& a);
+// The same, not rounded to bytes nor brought into sRGB: for a canvas whose
+// format holds more than that.
+bool parseCSSColorUnclipped(const std::string& str, gfx::Color& out);
 
 // Parse CSS font: "16px Arial", "bold 20px monospace"
 struct ParsedFont { std::string family; float size; int weight; bool italic; };

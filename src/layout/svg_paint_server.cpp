@@ -4,7 +4,8 @@
 #include "layout/svg_paint_internal.h"
 #include "layout/svg_common.h"
 #include "dom/element.h"
-
+#include "gfx/paint.h"
+#include "render/raster_renderer.h"
 
 #include <algorithm>
 #include <cmath>
@@ -56,7 +57,7 @@ const dom::Element* contentSource(const dom::Element* el, const dom::Element* ro
     return el;
 }
 
-void collectStops(const dom::Element* grad, const bromath::Color& cur, std::vector<ColorStop>& out) {
+void collectStops(const dom::Element* grad, std::vector<ColorStop>& out) {
     float lastOff = 0.0f;
     for (const dom::Element* c : grad->children()) {
         if (lower(c->tagName()) != "stop") continue;
@@ -64,20 +65,20 @@ void collectStops(const dom::Element* grad, const bromath::Color& cur, std::vect
         if (off < lastOff) off = lastOff;   // offsets are non-decreasing
         lastOff = off;
         bromath::Color col{0, 0, 0, 1};
-        resolveColor(styleOr(c, "stop-color", "black"), cur, col);
+        // (currentColor is the stop's own, not that of what is painted)
+        resolveColor(styleOr(c, "stop-color", "black"), currentColorOf(c), col);
         col.a *= std::clamp(styleFloat(c, "stop-opacity", 1.0f), 0.0f, 1.0f);
         out.push_back({off, col});
     }
 }
 
-bool buildGradient(const SvgPaintCtx& ctx, const dom::Element* grad, const gfx::Rect& bbox,
-                   const bromath::Color& cur, SvgPaint& out) {
+bool buildGradient(const SvgPaintCtx& ctx, const dom::Element* grad, const gfx::Rect& bbox, SvgPaint& out) {
     const dom::Element* root = ctx.root;
     const std::string gtag = lower(grad->tagName());
     const bool radial = (gtag == "radialgradient");
     if (!radial && gtag != "lineargradient") return false;
 
-    collectStops(contentSource(grad, root, "stop"), cur, out.stops);
+    collectStops(contentSource(grad, root, "stop"), out.stops);
     if (out.stops.empty()) return false;
     // One stop paints its color everywhere.
     if (out.stops.size() == 1) {
@@ -143,13 +144,7 @@ bool buildGradient(const SvgPaintCtx& ctx, const dom::Element* grad, const gfx::
             out.stops.clear();
             return true;
         }
-        // `fr` leaves the first stop's colour within the focal circle. With the
-        // two circles about one point the stops themselves start there.
-        const float fr = len("fr", "0%");
-        if (fr > 0 && fr < out.paint.radius) {
-            const float k = fr / out.paint.radius;
-            for (ColorStop& s : out.stops) s.offset = k + s.offset * (1 - k);
-        }
+        out.paint.focalRadius = std::max(0.0f, len("fr", "0%"));
     }
     out.paint.transform[0] = m.a; out.paint.transform[1] = m.b;
     out.paint.transform[2] = m.c;  out.paint.transform[3] = m.d;
@@ -170,6 +165,39 @@ void applyMatrix(render::Renderer* r, const gfx::Matrix& m) {
 }
 
 std::string toD(const gfx::Path& p) { return gfx::toSvgPath(p); }
+
+// A tile of `content`'s children, w by h in the space `ctx.ctm` is of, as a
+// picture of two pixels to one of the <svg>'s. The same picture for the same
+// pixels, by which a repaint knows that nothing changed.
+gfx::ImageRef tilePicture(SvgPaintCtx& ctx, const dom::Element* content, const gfx::Matrix& contentM, float w, float h) {
+    const gfx::Matrix& m = ctx.ctm;
+    const auto side = [](float length, float scale) {
+        return static_cast<int>(std::clamp(std::ceil(length * scale * 2.0f - 0.01f), 1.0f, 1024.0f));
+    };
+    const int pw = side(w, std::hypot(m.a, m.b)), ph = side(h, std::hypot(m.c, m.d));
+    render::RasterRenderer raster;
+    raster.setFontFaces(ctx.r->fontFaces());
+    raster.beginFrame(pw, ph);
+    raster.clear(bromath::Color{0, 0, 0, 0});
+    raster.scale(static_cast<float>(pw) / w, static_cast<float>(ph) / h);
+    applyMatrix(&raster, contentM);
+    SvgPaintCtx tile = ctx;
+    tile.r = &raster;
+    tile.ctm = ctx.ctm * contentM;
+    for (const dom::Element* c : content->children()) svgPaintNode(tile, c);
+    ctx.visited = tile.visited;
+    raster.endFrame();
+    const std::vector<uint8_t> pixels = raster.capturePixels();
+    if (pixels.size() != size_t(pw) * size_t(ph) * 4) return nullptr;
+
+    constexpr size_t kKept = 32;
+    thread_local std::vector<gfx::ImageRef> kept;
+    for (const gfx::ImageRef& k : kept)
+        if (k->width() == pw && k->height() == ph && std::memcmp(k->pixels(), pixels.data(), pixels.size()) == 0) return k;
+    if (kept.size() >= kKept) kept.erase(kept.begin());
+    kept.push_back(gfx::Image::copy(pixels.data(), pw, ph, size_t(pw) * 4, true));
+    return kept.back();
+}
 
 } // namespace
 
@@ -221,7 +249,7 @@ SvgPaint resolveSvgPaint(const SvgPaintCtx& ctx, const std::string& value, float
                 return res;
             }
             SvgPaint g;
-            if (buildGradient(ctx, server, bbox, cur, g)) {
+            if (buildGradient(ctx, server, bbox, g)) {
                 if (g.kind == SvgPaint::Kind::Solid) g.paint.color.a *= op;
                 for (auto& s : g.stops) s.color.a *= op;
                 return g;
@@ -302,18 +330,34 @@ void paintPatternArea(SvgPaintCtx& ctx, const dom::Element* pattern, const gfx::
     applyMatrix(r, pt);
     const std::string overflow = styleOr(pattern, "overflow", "hidden");
     const bool clipTile = overflow != "visible" && overflow != "auto";
+    const gfx::Matrix outer = ctx.ctm;
     ++ctx.depth;
-    long drawn = 0;
-    for (int64_t j = j0; j < j1 && drawn < kMaxTiles && ctx.visited < SvgPaintCtx::kMaxVisits; ++j) {
-        for (int64_t i = i0; i < i1 && drawn < kMaxTiles && ctx.visited < SvgPaintCtx::kMaxVisits; ++i, ++drawn) {
-            r->save();
-            r->translate(px + static_cast<float>(i) * pw, py + static_cast<float>(j) * ph);
-            if (clipTile) r->setClip(0, 0, pw, ph);
-            applyMatrix(r, contentM);
-            for (const dom::Element* c : content->children()) svgPaintNode(ctx, c);
-            r->restore();
+    // Many tiles are drawn once, as a picture that repeats.
+    constexpr double kPictured = 256;
+    gfx::ImageRef tile;
+    if (clipTile && (dI1 - dI0) * (dJ1 - dJ0) > kPictured) {
+        ctx.ctm = outer * pt * gfx::Matrix::translate(px, py);
+        tile = tilePicture(ctx, content, contentM, pw, ph);
+    }
+    if (tile) {
+        r->translate(px, py);
+        r->drawPicturePattern(tile, pw, ph, cover.left - px, cover.top - py, cover.width(), cover.height());
+    } else {
+        long drawn = 0;
+        for (int64_t j = j0; j < j1 && drawn < kMaxTiles && ctx.visited < SvgPaintCtx::kMaxVisits; ++j) {
+            for (int64_t i = i0; i < i1 && drawn < kMaxTiles && ctx.visited < SvgPaintCtx::kMaxVisits; ++i, ++drawn) {
+                const float x = px + static_cast<float>(i) * pw, y = py + static_cast<float>(j) * ph;
+                r->save();
+                r->translate(x, y);
+                if (clipTile) r->setClip(0, 0, pw, ph);
+                applyMatrix(r, contentM);
+                ctx.ctm = outer * pt * gfx::Matrix::translate(x, y) * contentM;
+                for (const dom::Element* c : content->children()) svgPaintNode(ctx, c);
+                r->restore();
+            }
         }
     }
+    ctx.ctm = outer;
     --ctx.depth;
     if (layer) r->restore();
     r->restore();

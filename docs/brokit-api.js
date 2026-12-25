@@ -60,7 +60,10 @@
 //   app (a bare bronze runtime). A module is evaluated once and cached by resolved path: two requires of
 //   the same file share one instance, so module-level state is real state. Both
 //   `module.exports = {...}` and `exports.foo = ...` work, and the module sees
-//   __filename / __dirname.
+//   __filename / __dirname. A file that is an ES module gives its namespace
+//   (none that uses a top-level await), and require('pkg') looks for a package
+//   in node_modules folders on the way up. require.resolve, require.cache and
+//   module.parent are Node's; process.version is v22.12.0.
 //
 //   Web-compatible globals, available on globalThis, matching browser APIs:
 //     fetch, URL, URLSearchParams, crypto, WebSocket, WebSocketServer, EventSource,
@@ -95,6 +98,7 @@ fs.writeFileSync(path, data, encoding);
 fs.appendFileSync(path, data, encoding);
 fs.statSync(path);                       // → { size, mtimeMs, mode, mtime, isFile(), isDirectory(), isSymbolicLink() }
 fs.lstatSync(path);                      // like statSync but does not follow symlinks
+fs.statfsSync(path, { bigint });          // → { type, bsize, blocks, bfree, bavail, files, ffree }: the disk a path is on (type, files and ffree are 0 on Windows)
 fs.readdirSync(path, options);           // options: { withFileTypes: true } → Dirent[]
 fs.existsSync(path);                     // → boolean
 fs.mkdirSync(path, options);             // options: { recursive: true }
@@ -505,7 +509,8 @@ c.on('data', (chunk) => { c.end(); srv.close(); });
 // v1 notes:
 //   - 'udp4' and 'udp6' both work (same code path, AF_INET / AF_INET6).
 //   - Broadcast is opt-in via setBroadcast(true).
-//   - Multicast (addMembership etc.) is DEFERRED, not implemented.
+//   - addMembership, setTTL, connect and the buffer sizes are Node's. To hear
+//     a multicast group from the network, bind to '0.0.0.0' or '::' first.
 //   - send() is fire-and-forget: a full kernel buffer drops the datagram
 //     (faithful UDP); the callback reports only local errors.
 

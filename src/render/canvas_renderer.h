@@ -48,6 +48,8 @@ public:
     void drawPicture(const gfx::ImageRef& picture, float sx, float sy, float sw, float sh,
                      float x, float y, float w, float h,
                      ImageSampling sampling = ImageSampling::Smooth) override;
+    void drawPicturePattern(const gfx::ImageRef& tile, float tileW, float tileH, float x, float y, float w,
+                            float h) override;
 
     void drawCircle(float cx, float cy, float r,
                     bromath::Color fill, bromath::Color stroke, float strokeWidth) override;

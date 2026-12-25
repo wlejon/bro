@@ -9,6 +9,7 @@
 
 #include "dom/document.h"
 #include "dom/document_internal.h"
+#include "dom/context_units.h"
 #include "dom/css_transitions.h"
 #include "dom/control_state.h"
 #include "dom/base_select.h"
@@ -22,6 +23,7 @@
 #include "css/color.h"
 #include "css/length.h"
 #include "css/mathml.h"
+#include "css/units.h"
 #include "css/zoom.h"
 #include "layout/formatting_context.h"
 #include <algorithm>
@@ -162,13 +164,6 @@ bool sizedByAttributes(const Element* el) {
     return false;
 }
 
-// The units, px aside, an <svg>'s width or height may be written in.
-bool isLengthUnit(std::string_view unit) {
-    for (std::string_view u : {"em", "ex", "ch", "rem", "vw", "vh", "vmin", "vmax", "cm", "mm", "in", "pt", "pc", "Q"})
-        if (unit == u) return true;
-    return false;
-}
-
 bool isDisplayNone(const htmlayout::css::ComputedStyle& s) {
     auto it = s.find("display");
     return it != s.end() && it->second == "none";
@@ -214,7 +209,7 @@ void Document::finishComputedStyle(Element* elem, htmlayout::css::ComputedStyle&
                 else if (rest.empty() || rest == "px")
                     computed[prop] = zoom == 1.0 ? v.substr(0, static_cast<size_t>(end - v.c_str())) + "px"
                                                  : std::to_string(num * zoom) + "px";
-                else if (svg && isLengthUnit(rest))
+                else if (svg && htmlayout::css::isLengthUnitName(rest))
                     computed[prop] = v;
             }
         }
@@ -257,6 +252,8 @@ void Document::finishComputedStyle(Element* elem, htmlayout::css::ComputedStyle&
         depth = htmlayout::css::resolveMathDepth(it->second, parentDepth, compact);
         it->second = std::to_string(depth);
     }
+    useLengthBases();
+    resolveFontUnits(*this, elem, computed, parentStyle);
     if (auto fsIt = computed.find("font-size"); fsIt != computed.end() && !fsIt->second.empty()) {
         const std::string& val = fsIt->second;
         const float parentSize = parentStyle ? pxOf(*parentStyle, 16.0f) : 16.0f;
@@ -271,7 +268,6 @@ void Document::finishComputedStyle(Element* elem, htmlayout::css::ComputedStyle&
             if (val == "larger") size = parentSize * 1.2f;
             if (val == "math") size = parentSize * htmlayout::css::mathDepthScale(parentDepth, depth);
         } else {
-            if (!isPx(val)) useLengthBases();
             size = htmlayout::layout::resolveLength(val, parentSize, parentSize);
         }
         if (std::isfinite(size) && size >= 0) {
@@ -284,12 +280,13 @@ void Document::finishComputedStyle(Element* elem, htmlayout::css::ComputedStyle&
             fsIt->second = inPx(size);
         }
     }
+    if (!parentStyle) useLengthBases();   // (rem is of the size just found)
+    resolveContextUnits(*this, elem, computed);
     // The spacings compute to px of the element they are given to, and it is
     // that length its children inherit.
     for (const char* prop : {"letter-spacing", "word-spacing"}) {
         const auto it = computed.find(prop);
         if (it == computed.end() || it->second.empty() || it->second == "normal" || it->second == "0" || isPx(it->second)) continue;
-        useLengthBases();
         const float size = pxOf(computed, 16.0f);
         const float v = htmlayout::layout::resolveLength(it->second, size, size);
         if (std::isfinite(v)) it->second = inPx(v);
@@ -374,6 +371,10 @@ void Document::resolveStyles() {
     // A new sheet can change what matches anywhere, so it is a selector-level
     // invalidation, not just a re-resolve of the values already matched.
     styleDonors_.clear();
+    // (The lengths of @container conditions, met before the first element is finished.)
+    htmlayout::css::setLengthViewport(hasMediaContext_ ? mediaContext_.viewportWidth : layoutViewportW_,
+                                      hasMediaContext_ ? mediaContext_.viewportHeight : layoutViewportH_);
+    htmlayout::css::setLengthRootFontSize(rootFontSize_);
     // A running animation re-resolves its element every frame without anyone
     // marking it (animatingSelf below): put the walk's path to it back.
     if (webAnimationManager_)
@@ -627,6 +628,7 @@ void Document::resolveStylesRecursive(Element* elem,
         // or its first since it (or an ancestor) left display:none. Then its
         // transitions start from its starting style (CSS Transitions 2 §3.1):
         // the same cascade with the @starting-style rules matching too.
+        const auto outsideUnits = outsideUnitUses();
         std::optional<htmlayout::css::ComputedStyle> startingStyle;
         if (transitionManager_ && cascade_.usesStartingStyle() && !detailsBox && !isDisplayNone(computed) &&
             (elem->computedStyle().empty() || isDisplayNone(elem->computedStyle()) ||
@@ -732,8 +734,9 @@ void Document::resolveStylesRecursive(Element* elem,
         elem->setComputedStyle(std::move(computed));
         // The style is its key's exactly unless an animation or transition
         // laid a value over it (or holds one back): then it carries no key, so
-        // it is neither kept next time nor copied into another element.
-        if (sharedKey && !hasStyleOverlay(elem)) {
+        // it is neither kept next time nor copied into another element. Nor
+        // does one with a size of its container's or the root's line in it.
+        if (sharedKey && !hasStyleOverlay(elem) && outsideUnitUses() == outsideUnits) {
             if (!donor) styleDonors_[sharedKey->hash].push_back(elem);
             elem->setStyleShareKey(std::move(sharedKey));
         }

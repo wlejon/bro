@@ -1,5 +1,6 @@
 #include "render/filter_chain.h"
 
+#include "gfx/color_space.h"
 #include "render/paint_helpers.h"
 
 #include <algorithm>
@@ -32,6 +33,14 @@ Node shadow(float dx, float dy, float sx, float sy, bromath::Color c, gfx::Filte
     n->p = {dx, dy, sx, sy};
     n->color = toGfxColor(c);
     return n;
+}
+
+// The colour of `n` as one of the space `n` works in.
+void colorInSpace(Node& n, bool linear) {
+    if (!linear) return;
+    gfx::Color& c = n->color;
+    c = {gfx::decoded(c.r), gfx::decoded(c.g), gfx::decoded(c.b), c.a};
+    n->linear = true;
 }
 
 } // namespace
@@ -225,7 +234,7 @@ gfx::Filter::Light lightOf(const SvgFilterPrimitive& p) {
         out.at = {L[0], L[1], L[2]};
         out.target = {L[3], L[4], L[5]};
         out.exponent = L[6];
-        out.cone = L[7] > 0 ? L[7] : 90.0f;
+        out.cone = L[7] != 0 ? std::min(std::fabs(L[7]), 90.0f) : 90.0f;
     }
     return out;
 }
@@ -320,6 +329,7 @@ gfx::FilterRef svgFilter(std::span<const SvgFilterPrimitive> prims, std::span<co
             }
             case SvgKind::DropShadow:
                 n = shadow(p.p[0], p.p[1], std::max(0.0f, p.p[2]), std::max(0.0f, p.p[3]), p.color, input(p.in, linear));
+                colorInSpace(n, linear);
                 break;
             case SvgKind::ComponentTransfer: {
                 std::vector<uint8_t> table(4 * 256);
@@ -359,6 +369,7 @@ gfx::FilterRef svgFilter(std::span<const SvgFilterPrimitive> prims, std::span<co
                 n = of(p.kind == SvgKind::SpecularLighting ? Kind::Specular : Kind::Diffuse);
                 n->p = {p.p[0], p.p[1], p.p[2]};
                 n->color = toGfxColor(p.color);
+                colorInSpace(n, linear);
                 n->light = lightOf(p);
                 break;
             case SvgKind::Image: {

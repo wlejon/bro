@@ -196,9 +196,14 @@ void Engine::Impl::describePointer(dom::MouseEvent& pe) {
         if (now.eraser && pe.button() == 0 && (pe.type() == "pointerdown" || pe.type() == "pointerup"))
             pe.setButton(5);
     }
-    if (pe.type() != "pointermove" || input_.pointerSamples.size() < 2) return;
+    if (pe.type() != "pointermove" || input_.pointerSamples.empty()) return;
     // Placed from the event's own position, which may be a panel's.
     const PointerSample& last = input_.pointerSamples.back();
+    dom::PointerPoint here = pointOf(last);
+    here.clientX = pe.clientX();
+    here.clientY = pe.clientY();
+    pe.setPredictedPoints(input_.pointerTrack.predict(here));
+    if (input_.pointerSamples.size() < 2) return;
     std::vector<dom::PointerPoint> points;
     points.reserve(input_.pointerSamples.size());
     for (const PointerSample& s : input_.pointerSamples) {
@@ -210,19 +215,43 @@ void Engine::Impl::describePointer(dom::MouseEvent& pe) {
     pe.setCoalescedPoints(std::move(points));
 }
 
+void Engine::notePointerSamples(const std::vector<platform::PointerSample>& samples) {
+    if (samples.empty()) return;
+    EngineInputState& in = impl_->input_;
+    // Reports no event followed (the system took the gesture) go with the
+    // change of device, or when there are too many to be one move's.
+    if (samples.back().device != in.pointerNow.device) {
+        in.pointerSamples.clear();
+        in.pointerTrack.clear();
+    } else if (in.pointerSamples.size() > 1024) {
+        in.pointerSamples.clear();
+    }
+    in.pointerNow = samples.back();
+    in.pointerSamples.insert(in.pointerSamples.end(), samples.begin(), samples.end());
+    for (const platform::PointerSample& s : samples) in.pointerTrack.add(s.time, s.x, s.y);
+}
+
+void Engine::pointerSamplesTold() { impl_->input_.pointerSamples.clear(); }
+
 void Engine::Impl::dispatchPointerAlias(const char* type, dom::Element* target,
-                                  const dom::MouseEvent& src) {
+                                  const dom::MouseEvent& src, const dom::Document* doc) {
+    // The pointer goes down with its first button and up with its last: one
+    // pressed or let go beside another is a pointermove that names it.
+    const int others = src.buttons() & ~domButtonMask(src.button());
+    if (others && (std::strcmp(type, "pointerdown") == 0 || std::strcmp(type, "pointerup") == 0)) type = "pointermove";
     // Pointer capture: pointermove/pointerup/pointercancel retarget to the
     // captured element — the web's drag idiom, so the element that captured
     // on pointerdown keeps seeing the gesture wherever the cursor goes.
     // pointerdown never retargets (capture is taken during it, not before),
     // and cross-document targets (3D HtmlNode inner docs) are left alone —
     // their events carry panel-local coordinates, not app-document ones.
+    // `doc` is the document of the window the pointer is in, whose element
+    // may hold it with nothing of the page under it.
     // This is the MOUSE pointer's alias path (pointerId 1); touch contacts
     // route through TouchInput (touch_input.h) with their own ids.
     const bool isDown = std::strcmp(type, "pointerdown") == 0;
     dom::Element* captured = isDown ? nullptr : engine_.pointerCaptureFor(kMousePointerId);
-    if (captured && target && captured->document() != target->document()) {
+    if (captured && captured->document() != (target ? target->document() : doc ? doc : document_.get())) {
         captured = nullptr;
     }
     // Self-heal: a buttons-free pointermove while captured means the release
@@ -267,16 +296,28 @@ void Engine::Impl::dispatchPointerAlias(const char* type, dom::Element* target,
 }
 
 bool Engine::setPointerCapture(dom::Element* target, int pointerId) {
-    // Validate the JS-supplied element against the app document (same
-    // soundness policy as requestPointerLock).
-    if (!target || !impl_->document_ || !impl_->document_->isNodeLive(target)) return false;
+    // Validate the JS-supplied element against the document of a window, the
+    // app's or one of bro.window.open()'s (same soundness policy as
+    // requestPointerLock).
+    if (!target) return false;
+    dom::Document* doc = impl_->document_ && impl_->document_->isNodeLive(target) ? impl_->document_.get() : nullptr;
+    const TouchInput* touch = impl_->touch_.get();
+    if (!doc) {
+        for (const auto& h : impl_->windowHosts_->all()) {
+            if (!h->document || !h->document->isNodeLive(target)) continue;
+            doc = h->document.get();
+            touch = h->touch.get();
+            break;
+        }
+    }
+    if (!doc) return false;
     // A touch pointerId must name a live contact; the mouse pointer (id 1)
     // is always live. Unknown ids are a silent no-op (the web throws
     // NotFoundError; bro's binding layer stays exception-free here).
-    if (pointerId != kMousePointerId && !impl_->touch_->hasPointer(pointerId)) return false;
+    if (pointerId != kMousePointerId && !(touch && touch->hasPointer(pointerId))) return false;
     auto& handle = impl_->input_.pointerCaptures[pointerId];
     if (handle.get() == target) return true;
-    handle.assign(impl_->document_.get(), target);
+    handle.assign(doc, target);
     dom::Event evt("gotpointercapture", /*bubbles=*/true, /*cancelable=*/false);
     evt.setIsTrusted(true);
     impl_->dispatchEvent(target, evt);

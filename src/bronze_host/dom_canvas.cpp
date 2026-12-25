@@ -5,6 +5,8 @@
 #include "bronze_host/webgpu_bindings.h"
 #include "bronze_host/host_canvas2d.h"
 #include "bronze_host/host_canvas_source.h"
+#include "bronze_host/host_image_encode.h"
+#include "bronze_host/host_canvas_wide.h"
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_class.h"
 #include "bronze_host/host_list_iteration.h"
@@ -205,10 +207,14 @@ bool readCanvasBitmap(CanvasState* cs, std::vector<uint8_t>& out, int& w, int& h
     return true;
 }
 
-// PNG, or JPEG when asked for (alpha composited onto black, as browsers do);
-// an unknown type is PNG (HTML: "image/png" is the fallback).
+// PNG, or JPEG (alpha composited onto black, as browsers do), WebP or AVIF
+// when asked for; an unknown type is PNG (HTML: "image/png" is the fallback).
 bool encodeCanvasBitmap(const std::vector<uint8_t>& px, int w, int h, const std::string& type,
                         double quality, std::vector<uint8_t>& bytes, std::string& outType) {
+    if (encodeCanvasModern(px, w, h, type, quality, bytes)) {
+        outType = type;
+        return true;
+    }
     bytes.clear();
     outType = "image/png";
     if (type == "image/jpeg" || type == "image/jpg") {
@@ -230,6 +236,20 @@ bool encodeCanvasBitmap(const std::vector<uint8_t>& px, int w, int h, const std:
         if (!broimage::encode_png_memory(bytes, px.data(), w, h, 4)) bytes.clear();
     }
     return !bytes.empty();
+}
+
+// What toDataURL and toBlob make of the canvas. False with no pixels.
+bool encodeCanvas(CanvasState* cs, const std::string& type, double quality, std::vector<uint8_t>& bytes, std::string& outType) {
+    if (cs && cs->el && cs->contextType == "2d") {
+        auto* scene = static_cast<canvas::CanvasScene*>(cs->el->canvasScene());
+        if (wantsCanvasPng(scene, type)) {
+            outType = "image/png";
+            return scene->width() > 0 && scene->height() > 0 && encodeCanvasPng(*scene, bytes);
+        }
+    }
+    std::vector<uint8_t> pixels;
+    int w = 0, h = 0;
+    return readCanvasBitmap(cs, pixels, w, h) && encodeCanvasBitmap(pixels, w, h, type, quality, bytes, outType);
 }
 
 // ImageBitmapRenderingContext — getContext('bitmaprenderer'). The canvas gets
@@ -644,14 +664,9 @@ void decorateCanvasProto(ObjectBuilder& b) {
         if (a.size() > 1 && ev::isNumber(a[1])) {
             quality = ev::toDouble(a[1]);
         }
-        std::vector<uint8_t> pixels;
-        int w = 0, h = 0;
         std::vector<uint8_t> bytes;
         std::string outType;
-        if (!readCanvasBitmap(cs, pixels, w, h) ||
-            !encodeCanvasBitmap(pixels, w, h, type, quality, bytes, outType)) {
-            return ev::fromUtf8("data:,");
-        }
+        if (!encodeCanvas(cs, type, quality, bytes, outType)) return ev::fromUtf8("data:,");
         std::string url = "data:" + outType + ";base64," + util::base64Encode(bytes.data(), bytes.size());
         return ev::fromUtf8(url);
     });
@@ -674,13 +689,10 @@ void decorateCanvasProto(ObjectBuilder& b) {
         if (a.size() > 2 && ev::isNumber(a[2])) {
             quality = ev::toDouble(a[2]);
         }
-        std::vector<uint8_t> pixels;
-        int w = 0, h = 0;
         ev::Persistent blobVal(ev::null());
         std::vector<uint8_t> bytes;
         std::string outType;
-        if (readCanvasBitmap(cs, pixels, w, h) &&
-            encodeCanvasBitmap(pixels, w, h, type, quality, bytes, outType)) {
+        if (encodeCanvas(cs, type, quality, bytes, outType)) {
             blobVal.set(makeBlobOf(bytes, outType));
         }
         ev::Persistent promise(ev::createPromise());

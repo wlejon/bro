@@ -5,7 +5,7 @@
 
 (function () {
     const office = globalThis.__bro_office;
-    const { esc, el, kids, kid, path, tied, sig } = office;
+    const { esc, el, kids, kid, path, textOf, tied, sig } = office;
     const { Slides, SHAPES, EMU, TYPE, solid, box, inches, listOf, runsOf, wrap, has, cellsOf, readCell, notesBodies, layoutsOf } = office.slides;
 
     const NAMES = ['a', 'r', 'p'];
@@ -37,6 +37,13 @@
     const FILLS = ['a:noFill', 'a:solidFill', 'a:gradFill', 'a:blipFill', 'a:pattFill', 'a:grpFill'];
     const SHAPE = [['a:xfrm'], ['a:custGeom', 'a:prstGeom'], FILLS, ['a:ln']];
     const LINE = [FILLS, ['a:prstDash', 'a:custDash'], ['a:round', 'a:bevel', 'a:miter'], ['a:headEnd'], ['a:tailEnd']];
+    const RUNS = [['a:ln'], FILLS, ['a:effectLst', 'a:effectDag'], ['a:highlight'], ['a:uLnTx', 'a:uLn'], ['a:uFillTx', 'a:uFill'], ['a:latin'], ['a:ea'], ['a:cs'], ['a:sym'], ['a:hlinkClick'], ['a:hlinkMouseOver'], ['a:rtl'], ['a:extLst']];
+    const PARAGRAPHS = [['a:lnSpc'], ['a:spcBef'], ['a:spcAft'], ['a:buClrTx', 'a:buClr'], ['a:buSzTx', 'a:buSzPct', 'a:buSzPts'], ['a:buFontTx', 'a:buFont'], ['a:buNone', 'a:buAutoNum', 'a:buChar', 'a:buBlip'], ['a:tabLst'], ['a:defRPr'], ['a:extLst']];
+    // What a paragraph is made of, with its text; `kept` is what the text does not say.
+    const pieces = (p) => kids(p).filter((n) => n.name !== 'a:pPr' && n.name !== 'a:endParaRPr').map((node) => {
+        const kept = !/^a:(r|br|fld)$/.test(node.name);
+        return { node, kept, text: node.name === 'a:br' ? '\n' : kept ? '' : textOf(kid(node, 'a:t')) };
+    });
     const CELL = [['a:lnL'], ['a:lnR'], ['a:lnT'], ['a:lnB'], ['a:lnTlToBr'], ['a:lnBlToTr'], ['a:cell3D'], FILLS];
 
     class Keeper extends Slides {
@@ -104,7 +111,11 @@
             made.set(part, name);
             pkg.add(name, reader.bytes(part), reader.type(part));
             for (const r of reader.rels(part)) {
-                if (/comments?$/i.test(r.type) || (!r.external && !reader.has(r.target))) continue;
+                if (/comments?$/i.test(r.type)) continue;
+                if (!r.external && !reader.has(r.target)) {
+                    pkg.follow(reader, name, r);
+                    continue;
+                }
                 const same = r.external || (SHARED.test(r.type) && !made.has(r.target));
                 const target = !same ? this.clone(r.target, made) : !r.external && r.type === 'slide' && this.gone.has(r.target) ? name : r.target;
                 pkg.relate(name, r.fullType, target, { id: r.id, external: r.external });
@@ -116,6 +127,7 @@
             const differs = (k) => sig(s[k]) !== o.was[k];
             this.part = part;
             this.from = tree;
+            this.moved = new Map();  // by the ids of shapes with new text, where their paragraphs went
             const layout = this.file.reader.related(o.part, 'slideLayout');
             this.layout = this.layouts.find((l) => l.part === layout) || { places: [] };
             this.ids = (tree.cut(tree.root.from, tree.root.to).match(/<p:cNvPr\b[^<>]*/g) || []).reduce((m, t) => Math.max(m, Number((/\bid="(\d+)"/.exec(t) || [])[1]) || 0), 1);
@@ -128,16 +140,14 @@
             edits.push({ from: all[0].from, to: all[all.length - 1].to, xml });
             const { motion } = office.slides, root = tree.root, turn = motion.readTransition(root), timing = kid(root, 'p:timing'), before = (turn && turn.node) || kid(root, 'p:clrMapOvr') || page;
             const put = (node, next) => edits.push({ from: node ? node.from : before.to, to: node ? node.to : before.to, xml: next });
-            const come = differs('transition') ? motion.transitionXml(s.transition) : null, built = differs('builds') ? motion.timingXml(s.builds, this.about(s, ids), { tree, node: timing }) : null;
+            const come = differs('transition') ? motion.transitionXml(s.transition) : null, left = new Set([...xml.matchAll(/<p:cNvPr\b(?:[^<>"']|"[^"]*"|'[^']*')*?\sid=["'](\d+)["']/g)].map((m) => m[1]));
+            const gone = (id) => !left.has(id), built = differs('builds') ? motion.timingXml(s.builds, this.about(s, ids), { tree, node: timing, moved: this.moved, gone }) : null;
             // What is put in goes before what is replaced: both may be at one place.
             const fresh = (turn ? '' : come || '') + (timing ? '' : built || '');
             if (fresh) put(null, fresh);
             if (come !== null && turn) put(turn.node, come);
             if (built !== null && timing) put(timing, built);
-            if (built === null && timing) {
-                const left = new Set([...xml.matchAll(/<p:cNvPr\b(?:[^<>"']|"[^"]*"|'[^']*')*?\sid=["'](\d+)["']/g)].map((m) => m[1]));
-                edits.push(...motion.prunedTiming(timing, (id) => !left.has(id)));
-            }
+            if (built === null && timing) edits.push(...motion.prunedTiming(timing, gone, this.moved));
             this.pkg.parts.get(part).data = tree.whole(NAMES, edits);
             if (differs('notes')) this.changeNotes(s.notes, part, o.notesPart, notes);
         }
@@ -367,33 +377,179 @@
         // ---- text ----
 
         setText(node, content, look) {
-            const body = kid(node, 'p:txBody');
-            if (body) return this.setBody(body, content, look);
+            const body = kid(node, 'p:txBody'), about = kid(kids(node)[0], 'p:cNvPr');
+            if (body) {
+                const to = [], edit = this.setBody(body, content, look, to);
+                if (about && this.moved) this.moved.set(about.attrs.id, { count: kids(body, 'a:p').length, to });
+                return edit;
+            }
             const after = kid(node, 'p:style') || kid(node, 'p:spPr');
             return { from: after.to, to: after.to, xml: this.body('p:txBody', { ...look, text: content }, { size: 18, align: 'center', valign: 'middle' }) };
         }
-        setBody(body, content, look) {
-            const old = kids(body, 'a:p'), all = kids(body), xml = this.rewritten(old, content, look);
+        // Fills in `to`, for each paragraph there was, which one it is now.
+        setBody(body, content, look, to = []) {
+            const old = kids(body, 'a:p'), all = kids(body), xml = this.rewritten(old, content, look, to);
             if (old.length) return { from: old[0].from, to: old[old.length - 1].to, xml };
             return { from: all[all.length - 1].to, to: all[all.length - 1].to, xml };
         }
         // Paragraphs in place of the `old` ones. Those that were read look as they
-        // did, and a new one that says nothing of its looks as the old one there.
-        rewritten(old, content, look) {
-            const tree = this.from, base = {}, says = (keys) => keys.some((k) => has(base[k]));
+        // did, and a new one that says nothing of its looks as the old one there. The
+        // formulas and fields between the runs stay where they are. Text that is only a
+        // string is put into the old where the two differ.
+        rewritten(old, content, look, to) {
+            const tree = this.from, base = {}, says = (keys) => keys.some((k) => has(base[k])), strings = Array.isArray(content) && content.length > 0 && content.every((p) => typeof p === 'string');
             for (const k of [...RUN, ...PARAGRAPH]) if (has(look[k])) base[k] = look[k];
-            const mine = (x) => tied(x) && tied(x).tree === tree ? tied(x) : null;
-            return listOf(content).map((p, i) => {
-                const own = mine(p), q = { ...base, ...p };
+            if (old.length && !says(RUN) && !says(PARAGRAPH) && (strings || !has(content) || typeof content !== 'object')) return this.patched(old, (strings ? content.join('\n') : has(content) ? String(content) : '').replace(/\r\n?/g, '\n'), to);
+            const mine = (x) => tied(x) && tied(x).tree === tree ? tied(x) : null, list = listOf(content), known = list.some(mine);
+            if (!known && old.some((p) => pieces(p).some((x) => x.kept))) this.refuse();
+            return list.map((p, i) => {
+                const own = mine(p), q = { ...base, ...p }, at = own ? old.indexOf(own.node) : known || i >= old.length ? -1 : i;
+                if (at >= 0 && to[at] === undefined) to[at] = i;
                 if (own && sig(p) === own.sig && !says(RUN) && !says(PARAGRAPH)) return tree.raw(own.node);
                 const like = own ? own.node : old[Math.min(i, old.length - 1)], bare = own ? own.look === sig({ ...p, runs: undefined }) : Object.keys(p).every((k) => k === 'text' || k === 'runs');
-                const props = like && bare && !says(PARAGRAPH) ? tree.raw(kid(like, 'a:pPr')) : this.paragraphProperties(q);
-                const first = kids(like).map((c) => kid(c, 'a:rPr')).find((n) => n), end = kid(like, 'a:endParaRPr');
-                const body = runsOf(p).map((r) => {
-                    const from = mine(r), same = from ? from.look === sig({ ...r, text: undefined }) : first && bare && Object.keys(r).every((k) => k === 'text');
-                    return this.spans(r.text, same && !says(RUN) ? tree.raw(from ? from.props : first) : this.runProperties('a:rPr', { ...q, ...r, text: undefined }));
-                }).join('');
+                const props = like && bare && !says(PARAGRAPH) ? tree.raw(kid(like, 'a:pPr')) : own ? this.paragraphLook(kid(own.node, 'a:pPr'), own.was, q) : this.paragraphProperties(q);
+                const first = kids(like).map((c) => kid(c, 'a:rPr')).find((n) => n), end = kid(like, 'a:endParaRPr'), parts = own ? pieces(own.node) : [];
+                let body = '', next = 0;
+                const hold = (until) => { for (; next < until; next++) if (parts[next].kept) body += tree.raw(parts[next].node); };
+                for (const r of runsOf(p)) {
+                    const from = mine(r), k = from ? parts.findIndex((x) => x.node === from.node) : -1;
+                    if (k >= next) {
+                        hold(k);
+                        next = k + 1;
+                    }
+                    if (!from) {
+                        body += this.spans(r.text, first && bare && !says(RUN) && Object.keys(r).every((x) => x === 'text') ? tree.raw(first) : this.runProperties('a:rPr', { ...q, ...r, text: undefined }));
+                        continue;
+                    }
+                    const now = {}, unsaid = String(has(r.text) ? r.text : '') === from.was.text;
+                    for (const x of RUN) now[x] = has(r[x]) ? r[x] : q[x];
+                    const rPr = this.runLook(from.props, from.was, now);
+                    if (unsaid && rPr === null) body += tree.raw(from.node);
+                    else if (unsaid && from.node.name === 'a:fld') body += el('a:fld', from.node.attrs, [rPr, tree.raw(kid(from.node, 'a:pPr')), tree.raw(kid(from.node, 'a:t'))]);
+                    else body += this.spans(r.text, rPr === null ? tree.raw(from.props) : rPr);
+                }
+                hold(parts.length);
                 return el('a:p', {}, props + body + (end ? tree.raw(end) : body ? '' : this.runProperties('a:endParaRPr', q)));
+            }).join('');
+        }
+        refuse() { throw new Error('slides: the text has a formula, which this new text would lose; change the text of its own paragraphs and runs, or put a new item in its place'); }
+        // A run's properties with what is new about them, or null when nothing is.
+        runLook(props, was, now) {
+            const changed = new Set(RUN.filter((k) => sig(now[k]) !== sig(was[k]))), attrs = { ...(props ? props.attrs : { lang: 'en-US' }) }, set = {}, bit = (v) => v === undefined ? undefined : v ? '1' : '0';
+            if (!changed.size) return null;
+            if (changed.has('size')) attrs.sz = now.size ? Math.round(now.size * 100) : undefined;
+            if (changed.has('bold')) attrs.b = bit(now.bold);
+            if (changed.has('italic')) attrs.i = bit(now.italic);
+            if (changed.has('underline')) attrs.u = now.underline ? 'sng' : now.underline === undefined ? undefined : 'none';
+            if (changed.has('strike')) attrs.strike = now.strike ? 'sngStrike' : now.strike === undefined ? undefined : 'noStrike';
+            if (changed.has('script')) attrs.baseline = now.script === 'super' ? '30000' : now.script === 'sub' ? '-25000' : undefined;
+            if (changed.has('color')) set[1] = now.color ? solid(now.color) : '';
+            if (changed.has('font')) {
+                set[6] = now.font ? el('a:latin', { typeface: now.font }) : '';
+                set[8] = now.font ? el('a:cs', { typeface: now.font }) : '';
+            }
+            if (changed.has('link')) set[10] = now.link ? el('a:hlinkClick', { 'r:id': this.relate('hyperlink', now.link, { external: true }) }) : '';
+            return el('a:rPr', attrs, rebuilt(this.from, props, RUNS, set));
+        }
+        // A paragraph's properties with what is new about them.
+        paragraphLook(props, was, now) {
+            const whole = this.paragraphProperties(now), changed = new Set([...PARAGRAPH, 'line'].filter((k) => sig(now[k]) !== sig(was[k]))), attrs = { ...(props ? props.attrs : {}) }, set = {};
+            const said = (name) => (new RegExp('^<a:pPr\\b[^>]*\\s' + name + '="([^"]*)"').exec(whole) || [])[1], part = (name) => (new RegExp('<a:' + name + '>.*?</a:' + name + '>').exec(whole) || [''])[0];
+            if (changed.has('align')) attrs.algn = said('algn');
+            if (changed.has('level')) attrs.lvl = said('lvl');
+            if (changed.has('bullet') || (changed.has('level') && now.bullet)) {
+                attrs.marL = said('marL');
+                attrs.indent = said('indent');
+            }
+            if (changed.has('bullet')) {
+                set[5] = (/<a:buFont\b[^>]*\/>/.exec(whole) || [''])[0];
+                set[6] = (/<a:bu(?:None|AutoNum|Char)\b[^>]*\/>/.exec(whole) || [''])[0];
+            }
+            if (changed.has('line')) set[0] = part('lnSpc');
+            if (changed.has('before')) set[1] = part('spcBef');
+            if (changed.has('after')) set[2] = part('spcAft');
+            return el('a:pPr', attrs, rebuilt(this.from, props, PARAGRAPHS, set));
+        }
+        // The `old` paragraphs with `text` in them. With as many lines as they had, each
+        // line goes where it was, also those between breaks.
+        patched(old, text, to) {
+            const parts = old.map(pieces), lines = parts.map((list) => list.map((x) => x.text).join('')), rows = text.split('\n'), high = lines.map((l) => l.split('\n').length);
+            if (rows.length !== high.reduce((a, b) => a + b, 0)) return this.mended(old, parts, lines, text, to, true);
+            return old.map((p, i) => {
+                to[i] = i;
+                return this.mended([p], [parts[i]], [lines[i]], rows.splice(0, high[i]).join('\n'), [], false);
+            }).join('');
+        }
+        // What the texts have in common at both ends stays as it is; what is between them
+        // is put where it differs. `split`: a line end in it begins a paragraph.
+        mended(old, parts, lines, text, to, split) {
+            const tree = this.from, was = lines.join('\n'), most = Math.min(was.length, text.length);
+            let s = 0, t = 0;
+            while (s < most && was[s] === text[s]) s++;
+            if (s && /[\ud800-\udbff]/.test(was[s - 1])) s--;
+            while (t < most - s && was[was.length - 1 - t] === text[text.length - 1 - t]) t++;
+            if (t && /[\udc00-\udfff]/.test(was[was.length - t])) t--;
+            let e = was.length - t, fresh = text.slice(s, text.length - t);
+            // A whole line comes or goes with the line end before it, not the one after.
+            if (split && s && was[s - 1] === '\n' && ((e === s && fresh.endsWith('\n')) || (e > s && !fresh && was[e - 1] === '\n'))) {
+                fresh = fresh ? '\n' + fresh.slice(0, -1) : '';
+                s--;
+                e--;
+            }
+            const all = [], spans = [];
+            let pos = 0;
+            parts.forEach((list, i) => {
+                if (i) all.push({ end: pos + 1, i, start: pos++, line: true });
+                const from = pos;
+                for (const x of list) all.push({ ...x, i, start: pos, end: pos += x.text.length });
+                spans.push([from, pos]);
+            });
+            const words = all.filter((x) => !x.line && !x.kept && x.text);
+            const anchor = (e > s ? words.find((x) => x.start <= s && s < x.end) : words.find((x) => x.start < s && s <= x.end)) || words.find((x) => x.start <= s && s <= x.end);
+            const out = [{ like: old[0], was: 0, xml: '', whole: true }], now = () => out[out.length - 1], firstLook = (p) => tree.raw(kids(p).map((c) => kid(c, 'a:rPr')).find((n) => n) || null);
+            const put = (value, look) => {
+                now().whole = false;
+                (split ? value.split('\n') : [value]).forEach((row, k) => {
+                    if (k) out.push({ like: e > s ? old[Math.min(out.length, old.length - 1)] : now().like, xml: '', whole: false });
+                    now().xml += this.spans(row, k ? firstLook(now().like) : look);
+                });
+            };
+            // In a paragraph without words, text looks as its end does.
+            const alone = () => put(fresh, tree.raw(kid(now().like, 'a:endParaRPr')).replace(/^<a:endParaRPr/, '<a:rPr').replace(/<\/a:endParaRPr>$/, '</a:rPr>') || firstLook(now().like));
+            let done = !fresh;
+            for (const x of all) {
+                if (!done && !anchor && x.start >= s) {
+                    done = true;
+                    alone();
+                }
+                const covered = e > s && x.start >= s && x.end <= e;
+                if (x.line) {
+                    if (!covered) out.push({ like: old[x.i], was: x.i, xml: '', whole: true });
+                    else if (now().xml) now().whole = false;
+                    else Object.assign(now(), { like: old[x.i], was: x.i, whole: true });
+                } else if (x.kept) {
+                    const [from, until] = spans[x.i], gone = from >= s && until <= e && e - s > until - from;  // its paragraph is taken away
+                    if (gone && fresh) this.refuse();
+                    if (gone) now().whole = false;
+                    else now().xml += tree.raw(x.node);
+                } else {
+                    const at = (v) => Math.max(0, v - x.start), head = x.text.slice(0, at(s)), tail = x.text.slice(at(e)), look = tree.raw(kid(x.node, 'a:rPr'));
+                    if (x === anchor && !done) {
+                        done = true;
+                        const keep = x.node.name !== 'a:r';  // a field or a break that is not in what changed
+                        if (keep && head === x.text) now().xml += tree.raw(x.node);
+                        put(keep && (head === x.text || tail === x.text) ? fresh : head + fresh + tail, look);
+                        if (keep && head !== x.text && tail === x.text) now().xml += tree.raw(x.node);
+                    } else if (x.end <= s || x.start >= e) now().xml += tree.raw(x.node);
+                    else put(head + tail, look);
+                }
+            }
+            if (!done) alone();
+            return out.map((p, i) => {
+                if (p.was !== undefined && to[p.was] === undefined) to[p.was] = i;
+                if (p.whole) return tree.raw(p.like);
+                const end = kid(p.like, 'a:endParaRPr');
+                return el('a:p', {}, tree.raw(kid(p.like, 'a:pPr')) + p.xml + (end ? tree.raw(end) : p.xml ? '' : this.runProperties('a:endParaRPr', {})));
             }).join('');
         }
         // `was`: the notes' part in the file; `part`: where they are now, for a copied slide.
@@ -411,6 +567,32 @@
 
         // ---- the presentation ----
 
+        // Custom shows without the slides that are gone.
+        showEdits(shows) {
+            const { reader } = this.file, cut = (n) => ({ from: n.from, to: n.to, xml: '' });
+            const gone = new Set(reader.rels(this.main).filter((r) => !r.external && this.gone.has(r.target)).map((r) => r.id)), edits = [], empty = [];
+            for (const show of kids(shows)) {
+                const slides = kids(kid(show, 'p:sldLst')), out = slides.filter((n) => gone.has(n.attrs['r:id']));
+                if (slides.length && out.length === slides.length) empty.push(show);
+                else edits.push(...out.map(cut));
+            }
+            return empty.length && empty.length === kids(shows).length ? [cut(shows)] : [...edits, ...empty.map(cut)];
+        }
+        // The sections with the slides that are in them now, `list` as XML. A new slide is in
+        // that of the one before it, and so is one that went behind those of a later section.
+        sectionEdits(node, list) {
+            const local = (n) => n.name.slice(n.name.indexOf(':') + 1), sections = kids(node).filter((n) => local(n) === 'section').map((n) => kids(n).find((c) => local(c) === 'sldIdLst')), where = new Map(), now = sections.map(() => []);
+            if (!sections.length || sections.some((n) => !n)) return [];
+            sections.forEach((n, i) => { for (const s of kids(n)) where.set(s.attrs.id, i); });
+            let at = 0;
+            for (const xml of list) {
+                const id = /\sid\s*=\s*["'](\d+)["']/.exec(xml)[1];
+                at = Math.max(at, where.has(id) ? where.get(id) : 0);
+                now[at].push(id);
+            }
+            return sections.map((n, i) => ({ from: n.from, to: n.to, xml: el(n.name, {}, now[i].map((id) => el(n.name.replace(/sldIdLst$/, 'sldId'), { id }))) }));
+        }
+
         write(slides) {
             const { pkg, main, file } = this, { tree, reader } = file, root = tree.root, edits = [], before = (...names) => kids(root).find((n) => names.includes(n.name));
             pkg.relate('', 'officeDocument', main);
@@ -427,10 +609,8 @@
             if (slides.length !== file.slides.length || slides.some((s, i) => tied(s) !== file.slides[i])) {
                 const at = old || before('p:sldSz', 'p:notesSz');
                 edits.push({ from: at.from, to: old ? old.to : at.from, xml: list.length ? el('p:sldIdLst', {}, list) : '' });
-                // Sections and custom shows name slides that may be gone.
-                const shows = kid(root, 'p:custShowLst');
-                if (shows) edits.push({ from: shows.from, to: shows.to, xml: '' });
-                for (const e of kids(kid(root, 'p:extLst'), 'p:ext')) if (kids(e).some((n) => /(^|:)sectionLst$/.test(n.name))) edits.push({ from: e.from, to: e.to, xml: '' });
+                edits.push(...this.showEdits(kid(root, 'p:custShowLst')));
+                for (const e of kids(kid(root, 'p:extLst'), 'p:ext')) for (const n of kids(e)) if (/(^|:)sectionLst$/.test(n.name)) edits.push(...this.sectionEdits(n, list));
             }
             if (has(this.options.size) && sig(this.options.size) !== file.size) {
                 const size = kid(root, 'p:sldSz'), at = size || kid(root, 'p:notesSz');

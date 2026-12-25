@@ -158,7 +158,15 @@ public:
     int height() const { return queryLayoutHeight(); }
     /// The canvas's bitmap, or an adopted image drawn at the size it shows at;
     /// ready to sample after rasterize(). Empty before anything was drawn.
-    const render::LayerSurface& surface() const { return surface_; }
+    /// Of a canvas in another format than sRGB's 8 bits, on the GPU, a copy in that.
+    const render::LayerSurface& surface() const { return shown_ ? shown_ : surface_; }
+
+    /// getContext('2d', {colorSpace, colorType}): the space its colours are
+    /// mixed in and what its pixels are. Anything drawn before is gone.
+    /// `extended`: its toneMapping lets what is brighter than white be so.
+    void setFormat(gfx::PixelFormat format, bool extended = false);
+    gfx::PixelFormat format() const { return format_; }
+    bool extendedRange() const { return extended_; }
 
     /// Set the canvas's intrinsic bitmap size (HTML canvas.width/height).
     /// When non-zero, takes precedence over layout-derived size — the surface
@@ -185,10 +193,14 @@ public:
 
     // --- Canvas 2D state setters (called from JS bindings) ---
 
-    void setFillColor(uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+    // A gfx::Color may lie outside sRGB (numbers beyond 0..1): only for a
+    // canvas whose format() is not plain.
+    void setFillColor(const gfx::Color& c);
+    void setFillColor(uint8_t r, uint8_t g, uint8_t b, uint8_t a) { setFillColor(gfx::Color::rgba8(r, g, b, a)); }
     void getFillColor(uint8_t& r, uint8_t& g, uint8_t& b, uint8_t& a) const;
 
-    void setStrokeColor(uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+    void setStrokeColor(const gfx::Color& c);
+    void setStrokeColor(uint8_t r, uint8_t g, uint8_t b, uint8_t a) { setStrokeColor(gfx::Color::rgba8(r, g, b, a)); }
     void getStrokeColor(uint8_t& r, uint8_t& g, uint8_t& b, uint8_t& a) const;
 
     // Gradient / pattern shaders. Pass nullptr to clear back to solid color.
@@ -259,7 +271,8 @@ public:
     // and the blur is a Gaussian of sigma shadowBlur / 2.
     void setShadowBlur(float blur);
     float shadowBlur() const { return state_.shadowBlurVal; }
-    void setShadowColor(uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+    void setShadowColor(const gfx::Color& c) { state_.shadowColor = c; }
+    void setShadowColor(uint8_t r, uint8_t g, uint8_t b, uint8_t a) { setShadowColor(gfx::Color::rgba8(r, g, b, a)); }
     void getShadowColor(uint8_t& r, uint8_t& g, uint8_t& b, uint8_t& a) const;
     void setShadowOffsetX(float x);
     float shadowOffsetX() const { return state_.shadowOX; }
@@ -374,6 +387,12 @@ public:
     void putImageData(const uint8_t* data, int w, int h, int dx, int dy);
     void putImageData(const uint8_t* data, int w, int h, int dx, int dy,
                       int dirtyX, int dirtyY, int dirtyWidth, int dirtyHeight);
+
+    /// The two again in floats not multiplied by alpha, in the space `to` or
+    /// `from`: with a canvas of any format, all it holds. Empty when too large.
+    std::vector<float> getPixels(int x, int y, int w, int h, gfx::Space to);
+    void putPixels(const float* data, gfx::Space from, int w, int h, int dx, int dy,
+                   int dirtyX, int dirtyY, int dirtyWidth, int dirtyHeight);
 
     /// Cached pixel snapshot of the surface's (0,0,w,h) region, suitable for
     /// drawImage(<canvas>) sources. Returns a pointer into a buffer owned by
@@ -528,6 +547,12 @@ private:
     /// Read `r` of the canvas (the adopted image, or the surface): what lies
     /// outside it is left as `rgba` had it. False with nothing to read.
     bool readCanvas(const gfx::IRect& r, bool premultiplied, uint8_t* rgba) const;
+    /// The same in floats (as getPixels), and its bytes by way of those, which
+    /// leave what lies outside transparent.
+    bool readFloats(const gfx::IRect& r, gfx::Space to, float* rgba) const;
+    bool readBytes(const gfx::IRect& r, bool premultiplied, uint8_t* rgba) const;
+    /// Brings shown_ up to date with surface_.
+    void show();
 
     int queryLayoutWidth() const;
     int queryLayoutHeight() const;
@@ -596,6 +621,9 @@ private:
 
     render::LayerSurface surface_;
     int surfWidth_ = 0, surfHeight_ = 0;
+    gfx::PixelFormat format_;        // surface_'s, but while it shows adopted_
+    bool extended_ = false;
+    render::LayerSurface shown_;     // surface_ in 8 bits of sRGB, where it is on the GPU and not that
     // Written by canvas_, which keeps the transform, clip and saves from one
     // replay to the next, and emptied onto the surface at the end of each.
     gfx::DisplayList list_;
@@ -666,7 +694,7 @@ private:
         int directionVal = 0;
         std::string letterSpacingStr = "0px", wordSpacingStr = "0px", fontKerning = "auto", textRendering = "auto";
         float shadowBlurVal = 0;
-        uint8_t shadowR = 0, shadowG = 0, shadowB = 0, shadowA = 0;
+        gfx::Color shadowColor{0, 0, 0, 0};
         float shadowOX = 0, shadowOY = 0;
         bool imgSmooth = true;
         int smoothQuality = 0;  // low

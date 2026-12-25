@@ -23,6 +23,8 @@ class Fields {
 public:
     /// Forgets what was taken since the last settle(): the sheet is drawn anew.
     void begin() { pending_.clear(); }
+    /// Whether `el` is a control that can become a field.
+    static bool suits(const dom::Element* el) { return kindOf(el) != Kind::None; }
     /// `el` is about to be drawn by `p`, its layout box's coordinates moved by
     /// the offsets. True when it becomes a field, and its content is not to be.
     bool take(dom::Element* el, const Painter& p, float offsetX, float offsetY);

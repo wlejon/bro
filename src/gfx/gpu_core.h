@@ -94,6 +94,8 @@ struct GpuCore : std::enable_shared_from_this<GpuCore> {
     // Without it.
     TextureRef textureOf(const Image& image, bool mipmaps);
     std::shared_ptr<Texture> makePicture(const Image& image, uint32_t levels, bool ahead);
+    std::shared_ptr<Texture> makeHalves(const Image& image, uint32_t levels, bool ahead);
+    bool readBack(const Texture& from, const IRect& r, void* out, size_t stride);
     bool copyAhead(Upload& u);
     uint64_t submit(std::unique_ptr<Slot> s);
     void record(Slot& s, const GpuFrame& frame);
@@ -132,6 +134,9 @@ struct GpuCore : std::enable_shared_from_this<GpuCore> {
     std::deque<std::shared_ptr<Preload>> preloads;   // under `mutex`, as is
     bool stop = false;
 };
+
+/// How many bytes a texel is.
+size_t texelBytes(VkFormat format);
 
 /// Rows of a picture whose buffer holds all of it, to its first level.
 void copyRows(VkCommandBuffer cmd, VkBuffer from, const Texture& to, int row, int rows);

@@ -161,10 +161,23 @@ Value modelFn(Value, std::span<const Value> a) {
     return ev::fromUtf8(cad::write3mfModel(s.named));
 }
 
+// Colours of solids as 0xRRGGBB, -1 for one that has none.
+std::vector<int> colorsAt(std::span<const Value> a, size_t i) {
+    std::vector<int> r;
+    if (hasArg(a, i))
+        for (const double c : cadNumbersAt(a, i)) r.push_back(c >= 0 ? satCast<int>(c) & 0xffffff : -1);
+    return r;
+}
+
+// step(solids, names, ap242, colours or -1)
 Value stepFn(Value, std::span<const Value> a) {
     std::vector<cad::StepPart> p;
     const auto names = cadTextsAt(a, 1);
-    for (const cad::Body* b : cadSolidsAt(a, 0)) p.push_back({p.size() < names.size() ? names[p.size()] : "", b});
+    const auto colors = colorsAt(a, 3);
+    for (const cad::Body* b : cadSolidsAt(a, 0)) {
+        const size_t i = p.size();
+        p.push_back({i < names.size() ? names[i] : "", b, i < colors.size() ? colors[i] : -1});
+    }
     return ev::fromUtf8(cad::writeStep(p, boolAt(a, 2)));
 }
 
@@ -181,6 +194,7 @@ Value readStepFn(Value, std::span<const Value> a) {
     o.set("parts", hostArrayOf(r.parts.size(), [&](size_t i) -> Value {
         ObjectBuilder p;
         p.set("name", ev::fromUtf8(r.parts[i].name));
+        p.set("color", ev::fromDouble(r.parts[i].color));
         p.set("solid", makeCadSolid(std::move(r.parts[i].body)));
         return p.get();
     }));
@@ -219,8 +233,8 @@ Value readDxfFn(Value, std::span<const Value> a) {
     return o.get();
 }
 
-// stepTree(solids, names, numbers, ap242): for each name its parent or -1, its place
-// (twelve numbers), how many solids are its own, and which.
+// stepTree(solids, names, numbers, ap242, colours or -1): for each name its parent or
+// -1, its place (twelve numbers), how many solids are its own, and which.
 Value stepTreeFn(Value, std::span<const Value> a) {
     const auto bodies = cadSolidsAt(a, 0);
     const auto names = cadTextsAt(a, 1);
@@ -241,7 +255,7 @@ Value stepTreeFn(Value, std::span<const Value> a) {
         at += count;
         nodes.push_back(std::move(n));
     }
-    return ev::fromUtf8(cad::writeStepTree(nodes, bodies, boolAt(a, 3)));
+    return ev::fromUtf8(cad::writeStepTree(nodes, bodies, boolAt(a, 3), colorsAt(a, 4)));
 }
 
 Value readFileFn(Value, std::span<const Value> a) {

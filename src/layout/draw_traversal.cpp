@@ -5,6 +5,7 @@
 
 #include "layout/draw_traversal_internal.h"
 #include "layout/formatting_context.h"
+#include "layout/svg_paint.h"
 #include "dom/document.h"
 #include "dom/element_geometry.h"
 #include "dom/element_scroll.h"
@@ -307,7 +308,7 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     bool wrappedBlend = false;
     bool wrappedTransform = false;
     bool wrappedOpacity = false;
-    bool wrappedFilter = false;
+    int filterLayers = 0;
     bool wrappedMask = false;
     bool wrappedClip = false;
     // suppressSelf (PromotedOnly, above a promoted root) skips every wrapper +
@@ -419,19 +420,17 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     {
         auto fIt = rootStyle.find("filter");
         if (fIt != rootStyle.end() && !fIt->second.empty() && fIt->second != "none") {
-            auto filters = parseCSSFilter(fIt->second, styleCurrentColor(rootStyle),
-                shadowLengthContext(sc->root, rootStyle, viewportW_, viewportH_));
-            if (!filters.empty()) {
-                wrappedFilter = true;
-                renderer_->saveLayerWithFilter(filters,
-                    rbx - 50, rby - 50, rbw + 100, rbh + 100);
-            }
+            filterLayers = pushFilterLayers(
+                renderer_, sc->root, fIt->second, gfx::Rect::xywh(rbx, rby, rbw, rbh), styleCurrentColor(rootStyle),
+                shadowLengthContext(sc->root, rootStyle, viewportW_, viewportH_),
+                [this, root = sc->root](const std::string& href) { return paintImage(href, true, root); });
+            if (fIt->second.find("url(") != std::string::npos) noteVolatile(SpanMiss::SvgReference);
         }
     }
     } // if (!suppressSelf)
     // No clip under its transform is snapped to device pixels (snapClip).
     const TransformScope transformScope(transformDepth_, wrappedTransform);
-    bool didWrap = wrappedBlend || wrappedTransform || wrappedOpacity || wrappedFilter || wrappedMask || wrappedClip || placed || captured || inDepth;
+    bool didWrap = wrappedBlend || wrappedTransform || wrappedOpacity || filterLayers > 0 || wrappedMask || wrappedClip || placed || captured || inDepth;
     if (didWrap) scRootSkipWrap_.insert(sc->root);
     if (wrappedClip) scRootClipped_.insert(sc->root);
 
@@ -553,7 +552,7 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     if (didWrap) {
         scRootSkipWrap_.erase(sc->root);
         scRootClipped_.erase(sc->root);
-        if (wrappedFilter) renderer_->restore();
+        while (filterLayers-- > 0) renderer_->restore();
         if (wrappedClip) renderer_->restore();
         if (wrappedMask) paintMaskImage(rootStyle, sc->root->layoutBox(), rbx, rby, rbw, rbh);
         if (wrappedOpacity) renderer_->restore();

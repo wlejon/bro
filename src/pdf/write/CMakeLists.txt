@@ -13,6 +13,7 @@ add_library(bro_pdf_write STATIC
     marks.cpp
     page_content.cpp
     page_css.cpp
+    page_floats.cpp
     paginate.cpp
     painter.cpp
     painter_conic.cpp
@@ -26,6 +27,7 @@ add_library(bro_pdf_write STATIC
     picture_files.cpp
     print.cpp
     screen_pages.cpp
+    script.cpp
     subset.cpp
     tags.cpp
 )

@@ -129,6 +129,8 @@ void Engine::Impl::recordAppLayers(render::CommandBuffer& outBuffer,
                                        /*insetLeft=*/0, /*insetTop=*/0,
                                        contentW, contentH);
             }
+            for (dom::Element* container : inspector_->layoutOverlays())
+                drawLayoutOverlay(recordingRenderer_.get(), container, scrollY);
         }
     }
 
@@ -175,7 +177,9 @@ bool Engine::Impl::absorbLayerScroll(dom::Element* e, float scrollLeft, float sc
     // highlight or caret, the inspector's highlight, an overlay.
     const auto& sel = input_.selectionSnapshot;
     if (!sel.rects.empty() || sel.hasCaret || !sel.compUnderlines.empty()) return false;
-    if (inspector_->visible() || inspector_->outlined() || overlayMgr_->hasActive()) return false;
+    if (inspector_->visible() || inspector_->outlined() || !inspector_->layoutOverlays().empty() ||
+        overlayMgr_->hasActive())
+        return false;
     return raster_.baseScrollLayers.scrollTo(e, scrollLeft, scrollTop, deviceScale_.render);
 }
 

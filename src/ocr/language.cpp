@@ -154,6 +154,8 @@ Language::Language(const std::string& name) : letters_(U"abcdefghijklmnopqrstuvw
             three_[at(a, b, c)] = -std::log(std::max(p3, 1e-5f));
         }
     }
+    for (size_t c = 0; c < index_.size(); ++c) index_[c] = static_cast<uint8_t>(letter(static_cast<char32_t>(c)));
+    indexed_ = true;
     characters_ = letters_;
     for (const char32_t c : letters_) {
         char32_t up = c;   // the capital, by what folds to it
@@ -167,6 +169,7 @@ Language::Language(const std::string& name) : letters_(U"abcdefghijklmnopqrstuvw
 }
 
 int Language::letter(char32_t c) const {
+    if (indexed_) return c < index_.size() ? index_[c] : 0;
     const size_t at = letters_.find(foldCase(c));
     return at == std::u32string::npos || at + 1 >= static_cast<size_t>(kLetters) ? 0 : static_cast<int>(at) + 1;
 }

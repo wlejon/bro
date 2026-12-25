@@ -52,6 +52,7 @@ struct Cmd_DrawText {
 
 struct Cmd_DrawLine        { float x1, y1, x2, y2; bromath::Color color; float thickness; };
 struct Cmd_DrawPicture { uint32_t index; float sx, sy, sw, sh, x, y, w, h; ImageSampling sampling; };
+struct Cmd_DrawPicturePattern { uint32_t index; float tileW, tileH, x, y, w, h; };
 struct Cmd_DrawCircle      { float cx, cy, r; bromath::Color fill; bromath::Color stroke; float strokeWidth; };
 struct Cmd_DrawEllipse     { float cx, cy, rx, ry; bromath::Color fill; bromath::Color stroke; float strokeWidth; };
 struct Cmd_DrawPath        { uint32_t pathOffset, pathLen; bromath::Color fill; bromath::Color stroke; float strokeWidth; }; // arena: char[] (svg path)
@@ -162,6 +163,7 @@ using DrawCommand = std::variant<
     Cmd_DrawText,
     Cmd_DrawLine,
     Cmd_DrawPicture,
+    Cmd_DrawPicturePattern,
     Cmd_DrawCircle,
     Cmd_DrawEllipse,
     Cmd_DrawPath,

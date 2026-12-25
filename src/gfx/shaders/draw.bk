@@ -266,8 +266,9 @@ fn place(tile: u32, v: i32, n: i32) -> i32 {
 }
 
 // An image's words: 0 kind | tile x << 4 | tile y << 6 | filter << 8 |
-// within << 10 | level << 12, 1..9 the matrix, 10 the level's size, 12 where it
-// starts in the texture, 14 what may be read of it.
+// within << 10 | converted << 11 | level << 12, 1..9 the matrix, 10 the level's
+// size, 12 where it starts in the texture, 14 what may be read of it, 18 with
+// `converted`: from which format to which (color.bk).
 fn texel(at: u32, x0: i32, y0: i32) -> vec4<f32> {
     let head = words[at as i32];
     var x = x0;
@@ -311,6 +312,7 @@ fn picture(at: u32, p: vec2<f32>) -> vec4<f32> {
         }
     }
     let a = clamp(out.w, 0.0, 1.0);
+    if ((words[at as i32] & 2048u) != 0u && (words[(at + 18u) as i32] & CODE_WIDE) != 0u) { return vec4<f32>(out.xyz, a); }
     return vec4<f32>(clamp(out.xyz, vec3<f32>(0.0), vec3<f32>(a)), a);
 }
 
@@ -323,7 +325,11 @@ fn paint_color(at: u32, pixel: vec2<f32>) -> vec4<f32> {
         return image.fetch(p - vec2<i32>(i(at + 1u), i(at + 2u)), 0);
     }
     let p = mapped(at + 1u, pixel);
-    if (kind == PAINT_IMAGE) { return picture(at, p); }
+    if (kind == PAINT_IMAGE) {
+        let c = picture(at, p);
+        if ((words[at as i32] & 2048u) == 0u) { return c; }
+        return converted(words[(at + 18u) as i32], c);
+    }
     if (kind == PAINT_LINEAR) {
         let d = f2(at + 12u) - f2(at + 10u);
         let len = dot(d, d);
@@ -419,7 +425,8 @@ fn mixed(mode: u32, s: vec4<f32>, d: vec4<f32>) -> vec4<f32> {
     if (mode == 9u) { return s * d.w + d * (1.0 - s.w); }
     if (mode == 10u) { return d * s.w + s * (1.0 - d.w); }
     if (mode == 11u) { return s * (1.0 - d.w) + d * (1.0 - s.w); }
-    if (mode == 12u) { return min(s + d, vec4<f32>(1.0)); }
+    // Only onto half floats: elsewhere the blend unit adds.
+    if (mode == 12u) { return vec4<f32>(s.xyz + d.xyz, min(s.w + d.w, 1.0)); }
     let both = s.w * d.w;
     let a = s.w + d.w - both;
     if (mode < 24u) {
@@ -487,7 +494,10 @@ fn cover_of(a: vec4<u32>, b: vec4<u32>, at: vec2<f32>, p: vec2<f32>) -> f32 {
 fn color_of(a: vec4<u32>, b: vec4<u32>, color: vec4<f32>, at: vec2<f32>, p: vec2<f32>) -> vec4<f32> {
     var s = color;
     if ((a.x & 255u) == SHAPE_EMOJI) {
-        s = unpack_unorm4x8(words[step_in(a, b, at) as i32]) * color.w;
+        // (Its `paint` is from which format to which, 0: neither.)
+        s = unpack_unorm4x8(words[step_in(a, b, at) as i32]);
+        if (a.w != 0u) { s = converted(a.w, s); }
+        s = s * color.w;
     } else if (a.w != 0u) {
         s = paint_color(a.w, p) * color.w;
     }

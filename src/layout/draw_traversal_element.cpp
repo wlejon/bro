@@ -141,8 +141,10 @@ void DrawTraversal::paintBoxDecorations(const PaintBox& pb, float bx, float by, 
     if ((tag == "html" || tag == "HTML" || tag == "body" || tag == "BODY") &&
         viewportW_ > 0 && viewportH_ > 0) {
         spanPinned_ = true;  // the viewport's rect, whatever the scroll
+        if (viewportCb_) viewportCb_(true);
         drawBackground(pb, 0, static_cast<float>(viewportTop_),
                        static_cast<float>(viewportW_), static_cast<float>(viewportH_));
+        if (viewportCb_) viewportCb_(false);
     } else {
         // A fieldset's background starts at its painted border-box top
         // (the legend's vertical center), not the layout box top.
@@ -348,20 +350,20 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
     }
 
     // CSS filter: wrap element drawing in a filter layer
-    bool hasFilter = false;
+    int filterLayers = 0;
     if (!skipWrap) {
         auto fIt = style.find("filter");
         if (fIt != style.end() && !fIt->second.empty() && fIt->second != "none") {
-            auto filters = parseCSSFilter(fIt->second, styleCurrentColor(style),
-                shadowLengthContext(elem, style, viewportW_, viewportH_));
-            if (!filters.empty()) {
-                hasFilter = true;
-                // Use a generous bounds that includes blur/shadow overflow
-                renderer_->saveLayerWithFilter(filters,
-                    bx - 50, by - 50, bw + 100, bh + 100);
-            }
+            filterLayers = pushFilterLayers(
+                renderer_, elem, fIt->second, gfx::Rect::xywh(bx, by, bw, bh), styleCurrentColor(style),
+                shadowLengthContext(elem, style, viewportW_, viewportH_),
+                [this, elem](const std::string& href) { return paintImage(href, true, elem); });
+            if (fIt->second.find("url(") != std::string::npos) noteVolatile(SpanMiss::SvgReference);
         }
     }
+    const auto endFilter = [&] {
+        for (int i = 0; i < filterLayers; ++i) renderer_->restore();
+    };
 
     // CSS clip-path: clip the element (background, border, in-flow content)
     // to the specified shape. Restored after children paint. A stacking-context
@@ -475,8 +477,10 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
             std::string listType = (lstIt != style.end()) ? lstIt->second : "disc";
             auto lspIt = style.find("list-style-position");
             bool outside = (lspIt == style.end() || lspIt->second != "inside");
+            const auto lsiIt = style.find("list-style-image");
+            const bool pictured = lsiIt != style.end() && !lsiIt->second.empty() && lsiIt->second != "none";
             if (dispIt != style.end() && dispIt->second == "list-item" &&
-                listType != "none") {
+                (listType != "none" || pictured)) {
                 const SubjectScope marker(*this, elem, "marker");
                 bromath::Color mc = cfromColor8({0, 0, 0, 255});
                 auto mcIt = style.find("color");
@@ -489,7 +493,9 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
                 float baselineY = by + am.ascent;
                 float gap = 7.0f;   // Blink's marker padding
 
-                if (listType == "disclosure-open" ||
+                if ((pictured && drawMarkerImage(elem, bx, baselineY, outside)) || listType == "none") {
+                    // (the picture is the marker)
+                } else if (listType == "disclosure-open" ||
                     listType == "disclosure-closed") {
                     // <summary> disclosure triangle. Blink: symbol box is
                     // 0.66em (DisclosureSymbolSize) with a 0.4em end margin;
@@ -615,7 +621,7 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
             popClipRect();
         }
         if (hasClipPath) renderer_->restore();
-        if (hasFilter) renderer_->restore();
+        endFilter();
         if (hasOpacity) renderer_->restore();
         if (hasTransform) renderer_->restore();
         return;
@@ -668,7 +674,7 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
         }
         if (needsClip) { renderer_->restore(); popClipRect(); }
         if (hasClipPath) renderer_->restore();
-        if (hasFilter) renderer_->restore();
+        endFilter();
         if (hasOpacity) renderer_->restore();
         if (hasTransform) renderer_->restore();
         return;
@@ -678,7 +684,7 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
     if (elem->tagName() == "canvas" || elem->tagName() == "CANVAS") {
         if (needsClip) { renderer_->restore(); popClipRect(); }
         if (hasClipPath) renderer_->restore();
-        if (hasFilter) renderer_->restore();
+        endFilter();
         if (hasOpacity) renderer_->restore();
         if (hasTransform) renderer_->restore();
         return;
@@ -691,7 +697,7 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
         renderer_->restore();
         popClipRect();
         if (hasClipPath) renderer_->restore();
-        if (hasFilter) renderer_->restore();
+        endFilter();
         if (hasOpacity) renderer_->restore();
         if (hasTransform) renderer_->restore();
         return;
@@ -720,7 +726,7 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
         popClipRect();
     }
     if (hasClipPath) renderer_->restore();
-    if (hasFilter) renderer_->restore();
+    endFilter();
     if (hasOpacity) renderer_->restore();
     if (hasTransform) renderer_->restore();
 }

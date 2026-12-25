@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <functional>
 #include <string>
+#include <utility>
 
 namespace bro::engine {
 
@@ -114,7 +115,24 @@ void Inspector::setHighlight(dom::Element* el) {
     if (engine_.document()) engine_.document()->markPaintDirty();
 }
 
+void Inspector::setLayoutOverlays(const std::string& kind, const std::vector<dom::Element*>& containers) {
+    std::vector<dom::ElementHandle> held;
+    for (dom::Element* el : containers) held.emplace_back(el->document(), el);
+    if (held.empty()) layoutOverlays_.erase(kind);
+    else layoutOverlays_[kind] = std::move(held);
+    if (engine_.document()) engine_.document()->markPaintDirty();
+}
+
+std::vector<dom::Element*> Inspector::layoutOverlays() const {
+    std::vector<dom::Element*> out;
+    for (const auto& [kind, held] : layoutOverlays_)
+        for (const dom::ElementHandle& h : held)
+            if (dom::Element* el = h.get()) out.push_back(el);
+    return out;
+}
+
 void Inspector::forgetElements() {
+    layoutOverlays_.clear();
     highlight_.reset();
     selected_.reset();
     pickerHover_.reset();

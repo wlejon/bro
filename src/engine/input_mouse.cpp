@@ -475,7 +475,8 @@ void Engine::handleMouseUp(float x, float y, int button) {
         float clientY = evtY - ct;
         float pageY = clientY + impl_->scrollY_;
 
-        if (target && target->iframeDoc() &&
+        // An element that holds the pointer hears of the release wherever it is.
+        if (target && target->iframeDoc() && !pointerCaptureFor(kMousePointerId) &&
             impl_->iframeHandleMouseUp(target, docX, docY, button, movX, movY, mod)) {
             impl_->markAppBaseDirty();
             return;

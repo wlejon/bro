@@ -55,7 +55,8 @@ bool establishesFixedContainingBlock(const Element* elem) {
                           ct->second.find("strict") != std::string::npos ||
                           ct->second.find("content") != std::string::npos))
         return true;
-    return false;
+    const auto cv = s.find("content-visibility");
+    return cv != s.end() && (cv->second == "hidden" || cv->second == "auto");
 }
 
 namespace {

@@ -4,8 +4,11 @@
 # Canvas (canvas.h) and drawn from it by the CPU (cpu.h) or the GPU (gpu.h, bro_gfx_gpu).
 add_library(bro_gfx STATIC
     canvas.cpp
+    color_fills.cpp
+    color_space.cpp
     coverage.cpp
     cpu.cpp
+    cpu_wide.cpp
     filter.cpp
     filter_run.cpp
     geometry.cpp
@@ -13,6 +16,7 @@ add_library(bro_gfx STATIC
     path.cpp
     path_flatten.cpp
     path_stroke.cpp
+    png_deep.cpp
     shade.cpp
     soft.cpp
     font.cpp
@@ -45,7 +49,7 @@ find_package(Vulkan REQUIRED)
 set(GFX_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated_bk")
 file(MAKE_DIRECTORY "${GFX_GEN_DIR}")
 set(GFX_BK_HEADERS "")
-foreach(_pair "draw:kBkDrawSrc" "filter:kBkFilterSrc" "smaller:kBkSmallerSrc" "video:kBkVideoSrc")
+foreach(_pair "color:kBkColorSrc" "draw:kBkDrawSrc" "filter:kBkFilterSrc" "smaller:kBkSmallerSrc" "video:kBkVideoSrc")
     string(REPLACE ":" ";" _pair "${_pair}")
     list(GET _pair 0 _bk)
     list(GET _pair 1 _var)
@@ -66,6 +70,7 @@ add_library(bro_gfx_gpu STATIC
     gpu_filter.cpp
     gpu_textures.cpp
     gpu_upload.cpp
+    gpu_wide.cpp
     ${GFX_BK_HEADERS}
 )
 target_include_directories(bro_gfx_gpu PRIVATE ${GFX_GEN_DIR})

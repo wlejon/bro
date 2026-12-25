@@ -1,5 +1,6 @@
 #include "bronze_host/host_headless_internal.h"
 #include "bronze_host/bronze_host.h"
+#include "bronze_host/eval_jit.h"
 #include "bronze_host/host_access.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_class.h"
@@ -407,6 +408,11 @@ void installHeadlessTestHooks(engine::Engine& engine) {
     // How often the page thread has let the OS in (util/page_pump.h).
     host.def("pagePumps", 0, [](Value, std::span<const Value>) {
         return ev::fromDouble(static_cast<double>(util::pagePumpCount()));
+    });
+
+    // How many event handler attribute texts are compiled (eval_jit.h).
+    host.def("handlerTexts", 0, [](Value, std::span<const Value>) {
+        return ev::fromDouble(static_cast<double>(compiledHandlerTexts()));
     });
 
     // Freed DOM subtrees waiting to be destroyed, over every document the

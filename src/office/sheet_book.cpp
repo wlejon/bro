@@ -89,6 +89,15 @@ uint32_t Book::intern(std::string_view text) {
     return id;
 }
 
+uint32_t Book::internRich(std::string_view text, std::string_view inner) {
+    if (const auto it = richIds_.find(inner); it != richIds_.end()) return it->second;
+    const auto id = static_cast<uint32_t>(texts_.size());
+    texts_.emplace_back(text);
+    const auto at = rich_.emplace(id, std::string(inner)).first;
+    richIds_.emplace(at->second, id);
+    return id;
+}
+
 int32_t Book::sheetIndex(std::string_view name) const {
     const std::string want = foldCase(name);
     for (size_t i = 0; i < sheets.size(); ++i)
@@ -147,6 +156,7 @@ void Book::setError(uint32_t s, uint32_t r, uint32_t c, CellError v) {
     Cell& cell = fresh(s, r, c);
     cell.kind = CellKind::Error;
     cell.num = static_cast<double>(v);
+    cell.str = 0;
 }
 void Book::setEmpty(uint32_t s, uint32_t r, uint32_t c) {
     if (sheets[s]->find(r, c)) fresh(s, r, c).kind = CellKind::Empty;

@@ -367,7 +367,7 @@ std::optional<Path> wholeSvgPath(std::string_view d) {
     return out;
 }
 
-bool readSvgPath(std::string_view d, Path& out) {
+bool readSvgPath(std::string_view d, Path& out, std::vector<SvgCommand>* commands) {
     SvgReader in{d.data(), d.data() + d.size()};
     Point first, at, control;
     char op = 0, previous = 0;
@@ -441,6 +441,7 @@ bool readSvgPath(std::string_view d, Path& out) {
             default: return false;
         }
         if (!in.ok) return false;
+        if (commands) commands->push_back({now, at, out.verbs().size()});
         previous = now;
     }
     return true;

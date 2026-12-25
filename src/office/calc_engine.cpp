@@ -471,7 +471,7 @@ bool CalcEngine::put(Cell& cell, const Scalar& v) {
     const bool same = cell.kind == kind && (kind == CellKind::String ? cell.str == str : cell.num == v.num);
     cell.kind = kind;
     cell.num = v.num;
-    if (kind == CellKind::String) cell.str = str;
+    cell.str = str;
     return !same;
 }
 

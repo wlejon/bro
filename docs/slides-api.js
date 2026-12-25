@@ -12,7 +12,11 @@
  * What `read` answered can be changed and written again. It goes back into the
  * file it came from: masters, layouts, themes, charts, comments, animations and
  * macros (for a .pptm) stay, and in a slide only what was changed is new, so other
- * text keeps its looks. New slides use that file's layouts, and one that is there
+ * text keeps its looks. A string in place of a title or a text changes the words in
+ * which the two differ, and what is read as paragraphs can have its runs changed:
+ * fields such as the slide's number and formulas between them stay, and the
+ * animations of a paragraph follow it, or go with it. Paragraphs that are all new in
+ * place of ones with a formula are refused. New slides use that file's layouts, and one that is there
  * twice (`{ ...deck.slides[0], title: 'Again' }`) is a copy. A list of slides
  * alone, not the whole answer, makes a new file, and with `template` puts them on
  * the masters and layouts of another.

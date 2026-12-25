@@ -158,6 +158,7 @@ rd::Article scannedArticle(const OpenedRef& o, const std::vector<int>& pages, co
         if (std::all_of(text->words.begin(), text->words.end(), [](const rd::Word& w) { return w.hidden; })) {
             const ocr::Result r = scanPage(o, n, language);
             if (!r.whole) doc.problem("page " + std::to_string(n + 1) + " is not read to its end: it took too long");
+            if (!r.refused.empty()) doc.problem("page " + std::to_string(n + 1) + " cannot be read: " + r.refused);
             text = r.text;
         }
         texts[n] = text;

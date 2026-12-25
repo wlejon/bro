@@ -58,17 +58,18 @@ A client can make browser contexts (`Target.createBrowserContext`, Playwright's 
 | Page | Frame tree, lifecycle events, navigate, reload, history, setting the document's content, new-document scripts, isolated worlds, layout metrics, screenshots (png, jpeg; clips; the whole page), screencasts, PDFs, file contents, `alert`, `confirm` and `prompt`, file choosers |
 | Runtime | `evaluate` (with top-level `await`), `callFunctionOn`, `getProperties`, previews, object groups, bindings, console calls and exceptions, the last 200 of them replayed on `enable` |
 | DOM | Tree, queries, attributes, editing, focus, boxes and quads, search, file inputs, mutation events |
-| CSS | Computed, matched, inherited and inline styles; style sheets' text |
+| CSS | Computed, matched, inherited and inline styles, with their places in the sheet and the layers, containers, `@media`, `@supports` and `@scope` around them; keyframes; editing declarations, selectors, conditions and whole sheets; adding rules and sheets; forced pseudo-classes; rule usage |
 | Accessibility | Full and partial trees, queries by name and role |
 | Input | Mouse, wheel, keys, touch, inserted text, composition, drags (also of files, and with `setInterceptDrags`) |
-| Network | Requests of `fetch()` and `XMLHttpRequest` with bodies; the page's documents, scripts, sheets, images, fonts and media once each has loaded; WebSockets and their frames; extra headers; offline; cookies; loading a resource as the page would |
+| Network | Requests of `fetch()` and `XMLHttpRequest` with bodies; the page's documents, scripts, sheets, images, fonts and media once each has loaded; WebSockets and their frames; timing; extra headers; offline, latency and throughput; blocked URLs; searching a body; sending a request again; cookies; loading a resource as the page would |
+| Storage, DOMStorage, IndexedDB, CacheStorage | `localStorage` and `sessionStorage` with their events; databases, stores and entries; caches and their responses; usage; clearing by type |
 | Fetch | Pausing, continuing, changing, fulfilling and failing `fetch()` and `XMLHttpRequest`, at the request and the response, and the page's documents, scripts, sheets, images, fonts and media, at the request |
-| Emulation | Viewport, device scale (headless), media type, `prefers-*` and `forced-colors`, `navigator.userAgent` and `navigator.platform`, geolocation |
-| Debugger | Scripts and their text; breakpoints by URL, pattern and place, with conditions; stepping; pausing on exceptions; the stack, its scopes and `this`; evaluating in a frame and setting its variables |
+| Emulation | Viewport, device scale (headless), media type, `prefers-*` and `forced-colors`, `navigator.userAgent` and `navigator.platform`, geolocation, locale |
+| Debugger | Scripts and their text; breakpoints by URL, pattern and place, with conditions and log messages; stepping; ignored scripts; pausing on exceptions; searching a script; the stack, its scopes and `this`; evaluating in a frame and setting its variables |
 | Log | Loads that failed, breakpoint conditions that could not be evaluated |
 | Performance, Profiler, HeapProfiler | Metrics; a CPU profile; function coverage; garbage collection, heap snapshots |
 | Tracing, IO | A trace, as events or as a stream |
-| Overlay | Highlighting a node |
+| Overlay | Highlighting a node; a grid's lines and gaps; a flex container's items |
 
 A method bro does not have answers CDP's `-32601`, "wasn't found". `enable` and `disable` of a domain Chrome has and bro does not answer `{}`, since clients send them when they connect.
 
@@ -95,13 +96,21 @@ While a client has `Page` enabled, `alert()`, `confirm()` and `prompt()` open no
 - **Navigation stays in the app.** `Page.navigate` takes `bro://app/...` URLs and `file:` URLs in the app's folder, which show as `bro://app/...`. An `http:` URL, or a file outside the folder, answers with `errorText`. A page in a secondary window also takes `about:blank` and `data:` URLs; what a `data:` page runs has the app's permissions, and it is of the app's origin.
 - **`Page.setDocumentContent` keeps the page's globals and timers**, as `document.open()` does. The listeners on the window and the document go.
 - **`nodeId` and `backendNodeId` are the same number**, and a node keeps it until its document goes.
-- **What the engine loads for the page is intercepted at the request alone.** It can go on, go to another `url` (http, or a file of the app), be fulfilled or fail; other changes to the request are ignored, and a redirect is refused. While a document, script or sheet waits, only `Fetch` methods are answered. A module's own `import`s are not intercepted, nor is a page whose file does not exist. An image or media load goes on unasked when the page thread has been busy for five seconds.
+- **What the engine loads for the page is intercepted at the request alone.** It can go on, go to another `url` (http, or a file of the app), be fulfilled or fail; other changes to the request are ignored, and a redirect is refused. While a document, script or sheet waits, only methods that do not touch the page are answered (`Fetch`, `IO`, most of `Browser` and `Target`, and reading cookies). A module's own `import`s are not intercepted, nor is a page whose file does not exist. An image or media load goes on unasked when the page thread has been busy for five seconds.
 - **A WebSocket has events when it was opened while a client had `Network` enabled.** Their handshake headers name the subprotocols alone.
 - **Exceptions carry no stack or position**: a description is the error's name and message.
 - **A CPU profile's samples are grouped by function**, not in the order they were taken. Its tree and times are right; its timeline is not.
 - **A screenshot of the whole page scrolls it** a view at a time, so a fixed element appears in each part.
 - **A changed user agent is what the page reads**, not what its requests send.
-- **CPU throttling, time zone, locale, vision deficiency and disabling scripts** answer an error unless what is asked for changes nothing.
+- **CPU throttling, time zone, vision deficiency and disabling scripts** answer an error unless what is asked for changes nothing.
+- **A locale is every page's**: the process formats in one language.
+- **Only `fetch()` and `XMLHttpRequest` are slowed.** What the engine loads itself comes as fast as it is read. `Network.setBlockedURLs` keeps out both, but no document.
+- **A response's timing has no phases of connecting** (-1 in each): they are part of the wait for its headers.
+- **The rules an element matches are found by the endpoint, not taken from the engine.** A container query's `style()` and `scroll-state()` conditions, and size features it does not know, count as true.
+- **Rule usage is what matches when it is asked**, with states such as `:hover` left out of account, not what matched at some time before.
+- **A sheet another one imports cannot be edited.**
+- **IndexedDB and CacheStorage have no events** when their contents change.
+- **`Debugger.restartFrame` answers an error**, and an asynchronous stack is there for functions that `await` one another, not for timers, events or `then`.
 - **`navigator.geolocation` is there only while a client gives a place**, and geolocation is the only permission a client can grant. The others are what the app was granted; asking for them answers `{}` and changes nothing.
 - **Touch emulation changes nothing the page can read**: `navigator.maxTouchPoints` stays 0. Touches are delivered either way.
 - **Modifiers come from key events.** A mouse event's `modifiers` are not read; hold the key with `Input.dispatchKeyEvent`.

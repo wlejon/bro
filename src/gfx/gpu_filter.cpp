@@ -46,16 +46,17 @@ private:
 
     // `write` puts the step's own numbers.
     template <typename Fn>
-    GpuPicture step(Step what, const IRect& at, const GpuPicture& a, const GpuPicture& b, Fn&& write,
-                    VkFormat format = VK_FORMAT_R8G8B8A8_UNORM) {
+    GpuPicture step(Step what, const IRect& at, const GpuPicture& a, const GpuPicture& b, Fn&& write, bool halves = false) {
         if (at.empty()) return {};
-        const TextureRef to = frame_.borrow(format, at.width(), at.height());
+        const bool wide = on_.list_.format.wide;
+        const TextureRef to =
+            frame_.borrow(wide || halves ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8G8B8A8_UNORM, at.width(), at.height());
         if (!to) return {};
         made_.push_back(to);
         GpuQuad q;
         q.hi = uint32_t(at.width()) | uint32_t(at.height()) << 16;
         q.paint = on_.here();
-        on_.word(uint32_t(what));
+        on_.word(uint32_t(what) | (wide ? 256u : 0u));
         for (const GpuPicture* p : {&a, &b}) {
             on_.word(p->cornerX), on_.word(p->cornerY);
             on_.word(p->at.left), on_.word(p->at.top), on_.word(p->at.right), on_.word(p->at.bottom);
@@ -87,17 +88,16 @@ private:
         const int rx = int(std::ceil(3 * dx)), ry = int(std::ceil(3 * dy));
         if ((rx == 0 && ry == 0) || !in.texture) return in;
         const IRect to = tile == Tile::None ? IRect{in.at.left - rx, in.at.top - ry, in.at.right + rx, in.at.bottom + ry} : all_;
-        auto one = [&](const GpuPicture& p, const IRect& at, float s, int r, bool down, VkFormat format) {
+        auto one = [&](const GpuPicture& p, const IRect& at, float s, int r, bool down) {
             return step(Step::Blur, at, p, {}, [&] {
                 on_.word(down ? 1 : 0), on_.word(r), on_.word(int(tile));
                 float total = 1;
                 for (int k = 1; k <= r; ++k) total += 2 * std::exp(-0.5f * k * k / (s * s));
                 for (int k = 0; k <= r; ++k) on_.word((k ? std::exp(-0.5f * k * k / (s * s)) : 1) / total);
-            }, format);
+            }, /*halves=*/!down);   // between the two ways, more than 8 bits
         };
-        // Between the two ways, more than 8 bits.
-        const GpuPicture mid = one(in, {to.left, in.at.top, to.right, in.at.bottom}, dx, rx, false, VK_FORMAT_R16G16B16A16_SFLOAT);
-        return one(mid, to, dy, ry, true, VK_FORMAT_R8G8B8A8_UNORM);
+        const GpuPicture mid = one(in, {to.left, in.at.top, to.right, in.at.bottom}, dx, rx, false);
+        return one(mid, to, dy, ry, true);
     }
 
     static GpuPicture moved(GpuPicture p, Point d) {

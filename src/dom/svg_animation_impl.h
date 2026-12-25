@@ -71,7 +71,20 @@ struct SvgAnimations::Animation {
     bool hasCurrent = false;
     bool begun = false;
     int lastIteration = 0;
-    bool quiet = false;             // time was set: no events for what was skipped
+    std::string timingText;         // the timing attributes the intervals are from
+    // The clock was set, or the timing: the next sample fires no events for
+    // what lies between, only those for having begun or ended since.
+    bool quiet = false;
+    bool wasActive = false;
+    double wasBegin = 0;
+
+    /// Before such a change.
+    void hold() {
+        if (quiet) return;
+        quiet = true;
+        wasActive = hasCurrent && begun;
+        wasBegin = current.begin;
+    }
 
     /// Nothing of it moves while it is active.
     bool constant() const {

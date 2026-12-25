@@ -322,6 +322,8 @@ void Host::lifecycleTo(const Session& s,const Frame& f, const char* name) {
 
 void Host::lifecycle(const Frame& f, const char* name) {
     eachSessionAt(f.target, "Page", [&](Session& s) { lifecycleTo(s, f, name); });
+    // Its style sheets are there by then, before its load event is told of.
+    if (std::string_view(name) == "DOMContentLoaded" && enabledAt(f.target, "CSS")) tellAgent(f.comp, "syncSheets", "{}");
 }
 
 void Host::lifecycle(const char* name) {

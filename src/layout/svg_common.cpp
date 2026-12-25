@@ -304,11 +304,12 @@ std::string shapeToPathData(const dom::Element* el, float vpW, float vpH) {
         rx = std::min(rx, w / 2.0f);
         ry = std::min(ry, h / 2.0f);
         if (rx <= 0 || ry <= 0) {
-            std::snprintf(buf, sizeof(buf), "M%g %gh%gv%gh%gZ", x, y, w, h, -w);
+            std::snprintf(buf, sizeof(buf), "M%.9g %.9gh%.9gv%.9gh%.9gZ", x, y, w, h, -w);
             return buf;
         }
         std::snprintf(buf, sizeof(buf),
-            "M%g %gh%ga%g %g 0 0 1 %g %gv%ga%g %g 0 0 1 %g %gh%ga%g %g 0 0 1 %g %gv%ga%g %g 0 0 1 %g %gZ",
+            "M%.9g %.9gh%.9ga%.9g %.9g 0 0 1 %.9g %.9gv%.9ga%.9g %.9g 0 0 1 %.9g %.9g"
+            "h%.9ga%.9g %.9g 0 0 1 %.9g %.9gv%.9ga%.9g %.9g 0 0 1 %.9g %.9gZ",
             x + rx, y, w - 2 * rx,           // top edge
             rx, ry, rx, ry,                  // top-right arc
             h - 2 * ry,                      // right edge
@@ -328,7 +329,7 @@ std::string shapeToPathData(const dom::Element* el, float vpW, float vpH) {
         // through four quarter arcs, matching Blink so that
         // stroke-dasharray phases align with Chromium.
         std::snprintf(buf, sizeof(buf),
-            "M%g %gA%g %g 0 0 1 %g %gA%g %g 0 0 1 %g %gA%g %g 0 0 1 %g %gA%g %g 0 0 1 %g %gZ",
+            "M%.9g %.9gA%.9g %.9g 0 0 1 %.9g %.9gA%.9g %.9g 0 0 1 %.9g %.9gA%.9g %.9g 0 0 1 %.9g %.9gA%.9g %.9g 0 0 1 %.9g %.9gZ",
             cx + r, cy,
             r, r, cx, cy + r,
             r, r, cx - r, cy,
@@ -354,7 +355,7 @@ std::string shapeToPathData(const dom::Element* el, float vpW, float vpH) {
     if (tag == "line") {
         float x1 = attrLength(el, "x1", vpW), y1 = attrLength(el, "y1", vpH);
         float x2 = attrLength(el, "x2", vpW), y2 = attrLength(el, "y2", vpH);
-        std::snprintf(buf, sizeof(buf), "M%g %gL%g %g", x1, y1, x2, y2);
+        std::snprintf(buf, sizeof(buf), "M%.9g %.9gL%.9g %.9g", x1, y1, x2, y2);
         return buf;
     }
     if (tag == "polygon" || tag == "polyline") {
@@ -363,7 +364,7 @@ std::string shapeToPathData(const dom::Element* el, float vpW, float vpH) {
         std::string d;
         char pb[64];
         for (size_t i = 0; i + 1 < pts.size(); i += 2) {
-            std::snprintf(pb, sizeof(pb), "%c%g %g", i == 0 ? 'M' : 'L', pts[i], pts[i + 1]);
+            std::snprintf(pb, sizeof(pb), "%c%.9g %.9g", i == 0 ? 'M' : 'L', pts[i], pts[i + 1]);
             d += pb;
         }
         if (tag == "polygon") d += 'Z';
@@ -406,6 +407,15 @@ bool isInheritedSvgProperty(std::string_view p) {
     return false;
 }
 
+// Whether `el` itself gives `prop` a value, by attribute or in its style.
+bool declares(const dom::Element* el, const std::string& prop) {
+    const std::string& given = el->getAttribute(prop);
+    if (!given.empty()) return given != "inherit";
+    const auto& own = el->style().properties();
+    const auto it = own.find(prop);
+    return it != own.end() && it->second != "inherit";
+}
+
 // `el`'s value of `prop` with the innermost `level` use instances applied.
 const std::string* instanceStyle(const dom::Element* el, const char* prop, size_t level) {
     if (level == 0 || !isInheritedSvgProperty(prop)) return rawStyle(el, prop);
@@ -413,7 +423,7 @@ const std::string* instanceStyle(const dom::Element* el, const char* prop, size_
     const std::string* v = rawStyle(el, prop);
     for (const dom::Element* cur = el; cur;) {
         const dom::Element* p = cur->parentElement();
-        const bool differs = !p || !sameValue(rawStyle(cur, prop), rawStyle(p, prop));
+        const bool differs = !p || !sameValue(rawStyle(cur, prop), rawStyle(p, prop)) || declares(cur, prop);
         if (cur == inst.target)
             return differs ? v : instanceStyle(inst.use, prop, level - 1);
         if (differs) return v;   // set on the way up: the element's own value

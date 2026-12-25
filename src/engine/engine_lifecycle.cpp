@@ -251,6 +251,7 @@ void Engine::Impl::teardown() {
     // A device opened at launch that nothing asked for: joined, then closed.
     if (audioWarm_.valid()) audioWarm_.get().reset();
     audioEngine_.reset();
+    styleMetrics_.use(nullptr);
     renderer_.reset();
 
     engine_.unloadAppModules();

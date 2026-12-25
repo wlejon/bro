@@ -11,6 +11,7 @@
 // deferred module (the 3D family, net) enters on its first read, and tagging
 // must not enter it. The interface objects that are not reachable as a global
 // constructor here (window.location and its kin) are tagged as instances.
+// Symbol.unscopables of the DOM's interfaces is given here too.
 (function () {
     'use strict';
 
@@ -69,4 +70,25 @@
         if (v && typeof v === 'object' && Object.prototype.toString.call(v) !== '[object ' + iface + ']') define(v, iface);
     }
     if (g.window && g.window !== g) define(g.window, 'Window');
+
+    // The members DOM marks [Unscopable]: a bare `remove()` in an event handler
+    // attribute, whose scope has the element and the document, is the page's.
+    const child = ['before', 'after', 'replaceWith', 'remove'];
+    const parent = ['prepend', 'append', 'replaceChildren'];
+    const unscopable = {
+        Element: [...child, ...parent, 'slot'],
+        CharacterData: child,
+        DocumentType: child,
+        Document: [...parent, 'fullscreen'],
+        DocumentFragment: parent,
+    };
+    for (const name of Object.keys(unscopable)) {
+        const d = Object.getOwnPropertyDescriptor(g, name);
+        const proto = d && typeof d.value === 'function' ? d.value.prototype : null;
+        if (!proto || !Object.isExtensible(proto)) continue;
+        const hidden = Object.create(null);
+        for (const member of unscopable[name]) hidden[member] = true;
+        Object.defineProperty(proto, Symbol.unscopables,
+            { value: hidden, writable: false, enumerable: false, configurable: true });
+    }
 })();

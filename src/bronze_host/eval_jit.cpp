@@ -488,6 +488,8 @@ bronze::embed::CallResult evalRequireModule(const std::string& code, const std::
     opts.filename = file;
     opts.hostGlobals = registeredHostGlobals();
     opts.moduleAccessCheck = moduleReadCheck();
+    // The realm's one instance of a module, as for the page's own.
+    opts.moduleRegistry = true;
     opts.retainSource = true;
     // One compile for every thread that requires the file: a page and its
     // workers often share modules.

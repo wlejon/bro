@@ -43,8 +43,14 @@ public:
     /// Remember that `face` should be used for `cp` under `primaryId`.
     void store(uint32_t primaryId, int32_t cp, gfx::FaceRef face);
 
-    /// Check already-resolved fallback typefaces for one that covers `cp`.
-    gfx::FaceRef findCoveringFallback(uint32_t primaryId, int32_t cp);
+    /// Check already-resolved fallback typefaces for one that covers `cp`, one
+    /// of colours only if `colored`.
+    gfx::FaceRef findCoveringFallback(uint32_t primaryId, int32_t cp, bool colored);
+
+    /// The system's emoji, and its symbols in the text's colour; null where it
+    /// has none.
+    const gfx::FaceRef& emoji();
+    const std::vector<gfx::FaceRef>& symbols();
 
     /// Record a newly-resolved fallback typeface for reuse across codepoints.
     void rememberFallback(uint32_t primaryId, const gfx::FaceRef& face);
@@ -77,10 +83,16 @@ private:
     std::unordered_map<Key, gfx::FaceRef, KeyHash> map_;
     std::unordered_map<uint32_t, std::vector<gfx::FaceRef>> fallbacksByPrimary_;
     std::vector<gfx::FaceRef> sharedFallbacks_;
+    gfx::FaceRef emoji_;
+    std::vector<gfx::FaceRef> symbols_;
+    bool soughtEmoji_ = false, soughtSymbols_ = false;
 };
 
 /// Split `utf8` into runs of characters one face has: `primary`'s own, one of
-/// those the page names after it (Font::more), then the system's. Each run's
+/// those the page names after it (Font::more), then the system's, for an
+/// ideograph as Font::language writes it. A character's marks, joiners and
+/// variation selectors stay in its face; one that U+FE0F or a skin tone follows
+/// is an emoji in colours, one that U+FE0E follows is not. Each run's
 /// font is `primary` with the face changed, and the size as that face adjusts
 /// it; letters `caps` wants small get one of their capitals. `cache` is filled
 /// as they are found.

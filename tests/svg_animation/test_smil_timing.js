@@ -71,6 +71,93 @@ $('e').endElement();
 run(begun + 1.2);
 near($('r').rx.animVal.value, 0, 0.001, 'endElement');
 
+// The clock set: events for having begun or ended by it, not for what it passed
+// over. A clock of its own, stopped.
+const own = document.createElement('div');
+document.body.append(own);
+const stopped = (markup) => {
+    own.innerHTML = `<svg width="100" height="100">${markup}</svg>`;
+    flush();
+    const el = own.firstChild;
+    el.pauseAnimations();
+    const heard = [];
+    for (const a of el.querySelectorAll('animate, set, animateTransform, animateMotion')) {
+        for (const type of ['beginEvent', 'repeatEvent', 'endEvent']) a.addEventListener(type, () => heard.push(type));
+    }
+    let last = 0;
+    return (to) => {
+        el.setCurrentTime(to);
+        advanceTime(20);
+        flush();
+        const since = heard.slice(last).join(' ');
+        last = heard.length;
+        return since;
+    };
+};
+let seek = stopped('<rect width="9" height="9"><set attributeName="x" to="5" begin="2s; 6s" dur="1s" repeatCount="2" fill="freeze"/></rect>');
+eq(seek(2.5), 'beginEvent', 'set into an interval');
+eq(seek(3.5), '', 'to its next repeat');
+eq(seek(7.5), 'endEvent beginEvent', 'into another interval');
+eq(seek(2.5), 'endEvent beginEvent', 'and back');
+eq(seek(5), 'endEvent', 'between the two');
+eq(seek(1), '', 'before both');
+eq(seek(20), '', 'past both');
+
+// Timing written while it runs.
+seek = stopped('<rect width="9" height="9"><set attributeName="x" to="5"/></rect>');
+seek(1);
+own.querySelector('set').setAttribute('end', '0s');
+eq(seek(1), 'endEvent', 'an end put before the clock');
+eq(own.querySelector('rect').x.animVal.value, 0, 'and its value is gone');
+
+// Clock values: minutes and seconds in two digits, under 60.
+for (const [dur, want] of [['00:30:01', 1801], ['00:01.50', 1.5], ['101:00:01', 363601], ['250ms', 0.25], ['1.5min', 90],
+    ['99:01', null], ['00:59:9.9', null], ['5:30', null], ['00:59:59.', null], ['01::01', null]]) {
+    stopped(`<rect width="9" height="9"><animate attributeName="x" from="0" to="9" dur="${dur}"/></rect>`);
+    const a = own.querySelector('animate');
+    if (want === null) throws('NotSupportedError', () => a.getSimpleDuration(), `dur="${dur}"`);
+    else near(a.getSimpleDuration(), want, 0.001, `dur="${dur}"`);
+}
+
+// Values it cannot read leave an animation without effect.
+for (const parts of ['from="100   px" to="200px"', 'to="A"', 'by="5 junk"', 'values="0;5;x;7"']) {
+    seek = stopped(`<rect width="9" height="9"><animate attributeName="width" dur="4s" ${parts}/></rect>`);
+    seek(3);
+    eq(own.querySelector('rect').width.animVal.value, 9, parts);
+}
+seek = stopped('<rect width="9" height="9" transform="scale(2 1)"><animateTransform attributeName="transform" type="scale" dur="4s" from="2 2 a" to="3 3"/></rect>');
+seek(2);
+eq(own.querySelector('rect').getCTM().a, 2, 'a transform it cannot read');
+seek = stopped('<rect width="9" height="9"><animateMotion from="0,0" to="200,0" rotate="45deg" dur="4s"/></rect>');
+seek(2);
+near(own.querySelector('rect').getCTM().e, 100, 0.01, 'motion');
+near(own.querySelector('rect').getCTM().b, 0, 1e-6, 'rotate is a plain number');
+
+// An animated class is what rules match, and not what the DOM has.
+own.innerHTML = '<style>.warm { fill: rgb(255, 0, 0) } .warm > rect { stroke: rgb(0, 0, 255) }</style>'
+    + '<svg width="99" height="99"><g id="k"><set attributeName="class" to="warm" begin="1s" dur="1s"/><rect width="9" height="9"/></g></svg>';
+flush();
+const inner = own.querySelector('rect');
+const clock = own.querySelector('svg');
+clock.pauseAnimations();
+for (const [t, fill, stroke] of [[1.5, 'rgb(255, 0, 0)', 'rgb(0, 0, 255)'], [2.5, 'rgb(0, 0, 0)', 'none']]) {
+    clock.setCurrentTime(t);
+    flush();
+    eq(getComputedStyle(inner).fill, fill, `fill at ${t}`);
+    eq(getComputedStyle(inner).stroke, stroke, `stroke at ${t}`);
+    assert(!$('k').hasAttribute('class') && own.querySelector('.warm') === null, 'the attribute is as it was');
+}
+
+// Handlers are of beginEvent, not of an event named begin.
+own.innerHTML = '<svg><set id="h" attributeName="x" begin="indefinite"/></svg>';
+let calls = 0;
+$('h').onbegin = () => calls++;
+$('h').dispatchEvent(new Event('begin'));
+eq(calls, 0, "an event named 'begin'");
+$('h').dispatchEvent(new Event('beginEvent'));
+eq(calls, 1, "one named 'beginEvent'");
+own.remove();
+
 // Paused, the page's time goes by without it.
 svg.pauseAnimations();
 const still = svg.getCurrentTime();

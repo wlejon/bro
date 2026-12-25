@@ -1,7 +1,7 @@
 // Network and Fetch over the protocol: what the page asks for and gets, the
 // bodies, and answering, changing and failing its requests.
 
-const { launch, page, fixture } = require('./cdp_client.js');
+const { launch, page, until, fixture } = require('./cdp_client.js');
 
 const served = launch(fixture, 'net');   // its WebSocket reaches a server of ours
 const c = page(served);
@@ -75,6 +75,53 @@ c.call('Fetch.disable');
     c.call('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
 }
 
+// ── slowed, blocked, searched and sent again ───────────────────────────────
+{
+    assert(c.value('navigator.onLine') === true, 'online again');
+    c.value('window.wire = [], addEventListener("offline", () => wire.push("offline")), addEventListener("online", () => wire.push("online")), 0');
+    c.call('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    until(() => c.value('wire.join() + navigator.onLine') === 'offlinefalse', 'the page is told');
+    c.call('Network.emulateNetworkConditions', { offline: false, latency: 300, downloadThroughput: 4000, uploadThroughput: -1 });
+
+    // The sheet's own bytes, at 4000 a second after 300 ms.
+    c.events.length = 0;
+    const text = got(ask('style.css')).text;
+    const sent = c.event('Network.requestWillBeSent', (e) => e.request.url.endsWith('style.css')).params;
+    const mine = (e) => e.requestId === sent.requestId;
+    const response = c.event('Network.responseReceived', mine).params;
+    const over = c.event('Network.loadingFinished', mine).params;
+    assert(response.response.timing.sendEnd >= 250 && response.response.timing.requestTime >= sent.timestamp - 1, 'timing: ' + JSON.stringify(response.response.timing));
+    assert(over.timestamp - response.timestamp >= text.length / 4000 * 0.8, 'the body came slowly: ' + (over.timestamp - response.timestamp));
+    c.call('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+
+    const found = c.call('Network.searchInResponseBody', { requestId: sent.requestId, query: 'RGB\\(1,', isRegex: true }).result;
+    assert(found.length === 1 && found[0].lineContent.includes('rgb(1, 2, 3)'), 'a line of the body: ' + JSON.stringify(found));
+
+    c.events.length = 0;
+    c.call('Network.replayXHR', { requestId: sent.requestId });
+    c.event('Network.loadingFinished', (e) => e.requestId !== sent.requestId);
+
+    c.call('Network.setBlockedURLs', { urls: ['style.css'] });
+    c.events.length = 0;
+    assert(got(ask('style.css')).error === 'TypeError', 'a blocked URL');
+    const failed = c.event('Network.loadingFailed').params;
+    assert(failed.errorText === 'net::ERR_BLOCKED_BY_CLIENT' && failed.blockedReason === 'inspector', 'and why: ' + JSON.stringify(failed));
+    c.call('Network.setBlockedURLs', { urls: [] });
+    assert(got(ask('style.css')).status === 200, 'and let through');
+}
+
+// ── a response's head, changed ─────────────────────────────────────────────
+{
+    c.call('Fetch.enable', { patterns: [{ urlPattern: '*/style.css', requestStage: 'Response' }] });
+    const id = ask('style.css');
+    const p = paused('/style.css');
+    assert(p.responseStatusCode === 200, 'held once it has answered');
+    c.call('Fetch.continueResponse', { requestId: p.requestId, responseCode: 206, responseHeaders: [{ name: 'content-type', value: 'text/x-ours' }] });
+    const r = got(id);
+    assert(r.status === 206 && r.type === 'text/x-ours' && r.text.includes('rgb(1, 2, 3)'), 'our head on its body: ' + JSON.stringify(r));
+    c.call('Fetch.disable');
+}
+
 // ── WebSockets ─────────────────────────────────────────────────────────────
 {
     const wss = new WebSocketServer({ port: 0 });
@@ -116,6 +163,13 @@ c.call('Fetch.disable');
     const doc = c.event('Fetch.requestPaused', (p) => p.resourceType === 'Document').params;
     const sent = c.event('Network.requestWillBeSent', (e) => e.requestId === doc.networkId).params;
     assert(sent.type === 'Document' && sent.loaderId === sent.requestId, 'the navigation, before it is made: ' + JSON.stringify(sent));
+
+    // Held: what is not the page's is answered, and a script waits for it.
+    const later = c.start('Runtime.evaluate', { expression: '6 * 7', returnByValue: true });
+    assert(c.call('Browser.getVersion').protocolVersion === '1.3', 'the browser answers meanwhile');
+    assert(c.call('Target.getTargets').targetInfos.some((t) => t.type === 'page'), 'and its targets');
+    assert(Array.isArray(c.call('Network.getCookies').cookies), 'and its cookies');
+    assert(!c.replies.has(later), 'the page does not yet');
     c.call('Fetch.continueRequest', { requestId: doc.requestId });
 
     const sheet = paused('/style.css');
@@ -128,6 +182,7 @@ c.call('Fetch.disable');
     assert(c.ask('Fetch.continueRequest', { requestId: script.requestId }).error, 'a load is answered once');
 
     c.event('Page.loadEventFired');
+    assert(c.answer(later, 'Runtime.evaluate').result.result.value === 42, 'what waited is answered');
     assert(c.value("document.getElementById('count').textContent") === 'ours', 'our script ran in its place');
     const failed = c.event('Network.loadingFailed', (e) => e.requestId === sheet.networkId).params;
     assert(failed.errorText === 'net::ERR_BLOCKED_BY_CLIENT', 'the sheet failed as we said: ' + failed.errorText);

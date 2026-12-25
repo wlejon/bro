@@ -18,13 +18,21 @@ struct Px {
 inline Px mix(const Px& p, const Px& q, float t) { return p * (1 - t) + q * t; }
 inline Px premultiplied(const Color& c) { return {c.r * c.a, c.g * c.a, c.b * c.a, c.a}; }
 
-/// `s` put onto `d` where all of the pixel is covered.
-Px blend(Blend mode, const Px& s, const Px& d);
+inline Px converted(const Conversion& change, const Px& p) {
+    float v[4] = {p.r, p.g, p.b, p.a};
+    change.multiplied(v);
+    return {v[0], v[1], v[2], v[3]};
+}
+
+/// `s` put onto `d` where all of the pixel is covered; `wide` where colours may
+/// be outside 0..1.
+Px blend(Blend mode, const Px& s, const Px& d, bool wide = false);
 
 /// A fill made ready to be read along rows of pixels.
 class Shading {
 public:
-    explicit Shading(const Fill& fill);
+    /// `format`: of the list the fill is in, which an image is converted to.
+    explicit Shading(const Fill& fill, PixelFormat format = {});
     /// The colour everywhere, if it has but one.
     bool flat() const { return flat_; }
     Px color() const { return color_; }
@@ -35,7 +43,8 @@ public:
     const uint8_t* bytes(int x, int y, int n) const;
 
 private:
-    void along(int x, int y, int n, Px* out) const;
+    void unconverted(int x, int y, int n, Px* out) const;   // row() of what is not flat
+    template <typename Texel> void along(const Texel* pixels, int x, int y, int n, Px* out) const;
     std::pair<int, int> ends(bool down) const;
     Px at(Point p) const;
     Px gradient(float t) const;
@@ -48,6 +57,9 @@ private:
     std::vector<Px> stops_;   // as they are mixed
     // The image, or the level of its chain that is read.
     const uint8_t* pixels_ = nullptr;
+    const uint16_t* halves_ = nullptr;   // or these, of a wide one
+    Conversion change_;
+    bool changed_ = false;
     int width_ = 0, height_ = 0;
     bool premultiplied_ = true;
     float kx_ = 1, ky_ = 1;   // from the image's pixels to the level's

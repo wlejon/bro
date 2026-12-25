@@ -94,6 +94,7 @@ void DrawTraversal::drawText(dom::Node* textNode, dom::Element* parent,
     if (!textNode || !parent) return;
 
     auto* tn = static_cast<dom::TextNode*>(textNode);
+    if (tn->layoutBox().clampHidden) return;
     std::string text = tn->data();
     if (text.empty()) return;
 
@@ -345,7 +346,7 @@ void DrawTraversal::drawPseudo(dom::Element* host, const std::string& which,
     if (!host->hasPseudo(which)) return;
     auto& style = host->pseudoStyle(which);
     auto& pbox = host->pseudoBox(which);
-    if (dom::anchorHides(pbox)) return;
+    if (pbox.clampHidden || dom::anchorHides(pbox)) return;
     const SubjectScope subject(*this, host, which);
     if (!depthPseudo_ && (which == "before" || which == "after")) {
         const bool oneSided = htmlayout::css::hidesBackface(style);

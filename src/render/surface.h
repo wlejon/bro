@@ -11,22 +11,32 @@
 
 namespace bro::render {
 
-/// RGBA8, colours multiplied by alpha, rows packed; transparent to begin with.
+/// RGBA8, or half floats where it is `wide`, colours multiplied by alpha, rows
+/// packed; transparent to begin with.
 class Bitmap {
 public:
-    Bitmap(int width, int height)
-        : width_(width), height_(height), rgba_(std::make_unique<uint8_t[]>(size_t(width) * size_t(height) * 4)) {}
+    Bitmap(int width, int height, bool wide = false)
+        : width_(width), height_(height), wide_(wide),
+          rgba_(std::make_unique<uint8_t[]>(size_t(width) * size_t(height) * (wide ? 8 : 4))) {}
 
     int width() const { return width_; }
     int height() const { return height_; }
-    size_t stride() const { return size_t(width_) * 4; }
+    bool wide() const { return wide_; }
+    size_t stride() const { return size_t(width_) * (wide_ ? 8 : 4); }
     size_t bytes() const { return stride() * size_t(height_); }
     uint8_t* data() { return rgba_.get(); }
     const uint8_t* data() const { return rgba_.get(); }
     gfx::Pixels pixels() { return {rgba_.get(), stride(), {0, 0, width_, height_}}; }
+    gfx::HalfPixels halves() { return {reinterpret_cast<uint16_t*>(rgba_.get()), stride(), {0, 0, width_, height_}}; }
+    /// `list` on top of it, which is to be wide where this is.
+    void draw(const gfx::DisplayList& list) {
+        if (wide_) gfx::draw(list, halves());
+        else gfx::draw(list, pixels());
+    }
 
 private:
     int width_, height_;
+    bool wide_;
     std::unique_ptr<uint8_t[]> rgba_;
 };
 using BitmapRef = std::shared_ptr<Bitmap>;
@@ -43,11 +53,12 @@ struct LayerSurface {
     void reset() { *this = {}; }
 
     /// One of this size: the GPU's where there is one. Empty when it cannot be made.
-    static LayerSurface make(gfx::Gpu* gpu, int width, int height) {
+    /// `wide`: of half floats.
+    static LayerSurface make(gfx::Gpu* gpu, int width, int height, bool wide = false) {
         LayerSurface s;
         if (width <= 0 || height <= 0) return s;
-        if (gpu) s.texture = gpu->target(width, height);
-        else s.bitmap = std::make_shared<Bitmap>(width, height);
+        if (gpu) s.texture = gpu->target(width, height, wide);
+        else s.bitmap = std::make_shared<Bitmap>(width, height, wide);
         return s;
     }
 };

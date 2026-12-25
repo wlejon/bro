@@ -21,7 +21,9 @@
  * - Latin letters only; no formulas, and nothing written from right to left.
  * - The picture has to be sharp and large, as a clean scan at 300 to the inch is:
  *   there the words come out right, with a stray dot or a wrong comma here and
- *   there. Blur, noise, or 150 to the inch is read as rubbish, slowly.
+ *   there. Blur alone, a small turn or JPEG cost a few letters more; 150 to the
+ *   inch with grain costs one in five to one in three. Blur and grain together,
+ *   or a very strong blur, are read as rubbish where they ought to be refused.
  * - Where letters look the same (l, I and 1 in some fonts), the language
  *   decides, so codes and serial numbers deserve a second look.
  *
@@ -29,8 +31,9 @@
  * probability of being right.
  *
  * The first call on a machine draws the letters of many fonts and takes longer
- * than those after it. A call stops reading after about a minute; `complete` is
- * false then.
+ * than those after it. A call stops reading after about 25 seconds; `complete` is
+ * false then. Of a page on which too little can be told apart nothing is
+ * returned, and `refused` says why.
  *
  * @example
  *   const page = bro.ocr.read('scans/letter.png');
@@ -76,6 +79,24 @@ bro.ocr.read = function (source, options) {};
  * @property {number} skew  Degrees clockwise the page was turned by.
  * @property {boolean} scanned  False when a PDF's page gave its own text.
  * @property {boolean} complete  False when time ran out.
+ * @property {string|null} refused  Why nothing is said of a page that cannot be
+ *   read: too small, too blurred, or in letters like none known here. Null for
+ *   one that was read, and for one with nothing on it.
+ * @property {OcrPicture|null} picture  How the picture was judged; null when a
+ *   PDF's page gave its own text.
+ */
+
+/**
+ * Estimates, in the picture's own pixels (of a PDF's page: as it was drawn to be read).
+ *
+ * @typedef {Object} OcrPicture
+ * @property {number} letterHeight  Of small letters such as x.
+ * @property {number} stroke  How wide the strokes are.
+ * @property {number} blur  How far edges are spread: a gaussian's deviation.
+ * @property {number} noise  The paper's grain; 1 is as strong as the ink.
+ * @property {number} dpi  Pixels to the inch, if the text is 10.5 points large.
+ * @property {number} misfit  The share of the ink that the letters read leave
+ *   unexplained: small where a font fits, 1 where none does, 0 where none was tried.
  */
 
 /**

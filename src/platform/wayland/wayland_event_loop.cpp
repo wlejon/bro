@@ -278,7 +278,15 @@ void WaylandEventLoop::handle(const browl::ShellEvent& ev) {
             const float dx = x - lastX_, dy = y - lastY_;
             lastX_ = x;
             lastY_ = y;
-            if (!w->relativeMode() && onMouseMove) onMouseMove(w->windowId(), x, y, dx, dy);
+            if (w->relativeMode()) return;
+            if (onPointerSamples) {
+                PointerSample s;
+                s.time = static_cast<double>(e.time_ms);
+                s.x = x;
+                s.y = y;
+                onPointerSamples(w->windowId(), 0, {s});
+            }
+            if (onMouseMove) onMouseMove(w->windowId(), x, y, dx, dy);
         } else if constexpr (std::is_same_v<T, browl::PointerRelativeMotionEvent>) {
             WaylandWindow* w = win(c_.pointerSurface);
             if (!w || !w->relativeMode()) return;
@@ -335,13 +343,16 @@ void WaylandEventLoop::handle(const browl::ShellEvent& ev) {
             WaylandWindow* w = win(e.surface_id);
             if (!w) return;
             const Scancode s = evdevKeyToScancode(e.key);
-            if (const KeyMods bit = modifierKeyBit(s)) {
+            // Right Alt where the layout makes it AltGr (ISO_Level3_Shift):
+            // no Alt is held, and lockMods_ has the level it picks.
+            const bool altGr = e.keysym == 0xFE03;
+            if (const KeyMods bit = altGr ? KeyMods(0) : modifierKeyBit(s)) {
                 if (e.pressed) heldMods_ |= bit;
                 else heldMods_ &= static_cast<KeyMods>(~bit);
                 updateMods();
             }
             auto km = seat ? seat->keymap() : nullptr;
-            const Keycode key = layoutKeycode(km.get(), s, kmod::None);
+            const Keycode key = altGr ? kc::Mode : layoutKeycode(km.get(), s, kmod::None);
             const KeyMods mods = c_.modState();
             if (e.pressed) {
                 if (onKeyDown) onKeyDown(w->windowId(), key, s, mods, false);

@@ -91,7 +91,7 @@ struct PatternSource {
     bool threw = false;
 };
 
-PatternSource resolvePatternSource(Value srcIn) {
+PatternSource resolvePatternSource(Value srcIn, bool deep) {
     const Rooted src(srcIn);
     PatternSource out;
     if (auto* bmp = hostImageBitmapOfMut(src)) {
@@ -101,7 +101,7 @@ PatternSource resolvePatternSource(Value srcIn) {
             out.threw = true;
             return out;
         }
-        out.image = bmp->image();
+        out.image = bmp->image(deep);
         if (!out.image) out.bad = true;
         return out;
     }
@@ -122,7 +122,7 @@ PatternSource resolvePatternSource(Value srcIn) {
             out.threw = true;
             return out;
         }
-        out.image = img->picture();
+        out.image = img->picture(deep);
         if (!out.image) out.bad = true;
         return out;
     }
@@ -186,7 +186,7 @@ HostCanvasPattern* hostCanvasPatternOf(Value v) {
     return static_cast<HostCanvasPattern*>(g_canvasPatternClass.unwrap(v));
 }
 
-Value createCanvasPatternValue(std::span<const Value> a) {
+Value createCanvasPatternValue(std::span<const Value> a, bool deep) {
     installCanvasPatternClass();
     if (a.empty()) return ev::throwTypeError("createPattern requires an image argument");
 
@@ -210,7 +210,7 @@ Value createCanvasPatternValue(std::span<const Value> a) {
         return ev::throwTypeError("createPattern requires a repetition argument");
     }
 
-    PatternSource s = resolvePatternSource(a[0]);
+    PatternSource s = resolvePatternSource(a[0], deep);
     if (s.threw) return ev::undefined();
     if (s.bad || !s.image) return ev::null();
 

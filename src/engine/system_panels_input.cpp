@@ -300,7 +300,7 @@ bool Engine::Impl::systemHandleKeyDown(int keycode, int scancode, int mod, bool 
         if (!body) body = doc.document->body();
         if (!body) continue;
         dom::KeyboardEvent evt("keydown");
-        evt.setKey(keycodeToWebKey(keycode, mod));
+        evt.setKey(webKeyOfEvent(keycode, scancode, mod));
         evt.setCode(scancodeToWebCode(scancode));
         evt.setCtrlKey((mod & platform::kmod::Ctrl) != 0);
         evt.setShiftKey((mod & platform::kmod::Shift) != 0);
@@ -391,7 +391,7 @@ bool Engine::Impl::systemHandleKeyUp(int keycode, int scancode, int mod, bool re
         auto* body = doc.document->body();
         if (!body) continue;
         dom::KeyboardEvent evt("keyup");
-        evt.setKey(keycodeToWebKey(keycode, mod));
+        evt.setKey(webKeyOfEvent(keycode, scancode, mod));
         evt.setCode(scancodeToWebCode(scancode));
         evt.setCtrlKey((mod & platform::kmod::Ctrl) != 0);
         evt.setShiftKey((mod & platform::kmod::Shift) != 0);

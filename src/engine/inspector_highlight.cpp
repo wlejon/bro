@@ -1,11 +1,13 @@
 #include "engine/inspector_highlight.h"
 #include "dom/element.h"
 #include "dom/element_geometry.h"
+#include "layout/grid_used.h"
 #include "render/renderer.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 namespace bro::engine {
 
@@ -201,6 +203,74 @@ void drawInspectorHighlight(render::Renderer* renderer, dom::Element* el,
     renderer->drawText(tagText, labelX + 7.0f, textY, labelFont, kLabelTagFg);
     renderer->drawText(dimText, labelX + 7.0f + tagM.width, textY,
                        labelFont, kLabelDimFg);
+}
+
+void drawLayoutOverlay(render::Renderer* renderer, dom::Element* el, float scrollY) {
+    if (!renderer || !el) return;
+    const Color line = cfromColor8({155, 89, 255, 230}), gap = cfromColor8({155, 89, 255, 60});
+    const auto& box = el->layoutBox();
+    const dom::AbsolutePoint origin = dom::absoluteContentOrigin(el);
+    const float x0 = origin.x, y0 = origin.y - scrollY;
+    if (!box.grid) {
+        renderer->drawRect(x0, y0, box.contentRect.width, box.contentRect.height, line);
+        for (dom::Element* child : el->children()) {
+            const auto& c = child->layoutBox();
+            const float w = c.contentRect.width + c.padding.left + c.padding.right + c.border.left + c.border.right;
+            const float h = c.contentRect.height + c.padding.top + c.padding.bottom + c.border.top + c.border.bottom;
+            if (w <= 0 || h <= 0) continue;
+            const dom::AbsolutePoint at = dom::absoluteContentOrigin(child);
+            renderer->drawRect(at.x - c.padding.left - c.border.left,
+                               at.y - scrollY - c.padding.top - c.border.top, w, h, line);
+        }
+        return;
+    }
+
+    // Where each track is, from the content box's left or top edge.
+    struct Track { float from, to; };
+    const auto tracksOf = [](const htmlayout::layout::GridUsedAxis& axis, bool mirrored, float width) {
+        std::vector<Track> tracks;
+        for (size_t i = 0; i < std::min(axis.sizes.size(), axis.starts.size()); ++i) {
+            const float from = axis.starts[i], to = from + axis.sizes[i];
+            tracks.push_back(mirrored ? Track{width - to, width - from} : Track{from, to});
+        }
+        return tracks;
+    };
+    const std::vector<Track> columns = tracksOf(box.grid->columns, box.grid->rtl, box.contentRect.width);
+    const std::vector<Track> rows = tracksOf(box.grid->rows, false, 0);
+    if (columns.empty() || rows.empty()) return;
+    float left = columns[0].from, right = columns[0].to, top = rows[0].from, bottom = rows[0].to;
+    for (const Track& t : columns) left = std::min(left, t.from), right = std::max(right, t.to);
+    for (const Track& t : rows) top = std::min(top, t.from), bottom = std::max(bottom, t.to);
+
+    const render::FontRef font{std::string_view{"Consolas"}, kEdgeFontSize, 600, false};
+    // Line `i` of an axis by its CSS number, on a pill at (x, y).
+    const auto number = [&](const htmlayout::layout::GridUsedAxis& axis, size_t i, float x, float y) {
+        const int n = static_cast<int>(i) - axis.explicitStart + 1;
+        if (n < 1) return;  // before the template: it has no number of its own
+        const std::string text = std::to_string(n);
+        const auto m = renderer->measureText(text, font);
+        renderer->fillRect(x - m.width * 0.5f - 2.0f, y - m.height * 0.5f - 1.0f, m.width + 4.0f, m.height + 2.0f, line);
+        renderer->drawText(text, x - m.width * 0.5f, y + m.ascent * 0.5f, font, kLabelFg);
+    };
+    for (size_t i = 0; i < columns.size(); ++i) {
+        for (const float x : {columns[i].from, columns[i].to})
+            renderer->drawLine(x0 + x, y0 + top, x0 + x, y0 + bottom, line, 1.0f);
+        if (i + 1 < columns.size()) {
+            const float a = std::min(columns[i].to, columns[i + 1].to), b = std::max(columns[i].from, columns[i + 1].from);
+            if (b > a) renderer->fillRect(x0 + a, y0 + top, b - a, bottom - top, gap);
+        }
+    }
+    for (size_t i = 0; i < rows.size(); ++i) {
+        for (const float y : {rows[i].from, rows[i].to})
+            renderer->drawLine(x0 + left, y0 + y, x0 + right, y0 + y, line, 1.0f);
+        if (i + 1 < rows.size() && rows[i + 1].from > rows[i].to)
+            renderer->fillRect(x0 + left, y0 + rows[i].to, right - left, rows[i + 1].from - rows[i].to, gap);
+    }
+    const bool rtl = box.grid->rtl;
+    for (size_t i = 0; i < columns.size(); ++i) number(box.grid->columns, i, x0 + (rtl ? columns[i].to : columns[i].from), y0 + top);
+    number(box.grid->columns, columns.size(), x0 + (rtl ? columns.back().from : columns.back().to), y0 + top);
+    for (size_t i = 0; i < rows.size(); ++i) number(box.grid->rows, i, x0 + left, y0 + rows[i].from);
+    number(box.grid->rows, rows.size(), x0 + left, y0 + rows.back().to);
 }
 
 } // namespace bro::engine

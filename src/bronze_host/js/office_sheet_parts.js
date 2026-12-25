@@ -89,12 +89,21 @@
         if (c !== undefined) f.color = c;
         return f;
     };
-    const writeFont = (f) => el('font', {}, [
+    // `more`: what a font of the file has besides, as XML.
+    const writeFont = (f, more) => el('font', {}, [
         f.bold && '<b/>', f.italic && '<i/>', f.strike && '<strike/>',
         f.underline && (f.underline === true ? '<u/>' : el('u', { val: f.underline })),
         f.script && el('vertAlign', { val: f.script === 'super' ? 'superscript' : 'subscript' }),
-        el('sz', { val: f.size }), writeColor('color', f.color), el('name', { val: f.font }),
+        el('sz', { val: f.size }), writeColor('color', f.color), el('name', { val: f.font }), more,
     ]);
+    const FONT = ['font', 'size', 'bold', 'italic', 'underline', 'strike', 'color', 'script'], PLACED = ['align', 'valign', 'wrap', 'rotate', 'indent', 'shrink'];
+    const writeAlignment = (s) => s.align || s.valign || s.wrap || s.rotate || s.indent || s.shrink ? el('alignment', {
+        horizontal: s.align, vertical: s.valign === 'middle' ? 'center' : s.valign, textRotation: s.rotate ? (s.rotate < 0 ? 90 - s.rotate : s.rotate) : undefined,
+        wrapText: s.wrap, indent: s.indent, shrinkToFit: s.shrink,
+    }) : '';
+    const writeGuard = (s) => s.locked === false || s.hidden ? el('protection', { locked: s.locked === false ? '0' : undefined, hidden: s.hidden }) : '';
+    // Formats that are shown by the reader's own country, not as they are spelled.
+    const LOCAL = [14, 22, 37, 38, 39, 40];
     const readFill = (n) => {
         const p = kid(n, 'patternFill');
         if (!p || !p.attrs.patternType || p.attrs.patternType === 'none') return kid(n, 'gradientFill') ? { xml: serialize(n) } : undefined;
@@ -162,6 +171,9 @@
             this.keys = new Map();     // a style's JSON to its number
             this.dxfs = [];
             this.kept = {};
+            this.source = null;        // the file's part, which is added to
+            this.had = this.hadDxfs = 0;
+            this.likes = new Map();    // a new style's number to the one it was made from
             this.base = { font: 'Calibri', size: 11 };
             this.dirty = true;
         }
@@ -170,8 +182,8 @@
             s.add({});
             return s;
         }
-        static read(root) {
-            const s = new Styles();
+        static read(bytes) {
+            const s = new Styles(), source = new Source(bytes), { root } = source;
             const list = (group, name) => kids(kid(root, group), name);
             for (const f of list('numFmts', 'numFmt')) s.formats.set(Number(f.attrs.numFmtId), f.attrs.formatCode);
             const fonts = list('fonts', 'font').map(readFont), fills = list('fills', 'fill').map(readFill), borders = list('borders', 'border').map(readBorder);
@@ -202,7 +214,11 @@
                 s.push(style);
             }
             if (!s.xfs.length) s.push({});
+            // Not one in the strict format, whose namespace is another.
+            else if (source.plain && source.cut(root.from, kids(root)[0].from).includes('"' + NS.s + '"')) s.source = source;
             s.dxfs = list('dxfs', 'dxf').map(serialize);
+            s.had = s.xfs.length;
+            s.hadDxfs = s.dxfs.length;
             for (const name of ['tableStyles', 'colors']) if (kid(root, name)) s.kept[name] = serialize(kid(root, name));
             return s;
         }
@@ -214,21 +230,24 @@
             this.dirty = true;
             return id;
         }
-        // The number of a style, made when it is new.
-        add(style) {
+        // The number of a style, made when it is new; from that numbered `like`, if from any.
+        add(style, like) {
             const s = {};
             for (const k of KEYS) if (style[k] !== undefined && style[k] !== false || (k === 'locked' && style[k] === false)) s[k] = style[k];
             if (s.format === '') delete s.format;
             const key = JSON.stringify(KEYS.map((k) => s[k] === undefined ? 0 : s[k]));
             const have = this.keys.get(key);
-            return have === undefined ? this.push(s) : have;
+            if (have !== undefined) return have;
+            const id = this.push(s);
+            if (like !== undefined) this.likes.set(id, like);
+            return id;
         }
         get(id) { return this.xfs[id] || this.xfs[0]; }
         // Style `id` with `patch` over it.
         over(id, patch) {
             const old = this.get(id), s = { ...old, ...patch };
             if (old.border && patch.border && typeof patch.border === 'object') s.border = { ...old.border, ...patch.border };
-            return this.add(s);
+            return this.add(s, id < this.xfs.length ? id : 0);
         }
         // By format number: 1 a date's, 2 a time's.
         dateKinds() {
@@ -242,7 +261,61 @@
             this.dxfs.push(el('dxf', {}, font + fill));
             return this.dxfs.length - 1;
         }
+        // The file's part with the new styles after its own: the styles by name, the
+        // theme's fonts and all else a style has beside what is read stay.
+        amended() {
+            const { source } = this, { root } = source, count = (group) => kids(kid(root, group)).length;
+            const added = { numFmts: [], fonts: [], fills: [], borders: [], cellXfs: [], dxfs: this.dxfs.slice(this.hadDxfs) };
+            const at = (group, xml) => {
+                const i = added[group].indexOf(xml);
+                return count(group) + (i >= 0 ? i : added[group].push(xml) - 1);
+            };
+            const formats = new Map([...this.formats].map(([id, code]) => [code, id]));
+            for (const id in BUILTIN) if (BUILTIN[id] && !this.formats.has(Number(id)) && !formats.has(BUILTIN[id]) && !LOCAL.includes(Number(id))) formats.set(BUILTIN[id], Number(id));
+            let last = Math.max(163, ...this.formats.keys());
+            const formatId = (code) => {
+                if (!code) return 0;
+                if (!formats.has(code)) {
+                    formats.set(code, ++last);
+                    added.numFmts.push(el('numFmt', { numFmtId: last, formatCode: code }));
+                }
+                return formats.get(code);
+            };
+            const fonts = kids(kid(root, 'fonts'), 'font');
+            const xfs = kids(kid(root, 'cellXfs'), 'xf').map((x) => {
+                const a = x.attrs, num = (k) => Number(a[k] || 0), font = fonts[num('fontId')];
+                return {
+                    font: num('fontId'), fill: num('fillId'), border: num('borderId'), format: num('numFmtId'), named: num('xfId'), quote: a.quotePrefix, placed: kid(x, 'alignment') ? serialize(kid(x, 'alignment')) : '',
+                    more: kids(font).filter((n) => n.name === 'family' || n.name === 'charset').map(serialize).join(''), scheme: kid(font, 'scheme') ? serialize(kid(font, 'scheme')) : '',
+                };
+            });
+            for (let i = this.had; i < this.xfs.length; i++) {
+                const like = this.likes.get(i) || 0, s = this.xfs[i], was = this.xfs[like], x = { ...xfs[like] };
+                const differs = (...names) => names.some((k) => JSON.stringify(s[k]) !== JSON.stringify(was[k]));
+                if (differs('font')) x.more = x.scheme = '';
+                if (differs(...FONT)) x.font = at('fonts', writeFont({ ...this.base, ...s }, x.more + x.scheme));
+                if (differs('fill')) x.fill = s.fill === undefined ? 0 : at('fills', writeFill(s.fill));
+                if (differs('border')) x.border = at('borders', writeBorder(s.border));
+                if (differs('format')) x.format = formatId(s.format);
+                if (differs(...PLACED)) x.placed = writeAlignment(s);
+                xfs.push(x);
+                const guard = writeGuard(s);
+                added.cellXfs.push(el('xf', {
+                    numFmtId: x.format, fontId: x.font, fillId: x.fill, borderId: x.border, xfId: x.named, quotePrefix: x.quote, applyNumberFormat: 1, applyFont: 1, applyFill: 1, applyBorder: 1,
+                    applyAlignment: x.placed ? 1 : undefined, applyProtection: guard ? 1 : undefined,
+                }, x.placed + guard));
+            }
+            let out = HEAD + source.cut(root.from, kids(root)[0].from);
+            for (const group of ['numFmts', 'fonts', 'fills', 'borders', 'cellStyleXfs', 'cellXfs', 'cellStyles', 'dxfs', 'tableStyles', 'colors', 'extLst']) {
+                const node = kid(root, group), more = added[group] || [], n = count(group), xml = node ? source.cut(node.from, node.to) : '', end = xml.lastIndexOf('</');
+                if (!more.length) out += xml;
+                else if (!n) out += el(group, { count: more.length }, more);
+                else out += xml.slice(0, end).replace(/^(<[^>]*?\scount\s*=\s*)("[^"]*"|'[^']*')/, (m, a) => a + '"' + (n + more.length) + '"') + more.join('') + xml.slice(end);
+            }
+            return out + '</styleSheet>';
+        }
         write() {
+            if (this.source) return this.amended();
             const lists = { fonts: [], fills: ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>'], borders: [writeBorder()] };
             const at = (list, xml) => {
                 const i = lists[list].indexOf(xml);
@@ -251,8 +324,7 @@
             at('fonts', writeFont({ ...this.base }));
             const formats = new Map();
             for (const id in BUILTIN) if (BUILTIN[id] && !this.formats.has(Number(id))) formats.set(BUILTIN[id], Number(id));
-            // Shown by the reader's own country, not as it is spelled.
-            for (const id of [14, 22, 37, 38, 39, 40]) formats.delete(BUILTIN[id]);
+            for (const id of LOCAL) formats.delete(BUILTIN[id]);
             const custom = [];
             const formatId = (code) => {
                 if (!code) return 0;
@@ -264,11 +336,7 @@
             };
             const xfs = this.xfs.map((s) => {
                 const font = at('fonts', writeFont({ ...this.base, ...s })), fill = at('fills', writeFill(s.fill)), border = at('borders', writeBorder(s.border)), num = formatId(s.format);
-                const align = s.align || s.valign || s.wrap || s.rotate || s.indent || s.shrink ? el('alignment', {
-                    horizontal: s.align, vertical: s.valign === 'middle' ? 'center' : s.valign, textRotation: s.rotate ? (s.rotate < 0 ? 90 - s.rotate : s.rotate) : undefined,
-                    wrapText: s.wrap, indent: s.indent, shrinkToFit: s.shrink,
-                }) : '';
-                const guard = s.locked === false || s.hidden ? el('protection', { locked: s.locked === false ? '0' : undefined, hidden: s.hidden }) : '';
+                const align = writeAlignment(s), guard = writeGuard(s);
                 return el('xf', {
                     numFmtId: num, fontId: font, fillId: fill, borderId: border, xfId: 0, applyNumberFormat: num ? 1 : undefined, applyFont: font ? 1 : undefined,
                     applyFill: fill ? 1 : undefined, applyBorder: border ? 1 : undefined, applyAlignment: align ? 1 : undefined, applyProtection: guard ? 1 : undefined,
@@ -290,17 +358,29 @@
 
     const TOTALS = { sum: 109, average: 101, count: 103, countNums: 102, max: 104, min: 105, stdDev: 107, var: 110 };
 
+    // The attributes of an element but those in `names` and those of other namespaces.
+    const others = (node, ...names) => {
+        const out = {};
+        if (node) for (const k in node.attrs) if (!k.includes(':') && !names.includes(k)) out[k] = node.attrs[k];
+        return out;
+    };
     // Null for one that does not say where it is.
-    const readTable = (root) => {
+    const readTable = (reader, part) => {
+        const source = new Source(reader.bytes(part)), { root } = source;
         if (!root.attrs.ref || !parseRef(root.attrs.ref)) return null;
-        const a = root.attrs, info = kid(root, 'tableStyleInfo');
+        const a = root.attrs, info = kid(root, 'tableStyleInfo'), sort = kid(root, 'sortState'), columns = kids(kid(root, 'tableColumns'), 'tableColumn');
         return {
+            // What there are no names for: attributes, what is filtered and sorted by, extensions.
+            part, more: others(root, 'id', 'name', 'displayName', 'ref', 'headerRowCount', 'totalsRowCount', 'totalsRowShown'), look: info ? others(info, 'name', 'showRowStripes') : null,
+            conditions: kids(kid(root, 'autoFilter'), 'filterColumn').map((c) => ({ column: Number((columns[Number(c.attrs.colId)] || { attrs: {} }).attrs.id), xml: source.take(c) })),
+            sorted: sort ? { ref: a.ref, xml: source.take(sort) } : null, ext: source.extensions(),
             // A table's slicers know it and its columns by these numbers.
             id: Number(a.id) || undefined, name: a.displayName || a.name, area: needRef(a.ref), header: a.headerRowCount !== '0', totals: Number(a.totalsRowCount || 0) > 0,
             filter: !!kid(root, 'autoFilter'), style: info ? info.attrs.name || null : null,
             banded: !!info && info.attrs.showRowStripes === '1',
-            columns: kids(kid(root, 'tableColumns'), 'tableColumn').map((c) => ({
-                id: Number(c.attrs.id) || undefined,
+            columns: columns.map((c) => ({
+                id: Number(c.attrs.id) || undefined, more: others(c, 'id', 'name', 'totalsRowFunction', 'totalsRowLabel'), mapped: kid(c, 'xmlColumnPr') ? source.take(kid(c, 'xmlColumnPr')) : '',
+                arrays: others(kid(c, 'calculatedColumnFormula')),
                 // A line end in a header is written _x000a_.
                 name: (c.attrs.name || '').replace(/_x([0-9a-fA-F]{4})_/g, (m, h) => String.fromCharCode(parseInt(h, 16))), total: c.attrs.totalsRowFunction && c.attrs.totalsRowFunction !== 'custom' ? c.attrs.totalsRowFunction : undefined,
                 label: c.attrs.totalsRowLabel,
@@ -312,18 +392,21 @@
     const writeTable = (t, id) => {
         const data = { ...t.area, r1: t.area.r1 - (t.totals ? 1 : 0) };
         let last = Math.max(0, ...t.columns.map((c) => c.id || 0));
+        const conditions = (t.conditions || []).map((c) => ({ xml: c.xml, i: t.columns.findIndex((x) => x.id === c.column) })).filter((c) => c.i >= 0).map((c) => c.xml.replace(/^(<[^>]*?\scolId=")\d+/, (m, a) => a + c.i));
         return HEAD + el('table', {
-            xmlns: NS.s, id, name: t.name, displayName: t.name, ref: areaName(t.area), headerRowCount: t.header ? undefined : '0',
+            xmlns: NS.s, ...t.more, id, name: t.name, displayName: t.name, ref: areaName(t.area), headerRowCount: t.header ? undefined : '0',
             totalsRowCount: t.totals ? 1 : undefined, totalsRowShown: t.totals ? undefined : '0',
         }, [
-            t.header && t.filter && el('autoFilter', { ref: areaName(data) }),
+            t.header && t.filter && el('autoFilter', { ref: areaName(data) }, conditions),
+            t.sorted && t.sorted.ref === areaName(t.area) && t.sorted.xml,
             el('tableColumns', { count: t.columns.length }, t.columns.map((c) => el('tableColumn', {
-                id: c.id || ++last, name: c.name.replace(/\r?\n/g, '_x000a_'), totalsRowFunction: t.totals ? (c.totalFormula ? 'custom' : c.total) : undefined, totalsRowLabel: t.totals ? c.label : undefined,
+                ...c.more, id: c.id || ++last, name: c.name.replace(/\r?\n/g, '_x000a_'), totalsRowFunction: t.totals ? (c.totalFormula ? 'custom' : c.total) : undefined, totalsRowLabel: t.totals ? c.label : undefined,
             }, [
-                c.formula && el('calculatedColumnFormula', {}, esc(office.formulaToFile(c.formula))),
-                t.totals && c.totalFormula && el('totalsRowFormula', {}, esc(office.formulaToFile(c.totalFormula))),
+                c.formula && el('calculatedColumnFormula', c.arrays, esc(office.formulaToFile(c.formula))),
+                t.totals && c.totalFormula && el('totalsRowFormula', {}, esc(office.formulaToFile(c.totalFormula))), c.mapped,
             ]))),
-            t.style && el('tableStyleInfo', { name: t.style, showFirstColumn: '0', showLastColumn: '0', showRowStripes: t.banded ? '1' : '0', showColumnStripes: '0' }),
+            (t.style || t.look) && el('tableStyleInfo', { name: t.style || undefined, showFirstColumn: '0', showLastColumn: '0', showColumnStripes: '0', ...t.look, showRowStripes: t.banded ? '1' : '0' }),
+            t.ext && t.ext.length && el('extLst', {}, t.ext),
         ]);
     };
 
@@ -486,7 +569,7 @@
 
     office.sheetParts = {
         colName, colNumber, refName, areaName, absolute, parseRef, needRef, quoteSheet, MAX_ROW, MAX_COL, BUILTIN, Styles, checkStyle, TOTALS, readTable, writeTable,
-        Source, extLinked, extRules, spillMetadata, SPILLS,
+        others, Source, extLinked, extRules, spillMetadata, SPILLS,
         CHARTS, chartPart, anchor, chartFrame, pictureFrame, drawnPictures, color,
     };
 })();

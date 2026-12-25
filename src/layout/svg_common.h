@@ -99,8 +99,9 @@ bool pathBounds(const std::string& d, gfx::Rect& out);
 // when the cascade left it unset. Inside a <use> instance (UseInstanceScope)
 // an inherited property the instantiated element does not set itself comes
 // from the <use>, as the instance's shadow tree inherits from it rather than
-// from where the template sits (usually <defs>). "Sets itself" is read as its
-// value differing from its DOM parent's.
+// from where the template sits (usually <defs>). "Sets itself" is read as an
+// attribute or its style giving it one, or its value differing from its DOM
+// parent's.
 std::string styleOr(const dom::Element* el, const char* prop, const char* fallback);
 float styleFloat(const dom::Element* el, const char* prop, float fallback);
 // The same as a length, `%` of `refSize` (stroke-width, stroke-dashoffset).

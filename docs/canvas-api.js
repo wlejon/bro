@@ -107,7 +107,9 @@ class OffscreenCanvas extends EventTarget {
 
   /**
    * @param {{type?: string, quality?: number}} [options]  'image/png' (the
-   *   default) or 'image/jpeg'
+   *   default), 'image/jpeg', 'image/webp' or 'image/avif', which toBlob and
+   *   toDataURL make too. quality is 0 to 1; at 1 a WebP and an AVIF are the
+   *   same pixels back.
    * @returns {Promise<Blob>}
    */
   convertToBlob(options) {}
@@ -743,11 +745,18 @@ class CanvasRenderingContext2D {
   /**
    * The settings getContext('2d', settings) was given, with the usual values
    * for the others. With `alpha: false` the bitmap is opaque: it starts black
-   * and is cleared to black, and nothing drawn makes it less than opaque. It is
-   * 8-bit sRGB whatever they say;
-   * `colorSpace` is the one getImageData and createImageData answer in unless
-   * told another.
-   * @returns {{alpha:boolean, desynchronized:boolean, willReadFrequently:boolean, colorSpace:string, colorType:string}}
+   * and is cleared to black, and nothing drawn makes it less than opaque.
+   * `colorSpace` ('srgb', 'display-p3', 'srgb-linear' or 'display-p3-linear')
+   * is what the bitmap is in and its colours are mixed in, and what
+   * getImageData and createImageData answer in unless told another.
+   * `colorType` 'float16' makes it of half floats, which hold what lies outside
+   * the space and is brighter than white; 'unorm8' is 8 bits a channel. In any
+   * canvas but one of 8-bit sRGB, colours such as color(display-p3 1 0 0) are
+   * painted as they are, and images keep the colours of their files. A window
+   * shows it in 8-bit sRGB. toBlob and toDataURL write its space into the PNG,
+   * and 16 bits for half floats; what is brighter than white is in it with
+   * `toneMapping: {mode: 'extended'}`, else it is white.
+   * @returns {{alpha:boolean, desynchronized:boolean, willReadFrequently:boolean, colorSpace:string, colorType:string, toneMapping:{mode:string}}}
    */
   getContextAttributes() {}
 
@@ -764,7 +773,8 @@ class CanvasRenderingContext2D {
    * @param {number} sy
    * @param {number} sw
    * @param {number} sh
-   * @param {{colorSpace?:'srgb'|'display-p3'|'srgb-linear'|'display-p3-linear'}} [settings] The space to convert to
+   * @param {{colorSpace?:'srgb'|'display-p3'|'srgb-linear'|'display-p3-linear', pixelFormat?:'rgba-unorm8'|'rgba-float16'}} [settings]
+   *   The space to convert to, and whether `data` is a Uint8ClampedArray or a Float16Array (1 is full)
    * @returns {ImageData}
    */
   getImageData(sx, sy, sw, sh, settings) {}
@@ -784,7 +794,7 @@ class CanvasRenderingContext2D {
   /**
    * @param {(number|ImageData)} swOrImagedata
    * @param {number} [sh]
-   * @param {{colorSpace?:string}} [settings] With a width and a height
+   * @param {{colorSpace?:string, pixelFormat?:string}} [settings] With a width and a height
    * @returns {ImageData}
    */
   createImageData(swOrImagedata, sh, settings) {}

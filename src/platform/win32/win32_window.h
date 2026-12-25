@@ -133,6 +133,7 @@ private:
     void rawMotion(HRAWINPUT input);
     bool pointerMessage(UINT msg, WPARAM wp);
     void penReports(UINT32 pointerId);
+    void penBarrel(bool down, POINT p);
     void mouseReports(POINT p);
     void wheel(float dx, float dy, LPARAM lp);
     void focusChanged(bool focused);
@@ -167,7 +168,8 @@ private:
     CursorShape m_cursorShape = CursorShape::Default;
     std::map<uint32_t, uint64_t> m_touches;  // pointer id -> finger id
     bool m_pen = false;           // the engine was last told of a pen
-    DWORD m_reported = 0;         // the message time mouse reports are told up to
+    bool m_penBarrel = false;     // its barrel button, pressed while its tip is down, is the right button
+    DWORD m_reported = 0;        // the message time mouse reports are told up to
 
     // Text
     bool m_textOn = false, m_composing = false;

@@ -206,6 +206,7 @@
  * @property {{title?: string, subject?: string, creator?: string, keywords?: string, description?: string}} [properties]
  * @property {string} [base] - the folder pictures in HTML are relative to
  * @property {boolean} [unbind] - content controls whose text was changed are no longer bound to the file's data
+ * @property {boolean} [drop] - a changed block may lose what blocks do not say (see below), instead of an error
  */
 
 /**
@@ -216,9 +217,11 @@
  * settings of its form fields. A changed block with tracked changes is refused when
  * the file was read without `changes`: true has them in the blocks, false accepts them.
  * New text in a control that is bound to data is refused unless written with `unbind`.
- * A run with an empty text stands for a control or field without any. In a changed
- * table, controls around whole cells or rows go. A text box keeps its place, size and
- * colours, whatever its block says. The blocks alone, not the whole answer, make a
+ * A run with an empty text stands for a control or field without any. Hidden text, a
+ * control inside another, and one around a page break or a text box cannot stay in a
+ * paragraph (or the outer control) that is changed: that is an error unless written
+ * with `drop`. Controls around rows and cells stay around them. A text box keeps its
+ * place, size and colours, whatever its block says. The blocks alone, not the whole answer, make a
  * new file.
  * @typedef {Object} DocContent
  * @property {Array<DocBlock>} blocks

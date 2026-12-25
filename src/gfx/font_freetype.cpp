@@ -183,7 +183,24 @@ public:
         made->file_ = file_, made->index_ = index_;
         return made;
     }
-    /// The file it was opened from, which varied() opens again.
+    FaceRef unmade(bool boldness, bool slant) const override {
+        const bool bold = bold_ && !boldness, leans = !(lean_ == Matrix{});
+        const Matrix lean = slant ? Matrix{} : lean_;
+        // (A variable font that is not bold as it can be is not made so.)
+        if ((bold == bold_ && !(slant && leans)) || file_.empty() || FT_HAS_MULTIPLE_MASTERS(face_)) return nullptr;
+        FT_Face face = nullptr;
+        {
+            std::lock_guard lock(sys().mutex);
+            if (FT_New_Face(sys().library, file_.c_str(), index_, &face)) return nullptr;
+        }
+        FontStyle style = style_;
+        if (bold != bold_) style.weight = 400;
+        if (slant && leans) style.italic = false;
+        auto made = std::make_shared<FreeTypeFace>(face, keep_, family_, style, bold, lean);
+        made->file_ = file_, made->index_ = index_;
+        return made;
+    }
+    /// The file it was opened from, which varied() and unmade() open again.
     void from(const std::string& file, int index) { file_ = file, index_ = index; }
 
     FontMetrics metrics(float size, Hint hint) const override {
@@ -516,8 +533,13 @@ FaceRef matchDefault(FontStyle style) {
     return faceOf(best(p.get()));
 }
 
-FaceRef matchCharacter(const std::string& family, FontStyle style, char32_t c) {
+FaceRef matchCharacter(const std::string& family, FontStyle style, char32_t c, const std::string& language) {
     const Pattern p = asked(style);
+    if (!language.empty()) {
+        // (fontconfig knows Chinese by where it is written.)
+        const std::string lang = language == "zh-Hans" ? "zh-cn" : language == "zh-Hant" ? "zh-tw" : language;
+        FcPatternAddString(p.get(), FC_LANG, text(lang));
+    }
     if (!family.empty()) {
         FcValue name;
         name.type = FcTypeString;

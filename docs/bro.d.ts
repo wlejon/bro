@@ -515,6 +515,7 @@ declare namespace bro {
     decodeThumbnail: any;
     decodeU16: any;
     encodeAnimation: any;
+    encodeAvif: any;
     encodeExr: any;
     encodeImage: any;
     encodeImageFile: any;
@@ -3465,9 +3466,18 @@ declare class KernelModule {
   constructor(...args: any[]);
   [key: string]: any;
 }
+declare class Keyboard {
+  constructor(...args: any[]);
+  getLayoutMap(...args: any[]): any;
+  [key: string]: any;
+}
 declare class KeyboardEvent {
   constructor(...args: any[]);
   getModifierState(...args: any[]): any;
+  [key: string]: any;
+}
+declare class KeyboardLayoutMap {
+  constructor(...args: any[]);
   [key: string]: any;
 }
 declare class KokoroModel {

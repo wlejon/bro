@@ -28,6 +28,7 @@
 // they go when the last holder lets go. A pending request is never evicted.
 
 #include "render/animated_image.h"
+#include "render/deep_picture.h"
 #include "gfx/paint.h"
 
 #include <atomic>
@@ -66,11 +67,17 @@ struct DecodedImage {
     // first frame, and this its other frames, timeline and repaints
     // (render/animated_image.h). Null for a still.
     std::shared_ptr<AnimatedImage> animation;
+    // The same picture with the colours and the fineness `rgba` has lost, where
+    // there is one (its size is this one's).
+    std::shared_ptr<DeepPicture> deep;
 
     size_t bytes() const {
-        return rgba.size() + svgMarkup.size() + (animation ? animation->budgetBytes() : 0);
+        return rgba.size() + svgMarkup.size() + (animation ? animation->budgetBytes() : 0) + (deep ? deep->bytes() : 0);
     }
 };
+
+// Its deep one, or without it the one below.
+gfx::ImageRef deepPictureOf(const std::shared_ptr<const DecodedImage>& img);
 
 // The pixels of `img` as a picture, which keeps `img`: a recording or a
 // texture upload may outlive the caller's reference. Null when it has none.

@@ -97,8 +97,12 @@ function nodeJson(node, depth, pierce) {
 let watched = null;                    // the document the observer is on
 let observer = null;
 
+const bringsSheet = (node) => /^(style|link)$/.test(node.localName || '');
+
 function onMutations(records) {
   if (!config.dom) return;
+  if (config.css && records.some((r) => bringsSheet(r.target) || Array.from(r.addedNodes).concat(Array.from(r.removedNodes)).some(bringsSheet)))
+    syncSheets();
   for (const r of records) {
     const target = r.target, id = idOfNode.get(target);
     if (id === undefined) continue;

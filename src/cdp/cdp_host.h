@@ -288,8 +288,15 @@ public:
     struct PageNetwork {
         std::string headers = "{}";  // sent with its requests too
         bool offline = false;
+        double latency = 0;          // ms before its requests go out
+        double down = 0, up = 0;     // bytes a second; 0: as fast as they go
+        std::vector<std::string> blocked;  // patterns of URLs that fail
     };
     std::map<std::string, PageNetwork> networkAt;  // by page target
+    std::vector<std::string> blockedOf(const std::string& pageId) const {
+        const auto it = networkAt.find(pageId);
+        return it == networkAt.end() || !enabledAt(pageId, "Network") ? std::vector<std::string>{} : it->second.blocked;
+    }
 
 private:
     friend struct AgentNatives;
@@ -350,6 +357,11 @@ void registerDebuggerMethods(Host& h);
 void registerDialogMethods(Host& h);
 void registerTracingMethods(Host& h);
 void registerPrintMethods(Host& h);
+void registerStorageMethods(Host& h);
+
+/// Every cookie of the browser context the call is about goes; false: there is
+/// no such context, and the call is answered (cdp_network.cpp).
+bool clearCookies(Host& h, const CallPtr& c);
 
 /// `bytes` for a client to read with IO.read: the stream's handle. Binary ones
 /// go in base64, others as the UTF-8 they are.
@@ -382,6 +394,7 @@ struct NetworkLoad {
     std::string error = "net::ERR_FAILED";  // what a failed one says
     int status = 200;
     std::string target;  // the page told of it; empty: the app's
+    bool blocked = false;  // by a client's Network.setBlockedURLs
 };
 void reportRequest(Host& h, const NetworkLoad& r);
 void reportResponse(Host& h, const NetworkLoad& r);
@@ -391,6 +404,8 @@ void reportResponse(Host& h, const NetworkLoad& r);
 void syncInterception(Host& h);
 void tickInterception(Host& h);
 void interceptionPageStarting();
+/// Whether a client's Network.setBlockedURLs keeps the app page from `url`.
+bool blockedByClient(const std::string& url);
 /// Whether a page's document is to be asked about, and so not told of yet.
 bool interceptsDocument(const std::string& url);
 /// A load that is over was asked about: `r` gets the id and status it had, and

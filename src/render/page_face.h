@@ -36,6 +36,7 @@ private:
     htmlayout::css::FontAxes axes_;   // font-variation-settings
     int weight_, weightMax_;
     float stretch_, stretchMax_;
+    bool italic_;
     bool byWeight_ = false, byWidth_ = false, bySize_ = false;
     struct Made {
         int weight;

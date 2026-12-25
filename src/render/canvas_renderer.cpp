@@ -122,7 +122,7 @@ bool CanvasRenderer::drawTextBlob(const TextBlob* blob, float x, float y, Color 
 
 TextMetrics CanvasRenderer::measureText(std::string_view text, FontRef font, TextDirection direction) {
     const gfx::FontMetrics fm = fontFor(font).metrics();
-    TextMetrics out{0.0f, 0.0f, -fm.ascent, fm.descent, fm.leading, fm.xHeight};
+    TextMetrics out{0.0f, 0.0f, -fm.ascent, fm.descent, fm.leading, fm.xHeight, fm.underline, fm.underlineThickness};
     if (text.empty()) return out;
     if (const ShapedRun* run = shapeText(text, font, false, direction)) {
         out.width = run->width();
@@ -173,6 +173,17 @@ void CanvasRenderer::drawPicture(const gfx::ImageRef& picture, float sx, float s
     gfx::Paint paint;
     paint.smooth = false;
     canvas_->drawImage(picture, gfx::Rect::xywh(sx, sy, sw, sh), gfx::Rect::xywh(x, y, w, h), how, paint, !whole);
+}
+
+void CanvasRenderer::drawPicturePattern(const gfx::ImageRef& tile, float tileW, float tileH, float x, float y, float w,
+                                        float h) {
+    if (!canvas_ || !tile || !(tileW > 0) || !(tileH > 0) || !(w > 0) || !(h > 0)) return;
+    gfx::Paint paint;
+    paint.smooth = false;
+    paint.shader = gfx::Shader::picture(
+        tile, gfx::Tile::Repeat, gfx::Tile::Repeat, {},
+        gfx::Matrix::scale(tileW / static_cast<float>(tile->width()), tileH / static_cast<float>(tile->height())));
+    canvas_->drawRect(gfx::Rect::xywh(x, y, w, h), paint);
 }
 
 void CanvasRenderer::drawCircle(float cx, float cy, float r, Color fill, Color stroke, float strokeWidth) {

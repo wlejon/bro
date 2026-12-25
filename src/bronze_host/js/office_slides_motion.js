@@ -125,6 +125,19 @@
         return out;
     };
     const targets = (node) => allOf(node, 'p:spTgt').map((n) => n.attrs.spid);
+    // Where the paragraphs are that a target names: { edit } with their new numbers when
+    // these are others, { gone } when there are none any more, or {}. `moved`: by shape,
+    // { count, to }, how many it had and the new number of each that is left.
+    const lineOf = (spot, moved) => {
+        const m = moved && moved.get(spot.attrs.spid), range = path(spot, 'p:txEl', 'p:pRg'), left = [];
+        if (!m || !range) return {};
+        const first = Number(range.attrs.st), last = Number(range.attrs.end);
+        if (!(first < m.count)) return {};
+        for (let i = first; i <= last && i < m.count; i++) if (m.to[i] !== undefined) left.push(m.to[i]);
+        if (!left.length) return { gone: true };
+        const st = Math.min(...left), end = last < m.count ? Math.max(...left) : last;
+        return st === first && end === last ? {} : { edit: { from: range.from, to: range.to, xml: el('p:pRg', { st: String(st), end: String(end) }) } };
+    };
     const list = (n) => kids(path(n, 'p:cTn', 'p:childTnLst'));
     const mainOf = (timing) => {
         const all = list(path(timing, 'p:tnLst', 'p:par'));
@@ -133,11 +146,15 @@
 
     // The p:timing for `builds`. `about(item)` answers a target as { spid, kind, fill,
     // paragraphs }: 'text', 'chart' or 'other', whether it is filled, and for each
-    // paragraph whether it says anything. `old`: { tree, node }, the slide's before.
+    // paragraph whether it says anything. `old`: { tree, node, moved, gone }, the slide's
+    // before, with the paragraphs that moved and whether a shape, by its id, went.
     const timingXml = (builds, about, old) => {
         const steps = [], entries = [], uses = new Map();
         for (const given of builds || []) {
-            const b = checked(given), t = about(b.item), from = tied(given), same = from && old && from.tree === old.tree && from.spid === t.spid && from.look === looks(given);
+            const b = checked(given), t = about(b.item), from = tied(given), lines = old && old.moved && old.moved.get(t.spid);
+            // What has a name here is made anew for paragraphs that are others.
+            const others = !!lines && !!(b.by || b.paragraphs) && Object.prototype.hasOwnProperty.call(HOW, b.how) && (t.paragraphs.length !== lines.count || t.paragraphs.some((x, i) => lines.to[i] !== i));
+            const same = from && old && from.tree === old.tree && from.spid === t.spid && from.look === looks(given) && !others;
             // Those a file has that the names here do not cover are not made in another.
             if (!same && from && /^(other|emphasis|path)$/.test(b.how)) continue;
             if (!same && !Object.prototype.hasOwnProperty.call(HOW, b.how)) throw new TypeError('slides: a build is ' + Object.keys(HOW).join(', ') + "; not '" + b.how + "'");
@@ -163,10 +180,12 @@
             }
             const ms = b.how === 'appear' ? 0 : b.duration === undefined ? 500 : Math.max(1, time(b.duration, "a build's duration")), one = { ...b, ms };
             const starts = (i) => !i ? b.start : b.paragraphs ? 'with' : b.start === 'after' ? 'after' : 'click';
-            if (same) from.nodes.forEach((n, i) => steps.push({ start: starts(i), length: b.delay + (b.duration || 0), xml: retagged(old.tree.raw(n), { nodeType: STARTS[starts(i)], grpId: group === null ? undefined : group }) }));
+            if (same) from.nodes.map((n) => ({ n, at: allOf(n, 'p:spTgt').map((x) => lineOf(x, old.moved)) })).filter(({ at }) => !at.some((x) => x.gone)).forEach(({ n, at }, i) => steps.push({
+                start: starts(i), length: b.delay + (b.duration || 0), xml: retagged(old.tree.raw(n, at.filter((x) => x.edit).map((x) => x.edit)), { nodeType: STARTS[starts(i)], grpId: group === null ? undefined : group }),
+            }));
             else (paras || [undefined]).forEach((p, i) => steps.push({ start: starts(i), length: b.delay + ms, xml: effect(one, t.spid, p, group, starts(i), b.delay) }));
         }
-        const before = old && old.node ? mainOf(old.node) : { all: [], main: null }, others = before.all.filter((n) => n !== before.main);
+        const before = old && old.node ? mainOf(old.node) : { all: [], main: null }, others = before.all.filter((n) => n !== before.main && !(old.gone && targets(n).some(old.gone)));
         if (!steps.length && !others.length) return '';
         // Clicks have what comes after each other, and that what comes together.
         const clicks = [];
@@ -230,16 +249,19 @@
         return out;
     };
 
-    // The edits that take what is done to shapes that went out of a p:timing: [], or
-    // one of all of it when nothing else is in it.
-    const prunedTiming = (timing, gone) => {
+    // The edits that take what is done to shapes and paragraphs that went out of a
+    // p:timing, and give the paragraphs that `moved` their new numbers: [], or one of
+    // all of it when nothing else is in it.
+    const prunedTiming = (timing, isGone, moved) => {
+        const spots = allOf(timing, 'p:spTgt').map((n) => ({ n, line: lineOf(n, moved) })), without = new Set(spots.filter((x) => isGone(x.n.attrs.spid) || x.line.gone).map((x) => x.n));
+        const lost = (n) => allOf(n, 'p:spTgt').some((x) => without.has(x));
         const edits = [], cut = (n) => edits.push({ from: n.from, to: n.to, xml: '' });
         // Whether a node goes, with the edits inside it when it does not.
         const goes = (n) => {
             const c = kid(n, 'p:cTn'), inner = list(n);
-            if (n.name !== 'p:par' && n.name !== 'p:seq') return targets(n).some(gone);
-            if (c && c.attrs.presetClass) return targets(n).some(gone);
-            if (['p:stCondLst', 'p:endCondLst'].some((k) => targets(kid(c, k)).some(gone))) return true;
+            if (n.name !== 'p:par' && n.name !== 'p:seq') return lost(n);
+            if (c && c.attrs.presetClass) return lost(n);
+            if (['p:stCondLst', 'p:endCondLst'].some((k) => lost(kid(c, k)))) return true;
             const had = edits.length, left = inner.filter((x) => !goes(x));
             if (inner.length && !left.length) {
                 edits.length = had;
@@ -249,13 +271,16 @@
             return false;
         };
         const root = path(timing, 'p:tnLst', 'p:par');
-        if (!root || !targets(timing).some(gone)) return [];
-        if (goes(root)) {
+        const shifted = spots.filter((x) => x.line.edit && !without.has(x.n));
+        if (!root || (!without.size && !shifted.length)) return [];
+        if (without.size && goes(root)) {
             edits.length = 0;
             cut(timing);
             return edits;
         }
-        const notes = kid(timing, 'p:bldLst'), old = kids(notes).filter((n) => gone(n.attrs.spid));
+        const cuts = edits.slice(), stays = (n) => !cuts.some((e) => n.from >= e.from && n.to <= e.to), left = new Set(spots.filter((x) => stays(x.n)).map((x) => x.n.attrs.spid)), had = new Set(spots.map((x) => x.n.attrs.spid));
+        for (const x of shifted) if (stays(x.n)) edits.push(x.line.edit);
+        const notes = kid(timing, 'p:bldLst'), old = kids(notes).filter((n) => isGone(n.attrs.spid) || (had.has(n.attrs.spid) && !left.has(n.attrs.spid)));
         if (old.length && old.length === kids(notes).length) cut(notes);
         else old.forEach(cut);
         return edits;

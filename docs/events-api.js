@@ -248,13 +248,23 @@ class PointerEvent extends MouseEvent {
    */
   getCoalescedEvents() {}
 
-  /** @returns {Array<PointerEvent>} */
+  /**
+   * Where a moving pointer is about to be, up to 16 ms on, soonest first.
+   * @returns {Array<PointerEvent>}
+   */
   getPredictedEvents() {}
 
 }
 
 /**
  * Keyboard key press/release event.
+ *
+ * `key` is what the active keyboard layout has on the key with the modifiers
+ * held: 'a' for the key a US keyboard has Q on, on a French one; '€' for AltGr
+ * (Option on macOS) and E. A dead key is 'Dead', and the key after it its own
+ * character ('e', not 'ê': the text comes with the input event). AltGr itself is
+ * 'AltGraph'. `code` is the key's place, whatever is on it: use it for keys laid
+ * out by position (WASD), and `key` for ones looked for by letter.
  */
 class KeyboardEvent extends UIEvent {
   /** @type {number} */ static DOM_KEY_LOCATION_STANDARD = 0;
@@ -276,10 +286,38 @@ class KeyboardEvent extends UIEvent {
   /** @readonly @type {number} */ which;
 
   /**
-   * @param {string} key
+   * @param {string} key - 'Alt', 'Control', 'Shift', 'Meta', 'AltGraph', 'CapsLock', 'NumLock' or 'ScrollLock'
    * @returns {boolean}
    */
   getModifierState(key) {}
+}
+
+/**
+ * navigator.keyboard: the layout, to show a user the keys to press.
+ *
+ *   const map = await navigator.keyboard.getLayoutMap();
+ *   hint.textContent = ['KeyW', 'KeyA', 'KeyS', 'KeyD'].map((c) => map.get(c)).join(' ');
+ */
+class Keyboard {
+  /**
+   * The layout as it is now; ask again after the user may have changed it.
+   * @returns {Promise<KeyboardLayoutMap>}
+   */
+  getLayoutMap() {}
+}
+
+/**
+ * The keys that write, by `code`, each with the character it types unshifted
+ * (a dead key: its accent). A Map that cannot be changed.
+ */
+class KeyboardLayoutMap {
+  /** @readonly @type {number} */ size;
+  /** @param {string} code @returns {string|undefined} */ get(code) {}
+  /** @param {string} code @returns {boolean} */ has(code) {}
+  /** @returns {Iterator<string>} */ keys() {}
+  /** @returns {Iterator<string>} */ values() {}
+  /** @returns {Iterator<Array<string>>} */ entries() {}
+  /** @param {function(string, string, KeyboardLayoutMap): void} callback */ forEach(callback) {}
 }
 
 /**

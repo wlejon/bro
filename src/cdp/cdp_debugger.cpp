@@ -11,6 +11,7 @@
 // answering clients (Host::runPaused).
 
 #include "cdp/cdp_host.h"
+#include "cdp/cdp_text.h"
 
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_runtime.h"
@@ -44,48 +45,8 @@ namespace {
 constexpr const char* kPausedGroup = "backtrace";  // Chrome's name for it
 constexpr size_t kMostFrames = 200;
 
-std::string slashes(std::string path) {
-    std::replace(path.begin(), path.end(), '\\', '/');
-    return path;
-}
-
-bool startsWithPath(const std::string& path, const std::string& root) {
-    if (root.empty() || path.size() <= root.size() || path[root.size()] != '/') return false;
-    for (size_t i = 0; i < root.size(); ++i) {
-        char a = path[i], b = root[i];
-#ifdef _WIN32
-        if (a >= 'A' && a <= 'Z') a = static_cast<char>(a - 'A' + 'a');
-        if (b >= 'A' && b <= 'Z') b = static_cast<char>(b - 'A' + 'a');
-#endif
-        if (a != b) return false;
-    }
-    return true;
-}
-
-std::string encoded(const std::string& path) {
-    static const char* kHex = "0123456789ABCDEF";
-    std::string out;
-    for (const char c : path) {
-        const auto u = static_cast<unsigned char>(c);
-        if (u <= 0x20 || u >= 0x7f || c == '%' || c == '#' || c == '?' || c == '"' || c == '<' || c == '>') {
-            out += '%';
-            out += kHex[u >> 4];
-            out += kHex[u & 15];
-        } else {
-            out += c;
-        }
-    }
-    return out;
-}
-
 // bro's own scripts and those with no file: "<devtools agent>", "<Function>".
 bool isHidden(const std::string& file) { return file.empty() || file[0] == '<'; }
-
-std::string readText(const std::string& path) {
-    std::ifstream in(std::filesystem::path(std::u8string(path.begin(), path.end())), std::ios::binary);
-    if (!in) return {};
-    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-}
 
 struct Script {
     std::string id;      // CDP's: "12", or "12.0" for a file that is part of 12
@@ -162,6 +123,9 @@ public:
         attached_ = false;
         exceptions_ = "none";
         skip_ = false;
+        boxed_.clear();
+        boxedRanges_.clear();
+        asyncStacks_ = true;
         std::lock_guard<std::mutex> lock(mu_);
         breaks_.clear();
         active_ = true;
@@ -171,6 +135,7 @@ public:
     // The page's scripts are gone; the breakpoints wait for the new ones.
     void pageStarting() {
         known_.clear();
+        boxedRanges_.clear();
         std::lock_guard<std::mutex> lock(mu_);
         loaded_.clear();
         resolved_.clear();
@@ -201,9 +166,19 @@ public:
     bool scopeProperties(Host& h, const CallPtr& c);
     void skipAll(bool on) { skip_ = on; }
     void letGo() { resumed_ = true; }
+    void setBoxed(Host& h, const CallPtr& c);
+    void setBoxedRanges(Host& h, const CallPtr& c);
+    void search(Host& h, const CallPtr& c);
+    void setAsyncDepth(Host& h, const CallPtr& c) {
+        asyncStacks_ = c->num("maxDepth") > 0;
+        h.reply(c);
+    }
 
 private:
     Debugger() = default;
+
+    /// Whether a client said to step past what is at `at` of `s`: a library.
+    bool boxed(const Script& s, const dbg::Location& at) const;
 
     /// Attached from here on; false, and `c` answered, when it cannot be.
     bool attachFor(Host& h, const CallPtr& c);
@@ -333,6 +308,10 @@ private:
     uint64_t serial_ = 0;
     bool resumed_ = false;
     dbg::Resume how_ = dbg::Resume::Continue;
+    dbg::Resume last_ = dbg::Resume::Continue;  // how the page was last let go
+    std::vector<std::regex> boxed_;             // of URLs
+    std::map<std::string, std::vector<std::pair<uint32_t, uint32_t>>> boxedRanges_;  // by script id
+    bool asyncStacks_ = true;
 };
 
 std::string how(const std::string& group, bool byValue, bool preview) {
@@ -635,8 +614,15 @@ dbg::Resume Debugger::paused(dbg::Paused& at) {
     const std::vector<dbg::Frame>& frames = at.frames();
     if (frames.empty()) return dbg::Resume::Continue;
     // Stepped into a script of bro's own (an iframe's agent): out again.
-    if (!placeOf(frames.front()).first)
-        return at.reason() == dbg::PauseReason::Step ? dbg::Resume::StepOut : dbg::Resume::Continue;
+    const auto top = placeOf(frames.front());
+    if (!top.first) return at.reason() == dbg::PauseReason::Step ? dbg::Resume::StepOut : dbg::Resume::Continue;
+    // In a library: a breakpoint stops there, nothing else does. A step in goes
+    // on until it comes to the page's own code, as a callback of its is.
+    if (at.reason() != dbg::PauseReason::Breakpoint && boxed(*top.first, top.second)) {
+        if (at.reason() != dbg::PauseReason::Step && at.reason() != dbg::PauseReason::Requested)
+            return dbg::Resume::Continue;
+        return last_ == dbg::Resume::StepIn ? dbg::Resume::StepIn : dbg::Resume::StepOut;
+    }
     if (at.reason() == dbg::PauseReason::Exception && exceptions_ == "caught" && at.uncaught())
         return dbg::Resume::Continue;
     if (landing_) {
@@ -667,7 +653,56 @@ dbg::Resume Debugger::paused(dbg::Paused& at) {
     at_ = nullptr;
     h.callAgent(comp, "releaseGroup", {ev::Persistent(ev::fromUtf8(kPausedGroup))});
     h.event("Debugger.resumed", "{}");
-    return how_;
+    return last_ = how_;
+}
+
+bool Debugger::boxed(const Script& s, const dbg::Location& at) const {
+    for (const std::regex& r : boxed_)
+        if (std::regex_search(s.url, r)) return true;
+    // Each position turns it on or off from there.
+    const auto ranges = boxedRanges_.find(s.id);
+    if (ranges == boxedRanges_.end()) return false;
+    const std::pair<uint32_t, uint32_t> here{at.line, at.column};
+    return std::count_if(ranges->second.begin(), ranges->second.end(), [&](const auto& p) { return p <= here; }) % 2 == 1;
+}
+
+void Debugger::setBoxed(Host& h, const CallPtr& c) {
+    std::vector<std::regex> patterns;
+    for (const JsonValue& p : c->param("patterns").array) {
+        try {
+            patterns.emplace_back(p.string, std::regex::ECMAScript);
+        } catch (const std::regex_error&) {
+            return h.fail(c, kServerError, "Pattern parser error: " + p.string);
+        }
+    }
+    boxed_ = std::move(patterns);
+    h.reply(c);
+}
+
+void Debugger::setBoxedRanges(Host& h, const CallPtr& c) {
+    const std::string id = c->str("scriptId");
+    if (!byId(id)) return h.fail(c, kServerError, "No script with passed id.");
+    std::vector<std::pair<uint32_t, uint32_t>> places;
+    for (const JsonValue& p : c->param("positions").array) {
+        if (!p.get("lineNumber").isNumber() || !p.get("columnNumber").isNumber() || p.get("lineNumber").number < 0 ||
+            p.get("columnNumber").number < 0)
+            return h.fail(c, kServerError, "Position missing 'line' or 'line' < 0.");
+        places.emplace_back(static_cast<uint32_t>(p.get("lineNumber").number) + 1,
+                            static_cast<uint32_t>(p.get("columnNumber").number) + 1);
+        if (places.size() > 1 && !(places[places.size() - 2] < places.back()))
+            return h.fail(c, kServerError, "Input positions array is not sorted or contains duplicate values.");
+    }
+    if (places.empty()) boxedRanges_.erase(id);
+    else boxedRanges_[id] = std::move(places);
+    h.reply(c);
+}
+
+void Debugger::search(Host& h, const CallPtr& c) {
+    const Script* s = byId(c->str("scriptId"));
+    if (!s) return h.fail(c, kServerError, "No script for id: " + c->str("scriptId"));
+    std::string list;
+    if (!searchLines(textOf(*s), *c, list)) return h.fail(c, kServerError, "The query is not a regular expression");
+    h.reply(c, "{\"result\":[" + list + "]}");
 }
 
 std::string Debugger::frameJson(Host& h, size_t index) {
@@ -686,6 +721,7 @@ std::string Debugger::frameJson(Host& h, size_t index) {
             break;
         case bronze::DebugScope::Kind::Block: type = "block"; break;
         case bronze::DebugScope::Kind::Catch: type = "catch"; break;
+        case bronze::DebugScope::Kind::With: type = "with"; break;
         }
         // Its variables are read when a client opens it (scopeProperties).
         scopes += object([&](JsonOut& j) {
@@ -751,7 +787,7 @@ std::string Debugger::pausedJson(Host& h) {
         data.pop_back();  // the closing brace
         out += ",\"data\":" + data + ",\"uncaught\":" + (at_->uncaught() ? "true" : "false") + "}";
     }
-    if (const std::string waiting = waitingJson(frames); !waiting.empty())
+    if (const std::string waiting = asyncStacks_ ? waitingJson(frames) : std::string(); !waiting.empty())
         out += ",\"asyncStackTrace\":{\"description\":\"await\",\"callFrames\":[" + waiting + "]}";
     return out + "}";
 }
@@ -762,6 +798,7 @@ void Debugger::pause(Host& h, const CallPtr& c) {
         uint64_t page = 0;
         for (const dbg::ThreadInfo& t : dbg::threads())
             if (t.name == "page") page = t.id;
+        last_ = dbg::Resume::StepIn;  // on through a library to the page's own code
         dbg::requestPause(page);
     }
     h.reply(c);
@@ -886,7 +923,11 @@ void registerDebuggerMethods(Host& h) {
         {"Debugger.pause", &Debugger::pause},
         {"Debugger.continueToLocation", &Debugger::goTo},
         {"Debugger.evaluateOnCallFrame", &Debugger::evaluate},
-        {"Debugger.setVariableValue", &Debugger::setVariable}};
+        {"Debugger.setVariableValue", &Debugger::setVariable},
+        {"Debugger.setBlackboxPatterns", &Debugger::setBoxed},
+        {"Debugger.setBlackboxedRanges", &Debugger::setBoxedRanges},
+        {"Debugger.searchInContent", &Debugger::search},
+        {"Debugger.setAsyncCallStackDepth", &Debugger::setAsyncDepth}};
     for (const auto& [name, method] : methods)
         h.on(name, [method = method](Host& h, const CallPtr& c) { (Debugger::get().*method)(h, c); });
     const std::pair<const char*, dbg::Resume> steps[] = {{"Debugger.resume", dbg::Resume::Continue},
@@ -908,7 +949,10 @@ void registerDebuggerMethods(Host& h) {
         Debugger::get().skipAll(c->flag("skip"));
         h.reply(c);
     });
-    h.accept({"Debugger.setAsyncCallStackDepth", "Debugger.setBlackboxPatterns"});
+    // Every frame says so too (canBeRestarted).
+    h.on("Debugger.restartFrame", [](Host& h, const CallPtr& c) {
+        h.fail(c, kServerError, "bronze cannot run a function again from its start while it is on the stack");
+    });
     // A scope's variables are asked for as an object's properties.
     h.on("Runtime.getProperties", [](Host& h, const CallPtr& c) {
         if (Debugger::get().scopeProperties(h, c)) return;

@@ -13,8 +13,12 @@ struct HostCanvasGradient {
     Kind kind = kLinear;
     float p[6] = {};   // the arguments, in the order script gives them
     std::vector<gfx::GradientStop> stops;   // in the order added
+    // Made by the context of a canvas that is not 8 bits of sRGB: its colours
+    // are as they were written, also those outside of that.
+    bool unclipped = false;
 
-    gfx::ShaderRef buildShader() const;
+    /// `plain`: for a canvas that is.
+    gfx::ShaderRef buildShader(bool plain) const;
 };
 
 HostCanvasGradient* hostCanvasGradientOf(Value v);

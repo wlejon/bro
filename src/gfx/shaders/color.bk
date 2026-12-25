@@ -1,0 +1,57 @@
+// Colours from one format to another, as color_space.h has it for the CPU. Part
+// of draw.bk and of filter.bk as they are compiled (GpuCore::init).
+
+const CODE_NEEDED: u32 = 1u;     // Conversion::code(): from << 1 | to << 3
+const CODE_WITHIN: u32 = 32u;    // to 8 bits: brought within 0..1
+const CODE_WIDE: u32 = 64u;      // the image is of half floats
+
+// The curve undone, and put on again; below 0 it is the same, turned about 0.
+fn curve_off1(c: f32) -> f32 {
+    let v = abs(c);
+    let o = select(v <= 0.04045, v / 12.92, pow((v + 0.055) / 1.055, 2.4));
+    return select(c < 0.0, -o, o);
+}
+fn curve_on1(c: f32) -> f32 {
+    let v = abs(c);
+    let o = select(v <= 0.0031308, v * 12.92, 1.055 * pow(v, 1.0 / 2.4) - 0.055);
+    return select(c < 0.0, -o, o);
+}
+fn curve_off(c: vec3<f32>) -> vec3<f32> { return vec3<f32>(curve_off1(c.x), curve_off1(c.y), curve_off1(c.z)); }
+fn curve_on(c: vec3<f32>) -> vec3<f32> { return vec3<f32>(curve_on1(c.x), curve_on1(c.y), curve_on1(c.z)); }
+
+fn into_p3(c: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(dot(c, vec3<f32>(0.8224620, 0.1775380, 0.0)), dot(c, vec3<f32>(0.0331942, 0.9668058, 0.0)),
+                     dot(c, vec3<f32>(0.0170826, 0.0723974, 0.9105199)));
+}
+fn out_of_p3(c: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(dot(c, vec3<f32>(1.2249402, -0.2249402, 0.0)), dot(c, vec3<f32>(-0.0420570, 1.0420570, 0.0)),
+                     dot(c, vec3<f32>(-0.0196376, -0.0786360, 1.0982736)));
+}
+
+// A colour multiplied by alpha. Of a space's number (gfx::Space) the lower bit
+// is Display P3, the upper one linear.
+fn converted(code: u32, c: vec4<f32>) -> vec4<f32> {
+    if ((code & CODE_NEEDED) == 0u || c.w <= 0.0) { return c; }
+    let old = (code >> 1u) & 3u;
+    let to = (code >> 3u) & 3u;
+    var v = c.xyz / c.w;
+    var a = c.w;
+    if (old != to) {
+        let turned = ((old ^ to) & 1u) != 0u;
+        if ((old & 2u) == 0u && (turned || (to & 2u) != 0u)) { v = curve_off(v); }
+        if (turned && (to & 1u) != 0u) { v = into_p3(v); }
+        if (turned && (to & 1u) == 0u) { v = out_of_p3(v); }
+        if ((to & 2u) == 0u && (turned || (old & 2u) != 0u)) { v = curve_on(v); }
+    }
+    if ((code & CODE_WITHIN) != 0u) {
+        v = clamp(v, vec3<f32>(0.0), vec3<f32>(1.0));
+        a = min(a, 1.0);
+    }
+    return vec4<f32>(v * a, a);
+}
+
+// What a step of a filter may make: all within 0..1, or of a wide one the alpha.
+fn bounded(wide: bool, v: vec4<f32>) -> vec4<f32> {
+    if (wide) { return vec4<f32>(v.xyz, clamp(v.w, 0.0, 1.0)); }
+    return clamp(v, vec4<f32>(0.0), vec4<f32>(1.0));
+}

@@ -70,6 +70,25 @@ const small = width('font: 40px Plain; font-variant-caps: small-caps', 'nnnn');
 assert(small > caps * 0.5 && small < caps * 0.95, `small capitals lie below capitals: ${small} of ${caps}`);
 near(width('font: 40px Plain; font-variant-caps: small-caps', 'NNNN'), caps, 'capitals stay');
 
+// A weight and a slant that no face has are made, unless they are not to be.
+{
+  const dark = (css) => {
+    box(`font: 60px Plain; color: #000; background: #fff; ${css}`, 'nnnnnnnn');
+    flush();
+    const r = root.firstChild.getBoundingClientRect();
+    const { data } = getPixels(Math.floor(r.x), Math.floor(r.y), Math.ceil(r.width), Math.ceil(r.height));
+    let n = 0;
+    for (let i = 0; i < data.length; i += 4) n += 255 - data[i];
+    return n / 255;
+  };
+  const plain = dark(''), bold = dark('font-weight: 700');
+  assert(bold > plain * 1.1, `made bolder: ${bold} of ${plain}`);
+  near(dark('font-weight: 700; font-synthesis: none'), plain, 'unless it is not to be', plain * 0.01);
+  // An installed family with a bold of its own is not made bolder still beside it.
+  const own = dark('font-family: sans-serif; font-weight: 700');
+  near(dark('font-family: Digits, sans-serif; font-weight: 700'), own, 'the bold of the next family as it is', own * 0.02);
+}
+
 const computed = (css, name) => { box(css, 'x'); return getComputedStyle(root.firstChild)[name]; };
 assert(computed('font-variant: small-caps tabular-nums', 'fontVariant') === 'small-caps tabular-nums', 'font-variant is read back');
 assert(computed('font-variant: none', 'fontVariantLigatures') === 'none', 'none is about ligatures');

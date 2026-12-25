@@ -9,6 +9,7 @@
 #include "platform/wayland/wayland_backend.h"
 
 #include <array>
+#include <iterator>
 
 namespace bro::platform::wl {
 
@@ -57,6 +58,25 @@ Keycode layoutKeycode(const browl::Keymap* keymap, Scancode scancode, KeyMods mo
     const uint32_t bm = browlModifiers(mods);
     const auto typed = [&](uint32_t held) { return browl::Keymap::keysym_to_utf32(keymap->keysym(key, held)); };
     return keycodeOfTyped(scancode, mods, typed(bm), typed(bm | browl::modifier::Shift));
+}
+
+std::optional<TypedKey> typedKey(const browl::Keymap& keymap, Scancode scancode, KeyMods mods) {
+    const uint32_t key = layoutDefined(scancode) ? evdevKeyFromScancode(scancode) : 0;
+    if (!key) return std::nullopt;
+    const uint32_t held = browlModifiers(static_cast<KeyMods>(mods & ~(kmod::Ctrl | kmod::Alt | kmod::Gui)));
+    const uint32_t keysym = keymap.keysym(key, held);
+    // The dead keysyms, as X11 numbers them: dead_grave to dead_horn, then
+    // rarer ones, which are the dotted circle accents are shown on.
+    constexpr uint32_t kDeadFirst = 0xFE50, kDeadLast = 0xFE93;
+    constexpr uint16_t kAccents[] = {'`',   0xB4,  '^',  '~',   0xAF,  0x2D8,  0x2D9,  0xA8,  0x2DA, 0x2DD,
+                                     0x2C7, 0xB8, 0x2DB, 0x37A, 0x309B, 0x309C, 0x323, 0x309, 0x31B};
+    if (keysym >= kDeadFirst && keysym <= kDeadLast) {
+        const uint32_t i = keysym - kDeadFirst;
+        return TypedKey{i < std::size(kAccents) ? kAccents[i] : 0x25CCu, true};
+    }
+    const uint32_t c = browl::Keymap::keysym_to_utf32(keysym);
+    if (c < 0x20 || c == 0x7F) return std::nullopt;
+    return TypedKey{c, false};
 }
 
 }  // namespace bro::platform::wl

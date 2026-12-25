@@ -10,6 +10,7 @@
 #include "dom/event.h"
 #include "dom/event_dispatch.h"
 #include "platform/keys.h"
+#include "util/time.h"
 
 #include <algorithm>
 #include <cmath>
@@ -25,6 +26,9 @@ namespace {
 // OS touch slop).
 constexpr float kTapSlopPx = 10.0f;
 
+// One count for every window: captures are kept by pointerId.
+int g_nextPointerId = 2;
+
 template <typename E>
 void setModifiers(E& evt, int mod) {
     evt.setCtrlKey((mod & platform::kmod::Ctrl) != 0);
@@ -35,7 +39,13 @@ void setModifiers(E& evt, int mod) {
 
 }  // namespace
 
-TouchInput::TouchInput(Engine& engine) : engine_(engine) {}
+TouchInput::TouchInput(Engine& engine, WindowHost* host) : engine_(engine), host_(host) {}
+
+dom::Document* TouchInput::document() const { return host_ ? host_->document.get() : engine_.document(); }
+
+float TouchInput::top() const { return host_ ? 0.0f : static_cast<float>(engine_.contentTop()); }
+
+float TouchInput::scroll() const { return host_ ? 0.0f : engine_.viewportScrollY(); }
 
 TouchInput::Contact* TouchInput::byFinger(uint64_t fingerId) {
     for (auto& c : contacts_) {
@@ -45,6 +55,7 @@ TouchInput::Contact* TouchInput::byFinger(uint64_t fingerId) {
 }
 
 void TouchInput::erase(uint64_t fingerId) {
+    tracks_.erase(fingerId);
     for (auto it = contacts_.begin(); it != contacts_.end(); ++it) {
         if (it->fingerId == fingerId) { contacts_.erase(it); return; }
     }
@@ -59,11 +70,12 @@ bool TouchInput::hasPointer(int pointerId) const {
 
 void TouchInput::reset() {
     contacts_.clear();
+    tracks_.clear();
     gesture_ = Gesture{};
 }
 
 dom::Element* TouchInput::hitAt(float x, float y) {
-    return engine_.hitTest(x, y - static_cast<float>(engine_.contentTop()) + engine_.viewportScrollY());
+    return host_ ? engine_.hostHitTest(*host_, x, y) : engine_.hitTest(x, y - top() + scroll());
 }
 
 // ---------------------------------------------------------------------------
@@ -71,7 +83,7 @@ dom::Element* TouchInput::hitAt(float x, float y) {
 // ---------------------------------------------------------------------------
 
 bool TouchInput::dispatchPointerEvent(const char* type, const Contact& c, bool cancelable) {
-    if (!engine_.document()) return false;
+    if (!document()) return false;
 
     const bool isDown   = std::strcmp(type, "pointerdown") == 0;
     const bool isMove   = std::strcmp(type, "pointermove") == 0;
@@ -87,7 +99,7 @@ bool TouchInput::dispatchPointerEvent(const char* type, const Contact& c, bool c
 
     bool prevented = false;
     if (target) {
-        const float clientY = c.y - static_cast<float>(engine_.contentTop());
+        const float clientY = c.y - top();
         dom::MouseEvent pe(type, /*bubbles=*/true, cancelable);
         pe.setIsTrusted(true);
         pe.setClientX(static_cast<double>(c.x));
@@ -95,7 +107,7 @@ bool TouchInput::dispatchPointerEvent(const char* type, const Contact& c, bool c
         pe.setScreenX(static_cast<double>(c.x));
         pe.setScreenY(static_cast<double>(c.y));
         pe.setPageX(static_cast<double>(c.x));
-        pe.setPageY(static_cast<double>(clientY + engine_.viewportScrollY()));
+        pe.setPageY(static_cast<double>(clientY + scroll()));
         // Touch contact = the primary "button": button 0 on the down/up
         // transitions, -1 (no button change) on moves; buttons bit 1 while
         // the contact is on the surface.
@@ -107,12 +119,13 @@ bool TouchInput::dispatchPointerEvent(const char* type, const Contact& c, bool c
         pe.setIsPrimaryPointer(c.primary);
         pe.setPressure(ends ? 0.0 : static_cast<double>(c.pressure));
         applyMouseOffset(pe, target);
+        if (isMove) pe.setPredictedPoints(c.ahead);
         if (isMove && c.reports.size() > 1) {
             std::vector<dom::PointerPoint> points;
             for (const platform::PointerSample& s : c.reports) {
                 dom::PointerPoint p;
                 p.clientX = static_cast<double>(s.x);
-                p.clientY = static_cast<double>(s.y - static_cast<float>(engine_.contentTop()));
+                p.clientY = static_cast<double>(s.y - top());
                 p.pressure = static_cast<double>(s.pressure);
                 points.push_back(p);
             }
@@ -135,7 +148,7 @@ bool TouchInput::dispatchPointerEvent(const char* type, const Contact& c, bool c
 // ---------------------------------------------------------------------------
 
 bool TouchInput::dispatchTouchEvent(const char* type, const Contact& changed, bool cancelable) {
-    if (!engine_.document()) return false;
+    if (!document()) return false;
     // Touch events fire at the contact's touchstart target for its whole
     // lifetime (W3C targeting rule): a finger sliding off the element keeps
     // reporting to it.
@@ -145,8 +158,8 @@ bool TouchInput::dispatchTouchEvent(const char* type, const Contact& changed, bo
     dom::TouchEvent evt(type, /*bubbles=*/true, cancelable);
     evt.setIsTrusted(true);
 
-    const float ct = static_cast<float>(engine_.contentTop());
-    const float scroll = engine_.viewportScrollY();
+    const float ct = top();
+    const float scrolled = scroll();
 
     auto makePoint = [&](const Contact& c, dom::Element* touchTarget) -> dom::TouchPoint {
         dom::TouchPoint tp;
@@ -155,7 +168,7 @@ bool TouchInput::dispatchTouchEvent(const char* type, const Contact& changed, bo
         tp.clientX = static_cast<double>(c.x);
         tp.clientY = static_cast<double>(c.y - ct);
         tp.pageX = static_cast<double>(c.x);
-        tp.pageY = static_cast<double>(c.y - ct + scroll);
+        tp.pageY = static_cast<double>(c.y - ct + scrolled);
         tp.screenX = static_cast<double>(c.x);
         tp.screenY = static_cast<double>(c.y);
         tp.force = static_cast<double>(c.pressure);
@@ -179,7 +192,7 @@ bool TouchInput::dispatchTouchEvent(const char* type, const Contact& changed, bo
 // ---------------------------------------------------------------------------
 
 void TouchInput::dispatchGestureEvent(const char* type) {
-    if (!engine_.document()) return;
+    if (!document()) return;
     dom::Element* target = gesture_.target.get();
     if (!target) return;
 
@@ -188,13 +201,13 @@ void TouchInput::dispatchGestureEvent(const char* type) {
     evt.setScale(static_cast<double>(gesture_.scale));
     evt.setRotation(static_cast<double>(gesture_.rotation));
     evt.setClientX(static_cast<double>(gesture_.cx));
-    evt.setClientY(static_cast<double>(gesture_.cy - static_cast<float>(engine_.contentTop())));
+    evt.setClientY(static_cast<double>(gesture_.cy - top()));
     dom::dispatchDomEvent(target, evt);
 }
 
 void TouchInput::gestureMaybeStart() {
     if (gesture_.active || contacts_.size() < 2) return;
-    dom::Document* doc = engine_.document();
+    dom::Document* doc = document();
     if (!doc) return;
 
     // Founding pair = the two oldest contacts (the table is in landing order).
@@ -266,14 +279,14 @@ void TouchInput::gestureEndIfFounder(uint64_t endedFinger) {
 void TouchInput::down(uint64_t fingerId, float x, float y, float pressure) {
     engine_.noteUserActivity();
     dom::Document::noteInputModality(false);   // a tap does not show :focus-visible
-    dom::Document* doc = engine_.document();
+    dom::Document* doc = document();
     if (!doc) return;
     if (byFinger(fingerId)) return;   // duplicate down for a live contact
     engine_.requestPresent();
 
     Contact c;
     c.fingerId = fingerId;
-    c.pointerId = nextPointerId_++;
+    c.pointerId = g_nextPointerId++;
     c.primary = contacts_.empty();
     c.x = c.downX = x;
     c.y = c.downY = y;
@@ -294,7 +307,7 @@ void TouchInput::down(uint64_t fingerId, float x, float y, float pressure) {
 
 void TouchInput::move(uint64_t fingerId, float x, float y, float pressure) {
     engine_.noteUserActivity();
-    if (!engine_.document()) return;
+    if (!document()) return;
     Contact* live = byFinger(fingerId);
     if (!live) return;   // move for an unknown/ended contact
     engine_.requestPresent();
@@ -307,8 +320,17 @@ void TouchInput::move(uint64_t fingerId, float x, float y, float pressure) {
         if (dx * dx + dy * dy > kTapSlopPx * kTapSlopPx) live->moved = true;
     }
 
-    const Contact snapshot = *live;
+    Contact snapshot = *live;
     live->reports.clear();
+    // A finger the window system tells one move of at a time is timed here.
+    PointerTrack& track = tracks_[fingerId];
+    if (snapshot.reports.empty()) track.add(util::currentTimeMs(), x, y);
+    for (const platform::PointerSample& s : snapshot.reports) track.add(s.time, s.x, s.y);
+    dom::PointerPoint here;
+    here.clientX = static_cast<double>(x);
+    here.clientY = static_cast<double>(y - top());
+    here.pressure = static_cast<double>(snapshot.pressure);
+    snapshot.ahead = track.predict(here);
     dispatchPointerEvent("pointermove", snapshot, /*cancelable=*/true);
     dispatchTouchEvent("touchmove", snapshot, /*cancelable=*/true);
     gestureUpdate(fingerId);   // gesturechange when a founding finger moved
@@ -320,7 +342,7 @@ void TouchInput::samples(uint64_t fingerId, const std::vector<platform::PointerS
 
 void TouchInput::up(uint64_t fingerId, float x, float y) {
     engine_.noteUserActivity();
-    if (!engine_.document()) return;
+    if (!document()) return;
     Contact* live = byFinger(fingerId);
     if (!live) return;
     engine_.requestPresent();
@@ -346,12 +368,14 @@ void TouchInput::up(uint64_t fingerId, float x, float y) {
     // Compat mouse for a clean primary tap. preventDefault on pointerdown /
     // touchstart (recorded in compatSuppressed) or on this touchend all
     // suppress it, matching the web's "cancel the compat mouse events" rule.
-    if (ended.primary && !ended.moved && !ended.compatSuppressed && !endPrevented)
-        engine_.dispatchTapAsMouse(ended.x, ended.y);
+    if (ended.primary && !ended.moved && !ended.compatSuppressed && !endPrevented) {
+        if (host_) engine_.hostTapAsMouse(*host_, ended.x, ended.y);
+        else engine_.dispatchTapAsMouse(ended.x, ended.y);
+    }
 }
 
 void TouchInput::cancel(uint64_t fingerId, float x, float y) {
-    if (!engine_.document()) return;
+    if (!document()) return;
     Contact* live = byFinger(fingerId);
     if (!live) return;
     engine_.requestPresent();

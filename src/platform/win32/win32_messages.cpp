@@ -36,6 +36,17 @@ unsigned heldInMessage(WPARAM keys) {
     return held;
 }
 
+// When a pen or finger reported: finer than the message's tick, where Windows
+// says.
+double reportMs(const POINTER_INFO& p) {
+    static const double perMs = [] {
+        LARGE_INTEGER f{};
+        QueryPerformanceFrequency(&f);
+        return static_cast<double>(f.QuadPart) / 1000.0;
+    }();
+    return p.PerformanceCount ? static_cast<double>(p.PerformanceCount) / perMs : static_cast<double>(p.dwTime);
+}
+
 // Whether the mouse message in hand is one Windows made from a pen.
 bool fromPen() {
     return (static_cast<DWORD>(GetMessageExtraInfo()) & 0xFFFFFF80u) == 0xFF515700u;
@@ -247,8 +258,8 @@ LRESULT Win32Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_LBUTTONUP: mouseButton(1, false, lp); return 0;
         case WM_MBUTTONDOWN: mouseButton(2, true, lp); return 0;
         case WM_MBUTTONUP: mouseButton(2, false, lp); return 0;
-        case WM_RBUTTONDOWN: mouseButton(3, true, lp); return 0;
-        case WM_RBUTTONUP: mouseButton(3, false, lp); return 0;
+        case WM_RBUTTONDOWN: if (!m_penBarrel) mouseButton(3, true, lp); return 0;
+        case WM_RBUTTONUP: if (!m_penBarrel) mouseButton(3, false, lp); return 0;
         case WM_XBUTTONDOWN: mouseButton(GET_XBUTTON_WPARAM(wp) == XBUTTON1 ? 4 : 5, true, lp); return TRUE;
         case WM_XBUTTONUP: mouseButton(GET_XBUTTON_WPARAM(wp) == XBUTTON1 ? 4 : 5, false, lp); return TRUE;
         case WM_CAPTURECHANGED:
@@ -369,7 +380,9 @@ void Win32Window::mouseMoved(LPARAM lp, WPARAM keys) {
 void Win32Window::mouseButton(int button, bool down, LPARAM lp) {
     const unsigned bit = 1u << button;
     if (!down && !(m_buttons & bit)) return;  // pressed elsewhere, or already released
-    if (m_pen && down && !fromPen()) mouseReports({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+    // The barrel button goes up ahead of the tip.
+    if (m_penBarrel && !down && button == 1) penBarrel(false, {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+    if (m_pen && down && !m_penBarrel && !fromPen()) mouseReports({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
     m_buttons = down ? m_buttons | bit : m_buttons & ~bit;
     win32::Event e = event(down ? Kind::MouseDown : Kind::MouseUp, m_id);
     e.a = button;
@@ -381,7 +394,8 @@ void Win32Window::mouseButton(int button, bool down, LPARAM lp) {
 }
 
 void Win32Window::releaseMissedButtons(WPARAM keys) {
-    const unsigned held = heldInMessage(keys);
+    unsigned held = heldInMessage(keys);
+    if (m_penBarrel) held |= 1u << 3;  // no message says it is held; the tip takes it along
     for (int b = 1; b <= 5; ++b) {
         if ((m_buttons & (1u << b)) && !(held & (1u << b)))
             mouseButton(b, false, MAKELPARAM(m_pointer.x, m_pointer.y));
@@ -390,6 +404,7 @@ void Win32Window::releaseMissedButtons(WPARAM keys) {
 
 void Win32Window::forgetButtons() {
     m_buttons = 0;
+    m_penBarrel = false;
     if (GetCapture() == m_hwnd) ReleaseCapture();
 }
 
@@ -476,10 +491,10 @@ bool Win32Window::pointerMessage(UINT msg, WPARAM wp) {
     e.y = css(p.y);
     e.pressure = (info.touchMask & TOUCH_MASK_PRESSURE) ? info.pressure / 1024.0f : 1.0f;
     if (kind == Kind::FingerUp || kind == Kind::FingerCancel) m_touches.erase(it);
-    UINT32 count = info.pointerInfo.historyCount;
-    if (kind == Kind::FingerMove && count > 1) {
-        std::vector<POINTER_TOUCH_INFO> history(count);
-        if (GetPointerTouchInfoHistory(id, &count, history.data())) {
+    UINT32 count = std::max<UINT32>(1, info.pointerInfo.historyCount);
+    if (kind == Kind::FingerMove) {
+        std::vector<POINTER_TOUCH_INFO> history(count, info);
+        if (count == 1 || GetPointerTouchInfoHistory(id, &count, history.data())) {
             win32::Event reports = event(Kind::PointerSamples, m_id);
             reports.finger = e.finger;
             for (size_t i = std::min<size_t>(count, history.size()); i-- > 0;) {  // newest first
@@ -487,6 +502,7 @@ bool Win32Window::pointerMessage(UINT msg, WPARAM wp) {
                 ScreenToClient(m_hwnd, &at);
                 PointerSample s;
                 s.device = PointerSample::Device::Touch;
+                s.time = reportMs(history[i].pointerInfo);
                 s.x = css(at.x);
                 s.y = css(at.y);
                 s.pressure = (history[i].touchMask & TOUCH_MASK_PRESSURE) ? history[i].pressure / 1024.0f : 1.0f;
@@ -517,6 +533,7 @@ void Win32Window::penReports(UINT32 pointerId) {
         ScreenToClient(m_hwnd, &at);
         PointerSample s;
         s.device = PointerSample::Device::Pen;
+        s.time = reportMs(pen.pointerInfo);
         s.eraser = (pen.penFlags & (PEN_FLAG_INVERTED | PEN_FLAG_ERASER)) != 0;
         s.x = css(at.x);
         s.y = css(at.y);
@@ -529,6 +546,21 @@ void Win32Window::penReports(UINT32 pointerId) {
     }
     m_pen = true;
     win32::post(std::move(e));
+    // Windows makes a mouse press of the tip alone, the right button's when the
+    // barrel button is held as it lands, and nothing of the barrel after that.
+    const bool barrel = (now.penFlags & PEN_FLAG_BARREL) != 0;
+    if ((m_buttons & (1u << 1)) && barrel != m_penBarrel) {
+        POINT at = now.pointerInfo.ptPixelLocation;
+        ScreenToClient(m_hwnd, &at);
+        penBarrel(barrel, at);
+    }
+}
+
+void Win32Window::penBarrel(bool down, POINT p) {
+    if (down == m_penBarrel) return;
+    m_penBarrel = true;  // while the press is made, too: mouseButton asks
+    mouseButton(3, down, MAKELPARAM(p.x, p.y));
+    m_penBarrel = down;
 }
 
 // The mouse's positions since the last move told, which Windows merges into
@@ -551,13 +583,14 @@ void Win32Window::mouseReports(POINT p) {
         POINT q{static_cast<short>(points[i].x), static_cast<short>(points[i].y)};
         ScreenToClient(m_hwnd, &q);
         PointerSample s;
+        s.time = static_cast<double>(points[i].time);
         s.x = css(q.x);
         s.y = css(q.y);
         e.samples.push_back(s);
     }
     if (e.samples.size() < 2) {
-        if (!m_pen) return;
         e.samples.assign(1, PointerSample{});
+        e.samples[0].time = static_cast<double>(m_reported);
         e.samples[0].x = css(p.x);
         e.samples[0].y = css(p.y);
     }

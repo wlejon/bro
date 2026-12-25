@@ -76,6 +76,7 @@ add_library(bro_render STATIC
     frame_damage.cpp
     pixel_convert.cpp
     raster_renderer.cpp
+    emoji.cpp
     font_fallback.cpp
     font_family.cpp
     font_request.cpp
@@ -92,6 +93,7 @@ add_library(bro_render STATIC
     command_replayer.cpp
     commands_on_canvas.cpp
     damage.cpp
+    deep_picture.cpp
     image_store.cpp
     image_source.cpp
     image_codecs.cpp
@@ -112,9 +114,24 @@ target_link_libraries(bro_render PUBLIC htmlayout bro_vulkan bro_gfx bro_gfx_gpu
 target_link_libraries(bro_render PRIVATE brokernel bro_harfbuzz)
 
 # AVIF's AV1 decode: dav1d, registered with broimage, which reads the HEIF
-# container and converts the YUV itself.
+# container and converts the YUV itself. The files are written by bro's own
+# still encoder.
 include(${bro_SOURCE_DIR}/cmake/dav1d.cmake)
-add_library(bro_avif STATIC avif_av1.cpp)
+add_library(bro_avif STATIC
+    avif_av1.cpp
+    av1_still_tables.cpp
+    av1_still_coef0.cpp
+    av1_still_coef1.cpp
+    av1_still_coef2.cpp
+    av1_still_coef3.cpp
+    av1_still_entropy.cpp
+    av1_still_transform.cpp
+    av1_still_predict.cpp
+    av1_still_coefs.cpp
+    av1_still_tile.cpp
+    av1_still_encode.cpp
+    avif_encode.cpp
+)
 target_include_directories(bro_avif PUBLIC ${bro_SOURCE_DIR}/src)
 target_link_libraries(bro_avif PRIVATE bro_dav1d)
 target_link_libraries(bro_avif PRIVATE broimage::broimage)

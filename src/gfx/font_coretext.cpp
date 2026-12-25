@@ -483,15 +483,16 @@ FaceRef matchDefault(FontStyle style) {
     return faceOf(Ref(CTFontCreateWithFontDescriptor(descriptor(nullptr, style).get(), 0, nullptr)));
 }
 
-FaceRef matchCharacter(const std::string& family, FontStyle style, char32_t c) {
+FaceRef matchCharacter(const std::string& family, FontStyle style, char32_t c, const std::string& language) {
     if (c > 0x10FFFF || (c >= 0xD800 && c < 0xE000)) return nullptr;
     const Ref<CFStringRef> name = family.empty() ? Ref<CFStringRef>() : cfString(family);
     const Ref<CTFontRef> like(CTFontCreateWithFontDescriptor(descriptor(name.get(), style).get(), 0, nullptr));
     UniChar text[2];
     const CFIndex length = CoreTextFace::utf16(c, text);
     const Ref<CFStringRef> string(CFStringCreateWithCharacters(nullptr, text, length));
-    if (!like || !string) return nullptr;
-    Ref<CTFontRef> found(CTFontCreateForStringWithLanguage(like.get(), string.get(), {0, length}, CFSTR("")));
+    const Ref<CFStringRef> spoken(cfString(language));
+    if (!like || !string || !spoken) return nullptr;
+    Ref<CTFontRef> found(CTFontCreateForStringWithLanguage(like.get(), string.get(), {0, length}, spoken.get()));
     if (!found || !has(found.get(), c)) return nullptr;
     const Ref<CFStringRef> itsFamily(CTFontCopyFamilyName(found.get()));
     const std::string named = utf8(itsFamily.get());

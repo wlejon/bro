@@ -281,10 +281,13 @@ void fireStorageEvent(const StorageChange& change) {
     if (ev::isObject(evt.get())) hostDispatchToWindow(evt.get(), /*trusted=*/true);
 }
 
+StorageWatcher g_storageWatcher = nullptr;
+
 // Every other document sharing the storage hears of a change, as a task of its
 // own; the one that made it does not (HTML "broadcast").
 void broadcastStorageChange(bool isSession, std::optional<std::string> key, std::optional<std::string> oldValue,
                             std::optional<std::string> newValue) {
+    if (g_storageWatcher) g_storageWatcher(isSession, key, oldValue, newValue);
     const uint64_t self = currentCompartmentId();
     std::shared_ptr<StorageChange> change;
     for (const Compartment* c : allCompartments()) {
@@ -469,6 +472,8 @@ Value makeStorageValue(bool isSession) {
 }
 
 }  // namespace
+
+void setStorageWatcher(StorageWatcher watcher) { g_storageWatcher = watcher; }
 
 // The window installs localStorage first, once per realm: the interface
 // object goes in with it.

@@ -68,6 +68,10 @@ struct Reading {
 /// `weight`: of the language against the look.
 Reading readStrip(const Strip& strip, const Bank& bank, const Language& language, float weight);
 
+/// Words the dictionary does not know become ones it does, where these look all
+/// but the same on the page.
+void chooseWords(const Strip& strip, const Bank& bank, const Language& language, Reading& reading);
+
 /// Of each letter read: by how much it beats the next best in its place, as
 /// scores go. A space has 100.
 std::vector<float> marginsOf(const Strip& strip, const Bank& bank, const Language& language, float weight, const Reading& reading);

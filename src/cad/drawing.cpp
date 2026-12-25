@@ -125,12 +125,14 @@ std::vector<Stroke> project(const Body& b, const Frame& at, bool hidden, bool sm
     for (size_t f = 0; f < b.faces.size(); ++f) {
         const Surface& s = *b.faces[f].s;
         if (s.flat() || (s.kind == SurfaceKind::Cylinder && std::abs(dot(s.f.z, at.z)) > 1 - 1e-9)) continue;
+        // A spline that touches a wall along its border stands upright there only nearly.
+        const double upright = s.kind == SurfaceKind::Nurbs ? 1e-3 : 1e-12;
         std::unordered_map<uint32_t, double> facing;
         const auto g = [&](uint32_t v) {
             const auto [it, fresh] = facing.try_emplace(v, 0);
             if (fresh) {
                 const double d = dot(s.normal(k.p[v]), at.z);
-                it->second = std::abs(d) < 1e-12 ? 1e-12 : d;
+                it->second = std::abs(d) < upright ? 1e-12 : d;
             }
             return it->second;
         };

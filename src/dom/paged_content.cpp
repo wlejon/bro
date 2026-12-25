@@ -4,6 +4,7 @@
 #include "dom/element.h"
 #include "layout/counter_style.h"
 
+#include <algorithm>
 #include <cctype>
 
 namespace bro::dom {
@@ -87,10 +88,22 @@ std::string_view pagedRole(const Element* el) {
 }
 
 void computePagedRole(htmlayout::css::ComputedStyle& style, const PagedContent* paged) {
+    const auto makeBlock = [&style] {
+        const auto display = style.find("display");
+        if (display == style.end() || display->second == "inline" || display->second == "inline-block" ||
+            display->second == "contents")
+            style["display"] = "block";
+    };
     std::string role, right = "0px";
-    if (const auto it = style.find("float"); it != style.end() && it->second == "footnote") {
-        it->second = "none";
-        role = "footnote";
+    if (const auto it = style.find("float"); it != style.end()) {
+        if (it->second == "footnote") {
+            it->second = "none";
+            role = "footnote";
+        } else if (it->second == "top" || it->second == "bottom" || it->second == "snap-block") {
+            const std::string edge = std::exchange(it->second, "none");
+            style[kPageFloat] = edge;
+            makeBlock();
+        }
     }
     if (const auto it = style.find("position"); it != style.end()) {
         std::string_view name;
@@ -109,10 +122,7 @@ void computePagedRole(htmlayout::css::ComputedStyle& style, const PagedContent* 
     style["left"] = "0px";
     style["right"] = right;
     style["bottom"] = "auto";
-    const auto display = style.find("display");
-    if (display == style.end() || display->second == "inline" || display->second == "inline-block" ||
-        display->second == "contents")
-        style["display"] = "block";
+    makeBlock();
 }
 
 std::string targetContent(Document& doc, const Element* el, std::string_view function, std::string_view args,
@@ -155,6 +165,24 @@ std::string targetContent(Document& doc, const Element* el, std::string_view fun
         out += htmlayout::layout::counterText(static_cast<int>(v), style);
     }
     return out;
+}
+
+void holdWidth(PagedContent& paged, const Element* el, const std::string& which, const std::string& text,
+               htmlayout::css::ComputedStyle& style) {
+    const auto valueOf = [](const htmlayout::css::ComputedStyle& s, const char* name) {
+        const auto it = s.find(name);
+        return it == s.end() ? std::string() : it->second;
+    };
+    const std::string display = valueOf(style, "display");
+    if (!paged.advance || !(display.empty() || display.starts_with("inline"))) return;
+    const float now = paged.advance(text, style);
+    const auto [at, added] = paged.widest.try_emplace({el, which}, now);
+    if (added && el->hasPseudo(which)) at->second = std::max(at->second, paged.advance(el->pseudoContent(which), style));
+    at->second = std::max(at->second, now);
+    if (at->second - now < 0.01f) return;
+    const char* const after = valueOf(el->computedStyle(), "direction") == "rtl" ? "margin-left" : "margin-right";
+    const std::string own = valueOf(style, after), room = std::to_string(at->second - now) + "px";
+    style[after] = own.empty() || own == "0" || own == "0px" || own == "auto" ? room : "calc(" + own + " + " + room + ")";
 }
 
 std::string leaderText(std::string_view args) {

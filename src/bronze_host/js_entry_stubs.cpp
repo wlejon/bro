@@ -42,6 +42,7 @@ void bro_events_main() {}
 void bro_common_events_main() {}
 void bro_worker_scope_main() {}
 void bro_clipboard_main() {}
+void bro_keyboard_main() {}
 void bro_file_system_main() {}
 void bro_notification_main() {}
 void bro_web_locks_main() {}

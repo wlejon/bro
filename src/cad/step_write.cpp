@@ -214,7 +214,8 @@ int solidOf(Writer& w, const Body& b, const std::string& name) {
             }
             if (bounds.empty()) tip = static_cast<int>(b.tri[static_cast<size_t>(std::find(b.of.begin(), b.of.end(), static_cast<uint32_t>(f)) - b.of.begin())][0]);
             if (tip >= 0) bounds.push_back(w.add("FACE_BOUND(''," + Writer::ref(w.add("VERTEX_LOOP(''," + Writer::ref(vertex(static_cast<uint32_t>(tip))) + ")")) + ",.T.)"));
-            const std::string tag = g.tags.empty() ? "" : g.tags.front();
+            std::string tag;
+            for (const std::string& t : g.tags) tag += (tag.empty() ? "" : ";") + t;
             made.push_back(w.add("ADVANCED_FACE(" + quoted(tag) + "," + Writer::refs(bounds) + "," + Writer::ref(surfaceOf(w, *g.s, pts)) + ((g.sense > 0) != flip ? ",.T.)" : ",.F.)")));
         }
         return w.add("CLOSED_SHELL(''," + Writer::refs(made) + ")");
@@ -233,14 +234,18 @@ int solidOf(Writer& w, const Body& b, const std::string& name) {
 std::string writeStep(const std::vector<StepPart>& parts, bool ap242) {
     std::vector<StepNode> nodes;
     std::vector<const Body*> bodies;
+    std::vector<int> colors;
     for (const StepPart& p : parts) {
         nodes.push_back({p.name, -1, {}, {bodies.size()}});
         bodies.push_back(p.body);
+        colors.push_back(p.color);
     }
-    return writeStepTree(nodes, bodies, ap242);
+    return writeStepTree(nodes, bodies, ap242, colors);
 }
 
-std::string writeStepTree(const std::vector<StepNode>& nodes, const std::vector<const Body*>& bodies, bool ap242) {
+std::string writeStepTree(const std::vector<StepNode>& nodes, const std::vector<const Body*>& bodies, bool ap242) { return writeStepTree(nodes, bodies, ap242, {}); }
+
+std::string writeStepTree(const std::vector<StepNode>& nodes, const std::vector<const Body*>& bodies, bool ap242, const std::vector<int>& colors) {
     for (size_t i = 0; i < nodes.size(); ++i) {
         if (nodes[i].parent >= static_cast<int>(i)) fail("writeStep: a node stands before its parent");
         if (!nodes[i].place.valid() || nodes[i].place.mirrored() || std::abs(nodes[i].place.scale() - 1) > 1e-9) fail("writeStep: '" + nodes[i].name + "' is mirrored or scaled where it is put; do that to the solid");
@@ -254,11 +259,26 @@ std::string writeStepTree(const std::vector<StepNode>& nodes, const std::vector<
     const int pc = w.add("PRODUCT_CONTEXT(''," + Writer::ref(app) + ",'mechanical')"), dc = w.add("PRODUCT_DEFINITION_CONTEXT('part definition'," + Writer::ref(app) + ",'design')");
     const int mm = w.add("(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.))"), rad = w.add("(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.))"),
               sr = w.add("(NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT())");
-    const int near = w.add("UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-5)," + Writer::ref(mm) + ",'distance_accuracy_value','')");
+    // A rolled fillet's spline is on its neighbours only as nearly as it was laid.
+    double off = 1e-5;
+    for (const Body* b : bodies) off = std::max(off, b->tol);
+    const int near = w.add("UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(" + real(off) + ")," + Writer::ref(mm) + ",'distance_accuracy_value','')");
     const int space = w.add("(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((" + Writer::ref(near) + ")) GLOBAL_UNIT_ASSIGNED_CONTEXT((" + Writer::ref(mm) + "," +
                             Writer::ref(rad) + "," + Writer::ref(sr) + ")) REPRESENTATION_CONTEXT('',''))");
     struct Product {
         int def = 0, rep = 0, origin = 0;
+    };
+    std::vector<int> styled;
+    const auto colored = [&](int solid, int color) {
+        const auto part = [&](int shift) { return real(((color >> shift) & 255) / 255.0); };
+        int s = w.add("COLOUR_RGB(''," + part(16) + "," + part(8) + "," + part(0) + ")");
+        s = w.add("FILL_AREA_STYLE_COLOUR(''," + Writer::ref(s) + ")");
+        s = w.add("FILL_AREA_STYLE(''," + Writer::refs({s}) + ")");
+        s = w.add("SURFACE_STYLE_FILL_AREA(" + Writer::ref(s) + ")");
+        s = w.add("SURFACE_SIDE_STYLE(''," + Writer::refs({s}) + ")");
+        s = w.add("SURFACE_STYLE_USAGE(.BOTH.," + Writer::ref(s) + ")");
+        s = w.add("PRESENTATION_STYLE_ASSIGNMENT(" + Writer::refs({s}) + ")");
+        return w.add("STYLED_ITEM('color'," + Writer::refs({s}) + "," + Writer::ref(solid) + ")");
     };
     std::map<std::vector<size_t>, Product> known;  // parts, by their solids
     const auto emit = [&](auto&& self, size_t i) -> Product {
@@ -280,7 +300,10 @@ std::string writeStepTree(const std::vector<StepNode>& nodes, const std::vector<
         r.origin = w.place({}, {0, 0, 1}, {1, 0, 0});
         std::vector<int> items{r.origin}, places;
         for (const size_t k : p.bodies)
-            for (const Body& one : lumps(*bodies[k])) items.push_back(solidOf(w, one, plain));
+            for (const Body& one : lumps(*bodies[k])) {
+                items.push_back(solidOf(w, one, plain));
+                if (k < colors.size() && colors[k] >= 0) styled.push_back(colored(items.back(), colors[k]));
+            }
         for (const auto& [k, child] : children) {
             const Motion& m = nodes[k].place;
             places.push_back(w.place(m.t, m.z, m.x));
@@ -303,6 +326,7 @@ std::string writeStepTree(const std::vector<StepNode>& nodes, const std::vector<
     };
     for (size_t i = 0; i < nodes.size(); ++i)
         if (nodes[i].parent < 0) emit(emit, i);
+    if (!styled.empty()) w.add("MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION(''," + Writer::refs(styled) + "," + Writer::ref(space) + ")");
     return std::string("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('bro.cad solids'),'2;1');\nFILE_NAME('','',(''),(''),'bro.cad','bro','');\nFILE_SCHEMA(('") +
            (ap242 ? "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 1 1 4 }" : "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }") + "'));\nENDSEC;\nDATA;\n" + w.out +
            "ENDSEC;\nEND-ISO-10303-21;\n";

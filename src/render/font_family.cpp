@@ -141,6 +141,27 @@ static gfx::FaceRef installed(const std::string& name, gfx::FontStyle style) {
     return face;
 }
 
+std::string_view ideographsOf(std::string_view language) {
+    const auto part = [&language] {
+        const std::size_t end = std::min(language.find_first_of("-_"), language.size());
+        const std::string_view out = language.substr(0, end);
+        language.remove_prefix(std::min(end + 1, language.size()));
+        return out;
+    };
+    const std::string_view spoken = part();
+    if (equalsIgnoreAsciiCase(spoken, "ja")) return "ja";
+    if (equalsIgnoreAsciiCase(spoken, "ko")) return "ko";
+    if (equalsIgnoreAsciiCase(spoken, "yue")) return "zh-Hant";
+    if (!equalsIgnoreAsciiCase(spoken, "zh")) return {};
+    while (!language.empty()) {
+        const std::string_view where = part();
+        if (equalsIgnoreAsciiCase(where, "Hans")) return "zh-Hans";
+        for (const char* traditional : {"Hant", "TW", "HK", "MO"})
+            if (equalsIgnoreAsciiCase(where, traditional)) return "zh-Hant";
+    }
+    return "zh-Hans";
+}
+
 // The names in a font-family value.
 static std::vector<std::string> namesIn(std::string_view cssFamily) {
     std::istringstream stream{std::string(cssFamily)};
@@ -163,6 +184,9 @@ static gfx::FaceRef installedAs(const std::string& name, gfx::FontStyle style) {
     if (name == "math")
         for (const char* known : {"Cambria Math", "STIX Two Math", "Latin Modern Math", "Noto Sans Math",
                                   "TeX Gyre DejaVu Math", "Asana Math"})
+            if (auto face = installed(known, style)) return face;
+    if (name == "emoji")
+        for (const char* known : {"Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", "Twemoji"})
             if (auto face = installed(known, style)) return face;
     if (auto face = installed(name, style)) return face;
 #if !defined(_WIN32) && !defined(__APPLE__)
@@ -197,18 +221,31 @@ gfx::FaceRef placed(const gfx::FaceRef& face, const htmlayout::css::FontAxes& ax
     return made[key] = varied ? std::move(varied) : face;
 }
 
+// A face without what font-synthesis says is not to be made up (FontRequest).
+gfx::FaceRef unsynthesized(const gfx::FaceRef& face, int what) {
+    if (!face || (what & 3) == 0) return face;
+    static std::mutex mutex;
+    static auto& known = *new std::unordered_map<uint64_t, gfx::FaceRef>;   // fonts are used until the process ends
+    const uint64_t key = static_cast<uint64_t>(face->id()) << 2 | static_cast<uint64_t>(what & 3);
+    std::lock_guard lock(mutex);
+    if (const auto it = known.find(key); it != known.end()) return it->second;
+    gfx::FaceRef plain = face->unmade((what & 1) != 0, (what & 2) != 0);
+    return known[key] = plain ? std::move(plain) : face;
+}
+
 // The style and design of the text a font is for.
 struct Wanted {
     gfx::FontStyle style;
     float size = 0;
     FontRequest request;
     FamilyRulesRef rules;
+    std::string language;
 
     gfx::FaceRef of(const PageFace& page, std::string_view family) const {
         return dressed(placed(page.at(style, request.opticalSizing ? size : 0), request.axes), request.dress, family, rules.get());
     }
     gfx::FaceRef installed(const std::string& name) const {
-        return dressed(standing(installedAs(name, style)), request.dress, name, rules.get());
+        return dressed(standing(unsynthesized(installedAs(name, style), request.unsynthesized)), request.dress, name, rules.get());
     }
     // Text's size is to go by a metric of its font, the first one's or a number.
     bool adjusts() const { return request.dress.adjust.value != htmlayout::css::FontSizeAdjust::kNone; }
@@ -276,7 +313,7 @@ private:
         for (const gfx::FaceRef& face : systems_)
             if (face->glyph(c) != 0) return face;
         if (std::find(nowhere_.begin(), nowhere_.end(), c) != nowhere_.end()) return nullptr;
-        gfx::FaceRef face = gfx::matchCharacter(first_, wanted_.style, c);
+        gfx::FaceRef face = gfx::matchCharacter(first_, wanted_.style, c, std::string(ideographsOf(wanted_.language)));
         if (!face || face->glyph(c) == 0) {
             nowhere_.push_back(c);
             return nullptr;
@@ -339,15 +376,20 @@ static gfx::FaceRef firstFace(std::string_view cssFamily, const Wanted& wanted, 
 
 gfx::Font resolveFont(std::string_view cssFamily, float size, gfx::FontStyle style, const FontFaceList* faces,
                       bool geometric, std::string_view features) {
-    Wanted wanted{style, size, readFontRequest(features), faces ? faces->rules : nullptr};
+    Wanted wanted{style, size, readFontRequest(features), faces ? faces->rules : nullptr, faces ? faces->language : std::string()};
     if (wanted.request.stretch != 100) wanted.style.stretch = wanted.request.stretch;
     CustomFontMatch match;
     gfx::Font font;
+    font.language = wanted.language;
     font.face = firstFace(cssFamily, wanted, faces, match, font.more);
     font.size = font.face ? size * font.face->sizeAdjust() : size;
-    font.bold = match.syntheticBold && !(wanted.request.unsynthesized & 1);
-    // The slant browsers synthesize: a quarter of the height.
-    if (match.syntheticItalic && !(wanted.request.unsynthesized & 2)) font.skewX = -0.25f;
+    font.mayEmbolden = !(wanted.request.unsynthesized & 1);
+    font.mayLean = !(wanted.request.unsynthesized & 2);
+    // (Not every system makes up what an installed family lacks.)
+    const gfx::FontStyle has = font.face ? font.face->style() : style;
+    const bool installedFace = !match.face;
+    font.bold = font.mayEmbolden && (match.syntheticBold || (installedFace && style.weight >= 600 && has.weight < 600));
+    if (font.mayLean && (match.syntheticItalic || (installedFace && style.italic && !has.italic))) font.skewX = kSyntheticSlant;
 #if !defined(_WIN32) && !defined(__APPLE__)
     // What is installed follows fontconfig's slight hinting; a page's own faces
     // are hinted in full, as Chromium has them.

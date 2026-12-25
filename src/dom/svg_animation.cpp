@@ -1,5 +1,6 @@
 #include "dom/svg_animation_impl.h"
 
+#include "dom/animated_class.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/event.h"
@@ -20,6 +21,12 @@ bool sameNoCase(std::string_view a, std::string_view b) {
         if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
             return false;
     return true;
+}
+
+// A time as the DOM gives it, a finite float.
+double asFloat(double v) {
+    constexpr double most = std::numeric_limits<float>::max();
+    return static_cast<double>(static_cast<float>(std::clamp(v, -most, most)));
 }
 
 bool isSvgTag(const Element* el) { return sameNoCase(el->tagName(), "svg"); }
@@ -94,7 +101,20 @@ bool isSvgAnimationTag(std::string_view tag) {
 }
 
 SvgAnimations::SvgAnimations(Document& doc) : doc_(doc) {}
-SvgAnimations::~SvgAnimations() = default;
+SvgAnimations::~SvgAnimations() { animatedClassCount -= classes_; }
+
+const std::string* SvgAnimations::classOf(const Element* el) const {
+    const auto it = classes_ ? targets_.find(el) : targets_.end();
+    if (it == targets_.end() || it->second.nodeId != el->nodeId()) return nullptr;
+    for (const Value& v : it->second.values)
+        if (v.name == "class") return &v.text;
+    return nullptr;
+}
+
+const std::string* animatedClassOf(const Element* el) {
+    const Document* doc = el->document();
+    return doc && doc->svgAnimations() ? doc->svgAnimations()->classOf(el) : nullptr;
+}
 
 void SvgAnimations::note(Element* el) {
     if (find(el)) return;
@@ -211,7 +231,13 @@ void SvgAnimations::sample(double now) {
     std::unordered_map<const Element*, Target> next;
     for (Run& r : run) {
         Animation& a = *r.a;
-        a.quiet = false;
+        if (a.quiet) {
+            a.quiet = false;
+            const bool active = a.hasCurrent && a.begun;
+            const bool same = active && a.wasActive && a.current.begin == a.wasBegin;
+            if (a.wasActive && !same) fire(a, "endEvent");
+            if (active && !same) fire(a, "beginEvent");
+        }
         const double t = r.time->time(now);
         r.time->sampled = t;
 
@@ -272,6 +298,11 @@ void SvgAnimations::sample(double now) {
         doc_.markPaintDirty();
         changed_ = true;
     };
+    // The element and what is below and beside it may match other rules.
+    const auto rematch = [this](Element* el) {
+        el->markPaintDirty();
+        if (doc_.siblingQualifiers()) el->markLaterSiblingsDirty();
+    };
     const auto restyle = [this](Element* el) {
         el->markInlineStyleDirty();
         changed_ = true;
@@ -313,7 +344,9 @@ void SvgAnimations::sample(double now) {
                 v.text = compose(v, v.base, size != style.end() ? size->second : std::string(),
                                  color != style.end() ? color->second : std::string());
             }
-            if (!before || before->text != v.text) repaint(el);
+            if (before && before->text == v.text) continue;
+            repaint(el);
+            if (v.name == "class") rematch(el);
         }
     }
     // What nothing animates any more goes back to its base value.
@@ -329,9 +362,17 @@ void SvgAnimations::sample(double now) {
             if (still) continue;
             if (v.style) restyle(el);
             else repaint(el);
+            if (v.name == "class") rematch(el);
         }
     }
     targets_ = std::move(next);
+
+    int classes = 0;
+    for (const auto& [key, target] : targets_)
+        classes += static_cast<int>(std::count_if(target.values.begin(), target.values.end(),
+                                                  [](const Value& v) { return v.name == "class"; }));
+    animatedClassCount += classes - classes_;
+    classes_ = classes;
 }
 
 bool SvgAnimations::takeChanged() {
@@ -400,7 +441,8 @@ void SvgAnimations::noteEvent(Element* target, const Event& event) {
     const auto* key = dynamic_cast<const KeyboardEvent*>(&event);
     for (const auto& a : list_) {
         Element* el = live(*a);
-        if (!el || !a->version) continue;
+        if (!el) continue;
+        if (!a->version) parse(*a, el);   // an event before the first sample
         for (const bool begin : {true, false}) {
             for (const SmilCondition& c : begin ? a->timing.begin : a->timing.end) {
                 if (c.kind == SmilCondition::Kind::Key) {
@@ -459,7 +501,7 @@ void SvgAnimations::setCurrentTime(const Element* svg, double seconds, double no
     for (const auto& a : list_) {
         const Element* el = live(*a);
         if (!el || timeRoot(el) != root) continue;
-        a->quiet = true;
+        a->hold();
         if (back) rewind(*a, t);
     }
     doc_.markPaintDirty();
@@ -486,14 +528,14 @@ void SvgAnimations::endAt(const Element* animation, double offset, double) {
 
 double SvgAnimations::startTime(const Element* animation) const {
     const Animation* a = find(animation);
-    return a && a->hasCurrent ? a->current.begin / 1000.0 : std::numeric_limits<double>::quiet_NaN();
+    return a && a->hasCurrent ? asFloat(a->current.begin / 1000.0) : std::numeric_limits<double>::quiet_NaN();
 }
 
 double SvgAnimations::simpleDuration(const Element* animation) {
     Animation* a = find(animation);
     if (!a) return std::numeric_limits<double>::quiet_NaN();
     if (Element* el = live(*a); el && !a->version) parse(*a, el);
-    return std::isfinite(a->timing.dur) ? a->timing.dur / 1000.0 : std::numeric_limits<double>::quiet_NaN();
+    return std::isfinite(a->timing.dur) ? asFloat(a->timing.dur / 1000.0) : std::numeric_limits<double>::quiet_NaN();
 }
 
 } // namespace bro::dom

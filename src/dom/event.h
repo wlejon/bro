@@ -249,6 +249,9 @@ public:
     // when it is the only one.
     const std::vector<PointerPoint>& coalescedPoints() const { return coalesced_; }
     void setCoalescedPoints(std::vector<PointerPoint> points) { coalesced_ = std::move(points); }
+    // Where a moving pointer is about to be, soonest first.
+    const std::vector<PointerPoint>& predictedPoints() const { return predicted_; }
+    void setPredictedPoints(std::vector<PointerPoint> points) { predicted_ = std::move(points); }
     void setPointerId(int v) { pointerId_ = v; }
     void setPointerType(const std::string& v) { pointerType_ = v; }
     void setIsPrimaryPointer(bool v) { isPrimaryPointer_ = v; }
@@ -278,7 +281,7 @@ private:
     double pressure_ = -1.0;             // <0: derive from buttons
     double tangentialPressure_ = 0.0;
     double tiltX_ = 0.0, tiltY_ = 0.0, twist_ = 0.0;
-    std::vector<PointerPoint> coalesced_;
+    std::vector<PointerPoint> coalesced_, predicted_;
 };
 
 class KeyboardEvent : public Event {
@@ -306,6 +309,11 @@ public:
     void setIsComposing(bool v) { isComposing_ = v; }
     void setLocation(int v) { location_ = v; }
 
+    // The modifiers with no member of their own, for getModifierState().
+    enum OtherModifier : int { kAltGraph = 1, kCapsLock = 2, kNumLock = 4, kScrollLock = 8 };
+    int otherModifiers() const { return otherModifiers_; }
+    void setOtherModifiers(int v) { otherModifiers_ = v; }
+
 private:
     std::string key_;
     std::string code_;
@@ -316,6 +324,7 @@ private:
     bool repeat_ = false;
     bool isComposing_ = false;
     int location_ = 0; // 0=STANDARD, 1=LEFT, 2=RIGHT, 3=NUMPAD
+    int otherModifiers_ = 0;
 };
 
 class FocusEvent : public Event {

@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html>
+<head><style>
+  html, body { margin: 0; width: 100%; height: 100%; }
+  #outer { position: absolute; left: 10px; top: 10px; width: 100px; height: 80px; }
+  #inner { position: absolute; left: 0; top: 0; width: 50px; height: 80px; }
+  #other { position: absolute; left: 150px; top: 10px; width: 100px; height: 80px; }
+</style></head>
+<body>
+  <!-- The page of tests/window/test_multiwindow_pointer.js: it posts every
+       pointer, mouse and touch event it had since it was last asked. -->
+  <div id="outer"><div id="inner"></div></div>
+  <div id="other"></div>
+  <script>
+    var log = [], capture = '';
+    var types = ['pointerover', 'pointerenter', 'pointerout', 'pointerleave', 'pointerdown', 'pointermove', 'pointerup',
+                 'pointercancel', 'gotpointercapture', 'lostpointercapture', 'mouseover', 'mouseenter', 'mouseout',
+                 'mouseleave', 'mousedown', 'mousemove', 'mouseup', 'click', 'touchstart', 'touchmove', 'touchend',
+                 'gesturestart', 'gestureend'];
+    ['outer', 'inner', 'other'].forEach(function (id) {
+      var el = document.getElementById(id);
+      types.forEach(function (type) {
+        el.addEventListener(type, function (e) {
+          if (e.target !== el) return;
+          log.push({
+            on: id, type: type, x: e.clientX, offsetX: e.offsetX, button: e.button, buttons: e.buttons,
+            id: e.pointerId, device: e.pointerType, primary: e.isPrimary, pressure: e.pressure, tiltX: e.tiltX,
+            points: e.getCoalescedEvents ? e.getCoalescedEvents().length : 0,
+            ahead: e.getPredictedEvents ? e.getPredictedEvents().length : 0,
+            pointer: typeof PointerEvent === 'function' && e instanceof PointerEvent,
+          });
+          if (type === 'pointerdown' && capture === id) {
+            el.setPointerCapture(e.pointerId);
+            log.push({ on: id, type: 'has', has: el.hasPointerCapture(e.pointerId) });
+          }
+        });
+      });
+    });
+    window.addEventListener('message', function (e) {
+      if (typeof e.data.capture === 'string') { capture = e.data.capture; return; }
+      window.opener.postMessage(log, '*');
+      log = [];
+    });
+  </script>
+</body>
+</html>

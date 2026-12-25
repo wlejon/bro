@@ -20,6 +20,7 @@ namespace bro::canvas { class CanvasScene; }
 
 namespace bro::engine {
 
+class TouchInput;     // engine/touch_input.h
 struct SubDocRef;     // engine/sub_document.h
 struct SubDocSource;  // engine/sub_document.h
 
@@ -90,6 +91,7 @@ struct WindowHost {
     // tested again after its document changes (Engine::recheckHover).
     bool pointerIn = false;
     dom::ElementHandle controlDragElement;
+    std::unique_ptr<TouchInput> touch;  // its fingers, once one has touched it (Engine::hostTouch)
     std::string resolvedCursor = "default";
     int boxW = 0, boxH = 0;
 

@@ -282,7 +282,7 @@
                 id: r.attrs.Id,
                 type: r.attrs.Type.slice(r.attrs.Type.lastIndexOf('/') + 1),
                 fullType: r.attrs.Type,
-                external: r.attrs.TargetMode === 'External',
+                external: r.attrs.TargetMode === 'External', raw: r.attrs.Target,
                 target: r.attrs.TargetMode === 'External' ? r.attrs.Target : resolve(part, r.attrs.Target.split('#')[0]),
             }));
         }
@@ -297,6 +297,11 @@
         }
         close() { this.archive.close(); }
     }
+
+    // What the properties say that the API has no names for, with their prefixes. Counts
+    // of pages and words, and the titles of parts, are left to Office.
+    const CORE = { category: 'cp:', contentStatus: 'cp:', contentType: 'cp:', lastModifiedBy: 'cp:', lastPrinted: 'cp:', revision: 'cp:', version: 'cp:', identifier: 'dc:', language: 'dc:' };
+    const ABOUT = { Template: '', Manager: '', Company: '', HyperlinkBase: '', PresentationFormat: '', DocSecurity: '', AppVersion: '' };
 
     // A package to be written.
     class Writer {
@@ -330,7 +335,7 @@
             }
             let id = options.id;
             for (let i = list.length + 1; !id; i++) if (!list.some((r) => r.id === 'rId' + i)) id = 'rId' + i;
-            list.push({ id, type: full, target, external: !!options.external });
+            list.push({ id, type: full, target, external: !!options.external, raw: !!options.raw });
             return id;
         }
         // Takes a part of `reader` over, with all it is related to. `skip` answers
@@ -343,12 +348,16 @@
             if (info) this.media.set(part, { bytes: data, width: info.width, height: info.height });
             for (const r of reader.rels(part)) {
                 if (skip && skip(r)) continue;
-                if (!r.external) {
-                    if (!reader.has(r.target)) continue;
-                    this.copy(reader, r.target, skip);
-                }
-                this.relate(part, r.fullType, r.target, { id: r.id, external: r.external });
+                this.follow(reader, part, r, skip);
             }
+        }
+        // Relates `part` as in the file, and takes over what it is related to. One that
+        // leads to no part (a place in the document, a picture that was never there) is
+        // named in the XML all the same, and stays as it was.
+        follow(reader, part, r, skip) {
+            const there = r.external || reader.has(r.target);
+            if (!r.external && there) this.copy(reader, r.target, skip);
+            this.relate(part, r.fullType, there ? r.target : r.raw, { id: r.id, external: r.external, raw: !there });
         }
         // A picture, once however often it is used: { part, width, height } in pixels.
         // `data` is bytes, a path, or a data: URL.
@@ -376,14 +385,26 @@
             return { part, width: info.width, height: info.height };
         }
         // The document's properties. Those of `reader`'s file that the API has no
-        // names for are taken over.
+        // names for are taken over, and so is what else the file itself is related to
+        // (its label, a ribbon of its own, a thumbnail), but not a signature: what it
+        // signed is another file now.
         properties(props, app, reader) {
-            const p = props || {};
+            const p = props || {}, core = [], about = [];
             for (const r of reader ? reader.rels('') : []) {
-                if (r.type !== 'custom-properties' || r.external || !reader.has(r.target)) continue;
-                this.copy(reader, r.target);
-                this.relate('', r.fullType, r.target);
+                const there = !r.external && reader.has(r.target), list = r.type === 'core-properties' ? core : r.type === 'extended-properties' ? about : null;
+                if (list) {
+                    const names = list === core ? CORE : ABOUT;
+                    for (const c of there ? kids(reader.xml(r.target)) : []) {
+                        const name = c.name.slice(c.name.indexOf(':') + 1), text = textOf(c);
+                        if (text && Object.prototype.hasOwnProperty.call(names, name)) list.push(el(names[name] + name, {}, esc(text)));
+                    }
+                    continue;
+                }
+                if (r.type === 'officeDocument' || r.fullType.includes('/digital-signature/')) continue;
+                if (there) this.copy(reader, r.target);
+                if (there || r.external) this.relate('', r.fullType, r.target, { external: r.external });
             }
+            const last = core.some((x) => x.startsWith('<cp:lastModifiedBy>'));
             const now = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
             const stamp = (v) => v instanceof Date && !Number.isNaN(v.getTime()) ? v.toISOString().replace(/\.\d+Z$/, 'Z') : now;
             this.add('docProps/core.xml', HEAD + el('cp:coreProperties', {
@@ -397,13 +418,13 @@
                 p.creator && el('dc:creator', {}, esc(p.creator)),
                 p.keywords && el('cp:keywords', {}, esc(p.keywords)),
                 p.description && el('dc:description', {}, esc(p.description)),
-                p.creator && el('cp:lastModifiedBy', {}, esc(p.creator)),
+                p.creator && !last && el('cp:lastModifiedBy', {}, esc(p.creator)), ...core,
                 el('dcterms:created', { 'xsi:type': 'dcterms:W3CDTF' }, stamp(p.created)),
                 el('dcterms:modified', { 'xsi:type': 'dcterms:W3CDTF' }, now),
             ]), 'application/vnd.openxmlformats-package.core-properties+xml');
             this.relate('', PACKAGE_REL + 'core-properties', 'docProps/core.xml');
             this.add('docProps/app.xml', HEAD + el('Properties', { xmlns: 'http://schemas.openxmlformats.org/officeDocument/2006/extended-properties' },
-                el('Application', {}, app)), 'application/vnd.openxmlformats-officedocument.extended-properties+xml');
+                [el('Application', {}, app), ...about]), 'application/vnd.openxmlformats-officedocument.extended-properties+xml');
             this.relate('', 'extended-properties', 'docProps/app.xml');
         }
         bytes() {
@@ -420,7 +441,7 @@
                 const list = this.relations.get(from);
                 if (!list || !list.length) return;
                 out.add(from ? relsOf(from) : '_rels/.rels', HEAD + el('Relationships', { xmlns: 'http://schemas.openxmlformats.org/package/2006/relationships' },
-                    list.map((r) => el('Relationship', { Id: r.id, Type: r.type, Target: r.external ? r.target : relative(from, r.target), TargetMode: r.external ? 'External' : undefined }))));
+                    list.map((r) => el('Relationship', { Id: r.id, Type: r.type, Target: r.external || r.raw ? r.target : relative(from, r.target), TargetMode: r.external ? 'External' : undefined }))));
             };
             relations('');
             for (const [part, p] of this.parts) {

@@ -96,8 +96,9 @@ public:
 
     render::VulkanContext& vulkan() const;
 
-    /// A texture to draw on, transparent. Null when there is no memory for it.
-    TextureRef target(int width, int height);
+    /// A texture to draw on, transparent; `wide`: of half floats, for lists whose
+    /// format is. Null when there is no memory for it.
+    TextureRef target(int width, int height, bool wide = false);
 
     struct Part {
         const DisplayList* list;
@@ -113,8 +114,8 @@ public:
     }
 
     struct Write {
-        const uint8_t* rgba;   // colours multiplied by alpha
-        size_t stride;
+        const uint8_t* rgba;   // colours multiplied by alpha; of a wide target, half floats
+        size_t stride;         // in bytes
         IRect to;
     };
     /// Pixels in place of a target's, one after another, submitted together.
@@ -135,6 +136,8 @@ public:
 
     /// `r` of what the texture holds once everything submitted is done, RGBA8.
     bool read(const Texture& from, const IRect& r, uint8_t* rgba, size_t stride);
+    /// The same of a wide one, in half floats; `stride` is in bytes.
+    bool readHalves(const Texture& from, const IRect& r, uint16_t* rgba, size_t stride);
     /// A texture of its own with what `from` holds now.
     TextureRef copy(const Texture& from, const IRect& r);
 

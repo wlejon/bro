@@ -3,6 +3,7 @@
 #include "bronze_host/bitmap_shape.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_canvas_source.h"
+#include "bronze_host/host_canvas_wide.h"
 #include "bronze_host/host_class.h"
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_image.h"
@@ -104,8 +105,9 @@ void HostImageBitmap::detach() {
     upload.reset();
 }
 
-gfx::ImageRef HostImageBitmap::image() const {
-    return rgba() ? render::pictureOf(pixels) : nullptr;
+gfx::ImageRef HostImageBitmap::image(bool deep) const {
+    if (!rgba()) return nullptr;
+    return deep ? render::deepPictureOf(pixels) : render::pictureOf(pixels);
 }
 
 const HostImageBitmap* hostImageBitmapOf(Value v) {
@@ -135,12 +137,14 @@ gfx::PreloadRef startTransferUpload(const HostImageBitmap& bmp) {
 
 Value makeImageDataValue(int width, int height, Value dataArr, CanvasColorSpace space) {
     // `dataArr` is current only at entry, and building the object allocates.
+    const bool halves = ev::typedArrayInfo(dataArr).elementKind == bronze::embed::elements::Float16;
     ev::Persistent data(dataArr);
     ObjectBuilder b;
     b.set("width", ev::fromDouble(width));
     b.set("height", ev::fromDouble(height));
     b.set("data", data.get());
     b.set("colorSpace", ev::fromUtf8(colorSpaceName(space)));
+    b.set("pixelFormat", ev::fromUtf8(halves ? "rgba-float16" : "rgba-unorm8"));
     ev::Persistent proto(g_imageDataClass.prototype());
     if (!ev::isUndefined(proto.get())) {
         ev::GlobalValue objCtor = ev::globalValue("Object");
@@ -177,22 +181,26 @@ static Value js_imageData_ctor(Value, std::span<const Value> a) {
     const size_t settingsAt = dataFirst ? 3 : 2;
     const CanvasColorSpace space =
         a.size() > settingsAt ? readColorSpace(a[settingsAt], CanvasColorSpace::Srgb) : CanvasColorSpace::Srgb;
+    const bool float16 = a.size() > settingsAt && readFloat16(a[settingsAt]);
     if (dataFirst) info0 = ev::typedArrayInfo(a[0]);
     Value dataArr = ev::undefined();
 
     if (dataFirst) {
+        if ((info0.elementKind == bronze::embed::elements::Float16) != float16)
+            return ev::throwValue(hostMakeDomError("InvalidStateError", "ImageData: the array is not one of its pixelFormat"));
         if (a.size() < 2) return ev::throwTypeError("ImageData(data, width[, height]) requires a width");
         int32_t w = satCast<int32_t>(ev::toDouble(a[1]));
         if (w <= 0) return ev::throwRangeError("ImageData width must be positive");
-        if (info0.byteLength % 4 != 0) return ev::throwRangeError("ImageData data length must be a multiple of 4");
-        size_t pixelCount = info0.byteLength / 4;
+        const size_t texel = float16 ? 8 : 4;
+        if (info0.byteLength % texel != 0) return ev::throwRangeError("ImageData data length must be a multiple of 4");
+        size_t pixelCount = info0.byteLength / texel;
         if (pixelCount % static_cast<size_t>(w) != 0)
             return ev::throwRangeError("ImageData data length is not a multiple of 4*width");
         int h = static_cast<int>(pixelCount / static_cast<size_t>(w));
         if (a.size() >= 3 && !ev::isUndefined(a[2]) && !ev::isObject(a[2])) {
             int32_t hh = satCast<int32_t>(ev::toDouble(a[2]));
             if (hh > 0) {
-                if (static_cast<size_t>(w) * hh * 4 != info0.byteLength)
+                if (static_cast<size_t>(w) * hh * texel != info0.byteLength)
                     return ev::throwRangeError("ImageData data length does not match width*height*4");
                 h = hh;
             }
@@ -212,7 +220,8 @@ static Value js_imageData_ctor(Value, std::span<const Value> a) {
                                        std::to_string(h) + " is larger than one ImageData can hold");
         width = w; height = h;
         size_t sz = static_cast<size_t>(w) * h * 4;
-        dataArr = ev::createTypedArray(bronze::embed::elements::Uint8Clamped, static_cast<uint32_t>(sz));
+        dataArr = ev::createTypedArray(float16 ? bronze::embed::elements::Float16 : bronze::embed::elements::Uint8Clamped,
+                                       static_cast<uint32_t>(sz));
     }
 
     return makeImageDataValue(width, height, dataArr, space);
@@ -270,6 +279,9 @@ static bool canvasBitmapPixels(dom::Element* el, std::vector<uint8_t>& out, int&
     out.assign(static_cast<size_t>(w) * h * 4, 0);
     return true;
 }
+
+// Whether a bitmap made this way has the source's pixels, each in its place.
+static bool sameAsSource(const BitmapShape& s) { return !s.crop && !s.flipY && !s.width && !s.height; }
 
 static Value js_createImageBitmap(Value, std::span<const Value> a) {
     // The promise is rooted for the whole call: nearly everything below
@@ -332,11 +344,14 @@ static Value js_createImageBitmap(Value, std::span<const Value> a) {
         if (oc->detached || !rgbaBufferFits(w, h)) return unusable("createImageBitmap: the OffscreenCanvas has no bitmap");
         canvas::CanvasScene* off = offscreenSceneOf(a[0]);
         result = shapeBitmap(off ? off->snapshotPixels(w, h) : nullptr, w, h, shape, err);
+        if (oc->has2d && sameAsSource(shape)) result = withDeep(std::move(result), deepSnapshot(off));
     } else if (dom::Element* el = hostElementOf(a[0])) {
         if (el->tagName() == "canvas" || el->tagName() == "CANVAS") {
             std::vector<uint8_t> px;
             int w = 0, h = 0;
             if (canvasBitmapPixels(el, px, w, h, err)) result = shapeBitmap(px.data(), w, h, shape, err);
+            if (sameAsSource(shape) && !el->sceneGraph() && !isGpuCanvas(el))
+                result = withDeep(std::move(result), deepSnapshot(static_cast<canvas::CanvasScene*>(el->canvasScene())));
         } else if (el->tagName() == "video" || el->tagName() == "VIDEO") {
             auto* video = el->videoControl();
             int w = 0, h = 0;
@@ -440,13 +455,30 @@ static Value js_createImageBitmap(Value, std::span<const Value> a) {
             }
             Value dV = ev::getProperty(a[0], "data");
             auto info = ev::typedArrayInfo(dV);
-            if (info.data && w > 0 && h > 0 && info.byteLength >= static_cast<size_t>(w) * h * 4) {
-                if (space == CanvasColorSpace::Srgb) {
+            const bool halves = info.elementKind == bronze::embed::elements::Float16;
+            if (info.data && w > 0 && h > 0 && rgbaBufferFits(w, h) &&
+                info.byteLength >= static_cast<size_t>(w) * h * (halves ? 8 : 4)) {
+                if (std::vector<float> all; (halves || space != CanvasColorSpace::Srgb) && imageDataFloats(dV, w, h, all)) {
+                    // As bytes of sRGB, and as it is.
+                    const size_t pixels = static_cast<size_t>(w) * static_cast<size_t>(h);
+                    auto own = std::make_shared_for_overwrite<uint16_t[]>(pixels * 4);
+                    uint16_t* const to = own.get();
+                    gfx::writeMultiplied(all.data(), spaceOf(space), to, {spaceOf(space), true}, pixels);
+                    const gfx::ImageRef deep = gfx::Image::wide(to, w, h, spaceOf(space), std::move(own));
+                    std::vector<uint8_t> bytes(pixels * 4);
+                    if (halves) {
+                        gfx::writeMultiplied(all.data(), spaceOf(space), bytes.data(), {}, pixels);
+                        gfx::unpremultiply(bytes.data(), bytes.data(), pixels);
+                    } else {
+                        std::memcpy(bytes.data(), info.data, bytes.size());
+                        convertToSrgb(bytes.data(), pixels, space);
+                    }
+                    result = shapeBitmap(bytes.data(), w, h, shape, err);
+                    if (sameAsSource(shape)) result = withDeep(std::move(result), deep);
+                } else if (space == CanvasColorSpace::Srgb) {
                     result = shapeBitmap(info.data, w, h, shape, err);
                 } else {
-                    std::vector<uint8_t> converted(info.data, info.data + static_cast<size_t>(w) * h * 4);
-                    convertToSrgb(converted.data(), converted.size() / 4, space);
-                    result = shapeBitmap(converted.data(), w, h, shape, err);
+                    return reject("createImageBitmap: the source is no image");
                 }
             } else {
                 return reject("createImageBitmap: the source is no image");
@@ -528,10 +560,15 @@ void registerImageClones() {
         const int height = satCast<int>(ev::toDouble(ev::getProperty(source.get(), "height")));
         const ev::Persistent pixels(ev::getProperty(source.get(), "data"));
         const auto info = ev::typedArrayInfo(pixels.get());
-        if (!info.data || width <= 0 || height <= 0 || info.byteLength != static_cast<size_t>(width) * height * 4)
+        const bool halves = info.elementKind == bronze::embed::elements::Float16;
+        const size_t count = width > 0 && height > 0 ? static_cast<size_t>(width) * static_cast<size_t>(height) * 4 : 0;
+        if (!info.data || !count || info.byteLength != count * (halves ? 2 : 1))
             ev::throwValue(hostMakeDomError("DataCloneError", "structuredClone: the ImageData has no pixels"));
         const std::vector<uint8_t> copy(info.data, info.data + info.byteLength);
-        return makeImageDataValue(width, height, copy.data(), space);
+        if (!halves) return makeImageDataValue(width, height, copy.data(), space);
+        const Value data = ev::createTypedArray(bronze::embed::elements::Float16, static_cast<uint32_t>(count));
+        ev::fillTypedArray(data, std::span<const uint8_t>(copy));
+        return makeImageDataValue(width, height, data, space);
     });
     kind = data.get();
     ev::call(add.get(), registry.get(), std::span<const Value>(&kind, 1));

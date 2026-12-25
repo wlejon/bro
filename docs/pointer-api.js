@@ -24,8 +24,13 @@
  *           same order, and the mouse events that follow them; pointerType is
  *           "pen", and pressure (0 while it hovers), tiltX, tiltY, twist and
  *           tangentialPressure are what the pen measures. Its eraser's contact
- *           is button 5 (buttons 32). Windows and macOS; on Linux a pen is a
- *           plain mouse.
+ *           is button 5 (buttons 32), and its barrel button button 2 (buttons
+ *           2). Windows and macOS; on Linux a pen is a plain mouse.
+ *
+ *   The mouse or pen goes down with its first button and up with its last. A
+ *   button pressed or let go while another is held (the pen's barrel button on
+ *   the way of a stroke) is a pointermove whose `button` names it, with the
+ *   mousedown or mouseup of its own after it.
  *
  *   touch   one pointer per finger. pointerIds are unique per contact,
  *           minted monotonically starting at 2: they NEVER collide with the
@@ -46,7 +51,18 @@
  * report behind it, oldest first, each a PointerEvent with its own position,
  * pressure and tilt; the last is the event's own. Where there was one report
  * (always so on macOS and Linux, which merge none or do not say) the array
- * holds the event alone.
+ * holds the event alone. On any event but pointermove it is empty.
+ *
+ * getPredictedEvents() answers where the pointer is about to be, up to 16 ms on
+ * and soonest first, so that a stroke can be drawn ahead of the hand: each a
+ * PointerEvent, along the line the reports of the last 48 ms fit best. Draw
+ * them for the frame only, and take them back with the next move. Empty for a
+ * pointer that rests, has just begun to move, or is locked. A page's own
+ * `new PointerEvent(type, { coalescedEvents, predictedEvents })` answers what
+ * it was given.
+ *
+ * A window of bro.window.open() has all of this too, over its own page. What an
+ * <iframe> shows has mouse events alone.
  *
  * ── Per-pointer capture ────────────────────────────────────────────────────
  *
@@ -70,11 +86,11 @@
  * clean up mouse drag state; clean up on pointerup and on
  * lostpointercapture.
  *
- * setPointerCapture is app-document only. It is refused (returns without
- * capturing) when the element is not live in the app document, and a capture
- * is ignored for any event whose hit target belongs to another document. So
- * elements inside an <iframe> sub-document or a 3D HtmlNode panel cannot
- * capture a pointer.
+ * setPointerCapture is for the document of a window: the app's, or one of
+ * bro.window.open()'s. It is refused (returns without capturing) for an
+ * element anywhere else, and a capture is ignored for any event whose hit
+ * target belongs to another document. So elements inside an <iframe>
+ * sub-document or a 3D HtmlNode panel cannot capture a pointer.
  *
  * ── Touch Events ───────────────────────────────────────────────────────────
  *
@@ -123,7 +139,7 @@
  *     the tap sequence above is synthesized;
  *   * hover is mouse-only: touch never updates :hover styling and never
  *     fires mouseover/mouseenter/mouseleave/mouseout;
- *   * touch targets the app document only: system panels, native menus and
+ *   * touch targets a window's document only: system panels, native menus and
  *     engine overlays remain mouse-driven;
  *   * touch contacts never begin text-selection drags.
  */
@@ -156,6 +172,8 @@ el.addEventListener('pointerdown', (e) => {
 el.addEventListener('pointermove', (e) => {
     // A brush stroke through every report, not one point a frame.
     for (const p of e.getCoalescedEvents()) brush.to(p.offsetX, p.offsetY, p.pressure);
+    // ...and its next few ms, in a layer cleared at the next move.
+    for (const p of e.getPredictedEvents()) ghost.to(p.offsetX, p.offsetY, p.pressure);
 });
 el.addEventListener('pointerup', (e) => { /* capture auto-releases after this */ });
 el.addEventListener('pointercancel', (e) => { /* touch only. Never fires for the mouse */ });
@@ -260,10 +278,9 @@ el.addEventListener('gestureend', (e) => { /* final scale/rotation */ });
 // fingers. Coordinates are viewport-relative, like the mouse helpers. See
 // docs/headless.md.
 //
-// Touch is main-window-only: none of the seams take a windowId, and real
-// touches on a secondary window are dropped rather than routed (the
-// contact table is a single global map with no per-window key). Injected
-// touches always land in the app document.
+// Each takes a windowId last (touchDown and touchMove after the pressure) for a
+// window of bro.window.open(). Every window has its own contacts, so a finger in
+// one neither joins a gesture in another nor stops its first from being primary.
 
 touchDown(1, 100, 100);        // finger 1 lands (optional 4th arg: pressure 0..1)
 touchMove(1, 140, 100);        // finger 1 slides (also takes the optional

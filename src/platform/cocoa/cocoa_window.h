@@ -176,7 +176,6 @@ private:
     bool m_controlClick = false;  // the left button is down as the right one
     unsigned m_buttons = 0;       // bit n: button n is down
     NSPoint m_pointer{-1, -1};
-    bool m_pen = false;           // the engine was last told of a pen
     bool m_warped = false;       // the next relative motion has our own warp in it
     CursorShape m_cursorShape = CursorShape::Default;
 

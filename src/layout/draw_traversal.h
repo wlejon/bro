@@ -104,6 +104,7 @@ struct TextDecoration {
     float thickness = 1;
     float offset = 0;    // text-underline-offset; NaN: auto
     bool under = false;  // text-underline-position: under
+    bool fontThickness = false, fontPosition = false;   // from-font, of either
     enum class SkipInk : uint8_t { None, Auto, All };
     SkipInk skipInk = SkipInk::Auto;
 };
@@ -202,6 +203,11 @@ public:
     // Its layout box is drawn moved by the offsets.
     using ControlCallback = std::function<bool(dom::Element*, float offsetX, float offsetY)>;
     void setControlCallback(ControlCallback cb) { controlCb_ = std::move(cb); }
+    // Told true before and false after what is painted over the viewport,
+    // wherever the document is scrolled: the background of html and body, and a
+    // ::backdrop. For a drawing that is seen through many viewports (a PDF).
+    using ViewportCallback = std::function<void(bool)>;
+    void setViewportCallback(ViewportCallback cb) { viewportCb_ = std::move(cb); }
     // Element scrollbars, painted where the stacking walk puts each one: after
     // its scroller's content and the positioned boxes inside it, before the
     // next box of its stacking context that is not inside it and before that
@@ -318,6 +324,7 @@ private:
     static PaintBox paintBoxOf(dom::Element* elem);
 
     ControlCallback controlCb_;
+    ViewportCallback viewportCb_;
     SubjectCallback subjectCb_;
     bool inSubject_ = false;
     struct SubjectScope {
@@ -464,6 +471,10 @@ private:
     void paintFragmentedDecorations(const PaintBox& pb, const std::vector<htmlayout::layout::Rect>& pieces,
                                     bool acrossLines);
     void drawBackground(const PaintBox& pb, float x, float y, float w, float h);
+    // list-style-image as a list item's marker, on `baseline`: before `x`, or
+    // from it for an inside one. False when there is none to draw, and the
+    // marker is list-style-type's.
+    bool drawMarkerImage(dom::Element* item, float x, float baseline, bool outside);
     // Closes a mask-image group (opened as an alpha layer around what it
     // masks): its layers, laid over the border box (x, y, w, h) as a
     // background's, and its mask-border, are the coverage of what was painted

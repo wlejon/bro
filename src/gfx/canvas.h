@@ -23,8 +23,9 @@ struct Layer {
 
 class Canvas {
 public:
-    /// Writes to `list`, which is made to be of this size.
-    Canvas(DisplayList& list, int width, int height);
+    /// Writes to `list`, which is made to be of this size, for a surface of
+    /// `format`. The colours it is given are sRGB whatever that is.
+    Canvas(DisplayList& list, int width, int height, PixelFormat format = {});
 
     int width() const { return list_.width; }
     int height() const { return list_.height; }

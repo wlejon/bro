@@ -22,6 +22,7 @@
 #include "dom/element_geometry.h"
 #include "dom/event.h"
 #include "dom/event_dispatch.h"
+#include "dom/forced_state.h"
 #include "embed/embed.h"
 #include "engine/engine.h"
 #include "eval/eval.h"
@@ -224,7 +225,19 @@ struct AgentNatives {
             }
             return ev::undefined();
         });
-        define(native, "axSync", 0, [](Value, std::span<const Value>) -> Value {
+        // force(el, states): the pseudo-classes it matches whatever happens
+        // (dom::ForcedState). What is under it and beside it may match by it.
+        define(native, "force", 2, [](Value, std::span<const Value> a) -> Value {
+            dom::Element* el = a.empty() ? nullptr : bh::hostElementOf(a[0]);
+            if (!el) return ev::undefined();
+            dom::setForcedStates(el, el->nodeId(), static_cast<uint8_t>(numberAt(a, 1)));
+            dom::Element* parent = el->parentElement();
+            (parent ? parent : el)->markPaintDirty();
+            if (el->document()) el->document()->invalidateHasAround(el, /*includeSelf=*/false);
+            Host::get().engine().requestPresent();
+            return ev::undefined();
+        });
+        define(native, "axSync", 0,[](Value, std::span<const Value>) -> Value {
             engine::Engine& e = Host::get().engine();
             if (e.document()) e.flushLayoutForRead(e.document());
             if (e.a11yBridge()) e.a11yBridge()->updateTree();
@@ -272,7 +285,22 @@ struct AgentNatives {
             j.endArray();
             return ev::fromUtf8(j.str());
         });
-        define(native, "inFlight", 1, [](Value, std::span<const Value> a) -> Value {
+        // longhands(name, value): what a shorthand sets, as [{name, value}];
+        // none for a property that is no shorthand, or a value it does not take.
+        define(native, "longhands", 2, [](Value, std::span<const Value> a) -> Value {
+            namespace css = htmlayout::css;
+            std::string name = textAt(a, 0);
+            if (const std::string_view now = css::aliasedProperty(name); !now.empty()) name = std::string(now);
+            JsonOut j;
+            j.beginArray();
+            if (css::isShorthandProperty(name))
+                for (const css::ExpandedDecl& d : css::expandShorthand(name, textAt(a, 1)))
+                    if (d.property != name)
+                        j.beginObject().key("name").string(d.property).key("value").string(d.value).endObject();
+            j.endArray();
+            return ev::fromUtf8(j.str());
+        });
+        define(native, "inFlight", 1,[](Value, std::span<const Value> a) -> Value {
             Host::get().fetchInFlight(static_cast<int>(numberAt(a, 0)));
             return ev::undefined();
         });
@@ -444,6 +472,10 @@ void Host::syncAgents() {
             j.key("css").boolean(enabledAt(page, "CSS")).key("network").boolean(enabledAt(page, "Network"));
             j.key("fetch").raw(fetchPatternsOf(page));
             j.key("headers").raw(net.headers).key("offline").boolean(net.offline);
+            j.key("latency").raw(number(net.latency)).key("down").raw(number(net.down)).key("up").raw(number(net.up));
+            j.key("blocked").beginArray();
+            for (const std::string& pattern : blockedOf(page)) j.string(pattern);
+            j.endArray();
             j.key("geolocation").raw(geolocationOf(*this, page));
         }));
         syncPermissions(*this, comp);
@@ -643,7 +675,20 @@ void registerAgentMethods(Host& h) {
                "DOM.setFileInputFiles", "DOM.pushNodesByBackendIdsToFrontend", "DOM.collectClassNamesFromSubtree"});
     h.forward({"Network.loadNetworkResource"});
     h.forward({"CSS.getComputedStyleForNode", "CSS.getMatchedStylesForNode", "CSS.getInlineStylesForNode",
-               "CSS.getStyleSheetText"});
+               "CSS.getLayersForNode", "CSS.getStyleSheetText", "CSS.setStyleSheetText", "CSS.setRuleSelector",
+               "CSS.setKeyframeKey", "CSS.setMediaText", "CSS.setContainerQueryText", "CSS.setSupportsText",
+               "CSS.setScopeText", "CSS.addRule", "CSS.createStyleSheet", "CSS.setEffectivePropertyValueForNode",
+               "CSS.collectClassNames", "CSS.getLocationForSelector", "CSS.getMediaQueries", "CSS.forcePseudoState",
+               "CSS.startRuleUsageTracking", "CSS.takeCoverageDelta", "CSS.stopRuleUsageTracking"});
+    // Its edits are of one document's sheets, which the first names.
+    h.on("CSS.setStyleTexts", [](Host& h, const CallPtr& c) {
+        const std::vector<JsonValue>& edits = c->param("edits").array;
+        const std::string id = edits.empty() ? std::string() : edits.front().get("styleSheetId").string;
+        const uint64_t comp = std::strtoull(id.c_str(), nullptr, 10);
+        if (id.find('.') == std::string::npos || !h.hasAgent(comp))
+            return h.fail(c, kServerError, "No style sheet with given id found");
+        h.toAgent(comp, c);
+    });
     for (const char* name : {"Accessibility.getFullAXTree", "Accessibility.getRootAXNode",
                              "Accessibility.getPartialAXTree", "Accessibility.getChildAXNodes",
                              "Accessibility.getAXNodeAndAncestors", "Accessibility.queryAXTree"}) {

@@ -66,6 +66,21 @@ Value resultValue(const ocr::Result& r, bool scanned) {
     b.set("skew", std::round(static_cast<double>(r.skew) * 20) / 20);
     b.set("scanned", scanned);
     b.set("complete", r.whole);
+    if (r.refused.empty()) b.setNull("refused");
+    else b.set("refused", r.refused);
+    if (!scanned) {
+        b.setNull("picture");
+        return b.get();
+    }
+    const auto rounded = [](float v) { return std::round(static_cast<double>(v) * 100) / 100; };
+    ObjectBuilder picture;
+    picture.set("letterHeight", rounded(r.judged.high));
+    picture.set("stroke", rounded(r.judged.stroke));
+    picture.set("blur", rounded(r.judged.blur));
+    picture.set("noise", rounded(r.judged.noise));
+    picture.set("dpi", std::round(static_cast<double>(r.judged.dpi)));
+    picture.set("misfit", rounded(r.fit));
+    b.set("picture", picture.get());
     return b.get();
 }
 

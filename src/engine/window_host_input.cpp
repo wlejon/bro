@@ -18,8 +18,7 @@
 //
 // Main-window chrome is deliberately NOT consulted for hosts: overlays, system
 // panels, the inspector, the gizmo and the viewport scrollbar are all primary-
-// window furniture, and the plan's v1 cut keeps pointer lock, touch and the
-// gamepad/"action" stream on the main window too.
+// window furniture, as are pointer lock and the gamepad/"action" stream.
 //
 // Threading: these run on the main thread from the event loop or a headless
 // injection seam, i.e. outside the frame's record/replay window, so mutating a
@@ -222,6 +221,8 @@ void Engine::hostMouseDown(uint64_t hostId, float x, float y, int platformButton
     const int button = platformToDomButton(platformButton);
     h.pressedButtons |= domButtonMask(button);
 
+    dom::Document::noteInputModality(false);   // a click does not show :focus-visible
+
     // A press moves the caret or the focus; either way an in-progress
     // composition in THIS window commits first (browser behaviour).
     impl_->windowHostCommitComposition(h);
@@ -253,6 +254,7 @@ void Engine::hostMouseDown(uint64_t hostId, float x, float y, int platformButton
         h.controlDragElement.assign(h.document.get(), target);
 
     ControlContext cctx = impl_->windowHostControlContext(h);
+    impl_->dispatchPointerAlias("pointerdown", target, evt, h.document.get());
     dispatchDocMousePress(cctx, h.mouseState, target, evt, x, y, intent);
     impl_->windowHostUpdateTextInputArea(h);
     impl_->windowHostRepaint(h);
@@ -283,7 +285,9 @@ void Engine::hostMouseUp(uint64_t hostId, float x, float y, int platformButton) 
         impl_->windowHostDispatch(h, h.document->activeElement(), changeEvt);
     }
 
-    if (impl_->iframeHandleMouseUp(target, x, y, button, x - prevX, y - prevY, mod)) {
+    // An element that holds the pointer hears of the release wherever it is.
+    if (!pointerCaptureFor(kMousePointerId) &&
+        impl_->iframeHandleMouseUp(target, x, y, button, x - prevX, y - prevY, mod)) {
         impl_->windowHostRepaint(h);
         return;
     }
@@ -295,6 +299,7 @@ void Engine::hostMouseUp(uint64_t hostId, float x, float y, int platformButton) 
     if (target) applyMouseOffset(upEvt, target);
 
     ControlContext cctx = impl_->windowHostControlContext(h);
+    impl_->dispatchPointerAlias("pointerup", target, upEvt, h.document.get());
     // Follows up with click / dblclick / contextmenu against this window's own
     // click streak.
     dispatchDocMouseRelease(cctx, h.mouseState, target, upEvt,
@@ -311,20 +316,32 @@ void Engine::Impl::hostSetHover(WindowHost& h, dom::Element* target, float x, fl
     if (target == prevHover && (target || !h.hoveredElement.held())) return;
     iframeClearHover(prevHover);
     const int mod = engine_.currentModState();
-    auto fire = [&](const char* type, dom::Element* el, bool bubbles,
+    // In setAppHover's order: out, leave (innermost first), over, enter
+    // (outermost first), each pointer event before its mouse twin.
+    auto fire = [&](const char* pointerType, const char* mouseType, dom::Element* el, bool bubbles,
                     dom::Element* related) {
-        if (!el) return;
-        dom::MouseEvent evt(type, bubbles, bubbles);
-        populateMouseEvent(evt, x, y, -1, h.pressedButtons, xrel, yrel,
-                           0.0f, mod, 0.0f);
-        evt.setRelatedTarget(related);
-        applyMouseOffset(evt, el);
-        windowHostDispatch(h, el, evt);
+        for (const char* type : {pointerType, mouseType}) {
+            dom::MouseEvent evt(type, bubbles, bubbles);
+            populateMouseEvent(evt, x, y, -1, h.pressedButtons, xrel, yrel,
+                               0.0f, mod, 0.0f);
+            evt.setRelatedTarget(related);
+            applyMouseOffset(evt, el);
+            if (type == pointerType) describePointer(evt);
+            windowHostDispatch(h, el, evt);
+        }
     };
-    fire("mouseout", prevHover, true, target);
-    fire("mouseleave", prevHover, false, target);
-    fire("mouseover", target, true, prevHover);
-    fire("mouseenter", target, false, prevHover);
+    std::vector<dom::Element*> left, entered;
+    for (dom::Element* e = prevHover; e; e = e->parentElement()) left.push_back(e);
+    for (dom::Element* e = target; e; e = e->parentElement()) entered.push_back(e);
+    while (!left.empty() && !entered.empty() && left.back() == entered.back()) {
+        left.pop_back();
+        entered.pop_back();
+    }
+    if (prevHover) fire("pointerout", "mouseout", prevHover, true, target);
+    for (dom::Element* e : left) fire("pointerleave", "mouseleave", e, false, target);
+    if (target) fire("pointerover", "mouseover", target, true, prevHover);
+    for (auto it = entered.rbegin(); it != entered.rend(); ++it)
+        fire("pointerenter", "mouseenter", *it, false, prevHover);
 
     // :hover restyle. recordHostedDoc points ElementRefAdapter at
     // h.hoveredElement before resolving this document, so the pseudo-class
@@ -343,6 +360,17 @@ void Engine::hostMouseMove(uint64_t hostId, float x, float y,
     WindowHost& h = *hp;
 
     const int mod = currentModState();
+    // pointermove to what holds the pointer, which may have nothing under it
+    // here, or else to `target`; then mousemove to `target`.
+    auto tellMove = [&](dom::Element* target, bool inFrame) {
+        if (inFrame && !pointerCaptureFor(kMousePointerId)) return;
+        dom::MouseEvent moveEvt("mousemove", true, true);
+        populateMouseEvent(moveEvt, x, y, -1, h.pressedButtons, xrel, yrel,
+                           0.0f, mod, 0.0f);
+        if (target) applyMouseOffset(moveEvt, target);
+        impl_->dispatchPointerAlias("pointermove", target, moveEvt, h.document.get());
+        if (target && !inFrame) impl_->windowHostDispatch(h, target, moveEvt);
+    };
 
     // Drag-selection inside a host text control: extend the control's own
     // selection to the pointer. Holds the pointer the way a scrollbar drag
@@ -353,6 +381,7 @@ void Engine::hostMouseMove(uint64_t hostId, float x, float y,
         } else if (auto* ta = getElTextarea(dragEl)) {
             ta->caretToPoint(x, y, /*extend=*/true);
         }
+        tellMove(impl_->windowHostHitTest(h, x, y), false);
         h.lastMouseX = x;
         h.lastMouseY = y;
         impl_->windowHostRepaint(h);
@@ -368,16 +397,48 @@ void Engine::hostMouseMove(uint64_t hostId, float x, float y,
     // unchanged.
     impl_->windowHostUpdateCursor(h, h.hoveredElement.get());
 
-    if (target && !impl_->iframeHandleMouseMove(target, x, y, xrel, yrel, mod)) {
-        dom::MouseEvent moveEvt("mousemove", true, true);
-        populateMouseEvent(moveEvt, x, y, -1, h.pressedButtons, xrel, yrel,
-                           0.0f, mod, 0.0f);
-        applyMouseOffset(moveEvt, target);
-        impl_->windowHostDispatch(h, target, moveEvt);
-    }
+    tellMove(target, target && impl_->iframeHandleMouseMove(target, x, y, xrel, yrel, mod));
 
     h.lastMouseX = x;
     h.lastMouseY = y;
+}
+
+// ---------------------------------------------------------------------------
+// Touch
+// ---------------------------------------------------------------------------
+
+TouchInput* Engine::hostTouch(uint64_t hostId) {
+    WindowHost* h = impl_->windowHosts_->byId(hostId);
+    if (!h) return nullptr;
+    if (!h->touch) h->touch = std::make_unique<TouchInput>(*this, h);
+    return h->touch.get();
+}
+
+dom::Element* Engine::hostHitTest(WindowHost& h, float x, float y) { return impl_->windowHostHitTest(h, x, y); }
+
+void Engine::hostTapAsMouse(WindowHost& h, float x, float y) {
+    if (!h.document) return;
+    dom::Element* target = impl_->windowHostHitTest(h, x, y);
+    const int mod = currentModState();
+    const double nowMs = impl_->clickClockMs();
+    const EngineInputState& in = impl_->input_;
+    ControlContext cctx = impl_->windowHostControlContext(h);
+
+    dom::MouseEvent downEvt("mousedown");
+    populateMouseEvent(downEvt, x, y, 0, /*buttons=*/1, 0.0f, 0.0f, 0.0f, mod, 0.0f);
+    if (target) applyMouseOffset(downEvt, target);
+    PressIntent intent;
+    intent.ordinal = pressOrdinal(h.mouseState, target, x, y, nowMs, in.config.doubleClickThresholdMs,
+                                  in.config.doubleClickDistancePx);
+    dispatchDocMousePress(cctx, h.mouseState, target, downEvt, x, y, intent);
+
+    dom::MouseEvent upEvt("mouseup");
+    populateMouseEvent(upEvt, x, y, 0, /*buttons=*/0, 0.0f, 0.0f, 0.0f, mod, 0.0f);
+    if (target) applyMouseOffset(upEvt, target);
+    dispatchDocMouseRelease(cctx, h.mouseState, target, upEvt, x, y, /*button=*/0, /*buttons=*/0, mod, 0.0f, 0.0f,
+                            x, y, nowMs, in.config.doubleClickThresholdMs, in.config.doubleClickDistancePx);
+    impl_->windowHostUpdateTextInputArea(h);
+    impl_->windowHostRepaint(h);
 }
 
 // ---------------------------------------------------------------------------

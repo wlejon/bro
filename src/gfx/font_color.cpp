@@ -73,19 +73,28 @@ Line lineOf(hb_color_line_t* line) {
     hb_color_line_get_color_stops(line, 0, &total, stops.data());
     std::stable_sort(stops.begin(), stops.end(), [](const auto& a, const auto& b) { return a.offset < b.offset; });
     if (stops.empty()) return out;
-    out.from = stops.front().offset, out.to = stops.back().offset;
-    const float span = out.to - out.from;
-    for (const hb_color_stop_t& s : stops) out.stops.push_back({span > 0 ? (s.offset - out.from) / span : 0, colorOf(s.color)});
     const hb_paint_extend_t e = hb_color_line_get_extend(line);
     out.tile = e == HB_PAINT_EXTEND_REPEAT ? Tile::Repeat : e == HB_PAINT_EXTEND_REFLECT ? Tile::Mirror : Tile::Clamp;
+    out.from = stops.front().offset, out.to = stops.back().offset;
+    const float span = out.to - out.from;
+    if (!(span > 0)) {
+        // One colour, or an edge between two where all of them are; nothing
+        // that could be repeated.
+        if (stops.size() > 1 && out.tile != Tile::Clamp) return out;
+        out.tile = Tile::Clamp;
+        out.from -= 1, out.to += 1;
+    }
+    for (const hb_color_stop_t& s : stops) out.stops.push_back({span > 0 ? (s.offset - out.from) / span : 0.5f, colorOf(s.color)});
     return out;
 }
 
+// With no shader the glyph has a layer that shows nothing.
 void fillWith(void* p, ShaderRef shader) {
+    of(p).drew = true;
+    if (!shader) return;
     Paint paint;
     paint.shader = std::move(shader);
     of(p).to.fill(paint);
-    of(p).drew = true;
 }
 
 Blend blendOf(hb_paint_composite_mode_t m) {
@@ -217,6 +226,8 @@ hb_paint_funcs_t* paintFuncs() {
                 const Point a{x0, y0}, b{x1 - x0, y1 - y0}, side{x2 - x0, y2 - y0};
                 const float n = dot(side, side);
                 const Point run = n > 0 ? b - side * (dot(b, side) / n) : b;
+                // (p0, p1 and p2 on one line: no direction for them to run in.)
+                if (dot(run, run) <= 1e-8f * dot(b, b)) return fillWith(p, nullptr);
                 fillWith(p, Shader::linear(a + run * line.from, a + run * line.to, line.stops, line.tile));
             },
             nullptr, nullptr);
@@ -226,9 +237,10 @@ hb_paint_funcs_t* paintFuncs() {
                void*) {
                 const Line line = lineOf(l);
                 const Point a{x0, y0}, b{x1, y1};
-                fillWith(p, Shader::radial(lerp(a, b, line.from), std::max(0.0f, r0 + (r1 - r0) * line.from),
-                                           lerp(a, b, line.to), std::max(0.0f, r0 + (r1 - r0) * line.to), line.stops,
-                                           line.tile));
+                // (Stops outside 0 to 1 may have circles of a radius below 0: the
+                // cone they are cut from is still the same.)
+                fillWith(p, Shader::radial(lerp(a, b, line.from), r0 + (r1 - r0) * line.from, lerp(a, b, line.to),
+                                           r0 + (r1 - r0) * line.to, line.stops, line.tile));
             },
             nullptr, nullptr);
         hb_paint_funcs_set_sweep_gradient_func(

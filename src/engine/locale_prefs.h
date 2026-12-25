@@ -30,6 +30,10 @@ void defineLocaleDefaults(Settings& settings);
 /// The locale as the settings and the OS have it.
 ViewerLocale readViewerLocale(const Settings& settings);
 
+/// A language over the chosen one, for as long as this process says so (a
+/// DevTools client's); "" for none. Engine::applyLocale takes it up.
+void overrideLanguage(const std::string& tag);
+
 /// The process's current one (Intl reads it on any thread), and setting it.
 std::shared_ptr<const ViewerLocale> viewerLocale();
 void setViewerLocale(ViewerLocale locale);

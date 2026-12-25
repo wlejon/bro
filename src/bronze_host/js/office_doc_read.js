@@ -80,9 +80,9 @@
     };
 
     // Beside FILE: markers after the last block, the text box a block is in, the
-    // content controls around it, outermost first, and the control, or the field with
-    // settings of its own, that a run is in.
-    const AFTER = Symbol('after'), BOX = Symbol('box'), INSIDE = Symbol('inside'), CONTROL = Symbol('run control');
+    // content controls around it, outermost first, the control, or the field with
+    // settings of its own, that a run is in, and the controls around a row or a cell.
+    const AFTER = Symbol('after'), BOX = Symbol('box'), INSIDE = Symbol('inside'), CONTROL = Symbol('run control'), HELD = Symbol('held');
 
     // The changes of its text or its looks that an element's properties tell of.
     const CHANGES = { 'w:ins': 'insert', 'w:del': 'delete', 'w:moveFrom': 'moveFrom', 'w:moveTo': 'moveTo' };
@@ -285,6 +285,7 @@
                     merged.sig = sig([block]);
                     merged.boxes.push(...held);
                     merged.unsaid = merged.unsaid || origin.unsaid;
+                    for (const m of origin.mute) merged.mute.add(m);
                     for (const k of ['before', 'starts', 'ends']) merged[k].push(...(k === 'before' ? before : origin[k]));
                     if (next) section.carrier = merged;
                     end();
@@ -324,10 +325,10 @@
                         }
                         Object.assign(o, { nodes: [c], before: take(), starts: [], ends: [], count: 1, sig: sig([t]), boxes: [] });
                         out.push(t);
-                    } else if (c.name === 'w:sdt') {
+                    } else if (c.name === 'w:sdt' || c.name === 'w:customXml') {
                         lists = [];
                         const from = fence = out.length, before = take();
-                        walk(kid(c, 'w:sdtContent'));
+                        walk(c.name === 'w:sdt' ? kid(c, 'w:sdtContent') : c);
                         lists = [];
                         fence = out.length;
                         const made = out.slice(from);
@@ -335,7 +336,7 @@
                             const group = { tree, nodes: [c], before, count: made.length, sig: sig(made), split: made.some((b) => b.type === 'section') };
                             for (const b of made) tie(b, [group, ...(tied(b, INSIDE) || [])], INSIDE);
                         } else loose = [...before, c, ...loose];
-                    } else if (c.name === 'w:ins' || c.name === 'w:moveTo' || c.name === 'w:customXml') {
+                    } else if (c.name === 'w:ins' || c.name === 'w:moveTo') {
                         walk(c);
                     } else if (c.name === 'mc:AlternateContent') {
                         walk(kid(c, 'mc:Choice') || kid(c, 'mc:Fallback'));
@@ -404,7 +405,7 @@
         // A paragraph as blocks (page breaks split it), those of its text boxes, and
         // what of it the blocks do not say: pieces for its start and its end.
         paragraph(p, gone = []) {
-            const outer = this.now, now = this.now = { starts: [], ends: [], controls: [], unsaid: this.silent && gone.length > 0 };
+            const outer = this.now, now = this.now = { starts: [], ends: [], controls: [], mute: new Set(), unsaid: this.silent && gone.length > 0 };
             const props = kid(p, 'w:pPr'), id = attr(kid(props, 'w:pStyle'), 'w:val'), chain = this.chain(id), style = chain[chain.length - 1];
             const look = paraLook(props), find = (k) => chain.reduce((v, s) => s[k] !== undefined ? s[k] : v, undefined);
             const name = style ? style.name : '', key = office.doc.styleKey(name);
@@ -460,7 +461,7 @@
             }
             for (const f of this.fields) if (f.p === now) now.starts.push(...f.parts);  // it ends in a later paragraph
             this.now = outer;
-            const origin = { props, section: kid(props, 'w:sectPr'), starts: now.starts, ends: now.ends, unsaid: now.unsaid, unsaidLook: this.silent && (marksOf(kid(props, 'w:rPr')).length > 0 || !!kid(props, 'w:pPrChange')) };
+            const origin = { props, section: kid(props, 'w:sectPr'), starts: now.starts, ends: now.ends, mute: now.mute, unsaid: now.unsaid, unsaidLook: this.silent && (marksOf(kid(props, 'w:rPr')).length > 0 || !!kid(props, 'w:pPrChange')) };
             if (!runs.length && !out.length && rule && more.num === undefined) return { list: [{ type: 'rule' }], boxes, origin };
             flush(true);
             for (const c of now.controls) c.sig = office.doc.runSig(out.flatMap((b) => b.runs || []).filter((r) => tied(r, CONTROL) === c));
@@ -495,6 +496,9 @@
                         if (field.field) out.push({ ...props, field: field.field });
                         else this.inline(c, out, field.link ? { ...props, link: field.link } : props, block, boxes);
                         if (!field.field && !field.link && !office.doc.listingOf(instr)) this.result(out, had, instr, props);
+                        // As one, the field and the looks of its result stay as they are.
+                        if (out.length === had + 1 && !field.link && (field.field || out[had].instr !== undefined || out[had].ref !== undefined) && sig(out[had].changes) === sig(props.changes)
+                            && kids(c).every((n) => n.name === 'w:r' && !kid(n, 'w:commentReference'))) this.whole(out.slice(had), c);
                         under(had);
                         break;
                     }
@@ -507,6 +511,7 @@
                             const boxed = boxes.length, open = this.fields.length;
                             this.inline(inside, out, props, block, boxes);
                             if (boxes.length === boxed && this.fields.length === open) this.control(out, had, props, { nodes: [c], pr: kid(c, 'w:sdtPr'), end: kid(c, 'w:sdtEndPr') });
+                            else this.now.mute.add('a content control around a text box or a part of a field');
                         }
                         under(had);
                         break;
@@ -518,7 +523,14 @@
                         else if (kind === 'insert' || kind === 'moveTo') this.inline(c, out, props, block, boxes);
                         break;
                     }
-                    case 'w:smartTag': case 'w:customXml': case 'w:dir': case 'w:bdo': this.inline(c, out, props, block, boxes); break;
+                    case 'w:smartTag': this.inline(c, out, props, block, boxes); break;
+                    case 'w:customXml': case 'w:dir': case 'w:bdo': {
+                        const boxed = boxes.length, open = this.fields.length;
+                        this.inline(c, out, props, block, boxes);
+                        if (out.length > had && boxes.length === boxed && this.fields.length === open) this.control(out, had, props, { nodes: [c], wrap: true });
+                        under(had);
+                        break;
+                    }
                     case 'm:oMath': case 'm:oMathPara':
                         out.push(...this.whole([{ ...props, math: office.math.fromOmml(c), ...(c.name === 'm:oMathPara' ? { display: true } : {}), text: textOf(c) }], c));
                         under(had);
@@ -530,9 +542,12 @@
         // markers in there; an empty run is made where there are none.
         control(out, at, props, data) {
             const { now } = this, first = data.nodes[0], last = data.nodes[data.nodes.length - 1], within = (x) => x.node.from >= first.from && x.node.to <= last.to;
-            if (out.slice(at).some((r) => r.page)) return;
+            if (out.slice(at).some((r) => r.page)) {
+                now.mute.add((data.pr ? 'a content control' : data.wrap ? 'custom XML or a direction of text' : 'a field with settings') + ' around a page break');
+                return;
+            }
             if (out.length === at) out.push({ ...props, text: '' });
-            const c = { tree: this.tree, props, starts: now.starts.filter(within), ends: now.ends.filter(within), ...data };
+            const c = { tree: this.tree, props, mute: new Set(out.slice(at).some((r) => tied(r, CONTROL)) ? ['a content control or a field inside another'] : []), starts: now.starts.filter(within), ends: now.ends.filter(within), ...data };
             for (const k of ['starts', 'ends']) now[k] = now[k].filter((x) => !within(x));
             now.controls.push(c);
             for (const r of out.slice(at)) tie(r, c, CONTROL);
@@ -583,6 +598,7 @@
             delete props.hidden;
             if (was) props.changes = [...(props.changes || []), office.doc.changeOf('format', was, { was: runLook(kid(was, 'w:rPr')) })];
             const text = (t) => {
+                if (hidden && t) this.now.mute.add('hidden text');
                 if (hidden || !t || this.fields.some((f) => !f.shown || f.field)) return;
                 const listed = this.fields.find((f) => f.listing);
                 if (listed) this.now.listing = listed.listing;
@@ -590,6 +606,12 @@
                 const link = this.fields.reduce((l, f) => f.link || l, props.link);
                 const run = link ? { ...props, link, text: t } : { ...props, text: t };
                 out.push(tie(run, { tree: this.tree, props: rPr, look: office.doc.runKey(run) }));
+            };
+            // What the text does not say all of stays the element it is until the text is new.
+            const sign = (c, t) => {
+                const had = out.length;
+                text(t);
+                if (out.length > had) this.whole(out.slice(had), c, true, rPr);
             };
             const drawing = (c, around) => {
                 const had = out.length, boxed = boxes.length, node = around || c;
@@ -609,7 +631,9 @@
                             break;
                         case 'w:noBreakHyphen': text('\u2011'); break;
                         case 'w:softHyphen': text('\u00ad'); break;
-                        case 'w:sym': text(String.fromCharCode(parseInt(c.attrs['w:char'] || '20', 16))); break;
+                        case 'w:sym': sign(c, String.fromCharCode(parseInt(c.attrs['w:char'] || '20', 16))); break;
+                        case 'w:ptab': sign(c, '\t'); break;
+                        case 'w:ruby': sign(c, textOf(kid(c, 'w:rubyBase'))); break;
                         case 'w:instrText':
                             if (!this.fields.length) break;
                             this.fields[this.fields.length - 1].instr += textOf(c);
@@ -728,23 +752,68 @@
             const align = attr(kid(props, 'w:jc'), 'w:val');
             if (align === 'center' || align === 'right') t.align = align;
             if (attr(kid(props, 'w:tblStyle'), 'w:val') === 'TablePlain') t.border = false;
-            const cells = (tr) => kids(tr).flatMap((c) => c.name === 'w:tc' ? [c] : c.name === 'w:sdt' ? cells(kid(c, 'w:sdtContent')) : []);
+            // Each with the controls around it, `held`, which know what is in them.
+            // Markers between rows or cells are the `lead` of the next, or of the control it
+            // is in; those after the last are the `tail` of what they are in.
+            const controls = [], within = (name) => (parent) => {
+                const list = [];
+                let end = [];
+                const walk = (n, held) => {
+                    let lead = [];
+                    for (const c of kids(n)) {
+                        if (/^w:(bookmark|commentRange|perm|moveFromRange|moveToRange)(Start|End)$/.test(c.name)) {
+                            list.push({ mark: c });
+                            if (/^w:(bookmark|perm)/.test(c.name)) lead.push(c);
+                        } else if (c.name === name) {
+                            list.push({ node: c, held, lead });
+                            lead = [];
+                        } else if (c.name === 'w:sdt' || c.name === 'w:customXml') {
+                            const h = { tree, node: c, items: [], lead, tail: [] };
+                            lead = [];
+                            controls.push(h);
+                            walk(c.name === 'w:sdt' ? kid(c, 'w:sdtContent') : c, [...held, h]);
+                        } else if (c.name === 'w:ins') walk(c, held);
+                    }
+                    if (held.length) held[held.length - 1].tail.push(...lead);
+                    else end = [...end, ...lead];
+                };
+                walk(parent, []);
+                return { list, end };
+            };
+            const more = new Map();  // of a cell over several rows, what is in its place in the later ones
+            const rows = within('w:tr')(node), cells = within('w:tc');
+            let left = [];  // the markers before rows that were taken away
+            const put = (x, held) => {
+                for (const h of held) h.items.push(x);
+                if (held.length) tie(x, held, HELD);
+            };
             let unsaid = false;  // rows were taken away
             const goes = (tr) => {
                 if (this.tracked || !path(tr, 'w:trPr', 'w:del')) return false;
                 unsaid = this.silent;
                 return true;
             };
-            const rows = (n) => kids(n).flatMap((c) => c.name === 'w:tr' ? (goes(c) ? [] : [c]) : c.name === 'w:sdt' ? rows(kid(c, 'w:sdtContent')) : c.name === 'w:ins' ? rows(c) : []);
-            for (const tr of rows(node)) {
-                const row = { cells: [] }, trPr = kid(tr, 'w:trPr');
+            for (const { node: tr, held, mark, lead } of rows.list) {
+                if (mark) this.range(mark);
+                else left.push(...lead);
+                if (mark || goes(tr)) continue;
+                const row = { cells: [] }, trPr = kid(tr, 'w:trPr'), inside = cells(tr), before = left;
+                let inner = [];
+                left = [];
                 if (flag(kid(trPr, 'w:tblHeader'), 'w:val')) row.header = true;
                 let col = Number(attr(kid(trPr, 'w:gridBefore'), 'w:val') || 0);
-                for (const tc of cells(tr)) {
+                for (const { node: tc, held, mark, lead } of inside.list) {
+                    if (mark) {
+                        this.range(mark);
+                        continue;
+                    }
+                    inner.push(...lead);
                     const p = kid(tc, 'w:tcPr'), span = Number(attr(kid(p, 'w:gridSpan'), 'w:val') || 1), merge = kid(p, 'w:vMerge');
                     if (merge && merge.attrs['w:val'] !== 'restart' && open.has(col)) {
                         const over = open.get(col);
                         over.rowspan = (over.rowspan || 1) + 1;
+                        if (!more.has(over)) more.set(over, []);
+                        more.get(over).push({ props: p, nodes: kids(tc).filter((n) => n !== p) });
                         col += span;
                         continue;
                     }
@@ -755,15 +824,19 @@
                     if (merge) open.set(col, cell);
                     else open.delete(col);
                     row.cells.push(cell);
-                    all.push([cell, p]);
+                    put(cell, held);
+                    all.push([cell, p, inner]);
+                    inner = [];
                     col += span;
                 }
                 const changes = this.tracked ? marksOf(trPr) : [];
                 if (changes.length) row.changes = changes;
-                t.rows.push(tie(row, { tree, props: trPr, look: sig([!!row.header, row.changes]) }));
+                t.rows.push(tie(row, { tree, props: trPr, look: sig([!!row.header, row.changes]), lead: before, tail: [...inner, ...inside.end], except: kid(tr, 'w:tblPrEx') }));
+                put(row, held);
             }
-            for (const [cell, p] of all) tie(cell, { tree, props: p, look: cellLook(cell) });
-            return tie(t, { tree, props, unsaid, look: tableLook(t), grid: kid(node, 'w:tblGrid'), columns: widths.length, widths: sig(t.widths) });
+            for (const h of controls) h.sig = sig(h.items);
+            for (const [cell, p, lead] of all) tie(cell, { tree, props: p, look: cellLook(cell), lead, more: more.get(cell) || [] });
+            return tie(t, { tree, props, unsaid, tail: [...left, ...rows.end], look: tableLook(t), grid: kid(node, 'w:tblGrid'), columns: widths.length, widths: sig(t.widths) });
         }
 
         read() {
@@ -819,6 +892,6 @@
         }
     }
 
-    Object.assign(office.doc, { AFTER, BOX, INSIDE, CONTROL, lookOf, cellLook, tableLook, listLook });
+    Object.assign(office.doc, { AFTER, BOX, INSIDE, CONTROL, HELD,lookOf, cellLook, tableLook, listLook });
     office.readDocument = (source, options) => new DocReader(source, options).read();
 })();

@@ -1,57 +1,12 @@
-// The agent's CSS domain (what an elements panel reads: computed values, the
-// rules an element matches, its inline style) and its Accessibility domain.
+// The agent's CSS domain: computed values, the rules an element matches with
+// what is around them, and editing both live, over the sheets read by
+// agent_css_sheets_js.cpp.
 
 #include "cdp/agent_js.h"
 
 namespace bro::cdp {
 
 const char* const kAgentCss = R"JS(
-// ---- style sheets ---------------------------------------------------------
-
-const sheetIds = new Map();
-const sheetOfId = new Map();
-let nextSheet = 1;
-
-function sheetId(sheet) {
-  let id = sheetIds.get(sheet);
-  if (id === undefined) {
-    id = native.compartment + '.s' + nextSheet++;
-    sheetIds.set(sheet, id);
-    sheetOfId.set(id, sheet);
-  }
-  return id;
-}
-
-onReset.push(() => { sheetIds.clear(); sheetOfId.clear(); });
-
-const sheetsOf = () => Array.from(G.document.styleSheets).concat(Array.from(G.document.adoptedStyleSheets || []));
-
-function sheetText(sheet) {
-  const owner = sheet.ownerNode;
-  if (owner && owner.localName === 'style') return owner.textContent || '';
-  return Array.from(sheet.cssRules, (r) => r.cssText).join('\n');
-}
-
-function sheetHeader(sheet) {
-  const owner = sheet.ownerNode, text = sheetText(sheet), lines = text.split('\n');
-  const out = { styleSheetId: sheetId(sheet), frameId: frame.frameId, sourceURL: sheet.href || '', origin: 'regular',
-                title: sheet.title || '', disabled: !!sheet.disabled, isInline: !!owner && owner.localName === 'style',
-                isMutable: false, isConstructed: !owner, startLine: 0, startColumn: 0, length: text.length,
-                endLine: lines.length - 1, endColumn: lines[lines.length - 1].length };
-  if (owner) out.ownerNode = idOf(owner);
-  return out;
-}
-
-onReplay.CSS = (session) => {
-  for (const sheet of sheetsOf()) send('CSS.styleSheetAdded', { header: sheetHeader(sheet) }, session);
-};
-
-methods['CSS.getStyleSheetText'] = (p) => {
-  const sheet = sheetOfId.get(p.styleSheetId);
-  if (!sheet) throw new CdpError('No style sheet with given id found');
-  return { text: sheetText(sheet) };
-};
-
 // ---- styles ---------------------------------------------------------------
 
 let propertyNames = null;
@@ -66,93 +21,71 @@ methods['CSS.getComputedStyleForNode'] = (p) => {
   return { computedStyle };
 };
 
-function styleJson(style, sheet) {
-  const cssProperties = [];
-  for (let i = 0; i < style.length; i++) {
-    const name = style.item(i), value = style.getPropertyValue(name), important = style.getPropertyPriority(name) === 'important';
-    cssProperties.push({ name, value, important, implicit: false, disabled: false,
-                         text: name + ': ' + value + (important ? ' !important' : '') + ';' });
-  }
-  const out = { cssProperties, shorthandEntries: [], cssText: style.cssText };
-  if (sheet) out.styleSheetId = sheetId(sheet);
-  return out;
+// The longhands a shorthand sets, for the panel to open it up.
+const longhandsOf = (name, value) =>
+  (name.startsWith('--') || /\b(var|env|attr|if)\(/.test(value) ? [] : parse(native.longhands(name.toLowerCase(), value)));
+
+function parsedOk(name, value) {
+  if (name.startsWith('--') || /\b(var|env|attr|if)\(/.test(value)) return true;
+  try { return G.CSS.supports(name, value); } catch (e) { return true; }
 }
 
-// A selector list's selectors: at the commas outside brackets and strings.
-function selectorsOf(text) {
-  const out = [];
-  let depth = 0, quote = '', from = 0;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (c === '\\') i++;
-    else if (quote) { if (c === quote) quote = ''; }
-    else if (c === '"' || c === "'") quote = c;
-    else if (c === '(' || c === '[') depth++;
-    else if (c === ')' || c === ']') depth--;
-    else if (c === ',' && depth === 0) { out.push(text.slice(from, i).trim()); from = i + 1; }
-  }
-  out.push(text.slice(from).trim());
-  return out;
+// A run of declarations as CDP's CSSStyle.
+function styleJson(entry, run) {
+  const cssProperties = run.decls.map((d) => {
+    const property = { name: d.name, value: d.value + (d.important ? ' !important' : ''), implicit: false,
+                       text: entry.text.slice(d.from, d.to), parsedOk: parsedOk(d.name, d.value), disabled: d.disabled,
+                       range: entry.range(d.from, d.to) };
+    if (d.important) property.important = true;
+    if (property.parsedOk && !d.disabled) {
+      const longhands = longhandsOf(d.name, d.value);
+      if (longhands.length) property.longhandProperties = longhands;
+    }
+    return property;
+  });
+  return { styleSheetId: entry.id, cssProperties, shorthandEntries: [], cssText: entry.text.slice(run.from, run.to),
+           range: entry.range(run.from, run.to) };
 }
 
-// [a, b, c] of one selector, near enough to order rules by: what is inside
-// :not() and :is() counts, :where() does not.
-function specificity(selector) {
-  let s = selector.replace(/:where\([^()]*\)/g, ' ').replace(/"[^"]*"|'[^']*'/g, '');
-  const take = (re) => { let n = 0; s = s.replace(re, () => { n++; return ' '; }); return n; };
-  const attrs = take(/\[[^\]]*\]/g), ids = take(/#[-\w\\]+/g), elements = take(/::[-\w]+(\([^()]*\))?/g);
-  s = s.replace(/:(not|is|has)\(/g, ' ');
-  const classes = take(/\.[-\w\\]+/g) + take(/:[-\w]+/g);
-  return [ids, attrs + classes, elements + take(/[a-zA-Z][-\w]*/g)];
+function inlineStyleJson(el) {
+  const entry = inlineOf(el);
+  return styleJson(entry, { from: 0, to: entry.text.length, decls: entry.items.filter((i) => i.decl) });
+}
+
+function selectorListJson(entry, node, shown) {
+  let at = node.from;
+  return { text: shown.join(', '), selectors: shown.map((text) => {
+    const [a, b, c] = specificity(text), out = { text, specificity: { a, b, c } };
+    const found = entry.text.indexOf(text, at);
+    if (found >= 0 && found + text.length <= node.preludeTo) {
+      out.range = entry.range(found, found + text.length);
+      at = found + text.length;
+    }
+    return out;
+  }) };
+}
+
+function ruleJson({ entry, node, run, shown, at }) {
+  return { styleSheetId: entry.id, origin: entry.origin, style: styleJson(entry, run),
+           selectorList: selectorListJson(entry, node, shown), nestingSelectors: at.nesting, media: at.media,
+           supports: at.supports, containerQueries: at.containers.map((c) => c.json), layers: at.layers,
+           scopes: at.scopes.map((s) => s.json) };
 }
 
 const pseudoOf = (selector) => { const m = /::([-\w]+)(\([^()]*\))?$/.exec(selector); return m ? m[1] : ''; };
 
-function mediaMatches(text) {
-  if (!text) return true;
-  try { return G.matchMedia(text).matches; } catch (e) { return false; }
-}
-
-// Every style rule that applies as the page is, in order, with the media
-// queries around it.
-function activeRules() {
-  const out = [];
-  const walk = (rules, sheet, media) => {
-    for (const rule of rules) {
-      if (rule.type === 1) {
-        out.push({ rule, sheet, media });
-      } else if (rule.type === 4) {
-        const text = rule.media.mediaText;
-        if (mediaMatches(text)) walk(rule.cssRules, sheet, [{ text, source: 'mediaRule' }].concat(media));
-      } else if (rule.type === 12) {
-        if (G.CSS && G.CSS.supports(rule.conditionText)) walk(rule.cssRules, sheet, media);
-      } else if (rule.type === 0 && rule.cssRules && /^@layer\b/.test(rule.cssText)) {
-        walk(rule.cssRules, sheet, media);
-      }
-    }
-  };
-  for (const sheet of sheetsOf()) {
-    if (sheet.disabled || !mediaMatches(sheet.media ? sheet.media.mediaText : '')) continue;
-    try { walk(sheet.cssRules, sheet, []); } catch (e) { /* a sheet that cannot be read */ }
-  }
-  return out;
-}
+const byWeight = (a, b) => {
+  for (let i = 0; i < a.weight.length; i++) if (a.weight[i] !== b.weight[i]) return a.weight[i] - b.weight[i];
+  return 0;
+};
 
 // The rules of `rules` that `el` matches (or its pseudo-elements, as a map of
 // them), weakest first: the order CDP gives.
 function matching(el, rules, pseudo) {
   const own = [], pseudos = new Map();
-  rules.forEach(({ rule, sheet, media }, order) => {
-    const selectors = selectorsOf(rule.selectorText);
-    const add = (list, indices) => {
-      const weight = indices.map((i) => specificity(selectors[i])).sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2])[0];
-      list.push({ weight, order, match: {
-        matchingSelectors: indices,
-        rule: { styleSheetId: sheetId(sheet), origin: 'regular', media, style: styleJson(rule.style, sheet),
-                selectorList: { text: rule.selectorText, selectors: selectors.map((text) => ({ text })) } } } });
-    };
+  rules.forEach((rule, order) => {
     const direct = [], byPseudo = new Map();
-    selectors.forEach((selector, i) => {
+    rule.resolved.forEach((selector, i) => {
       const name = pseudoOf(selector);
       if (name && !pseudo) return;
       const base = name ? selector.slice(0, selector.lastIndexOf('::')) || '*' : selector;
@@ -163,26 +96,254 @@ function matching(el, rules, pseudo) {
       else if (byPseudo.has(name)) byPseudo.get(name).push(i);
       else byPseudo.set(name, [i]);
     });
+    if (!direct.length && !byPseudo.size) return;
+    if (!containersHold(el, rule.at.containers) || !scopesHold(el, rule.at.scopes)) return;
+    const add = (list, indices) => {
+      const heaviest = indices.map((i) => specificity(rule.resolved[i])).sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2])[0];
+      list.push({ weight: [rule.at.layer.order, ...heaviest, order], match: { matchingSelectors: indices, rule: ruleJson(rule) } });
+    };
     if (direct.length) add(own, direct);
     for (const [name, indices] of byPseudo) {
       if (!pseudos.has(name)) pseudos.set(name, []);
       add(pseudos.get(name), indices);
     }
   });
-  const sorted = (list) => list.sort((a, b) => a.weight[0] - b.weight[0] || a.weight[1] - b.weight[1] ||
-                                               a.weight[2] - b.weight[2] || a.order - b.order).map((m) => m.match);
+  const sorted = (list) => list.sort(byWeight).map((m) => m.match);
   return { own: sorted(own), pseudos: Array.from(pseudos, ([pseudoType, list]) => ({ pseudoType, matches: sorted(list) })) };
 }
 
-methods['CSS.getInlineStylesForNode'] = (p) => ({ inlineStyle: styleJson(elementOf(p).style, null) });
+// The rules of each tree asked about, read once for a call.
+function rulesByTree() {
+  const read = new Map();
+  return (el) => {
+    const root = el.getRootNode(), tree = root.nodeType === 11 && root.host ? root : G.document;
+    if (!read.has(tree)) read.set(tree, activeRules(tree));
+    return read.get(tree);
+  };
+}
+
+const keyTextJson = (entry, node) => ({ text: node.prelude, range: entry.range(node.from, node.preludeTo) });
+
+function keyframesJson(name, { entry, node }) {
+  const open = /^@[-\w]+\s*/.exec(node.prelude)[0].length;
+  return { animationName: { text: name, range: entry.range(node.from + open, node.preludeTo) },
+           keyframes: node.items.filter((i) => i.items).map((key) => ({
+             styleSheetId: entry.id, origin: entry.origin, keyText: keyTextJson(entry, key),
+             style: styleJson(entry, runsOf(key)[0]) })) };
+}
+
+methods['CSS.getInlineStylesForNode'] = (p) => ({ inlineStyle: inlineStyleJson(elementOf(p)) });
 
 methods['CSS.getMatchedStylesForNode'] = (p) => {
-  const el = elementOf(p), rules = activeRules(), found = matching(el, rules, true), inherited = [];
-  for (let up = el.parentElement; up; up = up.parentElement)
-    inherited.push({ inlineStyle: styleJson(up.style, null), matchedCSSRules: matching(up, rules, false).own });
-  return { inlineStyle: styleJson(el.style, null), matchedCSSRules: found.own, pseudoElements: found.pseudos, inherited,
-           cssKeyframesRules: [] };
+  syncSheets();
+  const el = elementOf(p), rulesOf = rulesByTree(), rules = rulesOf(el), found = matching(el, rules, true), inherited = [];
+  for (let up = el; (up = up.parentElement || (up.parentNode && up.parentNode.host));)
+    inherited.push({ inlineStyle: inlineStyleJson(up), matchedCSSRules: matching(up, rulesOf(up), false).own });
+  const names = G.getComputedStyle(el).getPropertyValue('animation-name').split(',').map((n) => n.trim().replace(/^(["'])(.*)\1$/, '$2'));
+  const cssKeyframesRules = names.filter((n) => rules.keyframes.has(n)).map((n) => keyframesJson(n, rules.keyframes.get(n)));
+  return { inlineStyle: inlineStyleJson(el), matchedCSSRules: found.own, pseudoElements: found.pseudos, inherited, cssKeyframesRules };
 };
+
+methods['CSS.getLayersForNode'] = (p) => {
+  const json = (layer, name) => {
+    const out = { name, order: layer.order };
+    if (layer.sub.length) out.subLayers = layer.sub.map((l) => json(l, l.name[0] === '\0' ? '' : l.name));
+    return out;
+  };
+  return { rootLayer: json(rulesByTree()(elementOf(p)).layers, 'implicit outer layer') };
+};
+)JS";
+
+const char* const kAgentCssEdit = R"JS(
+// ---- editing them ---------------------------------------------------------
+
+methods['CSS.getStyleSheetText'] = (p) => ({ text: entryById(p.styleSheetId).text });
+methods['CSS.setStyleSheetText'] = (p) => { entryById(p.styleSheetId).write(String(p.text)); return { sourceMapURL: '' }; };
+
+// Every rule of an entry, the outer ones first.
+function* nodesOf(items) {
+  for (const node of items) if (node.items) { yield node; yield* nodesOf(node.items); }
+}
+
+// Puts `text` in a range's place; what is where it began, after.
+function replaceIn(id, range, text) {
+  const entry = entryById(id), [from, to] = entry.offsets(range);
+  entry.write(entry.text.slice(0, from) + text + entry.text.slice(to));
+  return { entry, from, to: from + text.length };
+}
+
+function styleFrom(entry, from) {
+  if (entry.kind === 'inline') return inlineStyleJson(entry.owner);
+  for (const node of nodesOf(entry.items)) for (const run of runsOf(node)) if (run.from === from) return styleJson(entry, run);
+  throw new CdpError('Source range didn\'t match existing style source range');
+}
+
+// One that does not leave a declaration block where one was changes nothing.
+methods['CSS.setStyleTexts'] = (p) => {
+  const before = new Map(), done = [];
+  try {
+    for (const edit of p.edits || []) {
+      const entry = entryById(edit.styleSheetId);
+      if (!before.has(entry)) before.set(entry, entry.text);
+      styleFrom(entry, entry.offsets(edit.range)[0]);
+      done.push(replaceIn(edit.styleSheetId, edit.range, String(edit.text)));
+    }
+    return { styles: done.map(({ entry, from }) => styleFrom(entry, from)) };
+  } catch (e) {
+    for (const [entry, text] of before) if (entry.text !== text) entry.write(text);
+    throw e;
+  }
+};
+
+const nodeFrom = (entry, from) => {
+  for (const node of nodesOf(entry.items)) if (node.from === from) return node;
+  throw new CdpError('Source range didn\'t match existing source range');
+};
+
+methods['CSS.setRuleSelector'] = (p) => {
+  const entry = entryById(p.styleSheetId), node = nodeFrom(entry, entry.offsets(p.range)[0]);
+  const selector = String(p.selector).trim();
+  try { G.document.querySelector(selector.replace(/&/g, '*').replace(/^[>+~]/, '* $&').replace(/::[-\w]+(\([^()]*\))?/g, '')); } catch (e) {
+    throw new CdpError('Selector or media text is not valid');
+  }
+  if (!selector || /[{}]/.test(selector)) throw new CdpError('Selector or media text is not valid');
+  entry.write(entry.text.slice(0, node.from) + selector + entry.text.slice(node.preludeTo));
+  const now = nodeFrom(entry, node.from);
+  return { selectorList: selectorListJson(entry, now, selectorsOf(withoutComments(now.prelude).trim())) };
+};
+
+methods['CSS.setKeyframeKey'] = (p) => {
+  const { entry, from } = replaceIn(p.styleSheetId, p.range, String(p.keyText).trim());
+  return { keyText: keyTextJson(entry, nodeFrom(entry, from)) };
+};
+
+// The text of an at-rule's condition.
+function setCondition(key, more) {
+  return (p) => {
+    const text = String(p.text).trim();
+    if (/[{};]/.test(text)) throw new CdpError('Selector or media text is not valid');
+    const { entry, from, to } = replaceIn(p.styleSheetId, p.range, text);
+    return { [key]: { text, styleSheetId: entry.id, range: entry.range(from, to), ...more } };
+  };
+}
+methods['CSS.setMediaText'] = setCondition('media', { source: 'mediaRule' });
+methods['CSS.setContainerQueryText'] = setCondition('containerQuery', {});
+methods['CSS.setSupportsText'] = setCondition('supports', { active: true });
+methods['CSS.setScopeText'] = setCondition('scope', {});
+
+methods['CSS.addRule'] = (p) => {
+  const entry = entryById(p.styleSheetId), [at] = entry.offsets(p.location), text = String(p.ruleText);
+  const read = readItems(text, 0, text.length);
+  if (read.length !== 1 || !read[0].items) throw new CdpError('Rule text is not valid.');
+  entry.write(entry.text.slice(0, at) + text + entry.text.slice(at));
+  const node = nodeFrom(entry, at + read[0].from), shown = selectorsOf(withoutComments(node.prelude).trim());
+  const around = { nesting: [], media: [], supports: [], containers: [], layers: [], scopes: [] };
+  return { rule: ruleJson({ entry, node, run: runsOf(node)[0], shown, at: around }) };
+};
+
+// A client's own sheet, which the page's elements say nothing of.
+methods['CSS.createStyleSheet'] = () => {
+  const sheet = new G.CSSStyleSheet();
+  const entry = entryOf(sheet);
+  entry.origin = 'inspector';
+  G.document.adoptedStyleSheets = Array.from(G.document.adoptedStyleSheets).concat([sheet]);
+  syncSheets();
+  return { styleSheetId: entry.id };
+};
+
+// In the rule of a sheet that gives it now, else on the element.
+methods['CSS.setEffectivePropertyValueForNode'] = (p) => {
+  const el = elementOf(p), name = String(p.propertyName);
+  for (const { rule } of matching(el, rulesByTree()(el), false).own.reverse()) {
+    const property = rule.style.cssProperties.filter((q) => q.name === name && !q.disabled).pop();
+    if (!property) continue;
+    replaceIn(rule.styleSheetId, property.range, name + ': ' + p.value + (property.important ? ' !important;' : ';'));
+    return;
+  }
+  el.style.setProperty(name, p.value);
+};
+
+methods['CSS.collectClassNames'] = (p) => {
+  const names = new Set();
+  for (const node of nodesOf(entryById(p.styleSheetId).items))
+    if (node.prelude[0] !== '@') for (const m of withoutComments(node.prelude).matchAll(/\.(-?[_a-zA-Z][-\w]*)/g)) names.add(m[1]);
+  return { classNames: Array.from(names) };
+};
+
+methods['CSS.getLocationForSelector'] = (p) => {
+  const entry = entryById(p.styleSheetId), ranges = [];
+  for (const node of nodesOf(entry.items))
+    if (withoutComments(node.prelude).trim() === p.selectorText) ranges.push(entry.range(node.from, node.preludeTo));
+  if (!ranges.length) throw new CdpError('Selector could not be found in the style sheet');
+  return { ranges };
+};
+
+methods['CSS.getMediaQueries'] = () => {
+  const medias = [];
+  for (const entry of sheetsIn(G.document).map(entryOf)) for (const node of nodesOf(entry.items)) {
+    const m = /^@media\s+/i.exec(node.prelude);
+    if (!m) continue;
+    const text = withoutComments(node.prelude.slice(m[0].length)).trim();
+    medias.push({ text, source: 'mediaRule', styleSheetId: entry.id, range: entry.range(node.from + m[0].length, node.preludeTo),
+                  mediaList: text.split(',').map((one) => ({ active: mediaMatches(one.trim()), expressions: [] })) });
+  }
+  return { medias };
+};
+
+// ---- states ---------------------------------------------------------------
+
+const FORCED = { hover: 1, active: 2, focus: 4, 'focus-within': 8, 'focus-visible': 16, target: 32 };
+const forced = new Set();              // the elements with one
+
+methods['CSS.forcePseudoState'] = (p) => {
+  const el = elementOf(p);
+  let states = 0;
+  for (const name of p.forcedPseudoClasses || []) states |= FORCED[String(name).replace(/^:/, '')] || 0;
+  native.force(el, states);
+  if (states) forced.add(el); else forced.delete(el);
+};
+
+function releaseForced() {
+  for (const el of forced) native.force(el, 0);
+  forced.clear();
+}
+onReset.push(releaseForced);
+
+// ---- which rules are used -------------------------------------------------
+
+let used = null;                       // entry -> Map of a rule's start -> its end
+
+function noteUsed() {
+  const fresh = [];
+  for (const { entry, node, resolved } of activeRules(G.document)) {
+    let rules = used.get(entry);
+    if (!rules) used.set(entry, rules = new Map());
+    if (rules.has(node.from)) continue;
+    const some = resolved.some((selector) => {
+      // A state comes and goes, and a pseudo-element is its element's.
+      const plain = selector.replace(/::[-\w]+(\([^()]*\))?/g, '').replace(/:(hover|active|focus|focus-visible|focus-within|visited)(?![-\w(])/g, '');
+      try { return G.document.querySelector(/^\s*$|[\s>+~]$/.test(plain) ? plain + '*' : plain) !== null; } catch (e) { return false; }
+    });
+    if (!some) continue;
+    rules.set(node.from, node.to);
+    fresh.push({ styleSheetId: entry.id, startOffset: node.from, endOffset: node.to, used: true });
+  }
+  return fresh;
+}
+
+const tracking = () => { if (!used) throw new CdpError('CSS rule usage tracking is not enabled'); };
+methods['CSS.startRuleUsageTracking'] = () => { used = new Map(); };
+methods['CSS.takeCoverageDelta'] = () => { tracking(); return { coverage: noteUsed(), timestamp: native.now() }; };
+methods['CSS.stopRuleUsageTracking'] = () => {
+  tracking();
+  noteUsed();
+  const ruleUsage = [];
+  for (const [entry, rules] of used)
+    for (const [startOffset, endOffset] of rules) ruleUsage.push({ styleSheetId: entry.id, startOffset, endOffset, used: true });
+  used = null;
+  return { ruleUsage };
+};
+onReset.push(() => { if (used) used = new Map(); });
 )JS";
 
 const char* const kAgentAccessibility = R"JS(

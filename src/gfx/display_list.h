@@ -95,6 +95,7 @@ struct DisplayList {
         int x, y;
     };
     int width = 0, height = 0;
+    PixelFormat format;   // of what it is drawn on and of its layers; its colours are of this space
     std::vector<Op> ops;
     std::vector<Clip> clips;
     std::vector<Fill> fills;

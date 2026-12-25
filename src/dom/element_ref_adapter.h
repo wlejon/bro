@@ -2,11 +2,13 @@
 
 #include "css/container_query.h"
 #include "css/selector.h"
+#include "dom/animated_class.h"
 #include "dom/base_select.h"
 #include "dom/control_state.h"
 #include "dom/element.h"
 #include "dom/element_internals.h"
 #include "dom/element_state.h"
+#include "dom/forced_state.h"
 #include "dom/namespaced_attributes.h"
 #include "dom/node.h"
 #include "dom/node_handle.h"
@@ -40,7 +42,10 @@ public:
     }
 
     std::string_view className() const override {
-        return elem_ ? std::string_view{elem_->className()} : std::string_view{};
+        if (!elem_) return {};
+        if (!inDomQuery_ && animatedClassCount.load(std::memory_order_relaxed) > 0)
+            if (const std::string* animated = animatedClassOf(elem_)) return *animated;
+        return elem_->className();
     }
 
     // Element::getAttribute / hasAttribute, without building a std::string
@@ -193,7 +198,11 @@ public:
         return node->parentNode();
     }
 
+    // Made to match by a DevTools client (forced_state.h).
+    bool forced(ForcedState state) const { return elem_ && isForced(elem_, elem_->nodeId(), state); }
+
     bool isHovered() const override {
+        if (forced(kForcedHover)) return true;
         dom::Element* hovered = hoveredElement_.get();
         if (!elem_ || !hovered) return false;
         for (dom::Node* node = hovered; node; node = composedParentNode(node)) {
@@ -204,6 +213,7 @@ public:
     // The focused element, and the hosts of the shadow trees it is in.
     bool isFocused() const override {
         if (!elem_) return false;
+        if (forced(kForcedFocus)) return true;
         const dom::Element* active = focusedIn(elem_->document());
         if (!active || elem_ == active) return active != nullptr;
         if (!elem_->hasShadow()) return false;
@@ -213,7 +223,7 @@ public:
         }
         return false;
     }
-    bool isActive() const override { return elem_ && elem_ == activeElement_.get(); }
+    bool isActive() const override { return elem_ && (elem_ == activeElement_.get() || forced(kForcedActive)); }
 
     bool isLink() const override {
         if (!elem_) return false;
@@ -225,6 +235,7 @@ public:
 
     bool isFocusWithin() const override {
         if (!elem_ || !elem_->document()) return false;
+        if (forced(kForcedFocusWithin)) return true;
         auto* active = focusedIn(elem_->document());
         if (!active) return false;
         dom::Node* node = active;
@@ -234,7 +245,9 @@ public:
         }
         return false;
     }
-    bool isFocusVisible() const override { return isFocused() && elem_->document()->focusVisible(); }
+    bool isFocusVisible() const override {
+        return forced(kForcedFocusVisible) || (isFocused() && elem_->document()->focusVisible());
+    }
 
     // Container queries — type/name come from the element's computed style,
     // sizes from its last layout box. Style resolution runs before layout, so
@@ -335,7 +348,7 @@ public:
     uint64_t identity() const override { return elem_ ? elem_->nodeId() : 0; }
 
     bool isTarget() const override {
-        return elem_ && elem_->document() && elem_->document()->targetElement() == elem_;
+        return elem_ && elem_->document() && (elem_->document()->targetElement() == elem_ || forced(kForcedTarget));
     }
 
     // :modal — a top-layer entry that blocks the rest of the document (a

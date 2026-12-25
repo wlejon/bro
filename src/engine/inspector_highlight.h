@@ -21,4 +21,9 @@ void drawInspectorHighlight(render::Renderer* renderer, dom::Element* el,
                             float scrollY, int insetLeft, int insetTop,
                             int viewportW, int viewportH);
 
+/// How a container lays its children out: a grid's lines, numbered, and its
+/// gaps, or for any other element (a flex container) a box around each child.
+/// In the coordinates of a content area at the origin, scrolled by `scrollY`.
+void drawLayoutOverlay(render::Renderer* renderer, dom::Element* el, float scrollY);
+
 } // namespace bro::engine

@@ -146,10 +146,44 @@ public:
                 if (axis == DWRITE_FONT_AXIS_TAG_WIDTH) style.stretch = value;
             }
         }
-        if (FAILED(file->CreateFontFace(DWRITE_FONT_SIMULATIONS_NONE, values.data(), UINT32(values.size()), &made))) return nullptr;
+        // A slant it was given stays; boldness does unless there is a weight now.
+        int simulated = face_->GetSimulations();
+        for (const auto& [tag, wanted] : at)
+            if (_byteswap_ulong(tag) == uint32_t(DWRITE_FONT_AXIS_TAG_WEIGHT)) simulated &= ~DWRITE_FONT_SIMULATIONS_BOLD;
+        if (FAILED(file->CreateFontFace(DWRITE_FONT_SIMULATIONS(simulated), values.data(), UINT32(values.size()), &made))) return nullptr;
         ComPtr<IDWriteFontFace> face;
         if (FAILED(made.As(&face))) return nullptr;
         return std::make_shared<DWriteFace>(std::move(face), family_, style);
+    }
+
+    FaceRef unmade(bool boldness, bool slant) const override {
+        const int had = face_->GetSimulations();
+        const int left = had & ~((boldness ? DWRITE_FONT_SIMULATIONS_BOLD : 0) | (slant ? DWRITE_FONT_SIMULATIONS_OBLIQUE : 0));
+        if (left == had) return nullptr;
+        FontStyle style = style_;
+        if (!(left & DWRITE_FONT_SIMULATIONS_BOLD) && (had & DWRITE_FONT_SIMULATIONS_BOLD)) style.weight = 400;
+        if (!(left & DWRITE_FONT_SIMULATIONS_OBLIQUE)) style.italic = style.italic && !(had & DWRITE_FONT_SIMULATIONS_OBLIQUE);
+        ComPtr<IDWriteFontFace> face;
+        ComPtr<IDWriteFontFace5> f, made;
+        ComPtr<IDWriteFontResource> file;
+        if (SUCCEEDED(face_.As(&f)) && f->HasVariations() && SUCCEEDED(f->GetFontResource(&file))) {
+            std::vector<DWRITE_FONT_AXIS_VALUE> values(f->GetFontAxisValueCount());
+            if (FAILED(f->GetFontAxisValues(values.data(), UINT32(values.size()))) ||
+                FAILED(file->CreateFontFace(DWRITE_FONT_SIMULATIONS(left), values.data(), UINT32(values.size()), &made)) ||
+                FAILED(made.As(&face))) {
+                return nullptr;
+            }
+            return std::make_shared<DWriteFace>(std::move(face), family_, style);
+        }
+        UINT32 count = 0;
+        if (FAILED(face_->GetFiles(&count, nullptr)) || count == 0) return nullptr;
+        std::vector<IDWriteFontFile*> files(count);
+        if (FAILED(face_->GetFiles(&count, files.data()))) return nullptr;
+        const HRESULT opened = sys().factory->CreateFontFace(face_->GetType(), count, files.data(), face_->GetIndex(),
+                                                             DWRITE_FONT_SIMULATIONS(left), &face);
+        for (IDWriteFontFile* one : files)
+            if (one) one->Release();
+        return SUCCEEDED(opened) ? std::make_shared<DWriteFace>(std::move(face), family_, style) : nullptr;
     }
 
     FontMetrics metrics(float size, Hint) const override {
@@ -265,8 +299,13 @@ FaceRef faceOf(IDWriteFont* font) {
     ComPtr<IDWriteLocalizedStrings> names;
     if (!font || FAILED(font->CreateFontFace(&face))) return nullptr;
     if (SUCCEEDED(font->GetFontFamily(&family))) family->GetFamilyNames(&names);
+    // One made bold or slanted is that.
+    const int made = font->GetSimulations();
+    const int weight = int(font->GetWeight());
     return faceOf(std::move(face), narrow(names.Get()),
-                  {int(font->GetWeight()), font->GetStyle() != DWRITE_FONT_STYLE_NORMAL, kWidths[font->GetStretch() % 10]});
+                  {made & DWRITE_FONT_SIMULATIONS_BOLD ? std::max(weight, 700) : weight,
+                   font->GetStyle() != DWRITE_FONT_STYLE_NORMAL || (made & DWRITE_FONT_SIMULATIONS_OBLIQUE) != 0,
+                   kWidths[font->GetStretch() % 10]});
 }
 
 DWRITE_FONT_STRETCH widthOf(FontStyle s) {
@@ -341,7 +380,7 @@ FaceRef matchDefault(FontStyle style) {
     return matchFamily("Arial", style);
 }
 
-FaceRef matchCharacter(const std::string& family, FontStyle style, char32_t c) {
+FaceRef matchCharacter(const std::string& family, FontStyle style, char32_t c, const std::string& language) {
     if (!sys().fallback) return nullptr;
     const auto asked = Microsoft::WRL::Make<Asked>();
     if (c >= 0x10000) {
@@ -351,7 +390,7 @@ FaceRef matchCharacter(const std::string& family, FontStyle style, char32_t c) {
     }
     WCHAR locale[LOCALE_NAME_MAX_LENGTH] = L"en-us";
     GetUserDefaultLocaleName(locale, LOCALE_NAME_MAX_LENGTH);
-    asked->locale = locale;
+    asked->locale = language.empty() ? std::wstring(locale) : wide(language);
     sys().factory->CreateNumberSubstitution(DWRITE_NUMBER_SUBSTITUTION_METHOD_NONE, locale, TRUE, &asked->numbers);
     ComPtr<IDWriteFont> font;
     UINT32 length = 0;

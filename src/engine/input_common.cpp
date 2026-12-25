@@ -46,7 +46,11 @@ dom::KeyboardEvent makeKeyboardEvent(const char* type,
                                      int keycode, int scancode,
                                      int mod, bool repeat) {
     dom::KeyboardEvent evt(type);
-    evt.setKey(keycodeToWebKey(keycode, mod));
+    evt.setKey(webKeyOfEvent(keycode, scancode, mod));
+    evt.setOtherModifiers((mod & platform::kmod::Mode ? dom::KeyboardEvent::kAltGraph : 0) |
+                          (mod & platform::kmod::Caps ? dom::KeyboardEvent::kCapsLock : 0) |
+                          (mod & platform::kmod::Num ? dom::KeyboardEvent::kNumLock : 0) |
+                          (mod & platform::kmod::Scroll ? dom::KeyboardEvent::kScrollLock : 0));
     evt.setCode(scancodeToWebCode(scancode));
     evt.setCtrlKey((mod & platform::kmod::Ctrl) != 0);
     evt.setShiftKey((mod & platform::kmod::Shift) != 0);

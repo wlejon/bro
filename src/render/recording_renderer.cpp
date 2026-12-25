@@ -169,6 +169,15 @@ void RecordingRenderer::drawPicture(const gfx::ImageRef& picture, float sx, floa
     if (picture) buffer_->append(Cmd_DrawPicture{buffer_->pushPicture(picture), sx, sy, sw, sh, x, y, w, h, sampling});
 }
 
+void RecordingRenderer::drawPicturePattern(const gfx::ImageRef& tile, float tileW, float tileH, float x, float y,
+                                           float w, float h) {
+    if (!buffer_) {
+        measureRenderer_->drawPicturePattern(tile, tileW, tileH, x, y, w, h);
+        return;
+    }
+    if (tile) buffer_->append(Cmd_DrawPicturePattern{buffer_->pushPicture(tile), tileW, tileH, x, y, w, h});
+}
+
 void RecordingRenderer::drawCircle(float cx, float cy, float r,
                                    Color fill, Color stroke, float strokeWidth) {
     if (!buffer_) {

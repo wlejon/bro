@@ -1,7 +1,7 @@
 #pragma once
 
 // The page's painter (layout::DrawTraversal) drawing into a PDF: Renderer's
-// calls as Painter's. Text is measured and shaped by the renderer that laid the
+// calls as a Surface's. Text is measured and shaped by the renderer that laid the
 // document out, so every line is as wide as its box.
 
 #include "pdf/write/painter.h"
@@ -15,7 +15,7 @@ std::vector<GlyphText> textsOf(std::string_view text, const std::vector<render::
 
 class PdfRenderer final : public render::Renderer {
 public:
-    PdfRenderer(Painter& painter, render::Renderer& shaper) : p_(painter), shaper_(shaper), floor_(painter.saveCount()) {}
+    PdfRenderer(Surface& surface, render::Renderer& shaper) : p_(surface), shaper_(shaper), floor_(surface.saveCount()) {}
 
     void clear(bromath::Color color) override;
     void drawRect(float x, float y, float w, float h, bromath::Color color) override;
@@ -51,6 +51,8 @@ public:
     void drawLine(float x1, float y1, float x2, float y2, bromath::Color color, float thickness) override;
     void drawPicture(const gfx::ImageRef& picture, float sx, float sy, float sw, float sh, float x, float y, float w, float h,
                      render::ImageSampling sampling = render::ImageSampling::Smooth) override;
+    void drawPicturePattern(const gfx::ImageRef& tile, float tileW, float tileH, float x, float y, float w,
+                            float h) override;
     void drawCircle(float cx, float cy, float r, bromath::Color fill, bromath::Color stroke, float strokeWidth) override;
     void drawEllipse(float cx, float cy, float rx, float ry, bromath::Color fill, bromath::Color stroke,
                      float strokeWidth) override;
@@ -110,7 +112,7 @@ private:
                  const render::GradientPaint& stroke, std::span<const render::ColorStop> strokeStops,
                  const render::StrokeStyle& style, std::span<const float> dash);
 
-    Painter& p_;
+    Surface& p_;
     render::Renderer& shaper_;
     int floor_;   // no restore() goes below what was saved before this
 };

@@ -73,6 +73,21 @@ public:
                                         CFNotificationSuspensionBehaviorDeliverImmediately);
     }
 
+    // Whether a key is a dead one.
+    bool dead(int code, KeyMods mods) {
+        const auto* layout = table();
+        if (!layout) return false;
+        UInt32 state = 0;
+        if (mods & kmod::Shift) state |= shiftKey >> 8;
+        if (mods & kmod::Caps) state |= alphaLock >> 8;
+        if (mods & kmod::Mode) state |= optionKey >> 8;
+        UInt32 kept = 0;
+        UniChar out[8] = {};
+        UniCharCount n = 0;
+        return UCKeyTranslate(layout, static_cast<UInt16>(code), kUCKeyActionDown, state, LMGetKbdType(), 0, &kept, 8,
+                              &n, out) == noErr && n == 0 && kept != 0;
+    }
+
     // What a key types, 0 for nothing; a dead key is the accent it stands for.
     uint32_t typed(int code, KeyMods mods) {
         const auto* layout = table();
@@ -167,6 +182,22 @@ public:
         if (code < 0) return defaultKeyFromScancode(scancode, mods);
         return keycodeOfTyped(scancode, mods, layout().typed(code, mods),
                               layout().typed(code, static_cast<KeyMods>(mods | kmod::LShift)));
+    }
+
+    // Option is what AltGr is elsewhere, except in a shortcut.
+    std::optional<TypedKey> typedKey(Scancode scancode, KeyMods mods) override {
+        const int code = typingCodeOf(scancode);
+        if (code < 0) return std::nullopt;
+        KeyMods level = mods & (kmod::Shift | kmod::Caps | kmod::Mode);
+        if ((mods & kmod::Alt) && !(mods & (kmod::Gui | kmod::Ctrl))) level |= kmod::Mode;
+        TypedKey key{layout().typed(code, level), false};
+        if (key.character < 0x20 && (level & kmod::Mode)) {
+            level = static_cast<KeyMods>(level & ~kmod::Mode);
+            key.character = layout().typed(code, level);
+        }
+        if (key.character < 0x20 || key.character == 0x7F) return std::nullopt;
+        key.dead = layout().dead(code, level);
+        return key;
     }
 
     Scancode scancodeFromKey(Keycode key, KeyMods* mods) override { return findKeyInLayout(*this, key, mods); }

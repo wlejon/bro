@@ -759,8 +759,9 @@ that is missing, unreachable or refused by the app's permissions (an
 on with the next script. Each `<link rel=stylesheet>` fires `load` or `error`
 the same way once the classic scripts ran. Event handler content attributes
 (`onclick="..."`, `onerror="..."`) run with `this` the element and `event` the
-event, and `return false` cancels it; their scope is the global one (not the
-element, its form and the document, as on the web). A classic script element
+event, and `return false` cancels it. A name in one is looked for in the
+element, its form, the document and then the globals, as on the web:
+`onclick="submit()"` submits the button's form. A classic script element
 inserted by script runs: an inline one at once, inside the call that
 connected it, one with a `src` on a later task, then `load` or `error`;
 innerHTML's scripts never run, `createContextualFragment`'s do, and an

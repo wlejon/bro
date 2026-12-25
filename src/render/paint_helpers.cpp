@@ -52,7 +52,7 @@ gfx::ShaderRef svgShader(const GradientPaint& gp, std::span<const ColorStop> sto
     if (gp.kind == GradientPaint::Kind::Radial) {
         const gfx::Point center{gp.center[0], gp.center[1]};
         const gfx::Point focal = gp.hasFocal ? gfx::Point{gp.focal[0], gp.focal[1]} : center;
-        return gfx::Shader::radial(focal, 0.0f, center, std::max(gp.radius, 0.0001f), stopsOf(stops), tile, local);
+        return gfx::Shader::radial(focal, std::max(gp.focalRadius, 0.0f), center, std::max(gp.radius, 0.0001f), stopsOf(stops), tile, local);
     }
     return nullptr;
 }

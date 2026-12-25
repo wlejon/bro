@@ -4,6 +4,7 @@
 // words and the machine's word lists (Hunspell's, or /usr/share/dict).
 
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -38,6 +39,8 @@ private:
     std::vector<float> three_;      // counts, then costs
     std::unordered_set<std::u32string> words_;
     std::vector<std::pair<std::u32string, std::u32string>> suffixes_, prefixes_;   // added, in place of
+    std::array<uint8_t, 0x250> index_{};   // letter() of these, once all letters are known
+    bool indexed_ = false;
     bool complete_ = false;
 };
 

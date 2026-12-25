@@ -1,4 +1,5 @@
 #include "dom/style_proxy.h"
+#include "dom/style_shorthands.h"
 #include "dom/element.h"
 #include "dom/css_problems.h"
 #include "dom/document.h"
@@ -107,16 +108,18 @@ StyleProxy::StyleProxy(Element* owner)
 std::string StyleProxy::getProperty(const std::string& name) const {
     const std::string kept = keptName(name);
     auto it = properties_.find(kept);
-    if (it != properties_.end()) {
-        return it->second;
-    }
-    return shorthandOf(properties_, kept);
+    if (it != properties_.end() && !shorthandOverridden(properties_, kept)) return it->second;
+    std::string value = shorthandOf(properties_, kept);
+    if (value.empty()) value = valueByShorthands(properties_, kept);
+    return value.empty() && it != properties_.end() ? it->second : value;
 }
 
 // The text shorthands are kept as their longhands, but for one with a var():
 // what its longhands are is known only once that is.
 void StyleProxy::put(const std::string& name, const std::string& value) {
     if (!htmlayout::css::isTextShorthand(name)) {
+        // A shorthand goes last, over what it sets.
+        if (eraseCovered(properties_, name)) properties_.erase(name);
         properties_[name] = value;
         return;
     }
@@ -166,7 +169,7 @@ void StyleProxy::setProperty(const std::string& given, const std::string& text) 
         if (b == std::string::npos) { removeProperty(name); return; }
     }
     // Skip if value unchanged — avoids expensive style sync + layout
-    if (getProperty(name) == value) return;
+    if (getProperty(name) == value && !shorthandOverridden(properties_, name)) return;
     if (!checkInlineDeclaration(owner_, name, value)) return;
     StyleAttrNoticeGuard notice(owner_, *this);
     put(name, value);
@@ -186,10 +189,13 @@ void StyleProxy::removeProperty(const std::string& given) {
     const auto& longhands = htmlayout::css::textShorthandLonghands(name);
     if (properties_.find(name) == properties_.end() &&
         std::none_of(longhands.begin(), longhands.end(),
-                     [&](std::string_view l) { return properties_.findView(l) != std::as_const(properties_).end(); }))
+                     [&](std::string_view l) { return properties_.findView(l) != std::as_const(properties_).end(); }) &&
+        !shorthandOverridden(properties_, name) && valueByShorthands(properties_, name).empty())
         return;
     StyleAttrNoticeGuard notice(owner_, *this);
     erase(name);
+    eraseCovered(properties_, name);
+    carveFromShorthands(properties_, name);
     invalidateCssText();
     if (owner_) {
         if (auto* doc = owner_->document()) doc->invalidateHasAround(owner_, /*includeSelf=*/false);
@@ -246,7 +252,10 @@ void StyleProxy::setAttributeText(const std::string& text) {
     asGiven_ = true;
 }
 
-void StyleProxy::parse(const std::string& text) {
+void StyleProxy::parse(const std::string& written) {
+    const bool comments = written.find("/*") != std::string::npos;
+    const std::string bared = comments ? withoutComments(written) : std::string();
+    const std::string& text = comments ? bared : written;
     properties_.clear();
     invalidateCssText();
 
@@ -272,8 +281,8 @@ void StyleProxy::parse(const std::string& text) {
                 continue;
             }
             if (c == '"' || c == '\'') { quote = c; continue; }
-            if (c == '(') { ++parenDepth; continue; }
-            if (c == ')' && parenDepth > 0) { --parenDepth; continue; }
+            if (c == '(' || c == '[' || c == '{') { ++parenDepth; continue; }
+            if ((c == ')' || c == ']' || c == '}') && parenDepth > 0) { --parenDepth; continue; }
             if (c != ';' || parenDepth > 0) continue;
         }
         const std::string_view decl(text.data() + start, i - start);
@@ -285,9 +294,19 @@ void StyleProxy::parse(const std::string& text) {
         if (key.rfind("--", 0) != 0) {
             for (char& ch : key) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
         }
-        if (!key.empty() && !val.empty() && checkInlineDeclaration(owner_, key, val)) {
+        // (A custom property may be declared with nothing in it.)
+        if (!key.empty() && (!val.empty() || key.starts_with("--")) && checkInlineDeclaration(owner_, key, val)) {
             const std::string kept = keptName(key);
+            // An `!important` one before it stands.
+            std::vector<StringFlatMap::value_type> stay;
+            if (std::string bare = val; !takeImportant(bare)) {
+                for (const auto& d : properties_)
+                    if (std::string was = d.second; takeImportant(was) && (d.first == kept || shorthandCovers(kept, d.first)))
+                        stay.push_back(d);
+            }
+            if (std::any_of(stay.begin(), stay.end(), [&](const auto& d) { return d.first == kept; })) continue;
             put(kept, keptValue(kept, val));
+            for (auto& d : stay) properties_[d.first] = std::move(d.second);
             if (val == "inherit") noteIfForcedInherit(key);   // see setProperty
         }
     }

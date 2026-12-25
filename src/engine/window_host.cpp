@@ -566,6 +566,11 @@ void WindowHosts::createDoc(WindowHost& h, SubDocSource& source) {
 void WindowHosts::teardownDoc(WindowHost& h) {
     if (!h.document) return;
     h.hoveredElement.reset();
+    if (h.touch) h.touch->reset();
+    std::erase_if(engine_.impl_->input_.pointerCaptures, [&](const auto& held) {
+        const dom::Element* el = held.second.get();
+        return !el || el->document() == h.document.get();
+    });
     engine_.iframes().removeFramesOf(h.document.get());
     engine_.impl_->releaseCanvasesOf(h.document.get());
     teardownSubDoc(h.subDoc());

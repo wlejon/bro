@@ -3,9 +3,10 @@
 // What getContext('2d', settings) was told (CanvasRenderingContext2DSettings),
 // and the colour spaces a context and an ImageData name.
 //
-// A canvas's bitmap is sRGB, 8 bits a channel, whatever its context asked for.
-// The colour space is what getImageData converts to and putImageData converts
-// from; a colour sRGB does not have is brought to the nearest it has.
+// A canvas's bitmap is in the space its context asked for, 8 bits a channel or
+// half floats, and its colours are mixed as that space's numbers
+// (gfx/color_space.h). getImageData converts to the space it is asked for, the
+// context's own unless told, and putImageData from the ImageData's.
 
 #include "embed/embed.h"
 
@@ -34,6 +35,8 @@ bronze::Value canvas2DSettingsValue(const Canvas2DSettings& settings);
 
 /// The `colorSpace` of an ImageDataSettings or an ImageData, or `usual`.
 CanvasColorSpace readColorSpace(bronze::Value from, CanvasColorSpace usual);
+/// Whether its `pixelFormat` is "rgba-float16", not "rgba-unorm8" or missing.
+bool readFloat16(bronze::Value from);
 
 /// Straight-alpha RGBA8, converted in place.
 void convertFromSrgb(uint8_t* rgba, size_t pixels, CanvasColorSpace to);

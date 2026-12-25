@@ -1,5 +1,6 @@
 #include "gfx/filter_run.h"
 
+#include <limits>
 #include <map>
 
 namespace bro::gfx {
@@ -84,13 +85,13 @@ float Noise::at(int channel, Point p, Point f, int octaves, bool fractal, Point 
 
 namespace {
 
-float toLinear(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }
-float toSrgb(float c) { return c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1 / 2.4f) - 0.055f; }
-
 struct Runner {
     const Picture& source;
     const Matrix& space;
     const IRect all;
+    const PixelFormat format;
+    const float most = format.wide ? std::numeric_limits<float>::max() : 1.0f;   // of a colour
+    const float least = format.wide ? -most : 0.0f;
     const float sx = std::hypot(space.a, space.b), sy = std::hypot(space.c, space.d);
     std::map<const Filter*, std::shared_ptr<const Picture>> done;   // a node may be read more than once
 
@@ -112,12 +113,13 @@ struct Runner {
         });
     }
     // The colours without their alpha, changed, and with it again.
-    template <typename Fn> static void eachStraight(Picture& p, Fn&& fn) {
-        each(p, [&fn](int, int, Px& c) {
+    template <typename Fn> void eachStraight(Picture& p, Fn&& fn) const {
+        each(p, [this, &fn](int, int, Px& c) {
             float v[4] = {0, 0, 0, c.a};
             if (c.a > 0) v[0] = c.r / c.a, v[1] = c.g / c.a, v[2] = c.b / c.a;
             fn(v);
-            for (float& k : v) k = std::clamp(k, 0.0f, 1.0f);
+            for (int k = 0; k < 3; ++k) v[k] = std::clamp(v[k], least, most);
+            v[3] = std::clamp(v[3], 0.0f, 1.0f);
             c = {v[0] * v[3], v[1] * v[3], v[2] * v[3], v[3]};
         });
     }
@@ -215,8 +217,11 @@ struct Runner {
                     sum[0] += q.r * a * k, sum[1] += q.g * a * k, sum[2] += q.b * a * k, sum[3] += q.a * k;
                 }
             }
-            for (float& s : sum) s = std::clamp(s * f.p[4] + f.p[5] * own.a, 0.0f, 1.0f);
+            for (float& s : sum) s = s * f.p[4] + f.p[5] * own.a;
+            for (int k = 0; k < 3; ++k) sum[k] = std::clamp(sum[k], least, most);
+            sum[3] = std::clamp(sum[3], 0.0f, 1.0f);
             if (f.only) c = {sum[0] * own.a, sum[1] * own.a, sum[2] * own.a, own.a};
+            else if (format.wide) c = {sum[0], sum[1], sum[2], sum[3]};
             else c = {std::min(sum[0], sum[3]), std::min(sum[1], sum[3]), std::min(sum[2], sum[3]), sum[3]};
         });
         return out;
@@ -256,7 +261,7 @@ struct Runner {
                 // The rim of the cone, softened as it is drawn elsewhere.
                 if (d >= cone && d < cone + 0.016f) k *= (d - cone) / 0.016f;
             }
-            const auto lit = [&](float v) { return std::clamp(v, 0.0f, 1.0f); };
+            const auto lit = [&](float v) { return std::clamp(v, least, most); };
             if (f.kind == Filter::Kind::Diffuse) {
                 k *= f.p[1] * std::max(0.0f, n[0] * l[0] + n[1] * l[1] + n[2] * l[2]);
                 c = {lit(k * f.color.r), lit(k * f.color.g), lit(k * f.color.b), 1};
@@ -264,7 +269,7 @@ struct Runner {
                 const auto h = unit({l[0], l[1], l[2] + 1});
                 k *= f.p[1] * std::pow(std::max(0.0f, n[0] * h[0] + n[1] * h[1] + n[2] * h[2]), f.p[2]);
                 c = {lit(k * f.color.r), lit(k * f.color.g), lit(k * f.color.b), 0};
-                c.a = std::max({c.r, c.g, c.b});
+                c.a = std::clamp(std::max({c.r, c.g, c.b}), 0.0f, 1.0f);
             }
         });
         return out;
@@ -273,7 +278,7 @@ struct Runner {
     Picture run(const Filter& f) {
         Picture out = made(f);
         // Kept in 8 bits, as on the GPU.
-        each(out, [](int, int, Px& c) {
+        if (!format.wide) each(out, [](int, int, Px& c) {
             auto v = [](float k) { return std::floor(std::clamp(k, 0.0f, 1.0f) * 255 + 0.5f) / 255; };
             c = {v(c.r), v(c.g), v(c.b), v(c.a)};
         });
@@ -312,7 +317,7 @@ struct Runner {
                 if (f.table.size() < 1024) return *in;
                 Picture out = f.table[768] != 0 ? everywhere(*in) : *in;
                 eachStraight(out, [&f](float* v) {
-                    for (int k = 0; k < 4; ++k) v[k] = f.table[size_t(k * 256) + size_t(v[k] * 255 + 0.5f)] / 255.0f;
+                    for (int k = 0; k < 4; ++k) v[k] = f.table[size_t(k * 256) + size_t(std::clamp(v[k], 0.0f, 1.0f) * 255 + 0.5f)] / 255.0f;
                 });
                 return out;
             }
@@ -320,7 +325,7 @@ struct Runner {
                 Picture out = *in;
                 const bool linear = f.kind == K::ToLinear;
                 eachStraight(out, [linear](float* v) {
-                    for (int k = 0; k < 3; ++k) v[k] = linear ? toLinear(v[k]) : toSrgb(v[k]);
+                    for (int k = 0; k < 3; ++k) v[k] = linear ? decoded(v[k]) : encoded(v[k]);
                 });
                 return out;
             }
@@ -333,7 +338,7 @@ struct Runner {
                 Picture out(all);
                 if (!f.shader) return out;
                 const Fill fill{{0, 0, 0, 1}, f.shader, (space * f.shader->local).inverse()};
-                const Shading s(fill);
+                const Shading s(fill, format);
                 eachRow(out.at, 4, [&](int y) { s.row(out.at.left, y, out.at.width(), out.row(y)); });
                 return out;
             }
@@ -342,7 +347,7 @@ struct Runner {
                 std::vector<std::shared_ptr<const Picture>> parts;
                 for (size_t k = 0; k < f.in.size(); ++k) at = at.join((parts.emplace_back(input(f, k)))->at);
                 Picture out(at);
-                each(out, [&parts](int x, int y, Px& c) {
+                each(out, [&](int x, int y, Px& c) {
                     for (const auto& q : parts) c = blend(gfx::Blend::SrcOver, q->get(x, y), c);
                 });
                 return out;
@@ -350,7 +355,7 @@ struct Runner {
             case K::Blend: {
                 const auto top = input(f, 1);
                 Picture out(in->at.join(top->at));
-                each(out, [&](int x, int y, Px& c) { c = blend(f.blend, top->get(x, y), in->get(x, y)); });
+                each(out, [&](int x, int y, Px& c) { c = blend(f.blend, top->get(x, y), in->get(x, y), format.wide); });
                 return out;
             }
             case K::Arithmetic: {
@@ -358,6 +363,11 @@ struct Runner {
                 Picture out(p[3] != 0 ? all.join(in->at).join(top->at) : in->at.join(top->at));
                 each(out, [&](int x, int y, Px& c) {
                     const Px s = top->get(x, y), d = in->get(x, y);
+                    if (format.wide) {
+                        auto sum = [&p](float u, float v) { return p[0] * u * v + p[1] * u + p[2] * v + p[3]; };
+                        c = {sum(s.r, d.r), sum(s.g, d.g), sum(s.b, d.b), std::clamp(sum(s.a, d.a), 0.0f, 1.0f)};
+                        return;
+                    }
                     auto k = [&p](float u, float v) { return std::clamp(p[0] * u * v + p[1] * u + p[2] * v + p[3], 0.0f, 1.0f); };
                     const float a = k(s.a, d.a);
                     c = {std::min(k(s.r, d.r), a), std::min(k(s.g, d.g), a), std::min(k(s.b, d.b), a), a};
@@ -417,8 +427,8 @@ struct Runner {
 
 } // namespace
 
-Picture runFilter(const Filter& f, const Picture& source, const Matrix& space, const IRect& all) {
-    return Runner{source, space, all}.run(f);
+Picture runFilter(const Filter& f, const Picture& source, const Matrix& space, const IRect& all, PixelFormat format) {
+    return Runner{source, space, all, format}.run(f);
 }
 
 } // namespace bro::gfx

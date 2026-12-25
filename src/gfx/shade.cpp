@@ -7,7 +7,9 @@
 
 namespace bro::gfx {
 
-Px blend(Blend mode, const Px& s, const Px& d) { return blendOf(mode, s, d); }
+Px blend(Blend mode, const Px& s, const Px& d, bool wide) {
+    return wide ? blendIn<true>(mode, s, d) : blendOf(mode, s, d);
+}
 
 // ---- Images made smaller ---------------------------------------------------------
 
@@ -16,32 +18,29 @@ namespace {
 struct Chain {
     struct Level {
         int width, height;
-        std::vector<uint8_t> px;   // multiplied by alpha
+        std::vector<uint8_t> px;        // multiplied by alpha
+        std::vector<uint16_t> halves;   // or these, of a wide one
     };
     std::vector<Level> levels;   // the first is half the image
 };
 
-std::shared_ptr<const Chain> chainOf(const Image& image) {
-    static std::mutex mutex;
-    static std::list<std::pair<uint64_t, std::shared_ptr<const Chain>>> recent;
-    std::lock_guard<std::mutex> lock(mutex);
-    for (auto it = recent.begin(); it != recent.end(); ++it) {
-        if (it->first != image.id()) continue;
-        recent.splice(recent.begin(), recent, it);
-        return recent.front().second;
-    }
-    auto chain = std::make_shared<Chain>();
-    Chain::Level base{image.width(), image.height(), {}};
-    base.px.assign(image.pixels(), image.pixels() + size_t(base.width) * base.height * 4);
-    if (!image.premultiplied()) {
-        for (size_t k = 0; k < base.px.size(); k += 4) {
-            for (int c = 0; c < 3; ++c) base.px[k + c] = uint8_t((base.px[k + c] * base.px[k + 3] + 127) / 255);
-        }
-    }
-    const Chain::Level* from = &base;
+template <typename Texel> std::vector<Texel>& texelsOf(Chain::Level& l) {
+    if constexpr (sizeof(Texel) == 1) return l.px;
+    else return l.halves;
+}
+inline float number(uint8_t v) { return v; }
+inline float number(uint16_t v) { return fromHalf(v); }
+inline void put(uint8_t& to, float v) { to = uint8_t(v + 0.5f); }
+inline void put(uint16_t& to, float v) { to = toHalf(v); }
+
+// The levels below `base`.
+template <typename Texel> void shrink(Chain::Level& base, std::vector<Chain::Level>& levels) {
+    Chain::Level* from = &base;
     while (from->width > 1 || from->height > 1) {
-        Chain::Level to{std::max(1, from->width / 2), std::max(1, from->height / 2), {}};
-        to.px.resize(size_t(to.width) * to.height * 4);
+        Chain::Level to{std::max(1, from->width / 2), std::max(1, from->height / 2), {}, {}};
+        std::vector<Texel>& px = texelsOf<Texel>(to);
+        const std::vector<Texel>& above = texelsOf<Texel>(*from);
+        px.resize(size_t(to.width) * to.height * 4);
         // Each texel is the mean of what it covers, which is not a whole number
         // of texels where the size was odd.
         const float sx = float(from->width) / to.width, sy = float(from->height) / to.height;
@@ -54,16 +53,42 @@ std::shared_ptr<const Chain> chainOf(const Image& image) {
                     const float wy = std::min(y1, float(v + 1)) - std::max(y0, float(v));
                     for (int u = int(x0); u < std::min(from->width, int(std::ceil(x1))); ++u) {
                         const float w = wy * (std::min(x1, float(u + 1)) - std::max(x0, float(u)));
-                        const uint8_t* q = &from->px[(size_t(v) * from->width + u) * 4];
-                        for (int c = 0; c < 4; ++c) sum[c] += w * q[c];
+                        const Texel* q = &above[(size_t(v) * from->width + u) * 4];
+                        for (int c = 0; c < 4; ++c) sum[c] += w * number(q[c]);
                         total += w;
                     }
                 }
-                for (int c = 0; c < 4; ++c) to.px[(size_t(y) * to.width + x) * 4 + c] = uint8_t(sum[c] / total + 0.5f);
+                for (int c = 0; c < 4; ++c) put(px[(size_t(y) * to.width + x) * 4 + c], sum[c] / total);
             }
         }
-        chain->levels.push_back(std::move(to));
-        from = &chain->levels.back();
+        levels.push_back(std::move(to));
+        from = &levels.back();
+    }
+}
+
+std::shared_ptr<const Chain> chainOf(const Image& image) {
+    static std::mutex mutex;
+    static std::list<std::pair<uint64_t, std::shared_ptr<const Chain>>> recent;
+    std::lock_guard<std::mutex> lock(mutex);
+    for (auto it = recent.begin(); it != recent.end(); ++it) {
+        if (it->first != image.id()) continue;
+        recent.splice(recent.begin(), recent, it);
+        return recent.front().second;
+    }
+    auto chain = std::make_shared<Chain>();
+    Chain::Level base{image.width(), image.height(), {}, {}};
+    const size_t numbers = size_t(base.width) * base.height * 4;
+    if (image.halves()) {
+        base.halves.assign(image.halves(), image.halves() + numbers);
+        shrink<uint16_t>(base, chain->levels);
+    } else {
+        base.px.assign(image.pixels(), image.pixels() + numbers);
+        if (!image.premultiplied()) {
+            for (size_t k = 0; k < base.px.size(); k += 4) {
+                for (int c = 0; c < 3; ++c) base.px[k + c] = uint8_t((base.px[k + c] * base.px[k + 3] + 127) / 255);
+            }
+        }
+        shrink<uint8_t>(base, chain->levels);
     }
     recent.emplace_front(image.id(), chain);
     if (recent.size() > 16) recent.pop_back();
@@ -87,7 +112,7 @@ float tiled(Tile tile, float t) {
     return t;
 }
 
-Shading::Shading(const Fill& fill) : fill_(fill) {
+Shading::Shading(const Fill& fill, PixelFormat format) : fill_(fill) {
     color_ = premultiplied(fill.color);
     const Shader* s = fill.shader.get();
     if (!s) return;
@@ -100,12 +125,15 @@ Shading::Shading(const Fill& fill) : fill_(fill) {
         return;
     }
     const Image& image = *s->image;
-    if (!image.pixels()) {
+    halves_ = image.halves();
+    if (!halves_ && !image.pixels()) {
         flat_ = true;
         color_ = {};
         return;
     }
-    pixels_ = image.pixels();
+    if (!halves_) pixels_ = image.pixels();
+    change_ = {image.format(), format};
+    changed_ = change_.needed();
     width_ = image.width();
     height_ = image.height();
     premultiplied_ = image.premultiplied();
@@ -117,7 +145,8 @@ Shading::Shading(const Fill& fill) : fill_(fill) {
             auto chain = chainOf(image);
             if (!chain->levels.empty()) {
                 const Chain::Level& l = chain->levels[std::min(size_t(level) - 1, chain->levels.size() - 1)];
-                pixels_ = l.px.data();
+                if (halves_) halves_ = l.halves.data();
+                else pixels_ = l.px.data();
                 kx_ = float(l.width) / width_;
                 ky_ = float(l.height) / height_;
                 width_ = l.width;
@@ -150,6 +179,7 @@ Px read(const uint8_t* q, bool premultiplied) {
     const Px p{q[0] * k, q[1] * k, q[2] * k, q[3] * k};
     return premultiplied ? p : Px{p.r * p.a, p.g * p.a, p.b * p.a, p.a};
 }
+Px read(const uint16_t* q, bool) { return {fromHalf(q[0]), fromHalf(q[1]), fromHalf(q[2]), fromHalf(q[3])}; }
 
 } // namespace
 
@@ -174,11 +204,12 @@ Px Shading::texel(int x, int y) const {
     x = place(s.tileX, x, width_);
     y = place(s.tileY, y, height_);
     if (x < 0 || y < 0) return {};
-    return read(pixels_ + (size_t(y) * width_ + x) * 4, premultiplied_);
+    const size_t at = (size_t(y) * width_ + x) * 4;
+    return halves_ ? read(halves_ + at, true) : read(pixels_ + at, premultiplied_);
 }
 
 const uint8_t* Shading::bytes(int x, int y, int n) const {
-    if (flat_ || !pixels_ || !premultiplied_ || fill_.color.a != 1 || kx_ != 1 || ky_ != 1) return nullptr;
+    if (flat_ || !pixels_ || changed_ || !premultiplied_ || fill_.color.a != 1 || kx_ != 1 || ky_ != 1) return nullptr;
     const Shader& s = *fill_.shader;
     const Matrix& m = fill_.toShader;
     if (!m.isTranslate() || s.sampling.filter == Sampling::Filter::Cubic) return nullptr;
@@ -193,7 +224,7 @@ const uint8_t* Shading::bytes(int x, int y, int n) const {
 
 // An image whose rows lie along the drawing's: which two of its rows, and how
 // much of each, is the same for all of them, and most of their columns are inside.
-void Shading::along(int x, int y, int n, Px* out) const {
+template <typename Texel> void Shading::along(const Texel* pixels, int x, int y, int n, Px* out) const {
     const Shader& s = *fill_.shader;
     const Matrix& m = fill_.toShader;
     const bool nearest = s.sampling.filter == Sampling::Filter::Nearest;
@@ -201,14 +232,14 @@ void Shading::along(int x, int y, int n, Px* out) const {
     const float v = m.map(Point{x + 0.5f, y + 0.5f}).y * ky_ - half;
     const auto [left, right] = ends(false);
     const auto [top, bottom] = ends(true);
-    auto rowAt = [&, top = top, bottom = bottom](int at) -> const uint8_t* {
+    auto rowAt = [&, top = top, bottom = bottom](int at) -> const Texel* {
         const int k = place(s.tileY, std::clamp(at, top, bottom), height_);
-        return k < 0 ? nullptr : pixels_ + size_t(k) * width_ * 4;
+        return k < 0 ? nullptr : pixels + size_t(k) * width_ * 4;
     };
     const int y0 = int(std::floor(v));
     const float fy = nearest ? 0 : v - y0;
-    const uint8_t* const upper = rowAt(y0);
-    const uint8_t* const lower = fy > 0 ? rowAt(y0 + 1) : nullptr;
+    const Texel* const upper = rowAt(y0);
+    const Texel* const lower = fy > 0 ? rowAt(y0 + 1) : nullptr;
     const int first = std::max(left, 0), last = std::min(right, width_ - 1);   // read without a rule
     for (int k = 0; k < n; ++k) {
         const float u = m.map(Point{x + k + 0.5f, y + 0.5f}).x * kx_ - half;
@@ -219,7 +250,7 @@ void Shading::along(int x, int y, int n, Px* out) const {
             c0 = place(s.tileX, std::clamp(c0, left, right), width_);
             c1 = place(s.tileX, std::clamp(c1, left, right), width_);
         }
-        auto across = [&](const uint8_t* row) {
+        auto across = [&](const Texel* row) {
             if (!row) return Px{};
             const Px p = c0 < 0 ? Px{} : read(row + size_t(c0) * 4, premultiplied_);
             return fx > 0 ? mix(p, c1 < 0 ? Px{} : read(row + size_t(c1) * 4, premultiplied_), fx) : p;
@@ -253,6 +284,7 @@ Px Shading::sample(Point p) const {
     for (int j = 0; j < 4; ++j)
         for (int i = 0; i < 4; ++i) out = out + texel(x - 1 + i, y - 1 + j) * (wx[i] * wy[j]);
     out.a = std::clamp(out.a, 0.0f, 1.0f);
+    if (halves_) return out;
     return {std::clamp(out.r, 0.0f, out.a), std::clamp(out.g, 0.0f, out.a), std::clamp(out.b, 0.0f, out.a), out.a};
 }
 
@@ -314,11 +346,18 @@ void Shading::row(int x, int y, int n, Px* out) const {
         std::fill(out, out + n, color_);
         return;
     }
+    unconverted(x, y, n, out);
+    if (changed_)
+        for (int k = 0; k < n; ++k) out[k] = converted(change_, out[k]);
+}
+
+void Shading::unconverted(int x, int y, int n, Px* out) const {
     const Matrix& m = fill_.toShader;
     const float alpha = fill_.color.a;
-    if (pixels_ && m.b == 0 && !m.perspective() && fill_.shader->sampling.filter != Sampling::Filter::Cubic) {
+    if ((pixels_ || halves_) && m.b == 0 && !m.perspective() && fill_.shader->sampling.filter != Sampling::Filter::Cubic) {
         const Point p = m.map(Point{x + 0.5f, y + 0.5f}), q = m.map(Point{x + n - 0.5f, y + 0.5f});
-        if (std::fabs(p.x) < 1e8f && std::fabs(q.x) < 1e8f && std::fabs(p.y) < 1e8f) return along(x, y, n, out);
+        if (std::fabs(p.x) < 1e8f && std::fabs(q.x) < 1e8f && std::fabs(p.y) < 1e8f)
+            return halves_ ? along(halves_, x, y, n, out) : along(pixels_, x, y, n, out);
     }
     for (int k = 0; k < n; ++k) {
         const Px p = at(m.map(Point{x + k + 0.5f, y + 0.5f}));

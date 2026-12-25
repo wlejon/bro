@@ -8,6 +8,7 @@
 
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace bro::dom { class Element; }
 
@@ -44,6 +45,12 @@ public:
         return asked ? asked : visible_ ? highlighted() : nullptr;
     }
 
+    // Containers whose layout the client asked to see over the page, of one
+    // kind ("grid", "flex"): these in place of those before.
+    void setLayoutOverlays(const std::string& kind, const std::vector<dom::Element*>& containers);
+    // The ones there still are, of every kind.
+    std::vector<dom::Element*> layoutOverlays() const;
+
     // Open or close it (View > Inspector); the app's content area resizes.
     void toggle();
     void setDock(InspectorDock dock);
@@ -74,6 +81,7 @@ private:
     dom::ElementHandle selected_;
     dom::ElementHandle pickerHover_;
     dom::ElementHandle highlight_;
+    std::unordered_map<std::string, std::vector<dom::ElementHandle>> layoutOverlays_;
     std::unordered_map<int, dom::ElementHandle> nodes_;
     int nextId_ = 0;
 };

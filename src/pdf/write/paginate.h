@@ -59,6 +59,23 @@ struct Flow {
         std::string name;
     };
 
+    struct Float {           // a figure that may stand at an edge of a page (page_floats.h)
+        enum class Edge : uint8_t {
+            Place,           // where it stands, and at the top of the next page if there is no room
+            Top,             // of the page it stands on, if it is mentioned before that, or of the next
+            Bottom,
+        };
+        Edge edge = Edge::Place;
+        Span box;            // the border box
+        Span gone;           // what the column is without when it is elsewhere: the box, and the space there for it alone
+        float mention = 0;   // where the first link to it is, or it itself
+        const dom::Element* element = nullptr;
+    };
+    struct Mention {         // a link to something in the document
+        std::string id;
+        float top = 0;
+    };
+
     std::vector<Span> lines;      // of text, and pictures: not to be cut
     std::vector<Span> pictures;   // of those, the ones that can be made smaller
     std::vector<Span> kept;       // better not cut
@@ -68,6 +85,8 @@ struct Flow {
     std::vector<Name> names;      // at least one, the first from the top
     std::vector<Set> sets;        // in document order
     std::vector<Note> notes;      // likewise
+    std::vector<Float> floats;    // likewise
+    std::vector<Mention> mentions;
     std::map<const dom::Element*, std::string> labels;   // what bookmark-label says, where it is set
     float bottom = 0;             // where the last thing shown ends
     bool leftFirst = false;       // read from the right: the first page is a left one
@@ -125,6 +144,7 @@ struct Piece {
     float from = 0, to = 0, at = 0;
     float scale = 1;         // of a picture too tall for any page
     bool repeated = false;   // a table's head or foot again, on a page the table goes on over
+    const dom::Element* figure = nullptr;   // a figure away from its place in the text
 };
 
 /// What a name stands for on a page: as the page begins, first and last set on it.
@@ -148,8 +168,9 @@ struct Sheet {
     PageKind kind;
     PageStyle style;
     float scale = 1;         // from the column's px to the page's
-    std::vector<Piece> pieces;
-    float from = 0, to = -1e30f;   // of the column, but for repeated parts; none on a blank one
+    std::vector<Piece> pieces;     // the text's in order, then the figures away from their places
+    float above = 0;               // how high the figures above the text are
+    float from = 0, to = -1e30f;   // of the column, but for repeated parts and those figures; none on a blank one
 
     struct Note {
         const dom::Element* element = nullptr;

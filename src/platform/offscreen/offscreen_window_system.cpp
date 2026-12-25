@@ -1,9 +1,10 @@
 // The offscreen window system: windows that exist in this process alone.
 // Every headless run uses it, so a page sees the same window, display and
 // keyboard on any machine: one 1920x1080 display at 60 Hz, a scale of 1 and
-// US-QWERTY. Style, limits and state are kept and read back; nothing is
-// shown, focused or sent input. The services with no window behind them (the
-// clipboard when asked for, power, URLs) are the native window system's.
+// US-QWERTY, or the layout a test gives it. Style, limits and state are kept
+// and read back; nothing is shown, focused or sent input. The services with no
+// window behind them (the clipboard when asked for, power, URLs) are the
+// native window system's.
 //
 // A window can have a Vulkan surface where the driver has
 // VK_EXT_headless_surface, and the event loop waits and wakes, so a windowed
@@ -22,6 +23,8 @@
 #include <condition_variable>
 #include <cstring>
 #include <mutex>
+#include <optional>
+#include <utility>
 
 extern "C" VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const char*);
 
@@ -177,12 +180,38 @@ public:
     }
 };
 
-class UsKeyboard final : public Keyboard {
+KeyLayout g_layout;  // setOffscreenKeyLayout
+
+class OffscreenKeyboard final : public Keyboard {
 public:
     KeyMods modState() override { return kmod::None; }
-    Keycode eventKeycode(Scancode s) override { return defaultKeyFromScancode(s); }
-    Keycode layoutKeycode(Scancode s, KeyMods mods) override { return defaultKeyFromScancode(s, mods); }
-    Scancode scancodeFromKey(Keycode key, KeyMods* mods) override { return defaultScancodeFromKey(key, mods); }
+    Keycode eventKeycode(Scancode s) override { return layoutKeycode(s, kmod::None); }
+    Keycode layoutKeycode(Scancode s, KeyMods mods) override {
+        const auto key = g_layout.find(s);
+        if (key == g_layout.end()) return defaultKeyFromScancode(s, mods);
+        return keycodeOfTyped(s, mods, at(key->second, mods).character,
+                              at(key->second, static_cast<KeyMods>(mods | kmod::LShift)).character);
+    }
+    std::optional<TypedKey> typedKey(Scancode s, KeyMods mods) override {
+        const auto key = g_layout.find(s);
+        if (key == g_layout.end()) return std::nullopt;
+        const TypedKey typed = at(key->second, mods);
+        return typed.character ? std::optional(typed) : std::nullopt;
+    }
+    Scancode scancodeFromKey(Keycode key, KeyMods* mods) override {
+        return g_layout.empty() ? defaultScancodeFromKey(key, mods) : findKeyInLayout(*this, key, mods);
+    }
+
+private:
+    static TypedKey at(const std::array<TypedKey, 4>& key, KeyMods mods) {
+        // Caps Lock is Shift for a letter: a key whose two characters are the
+        // two cases of one.
+        const uint32_t small = key[0].character, capital = key[1].character;
+        const bool letter = capital + 0x20 == small && ((small >= 'a' && small <= 'z') || small >= 0xE0);
+        const bool shift = ((mods & kmod::Shift) != 0) != (letter && (mods & kmod::Caps));
+        if ((mods & kmod::Mode) && key[shift ? 3 : 2].character) return key[shift ? 3 : 2];
+        return key[shift ? 1 : 0];
+    }
 };
 
 class OffscreenWindowSystem final : public WindowSystem {
@@ -206,10 +235,12 @@ public:
 
 private:
     OffscreenDisplays m_displays;
-    UsKeyboard m_keyboard;
+    OffscreenKeyboard m_keyboard;
 };
 
 }  // namespace
+
+void setOffscreenKeyLayout(KeyLayout layout) { g_layout = std::move(layout); }
 
 WindowSystem& offscreenWindowSystem() {
     static OffscreenWindowSystem s;

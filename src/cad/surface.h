@@ -63,6 +63,12 @@ int same(const Surface& a, const Surface& b);
 /// Moves a point the least way onto all of the surfaces; the furthest it is from
 /// one of them when done.
 double settle(const std::vector<const Surface*>& on, V3& p);
+/// The same, not moving along surfaces that touch there: a direction that the
+/// normals speak of less than `cut` of what they speak of most is left alone.
+double settle(const std::vector<const Surface*>& on, V3& p, double cut);
+/// The cut for surfaces that are taken to touch where their normals are less than
+/// kTouch radians apart.
+inline constexpr double kTouch = 0.0142, kTouchCut = 5e-5;
 
 enum class CurveKind : uint8_t { Line, Circle, Ellipse, Nurbs, Meeting, Broken };
 

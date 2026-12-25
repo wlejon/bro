@@ -1,5 +1,6 @@
 #include "gfx/canvas.h"
 
+#include "gfx/color_fills.h"
 #include "util/parallel.h"
 
 namespace bro::gfx {
@@ -79,9 +80,10 @@ bool erases(Blend b) {
     }
 }
 
-Canvas::Canvas(DisplayList& list, int width, int height) : list_(list) {
+Canvas::Canvas(DisplayList& list, int width, int height, PixelFormat format) : list_(list) {
     list.width = width;
     list.height = height;
+    list.format = format;
     now_.clip.bounds = {0, 0, std::max(width, 0), std::max(height, 0)};
 }
 
@@ -99,6 +101,10 @@ void Canvas::restoreToCount(int count) {
 int Canvas::saveLayer(const Layer& layer) {
     const int count = save();
     Open open{list_.ops.size(), layer, base_, {}, {}};
+    if (!list_.format.plain()) {
+        open.how.filter = inFormat(layer.filter, list_.format);
+        open.how.backdrop = inFormat(layer.backdrop, list_.format);
+    }
     stack_.back().layer = static_cast<int>(layers_.size());
     const Matrix device = toPixels();
     open.space = device;
@@ -128,7 +134,7 @@ int Canvas::saveLayer(const Layer& layer) {
     Op op;
     op.shape = Op::Shape::BeginLayer;
     op.bounds = bounds;
-    op.filter = layer.backdrop;
+    op.filter = open.how.backdrop;
     op.space = open.space;
     list_.ops.push_back(std::move(op));
     layers_.push_back(std::move(open));
@@ -327,7 +333,11 @@ void settle(const DisplayList& list) {
 // ---- Shapes ------------------------------------------------------------------
 
 uint32_t Canvas::fillIndex(const Paint& p, const Matrix& toPixels) {
-    if (!p.shader) {
+    if (!list_.format.plain()) {
+        const Color c = inFormat(p.color, list_.format);
+        if (!p.shader) list_.fills.push_back({c, nullptr, {}});
+        else list_.fills.push_back({c, inFormat(p.shader, list_.format), (toPixels * p.shader->local).inverse()});
+    } else if (!p.shader) {
         if (!list_.fills.empty() && !list_.fills.back().shader && list_.fills.back().color == p.color) {
             return static_cast<uint32_t>(list_.fills.size() - 1);
         }
