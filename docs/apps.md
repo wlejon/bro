@@ -765,6 +765,12 @@ inserted by script runs: an inline one at once, inside the call that
 connected it, one with a `src` on a later task, then `load` or `error`;
 innerHTML's scripts never run, `createContextualFragment`'s do, and an
 inserted module script does not run.
+What a classic script declares with `let`, `const` and `class` at its top
+level is found by name from every other script of the page, inline handlers,
+modules, `new Function` and an indirect `eval`, though not on `window`. A
+script that declares such a name again throws a SyntaxError before any of it
+runs. A `const` or a class read from another script costs what a global does;
+a `let` costs a call, so a loop in one script is best kept off another's.
 `document.currentScript` is the classic script running (null in a module
 script and after the scripts), and a script's `src` reads as an absolute
 URL. `<base href>` is the base of the page's relative URLs (and
