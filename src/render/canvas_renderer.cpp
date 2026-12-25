@@ -34,6 +34,19 @@ gfx::Paint stroked(Color c, float width, bool smooth = true) {
     return p;
 }
 
+// What is thinner than a pixel once it is scaled is one pixel wide, and as
+// strong as it is thin: by the middle of pixels alone it would be there or not
+// as its place has it. Along one axis: from `at`, `size` long, drawn at
+// `scale` and moved by `shift`.
+void wholePixel(float& at, float& size, float scale, float shift, float& strength) {
+    const float pixels = size * std::fabs(scale);
+    if (!(pixels > 0.0f && pixels < 0.999f)) return;
+    const float middle = std::floor((at + size / 2) * scale + shift) + 0.5f;
+    size = 1.0f / std::fabs(scale);
+    at = (middle - shift) / scale - size / 2;
+    strength *= pixels;
+}
+
 // A blur radius of CSS's is two of a Gaussian's deviations.
 gfx::Paint blurred(Color c, float blur) {
     gfx::Paint p = filled(c);
@@ -70,7 +83,15 @@ void CanvasRenderer::drawRoundRect(float x, float y, float w, float h, float rx,
 }
 
 void CanvasRenderer::fillRect(float x, float y, float w, float h, Color color) {
-    if (canvas_) canvas_->drawRect(gfx::Rect::xywh(x, y, w, h), filled(color, false));
+    if (!canvas_) return;
+    gfx::Paint paint = filled(color, false);
+    if (const gfx::Matrix& m = canvas_->matrix(); m.isScaleTranslate()) {
+        float strength = 1.0f;
+        wholePixel(x, w, m.a, m.e, strength);
+        wholePixel(y, h, m.d, m.f, strength);
+        paint.color.a *= strength;
+    }
+    canvas_->drawRect(gfx::Rect::xywh(x, y, w, h), paint);
 }
 
 void CanvasRenderer::fillRoundRect(float x, float y, float w, float h, float rx, float ry, Color color) {
