@@ -719,7 +719,11 @@ void Engine::flushLayoutForRead(dom::Document* doc) {
 
     const double tForced = util::currentTimeMs();
     util::FramePhaseScope phase(util::FramePhase::Style);
-    if (doc->isStructureDirty()) impl_->ensureReplacedElements(doc->documentElement());
+    if (doc->isStructureDirty()) {
+        impl_->ensureReplacedElements(doc->documentElement());
+        // The pass below leaves the document clean: a frame put in since is told of now.
+        impl_->iframes_->markStructureChanged();
+    }
 
     dom::Element* previousHover = impl_->input_.hoveredElement.get();
     layout::ElementRefAdapter::setHoveredElement(hovered);
