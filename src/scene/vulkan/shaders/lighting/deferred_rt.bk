@@ -181,7 +181,9 @@ fn surface_at(px: vec2<i32>, flags: u32) -> gbuffer::Surface {
     }
     var out_c = vec4<f32>(0.0);
     if (flags & gbuffer::FINAL) != 0u {
+        // (It covers its pixel: deferred.bk, final_lit.)
         out_c = g0_map.fetch(px, 0);
+        out_c.w = select(out_c.w > 0.0, 1.0, 0.0);
     } else {
         let s = surface_at(px, flags);
         let pos = gbuffer::position(fc, d);
@@ -282,6 +284,7 @@ fn unlikeness(na: vec3<f32>, nb: vec3<f32>, ca: vec4<f32>, cb: vec4<f32>, da: f3
             c = done[lead[i]];
         } else if (flags[i] & gbuffer::FINAL) != 0u {
             c = g0_ms.fetch(px, i);
+            c.w = select(c.w > 0.0, 1.0, 0.0);
         } else {
             let s = gbuffer::decode(g0_ms.fetch(px, i), colors[i], g2_ms.fetch(px, i), g3_ms.fetch(px, i),
                                     g4_ms.fetch(px, i), flags[i]);
