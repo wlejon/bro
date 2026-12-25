@@ -8,6 +8,7 @@
 #include "util/log.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace bro::webgl::vk {
 
@@ -69,7 +70,56 @@ void WebGLVkContext::deleteFramebuffer(WebGLFramebuffer fb) {
     framebufferChanged(fb.id);
     if (drawFboId_ == fb.id) drawFboId_ = 0;
     if (readFboId_ == fb.id) readFboId_ = 0;
+    const VkFramebufferResource gone = framebuffers_[fb.id];
     framebuffers_.erase(fb.id);
+    for (const VkFboAttachment& c : gone.color) releaseUnnamed(c);
+    releaseUnnamed(gone.depth);
+    releaseUnnamed(gone.stencil);
+}
+
+namespace {
+
+template <typename Fbo, typename Fn>
+void eachAttachment(Fbo& fbo, Fn fn) {
+    for (auto& c : fbo.color) fn(c);
+    fn(fbo.depth);
+    fn(fbo.stencil);
+}
+
+} // namespace
+
+bool WebGLVkContext::detachDeleted(VkFboAttachment::Kind kind, GLuint id) {
+    bool named = false;
+    for (auto& [fboId, fbo] : framebuffers_) {
+        const bool bound = fboId == drawFboId_ || fboId == readFboId_;
+        eachAttachment(fbo, [&, fboId = fboId](VkFboAttachment& att) {
+            if (att.kind != kind || att.id != id) return;
+            if (!bound) {
+                named = true;
+                return;
+            }
+            framebufferChanged(fboId);
+            att = {};
+        });
+    }
+    return named;
+}
+
+void WebGLVkContext::releaseUnnamed(const VkFboAttachment& att) {
+    if (att.kind == VkFboAttachment::Kind::None) return;
+    const bool texture = att.kind == VkFboAttachment::Kind::Texture;
+    const auto t = texture ? textures_.find(att.id) : textures_.end();
+    const auto r = texture ? renderbuffers_.end() : renderbuffers_.find(att.id);
+    if (!(t != textures_.end() && t->second.deleted) && !(r != renderbuffers_.end() && r->second.storage.deleted)) return;
+    for (auto& [fboId, fbo] : framebuffers_) {
+        bool named = false;
+        eachAttachment(fbo, [&](const VkFboAttachment& a) { named |= a.kind == att.kind && a.id == att.id; });
+        if (named) return;
+    }
+    endRendering();
+    releaseTexture(texture ? t->second : r->second.storage);
+    if (texture) textures_.erase(t);
+    else renderbuffers_.erase(r);
 }
 
 void WebGLVkContext::bindFramebuffer(GLenum target, WebGLFramebuffer fb) {
@@ -118,17 +168,15 @@ void WebGLVkContext::setAttachment(GLenum target, GLenum attachment, const VkFbo
     if (isColorAttachment(attachment)) {
         if (fbo->color[attachment - GL_COLOR_ATTACHMENT0] == att) return;
         framebufferChanged(id);
-        fbo->color[attachment - GL_COLOR_ATTACHMENT0] = att;
-    } else if (attachment == GL_DEPTH_ATTACHMENT) {
+        releaseUnnamed(std::exchange(fbo->color[attachment - GL_COLOR_ATTACHMENT0], att));
+    } else if (attachment == GL_DEPTH_ATTACHMENT || attachment == GL_STENCIL_ATTACHMENT ||
+               attachment == GL_DEPTH_STENCIL_ATTACHMENT) {
         framebufferChanged(id);
-        fbo->depth = att;
-    } else if (attachment == GL_STENCIL_ATTACHMENT) {
-        framebufferChanged(id);
-        fbo->stencil = att;
-    } else if (attachment == GL_DEPTH_STENCIL_ATTACHMENT) {
-        framebufferChanged(id);
-        fbo->depth = att;
-        fbo->stencil = att;
+        const VkFboAttachment depth = fbo->depth, stencil = fbo->stencil;
+        if (attachment != GL_STENCIL_ATTACHMENT) fbo->depth = att;
+        if (attachment != GL_DEPTH_ATTACHMENT) fbo->stencil = att;
+        releaseUnnamed(depth);
+        releaseUnnamed(stencil);
     } else {
         setSyntheticError(attachment > GL_COLOR_ATTACHMENT0 && attachment <= 0x8CEF ? GL_INVALID_OPERATION
                                                                                      : GL_INVALID_ENUM);
@@ -140,7 +188,7 @@ void WebGLVkContext::framebufferTexture2D(GLenum target, GLenum attachment, GLen
     VkFboAttachment att;
     if (tex.id != 0) {
         auto it = textures_.find(tex.id);
-        if (it == textures_.end()) {
+        if (it == textures_.end() || it->second.deleted) {
             setSyntheticError(GL_INVALID_OPERATION);
             return;
         }
@@ -171,7 +219,7 @@ void WebGLVkContext::framebufferTextureLayer(GLenum target, GLenum attachment, W
     VkFboAttachment att;
     if (tex.id != 0) {
         auto it = textures_.find(tex.id);
-        if (it == textures_.end()) {
+        if (it == textures_.end() || it->second.deleted) {
             setSyntheticError(GL_INVALID_OPERATION);
             return;
         }
@@ -199,7 +247,8 @@ void WebGLVkContext::framebufferRenderbuffer(GLenum target, GLenum attachment, G
     }
     VkFboAttachment att;
     if (rbo.id != 0) {
-        if (renderbuffers_.find(rbo.id) == renderbuffers_.end()) {
+        const auto it = renderbuffers_.find(rbo.id);
+        if (it == renderbuffers_.end() || it->second.storage.deleted) {
             setSyntheticError(GL_INVALID_OPERATION);
             return;
         }
@@ -227,7 +276,7 @@ WebGLVkContext::Surface WebGLVkContext::attachmentSurface(const VkFboAttachment&
     if (att.kind == VkFboAttachment::Kind::Texture) {
         // A defined level (and face) of the texture; a 3D texture's slice
         // is a 2D view of the level, with `z` for copies.
-        if (att.level >= tex->levels.size() || att.level >= tex->mipLevels) return s;
+        if (att.level >= tex->levels.size() || !homeLevel(*tex, att.level) || att.level >= tex->mipLevels) return s;
         const TexLevel& lv = tex->levels[att.level];
         const bool cube = tex->target == kTextureCubeMap;
         if (!(lv.faces & (1u << (cube ? att.layer : 0))) || lv.format.format != tex->format ||
@@ -338,6 +387,7 @@ GLenum WebGLVkContext::framebufferStatus(GLuint id) {
 
     bool any = false;
     int samples = -1;
+    VkExtent2D size{};
     auto check = [&](const VkFboAttachment& att, VkImageAspectFlags needs) -> GLenum {
         if (att.kind == VkFboAttachment::Kind::None) return GL_FRAMEBUFFER_COMPLETE;
         const Surface s = attachmentSurface(att);
@@ -350,6 +400,10 @@ GLenum WebGLVkContext::framebufferStatus(GLuint id) {
             return GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
         if (samples >= 0 && samples != static_cast<int>(s.samples)) return GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE;
         samples = static_cast<int>(s.samples);
+        // ES 2.0's attachments are all of one size.
+        if (webgl1() && any && (s.width != size.width || s.height != size.height))
+            return GL_FRAMEBUFFER_INCOMPLETE_DIMENSIONS;
+        size = {s.width, s.height};
         any = true;
         return GL_FRAMEBUFFER_COMPLETE;
     };
@@ -568,6 +622,10 @@ bool WebGLVkContext::getFramebufferAttachmentParameter(GLenum target, GLenum att
             return true;
         }
         if (att.kind == VkFboAttachment::Kind::None) {
+            if (webgl1()) {
+                setSyntheticError(GL_INVALID_ENUM);
+                return false;
+            }
             if (pname == kAttachmentObjectName) {
                 out.isNull = true;
                 return true;

@@ -179,7 +179,7 @@ bool readCanvasBitmap(CanvasState* cs, std::vector<uint8_t>& out, int& w, int& h
     w = h = 0;
     if (!cs || !cs->el) return false;
     if (cs->glCtx) {
-        if (!cs->glCtx->readCanvasPixels(out)) return false;
+        if (!cs->glCtx->readCanvasStraight(out)) return false;
         w = cs->glCtx->canvasWidth();
         h = cs->glCtx->canvasHeight();
         return w > 0 && h > 0;

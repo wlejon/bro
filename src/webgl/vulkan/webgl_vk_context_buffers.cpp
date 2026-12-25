@@ -3,6 +3,7 @@
 #include "util/log.h"
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 namespace bro::webgl::vk {
 
@@ -12,21 +13,22 @@ WebGLBuffer WebGLVkContext::createBuffer(GLuint id) {
 }
 
 void WebGLVkContext::deleteBuffer(WebGLBuffer buf) {
+    auto it = buf.id != 0 ? buffers_.find(buf.id) : buffers_.end();
+    if (it == buffers_.end() || it->second.deleted) return;
     bindingsChanged();  // uniform buffer bindings drop it
-    auto it = buffers_.find(buf.id);
-    if (it != buffers_.end()) {
-        releaseBuffer(it->second);
-        buffers_.erase(it);
-        ++bufferEraseSerial_;
-    }
-    if (buf.id == 0) return;
-    // The current vertex array lets go of it, as every binding does.
+    // The current vertex array and transform feedback object let go of it, as
+    // every binding does. Others keep it, and it is here while one does.
     for (VkVertexAttribute& a : currentVao_->attributes)
         if (a.bufferId == buf.id) {
-            a.bufferId = 0;
+            nameBuffer(a.bufferId, 0);
             ++currentVao_->version;
         }
-    if (currentVao_->elementArrayBufferId == buf.id) currentVao_->elementArrayBufferId = 0;
+    if (currentVao_->elementArrayBufferId == buf.id) nameBuffer(currentVao_->elementArrayBufferId, 0);
+    for (IndexedBuffer& b : feedbacks_[boundFeedback_].buffers)
+        if (b.buffer == buf.id) {
+            nameBuffer(b.buffer, 0);
+            b = IndexedBuffer{};
+        }
     if (boundArrayBuffer_ == buf.id) boundArrayBuffer_ = 0;
     if (boundElementArrayBuffer_ == buf.id) boundElementArrayBuffer_ = 0;
     if (boundPixelPackBuffer_ == buf.id) boundPixelPackBuffer_ = 0;
@@ -37,9 +39,48 @@ void WebGLVkContext::deleteBuffer(WebGLBuffer buf) {
     if (boundCopyReadBuffer_ == buf.id) boundCopyReadBuffer_ = 0;
     if (boundCopyWriteBuffer_ == buf.id) boundCopyWriteBuffer_ = 0;
     if (boundTransformFeedbackBuffer_ == buf.id) boundTransformFeedbackBuffer_ = 0;
-    for (auto& [id, f] : feedbacks_)
-        for (IndexedBuffer& b : f.buffers)
-            if (b.buffer == buf.id) b = IndexedBuffer{};
+    it->second.deleted = true;
+    if (it->second.names == 0) dropBuffer(buf.id);
+}
+
+void WebGLVkContext::dropBuffer(GLuint id) {
+    auto it = buffers_.find(id);
+    releaseBuffer(it->second);
+    buffers_.erase(it);
+    ++bufferEraseSerial_;
+}
+
+// `slot`, of a vertex array or a transform feedback object, names `id` now;
+// what it named goes if the page has deleted it and nothing else names it.
+void WebGLVkContext::nameBuffer(GLuint& slot, GLuint id) {
+    const GLuint old = std::exchange(slot, id);
+    if (old == id) return;
+    if (auto it = buffers_.find(id); id != 0 && it != buffers_.end()) ++it->second.names;
+    auto it = old != 0 ? buffers_.find(old) : buffers_.end();
+    if (it != buffers_.end() && --it->second.names == 0 && it->second.deleted) dropBuffer(old);
+}
+
+// WebGL 2 5.x: a buffer that is one of the bound transform feedback object's
+// and bound anywhere else as well is in nobody's use.
+bool WebGLVkContext::doubleBound(GLuint id) const {
+    const FeedbackObject* f = boundFeedbackObject();
+    const auto names = [id](const IndexedBuffer& b) { return b.buffer == id; };
+    if (id == 0 || !f || std::none_of(f->buffers.begin(), f->buffers.end(), names)) return false;
+    return id == boundArrayBuffer_ || id == boundElementArrayBuffer_ || id == boundPixelPackBuffer_ ||
+           id == boundPixelUnpackBuffer_ || id == boundUniformBuffer_ || id == boundCopyReadBuffer_ ||
+           id == boundCopyWriteBuffer_ ||
+           std::any_of(boundUniformBuffers_.begin(), boundUniformBuffers_.end(), names) ||
+           std::any_of(currentVao_->attributes.begin(), currentVao_->attributes.end(),
+                       [id](const VkVertexAttribute& a) { return a.bufferId == id; });
+}
+
+// The buffer at `target`, for a call that reads or writes it; 0 (with the
+// error) when there is none, or it is double bound.
+GLuint WebGLVkContext::usableBuffer(GLenum target) {
+    const GLuint id = getBoundBufferId(target);
+    if (id != 0 && !doubleBound(id)) return id;
+    setSyntheticError(GL_INVALID_OPERATION);
+    return 0;
 }
 
 namespace {
@@ -54,9 +95,10 @@ bool bufferTargetValid(GLenum target) {
     }
 }
 
-// The nine STREAM / STATIC / DYNAMIC x DRAW / READ / COPY hints.
-bool bufferUsageValid(GLenum usage) {
-    return usage >= GL_STREAM_DRAW && usage <= GL_DYNAMIC_COPY && (usage & 3) != 3;
+// The nine STREAM / STATIC / DYNAMIC x DRAW / READ / COPY hints; the DRAW ones
+// only for WebGL 1.
+bool bufferUsageValid(GLenum usage, bool webgl1) {
+    return usage >= GL_STREAM_DRAW && usage <= GL_DYNAMIC_COPY && (webgl1 ? (usage & 3) == 0 : (usage & 3) != 3);
 }
 
 } // namespace
@@ -102,7 +144,7 @@ int64_t WebGLVkContext::boundBufferSize(GLenum target) {
 
 GLboolean WebGLVkContext::isBuffer(WebGLBuffer buf) const {
     auto it = buf.id != 0 ? buffers_.find(buf.id) : buffers_.end();
-    return it != buffers_.end() && it->second.everBound ? GL_TRUE : GL_FALSE;
+    return it != buffers_.end() && it->second.everBound && !it->second.deleted ? GL_TRUE : GL_FALSE;
 }
 
 // A bind of `id`: 0, or a live buffer, which isBuffer answers for from now
@@ -111,7 +153,7 @@ GLboolean WebGLVkContext::isBuffer(WebGLBuffer buf) const {
 bool WebGLVkContext::markBufferBound(GLenum target, GLuint id) {
     if (id == 0) return true;
     auto it = buffers_.find(id);
-    if (it == buffers_.end()) {
+    if (it == buffers_.end() || it->second.deleted) {
         setSyntheticError(GL_INVALID_OPERATION);
         return false;
     }
@@ -140,7 +182,7 @@ bool WebGLVkContext::bindBuffer(GLenum target, WebGLBuffer buf) {
             break;
         case GL_ELEMENT_ARRAY_BUFFER:
             boundElementArrayBuffer_ = buf.id;
-            currentVao_->elementArrayBufferId = buf.id;
+            nameBuffer(currentVao_->elementArrayBufferId, buf.id);
             break;
         case GL_PIXEL_PACK_BUFFER:
             boundPixelPackBuffer_ = buf.id;
@@ -256,7 +298,7 @@ void WebGLVkContext::bufferDataTake(GLenum target, std::vector<uint8_t>& data, G
 
 void WebGLVkContext::bufferDataImpl(GLenum target, GLsizeiptr size, const void* data, std::vector<uint8_t>* take,
                                     GLenum usage) {
-    if (!bufferTargetValid(target) || !bufferUsageValid(usage)) {
+    if (!bufferTargetValid(target) || !bufferUsageValid(usage, webgl1())) {
         setSyntheticError(GL_INVALID_ENUM);
         return;
     }
@@ -264,11 +306,8 @@ void WebGLVkContext::bufferDataImpl(GLenum target, GLsizeiptr size, const void* 
         setSyntheticError(GL_INVALID_VALUE);
         return;
     }
-    GLuint bufId = getBoundBufferId(target);
-    if (bufId == 0) {
-        setSyntheticError(GL_INVALID_OPERATION);
-        return;
-    }
+    const GLuint bufId = usableBuffer(target);
+    if (bufId == 0) return;
 
     VkBufferResource& res = buffers_[bufId];
     bindingsChanged();  // a uniform block's range is checked against the size, and storage may be new
@@ -332,22 +371,19 @@ void WebGLVkContext::bufferSubDataTake(GLenum target, GLintptr offset, std::vect
 
 void WebGLVkContext::bufferSubDataImpl(GLenum target, GLintptr offset, GLsizeiptr size, const void* data,
                                        std::vector<uint8_t>* take) {
-    GLuint bufId = getBoundBufferId(target);
-    if (bufId == 0) {
-        setSyntheticError(GL_INVALID_OPERATION);
-        return;
-    }
+    const GLuint bufId = usableBuffer(target);
+    if (bufId == 0) return;
     if (offset < 0 || size < 0) {
         setSyntheticError(GL_INVALID_VALUE);
         return;
     }
     VkBufferResource& res = buffers_[bufId];
-    if (!res.isValid() || static_cast<uint64_t>(offset) > res.size ||
+    if (static_cast<uint64_t>(offset) > res.size ||
         static_cast<uint64_t>(size) > res.size - static_cast<uint64_t>(offset)) {
         setSyntheticError(GL_INVALID_VALUE);
         return;
     }
-    if (!data || size == 0) return;
+    if (!data || size == 0 || !res.isValid()) return;
     syncShadow(res);
 
     // Replacing every byte of an unmapped buffer, the caller's own bytes
@@ -361,11 +397,8 @@ void WebGLVkContext::bufferSubDataImpl(GLenum target, GLintptr offset, GLsizeipt
 }
 
 void WebGLVkContext::getBufferSubData(GLenum target, GLintptr srcByteOffset, void* dstData, GLsizeiptr length) {
-    GLuint bufId = getBoundBufferId(target);
-    if (bufId == 0) {
-        setSyntheticError(GL_INVALID_OPERATION);
-        return;
-    }
+    const GLuint bufId = usableBuffer(target);
+    if (bufId == 0) return;
     if (srcByteOffset < 0 || length < 0) {
         setSyntheticError(GL_INVALID_VALUE);
         return;
@@ -517,12 +550,9 @@ bool WebGLVkContext::syncShadow(VkBufferResource& res, VkDeviceSize begin, VkDev
 void WebGLVkContext::copyBufferSubData(GLenum readTarget, GLenum writeTarget,
                                        GLintptr readOffset, GLintptr writeOffset, GLsizeiptr size)
 {
-    GLuint readId = getBoundBufferId(readTarget);
-    GLuint writeId = getBoundBufferId(writeTarget);
-    if (readId == 0 || writeId == 0) {
-        setSyntheticError(GL_INVALID_OPERATION);
-        return;
-    }
+    const GLuint readId = usableBuffer(readTarget);
+    const GLuint writeId = readId != 0 ? usableBuffer(writeTarget) : 0;
+    if (writeId == 0) return;
     if (readOffset < 0 || writeOffset < 0 || size < 0) {
         setSyntheticError(GL_INVALID_VALUE);
         return;
@@ -556,11 +586,8 @@ void WebGLVkContext::copyBufferSubData(GLenum readTarget, GLenum writeTarget,
 }
 
 void* WebGLVkContext::mapBufferRange(GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield access) {
-    GLuint bufId = getBoundBufferId(target);
-    if (bufId == 0) {
-        setSyntheticError(GL_INVALID_OPERATION);
-        return nullptr;
-    }
+    const GLuint bufId = usableBuffer(target);
+    if (bufId == 0) return nullptr;
     constexpr GLbitfield allMask = GL_MAP_READ_BIT | GL_MAP_WRITE_BIT |
                                    GL_MAP_INVALIDATE_RANGE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT |
                                    GL_MAP_FLUSH_EXPLICIT_BIT | GL_MAP_UNSYNCHRONIZED_BIT;

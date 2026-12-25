@@ -80,6 +80,10 @@ size_t WebGLVkContext::readPixelsByteCount(GLsizei width, GLsizei height, GLenum
         setSyntheticError(GL_INVALID_VALUE);
         return 0;
     }
+    if (webgl1() && format != GL_RGBA && format != GL_RGB && format != GL_ALPHA) {
+        setSyntheticError(GL_INVALID_ENUM);
+        return 0;
+    }
     Surface src;
     if (!readColorSurface(src)) return 0;
     if (!src) {
@@ -180,7 +184,7 @@ void WebGLVkContext::readPixelsInto(GLint x, GLint y, GLsizei width, GLsizei hei
 void WebGLVkContext::readPixelsToPBO(GLint x, GLint y, GLsizei width, GLsizei height,
                                      GLenum format, GLenum type, GLintptr offset) {
     auto it = boundPixelPackBuffer_ != 0 ? buffers_.find(boundPixelPackBuffer_) : buffers_.end();
-    if (it == buffers_.end() || it->second.isMapped) {
+    if (it == buffers_.end() || it->second.isMapped || doubleBound(it->first)) {
         setSyntheticError(GL_INVALID_OPERATION);
         return;
     }

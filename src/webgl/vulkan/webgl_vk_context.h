@@ -185,6 +185,7 @@ public:
     GLint getShaderParameter(WebGLShader s, GLenum pname);
     std::string getShaderInfoLog(WebGLShader s);
     std::string getShaderSource(WebGLShader s);
+    std::string getCompiledSource(WebGLShader s);  // of what compiled last, empty if it did not
     GLboolean isShader(WebGLShader s) const;
 
     WebGLProgram createProgram(GLuint id);
@@ -301,6 +302,10 @@ public:
     void bindTexture(GLenum target, WebGLTexture tex);
     void activeTexture(GLenum texture);
     GLboolean isTexture(WebGLTexture tex) const;
+    /// Whether the object is here, one deleted that another object names too.
+    bool holdsBuffer(GLuint id) const { return buffers_.contains(id); }
+    bool holdsTexture(GLuint id) const { return textures_.contains(id); }
+    bool holdsRenderbuffer(GLuint id) const { return renderbuffers_.contains(id); }
     GLuint boundTexture(GLenum target) const;  // TEXTURE_BINDING_* of the active unit
     GLuint activeTextureUnit() const { return activeTextureUnit_; }
     void texParameteri(GLenum target, GLenum pname, GLint param);
@@ -318,14 +323,15 @@ public:
                        GLsizei height, GLsizei depth, GLenum format, GLenum type, const void* pixels, size_t size);
     /// An image decoded from a DOM source (img, canvas, video, ImageBitmap,
     /// ImageData): tightly packed RGBA8 rows, top row first, as client data
-    /// of RGBA / UNSIGNED_BYTE converted to `format` / `type`. width/height
-    /// < 0 take the source's own size.
-    void texImage2DSource(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height,
-                          GLenum format, GLenum type, const uint8_t* rgba, uint32_t srcWidth, uint32_t srcHeight,
-                          SourcePixelKind kind = SourcePixelKind::Image);
-    void texSubImage2DSource(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width,
-                             GLsizei height, GLenum format, GLenum type, const uint8_t* rgba, uint32_t srcWidth,
-                             uint32_t srcHeight, SourcePixelKind kind = SourcePixelKind::Image);
+    /// of RGBA / UNSIGNED_BYTE converted to `format` / `type`. For a 2D image
+    /// width/height < 0 take the source's own size; a 3D one's images are
+    /// under one another in the source.
+    void texImageSource(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height,
+                        GLsizei depth, bool is3D, GLenum format, GLenum type, const uint8_t* rgba,
+                        uint32_t srcWidth, uint32_t srcHeight, SourcePixelKind kind);
+    void texSubImageSource(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width,
+                           GLsizei height, GLsizei depth, bool is3D, GLenum format, GLenum type,
+                           const uint8_t* rgba, uint32_t srcWidth, uint32_t srcHeight, SourcePixelKind kind);
     void texImage2DFromPBO(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height,
                            GLint border, GLenum format, GLenum type, GLintptr offset);
     void texSubImage2DFromPBO(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width,
@@ -510,6 +516,10 @@ private:
     bool enableCompressedExtension(const std::string& name);
     bool markBufferBound(GLenum target, GLuint id);
     GLuint getBoundBufferId(GLenum target) const;
+    GLuint usableBuffer(GLenum target);
+    bool doubleBound(GLuint id) const;
+    void nameBuffer(GLuint& slot, GLuint id);
+    void dropBuffer(GLuint id);
     /// Bytes readPixels writes for a width x height rectangle of
     /// format/type under the PACK_* state, or 0 when the combination is not
     /// one WebGL2 lets this read buffer be read as (with the GL error set).
@@ -582,6 +592,13 @@ private:
     void transitionSurface(VkCommandBuffer cmd, const Surface& s, VkImageLayout layout);
     VkImageLayout surfaceLayout(const Surface& s) const;
     void setAttachment(GLenum target, GLenum attachment, const VkFboAttachment& att);
+    /// Off the bound framebuffers, as the object is deleted; whether another
+    /// framebuffer names it still, and so keeps it.
+    bool detachDeleted(VkFboAttachment::Kind kind, GLuint id);
+    /// `att` was replaced, or its framebuffer deleted: the object goes if it
+    /// was deleted and nothing names it now.
+    void releaseUnnamed(const VkFboAttachment& att);
+    bool webgl1() const { return caps_->version == "WebGL 1.0"; }
     /// End the open pass when framebuffer `id` is what it renders into.
     void framebufferChanged(GLuint id);
     /// A single-sample image a resolve lands in, destroyed once the GPU is done.
@@ -603,6 +620,7 @@ private:
     uint64_t feedbackEraseSerial_ = 1;
     VkBufferResource feedbackPlaceholder_;  // bound while a capturing program is not capturing
     bool feedbackCapturing() const;
+    bool feedbackConflicts(const VkProgramResource& prog) const;
     void feedbackWritesDone();
     bool bindFeedbackBuffer(GLuint index, GLuint buffer, GLintptr offset, GLsizeiptr size);
     bool prepareFeedback(GLenum mode, uint32_t count, uint32_t instances, DrawShape& shape);
@@ -635,6 +653,10 @@ private:
     GLuint activeTimerQuery_ = 0;
     bool timerQueriesEnabled_ = false;   // EXT_disjoint_timer_query_webgl2 was enabled
     bool parallelCompileEnabled_ = false;  // KHR_parallel_shader_compile was enabled
+    uint8_t shaderExtensions_ = 0;         // those of GLSL ES 1.00 that were enabled, a set of essl::Extension
+    bool floatColorEnabled_ = false;       // WEBGL_color_buffer_float or EXT_color_buffer_half_float was enabled
+    bool floatLinearEnabled_ = false;      // OES_texture_float_linear was enabled
+    bool halfFloatLinearEnabled_ = false;  // OES_texture_half_float_linear was enabled
     bool rendererInfoEnabled_ = false;     // WEBGL_debug_renderer_info was enabled
     bool depthClampExtEnabled_ = false;    // EXT_depth_clamp was enabled
     bool polygonModeExtEnabled_ = false;   // WEBGL_polygon_mode was enabled
@@ -694,14 +716,22 @@ private:
     bool defineLevel(VkTextureResource& tex, uint32_t level, uint32_t face, const TexFormat& tf, uint32_t width,
                      uint32_t height, uint32_t depth);
     /// Fresh storage: a mip chain of `levels` (0: full) whose level 0 is
-    /// width x height x depth, keeping the levels of the old image that are
-    /// the same size and format in the new one.
+    /// width x height x depth, with the levels that were defined.
     bool allocateTexture(VkTextureResource& tex, const TexFormat& tf, uint32_t width, uint32_t height,
                          uint32_t depth, uint32_t levels);
+    bool allocateChain(VkTextureResource& tex, uint32_t level, const TexFormat& tf, uint32_t width, uint32_t height,
+                       uint32_t depth);
+    /// Have `level` in the texture's image if it is a stray (VkTextureResource).
+    bool homeLevel(VkTextureResource& tex, uint32_t level);
+    void homeSampledLevels(const VkProgramResource& prog);  // the base levels a draw reads
+    size_t strayLevels_ = 0;                                // of all textures
     void texImage(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height,
-                  GLsizei depth, GLint border, const PixelSource& src, bool is3D);
+                  GLsizei depth, GLint border, PixelSource src, bool is3D);
     void texSubImage(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width,
-                     GLsizei height, GLsizei depth, const PixelSource& src, bool is3D);
+                     GLsizei height, GLsizei depth, PixelSource src, bool is3D);
+    void texStorage(GLenum target, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height,
+                    GLsizei depth, bool is3D);
+    bool domSource(PixelSource& src, GLsizei& width, GLsizei& height, bool is3D);
     bool pboSource(GLintptr offset, PixelSource& src);
     /// Unpack `src` into a region of one level (layers or 3D slices
     /// [z, z + depth)) through the command stream.

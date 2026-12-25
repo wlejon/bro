@@ -75,10 +75,11 @@ VkProgramResource* WebGLVkContext::drawProgram(const char* what) {
         setSyntheticError(GL_INVALID_OPERATION);
         return nullptr;
     }
-    if (samplerUnitConflict(prog)) {
+    if (samplerUnitConflict(prog) || feedbackConflicts(prog)) {
         setSyntheticError(GL_INVALID_OPERATION);
         return nullptr;
     }
+    if (strayLevels_ != 0) homeSampledLevels(prog);
     return &prog;
 }
 
@@ -475,6 +476,15 @@ bool WebGLVkContext::prepareDraw(GLenum mode, VkProgramResource& prog, DrawShape
     }
     beginRendering();
     if (!inRenderPass_) return false;
+    // WebGL: a color buffer the draw would write and the shader has no output
+    // for, which GL would fill with anything.
+    if (!rasterizerDiscardEnabled_ && (colorMask_[0] || colorMask_[1] || colorMask_[2] || colorMask_[3])) {
+        for (uint32_t i = 0; i < pass_.color.size(); ++i) {
+            if (!pass_.color[i] || (prog.iface.fragOutputs & (1u << i))) continue;
+            setSyntheticError(GL_INVALID_OPERATION);
+            return false;
+        }
+    }
     VkCommandBuffer cmd = commands();
 
     const VaoInputCache* inputs = bindVertexInputs(prog, shape, vbos, offsets);

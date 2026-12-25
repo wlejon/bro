@@ -69,6 +69,7 @@ bool WebGLVkContext::compressedFormatEnabled(GLenum internalformat) const {
 bool WebGLVkContext::writeCompressed(VkTextureResource& tex, uint32_t level, int32_t x, int32_t y, int32_t z,
                                      uint32_t width, uint32_t height, uint32_t depth, const void* data,
                                      size_t size) {
+    if (!homeLevel(tex, level)) return false;
     flushIfOverBudget();
     render::UploadSlice slice = stage(data, size, 16);
     if (!slice) return false;
@@ -107,9 +108,9 @@ void WebGLVkContext::compressedImage(GLenum target, GLint level, GLenum internal
         setSyntheticError(GL_INVALID_VALUE);
         return;
     }
-    // Block-compressed (S3TC, RGTC, BPTC) images are whole blocks, but for
-    // the small levels of a chain; no compressed format is 3D here.
-    auto blockFit = [&](uint32_t v) { return level == 0 ? v % 4 == 0 : v <= 2 || v % 4 == 0; };
+    // Block-compressed (S3TC, RGTC, BPTC) images are whole blocks at the level
+    // 0 this one is of; no compressed format is 3D here.
+    auto blockFit = [&](uint32_t v) { return (uint64_t{v} << level) % 4 == 0; };
     if (tex->immutable || target == GL_TEXTURE_3D || (isBC(tf.format) && (!blockFit(w) || !blockFit(h)))) {
         setSyntheticError(GL_INVALID_OPERATION);
         return;
@@ -240,8 +241,14 @@ void WebGLVkContext::compressedTexSubImageFromPBO(GLenum target, GLint level, GL
 // Pixels outside the read framebuffer are left alone.
 void WebGLVkContext::copyFromReadBuffer(VkTextureResource& tex, uint32_t level, uint32_t layer, int32_t xoffset,
                                         int32_t yoffset, GLint x, GLint y, GLsizei width, GLsizei height) {
+    // Both ways round: the read buffer may be a level of `tex` itself, and two
+    // that are of no one chain cannot be copied.
     Surface src;
-    if (!readColorSurface(src)) return;
+    if (!homeLevel(tex, level) || !readColorSurface(src)) return;
+    if (std::any_of(tex.strays.begin(), tex.strays.end(), [&](const auto& s) { return s.first == level; })) {
+        setSyntheticError(GL_INVALID_OPERATION);
+        return;
+    }
     const TexFormat& tf = tex.levels[level].format;
     if (!src || src.samples > VK_SAMPLE_COUNT_1_BIT || tf.compressed || tf.isDepthOrStencil()) {
         setSyntheticError(GL_INVALID_OPERATION);
@@ -345,13 +352,16 @@ void WebGLVkContext::copyTexImage2D(GLenum target, GLint level, GLenum internalf
     }
     Surface src;
     if (!readColorSurface(src)) return;
-    // An unsized format takes the read buffer's 8-bit fixed-point texels.
+    // An unsized format takes the read buffer's 8-bit fixed-point texels, in
+    // WebGL 1 its floats too.
+    const int red = formatBits(src.format).red;
+    const GLenum texels = webgl1() && src && !isFixedPoint(src.format) ? (red == 32 ? GL_FLOAT : GL_HALF_FLOAT) : GL_UNSIGNED_BYTE;
     TexFormat tf;
     GLenum error = GL_NO_ERROR;
     const bool unsized = internalformat == GL_RGBA || internalformat == GL_RGB || internalformat == GL_ALPHA ||
                          internalformat == GL_LUMINANCE || internalformat == GL_LUMINANCE_ALPHA;
     if (unsized ? !resolveTexFormat(context_.physicalDevice(), static_cast<GLint>(internalformat), internalformat,
-                                    GL_UNSIGNED_BYTE, tf, error)
+                                    texels, tf, error)
                 : !resolveSizedFormat(context_.physicalDevice(), internalformat, tf)) {
         setSyntheticError(GL_INVALID_ENUM);
         return;
@@ -439,12 +449,14 @@ void WebGLVkContext::generateMipmap(GLenum target) {
         setSyntheticError(GL_INVALID_OPERATION);
         return;
     }
+    if (!homeLevel(*tex, base)) return;
     const TexLevel b = tex->levels[base];
     const TexFormat tf = b.format;
     const bool renderable = !tf.sized || colorRenderableFormat(tf.internalformat) != VK_FORMAT_UNDEFINED;
     const VkFormatFeatureFlags needs = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT |
                                        VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
-    if (tf.compressed || tf.isDepthOrStencil() || tf.isInteger() || !renderable || !formatSupports(tf.format, needs)) {
+    if (tf.compressed || tf.isDepthOrStencil() || tf.isInteger() || !renderable || !formatSupports(tf.format, needs) ||
+        (webgl1() && isSrgb(tf.format))) {
         setSyntheticError(GL_INVALID_OPERATION);
         return;
     }

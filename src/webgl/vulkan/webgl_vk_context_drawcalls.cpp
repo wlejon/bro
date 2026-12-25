@@ -71,7 +71,7 @@ bool WebGLVkContext::indexRange(VkBufferResource& ibo, uintptr_t offset, uint32_
     const uint32_t restart = restartIndex(type);
     for (uint32_t i = 0; i < count; ++i) {
         const uint32_t v = readIndex(src, type, i);
-        if (v == restart) {
+        if (v == restart && !webgl1()) {  // (WebGL 1 has no restart: it is a vertex)
             r.restart = true;
             continue;
         }
@@ -155,7 +155,7 @@ void WebGLVkContext::drawElementsInstanced(GLenum mode, GLsizei count, GLenum ty
         setSyntheticError(GL_INVALID_ENUM);
         return;
     }
-    if (count < 0 || instanceCount < 0) {
+    if (count < 0 || instanceCount < 0 || static_cast<intptr_t>(offset) < 0) {
         setSyntheticError(GL_INVALID_VALUE);
         return;
     }
@@ -173,6 +173,7 @@ void WebGLVkContext::drawElementsInstanced(GLenum mode, GLsizei count, GLenum ty
         setSyntheticError(GL_INVALID_OPERATION);
         return;
     }
+    if (count == 0 || instanceCount == 0) return;
     VkBufferResource& ibo = *found;
     const uint64_t bufSize = static_cast<uint64_t>(ibo.shadowData.size());
     if (static_cast<uint64_t>(offset) > bufSize || static_cast<uint64_t>(count) > (bufSize - offset) / bytes) {
@@ -180,7 +181,6 @@ void WebGLVkContext::drawElementsInstanced(GLenum mode, GLsizei count, GLenum ty
         setSyntheticError(GL_INVALID_OPERATION);
         return;
     }
-    if (count == 0 || instanceCount == 0) return;
     flushIfOverBudget();
 
     const uint32_t n = static_cast<uint32_t>(count);
@@ -216,7 +216,7 @@ void WebGLVkContext::drawElementsInstanced(GLenum mode, GLsizei count, GLenum ty
     uint32_t segment = 0;
     while (segment < n) {
         uint32_t segEnd = segment;
-        while (segEnd < n && readIndex(src, type, segEnd) != restart) ++segEnd;
+        while (segEnd < n && (!range.restart || readIndex(src, type, segEnd) != restart)) ++segEnd;
         uint32_t len = segEnd - segment;
         if (unrestartable) len -= len % perPrimitive;
         const bool loop = mode == GL_LINE_LOOP && len >= 2;

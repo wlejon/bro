@@ -249,7 +249,7 @@ static bool canvasBitmapPixels(dom::Element* el, std::vector<uint8_t>& out, int&
         w = gl->canvasWidth();
         h = gl->canvasHeight();
         if (w <= 0 || h <= 0) return empty();
-        if (!gl->readCanvasPixels(out) || out.size() < static_cast<size_t>(w) * h * 4) {
+        if (!gl->readCanvasStraight(out) || out.size() < static_cast<size_t>(w) * h * 4) {
             err = "Canvas snapshot failed";
             return false;
         }

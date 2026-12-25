@@ -1,8 +1,12 @@
 #include "webgl/webgl2_context.h"
 #include "webgl/vulkan/webgl_vk_context.h"
 #include "webgl/vulkan/webgl_vk_caps.h"
+#include "gfx/paint.h"
 #include "render/vulkan_context.h"
 #include "webgl/client/webgl_thread.h"
+
+#include <atomic>
+#include <utility>
 
 namespace bro::webgl {
 
@@ -71,13 +75,22 @@ bool WebGL2RenderingContext::readCanvasPixels(std::vector<uint8_t>& out) {
     return client_.sync([&out](vk::WebGLVkContext& gl) { return gl.readCanvasPixels(out); });
 }
 
+bool WebGL2RenderingContext::readCanvasStraight(std::vector<uint8_t>& out) {
+    if (!readCanvasPixels(out)) return false;
+    if (attributes_.premultipliedAlpha) gfx::unpremultiply(out.data(), out.data(), out.size() / 4);
+    return true;
+}
+
 // WebGL 1.0 5.15.3 "lose the context": the backend and every object go now;
 // the lost event is the engine's to fire, at the canvas, after this turn.
 void WebGL2RenderingContext::loseContext() {
-    if (lost_) return;  // its INVALID_OPERATION is unobservable: getError answers NO_ERROR while lost
+    if (lost_) {
+        if (lostError_ == GL_NO_ERROR) lostError_ = GL_INVALID_OPERATION;
+        return;
+    }
     client_.detach();
     lost_ = true;
-    lostErrorPending_ = true;
+    lostError_ = 0x9242;  // CONTEXT_LOST_WEBGL
     restoreAllowed_ = true;
     pendingEvent_ = ContextEvent::Lost;
 }
@@ -89,7 +102,13 @@ void WebGL2RenderingContext::restoreContext() {
     }
     // Before the lost event has fired, or after it was not cancelled, there
     // is nothing to restore yet / at all.
-    if (restoreAllowed_ && pendingEvent_ == ContextEvent::None) pendingEvent_ = ContextEvent::Restored;
+    if (restoreAllowed_ && pendingEvent_ != ContextEvent::Lost) pendingEvent_ = ContextEvent::Restored;
+    else if (lostError_ == GL_NO_ERROR) lostError_ = GL_INVALID_OPERATION;
+}
+
+GLuint WebGL2RenderingContext::newObjectId() {
+    static std::atomic<GLuint> next{1};
+    return next.fetch_add(1, std::memory_order_relaxed);
 }
 
 WebGL2RenderingContext::ContextEvent WebGL2RenderingContext::takeContextEvent() {
@@ -100,15 +119,14 @@ WebGL2RenderingContext::ContextEvent WebGL2RenderingContext::takeContextEvent() 
         // default state; names continue, so no lost object's names a new one.
         client_.attach(width_, height_);
         lost_ = false;
-        lostErrorPending_ = false;
+        lostError_ = GL_NO_ERROR;
+        objectOwner_ = newObjectId();
     }
     return e;
 }
 
 GLenum WebGL2RenderingContext::takeLostError() {
-    const bool first = lostErrorPending_;
-    lostErrorPending_ = false;
-    return first ? 0x9242 /* CONTEXT_LOST_WEBGL */ : GL_NO_ERROR;
+    return std::exchange(lostError_, GL_NO_ERROR);
 }
 
 } // namespace bro::webgl

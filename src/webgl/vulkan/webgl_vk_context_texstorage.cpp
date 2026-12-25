@@ -60,8 +60,11 @@ UnpackState WebGLVkContext::unpackState(const PixelSource& src) const {
         // not apply, the skips select a sub-rectangle of it.
         state.alignment = 1;
         state.rowLength = static_cast<int32_t>(src.domWidth);
-        if (state.imageHeight == 0) state.imageHeight = static_cast<int32_t>(src.domHeight);
+        state.flippedHeight = state.flipY ? src.domHeight : 0;
+        state.flipY = false;
+        state.pictureType = src.type;
     }
+    if (!src.volume) state.skipImages = 0;
     return state;
 }
 
@@ -82,7 +85,9 @@ bool WebGLVkContext::validateLevelSize(GLenum target, GLint level, GLsizei width
     const GLint maxLevel = static_cast<GLint>(std::floor(std::log2(std::max(maxSize, 1))));
     const GLint levelMax = level <= maxLevel ? maxSize >> level : 0;
     const GLint levelMaxDepth = target == GL_TEXTURE_3D ? levelMax : maxDepth;
-    if (level > maxLevel || width > levelMax || height > levelMax || depth > levelMaxDepth ||
+    // Below level 0, WebGL 1 has sizes that are powers of two only.
+    const bool oddLevel = webgl1() && level > 0 && ((width & (width - 1)) != 0 || (height & (height - 1)) != 0);
+    if (level > maxLevel || width > levelMax || height > levelMax || depth > levelMaxDepth || oddLevel ||
         ((isCubeFace(target) || target == GL_TEXTURE_CUBE_MAP) && width != height)) {
         setSyntheticError(GL_INVALID_VALUE);
         return false;
@@ -91,10 +96,9 @@ bool WebGLVkContext::validateLevelSize(GLenum target, GLint level, GLsizei width
 }
 
 // Storage for `tex` as `tf`: a 2D, cube-compatible, layered or 3D image
-// with the levels asked for, every subresource sampleable. Levels of the old
-// image defined at the size and format the new one gives them are copied
-// across; the rest are dropped (they could not be complete with the new
-// image anyway). A failed allocation leaves the texture as it was.
+// with the levels asked for, every subresource sampleable. The levels
+// defined at the size and format the new image gives them are copied into
+// it, the rest are strays. A failed allocation leaves the texture as it was.
 bool WebGLVkContext::allocateTexture(VkTextureResource& tex, const TexFormat& tf, uint32_t width, uint32_t height,
                                      uint32_t depth, uint32_t levels) {
     bindingsChanged();
@@ -142,22 +146,68 @@ bool WebGLVkContext::allocateTexture(VkTextureResource& tex, const TexFormat& tf
 
     // A pass may have the old image attached; it is destroyed once the GPU is done.
     VkCommandBuffer cmd = transferCommands();
-    std::vector<TexLevel> kept(next.mipLevels);
-    const VkImageAspectFlags aspects = render::imageAspectFor(tf.format);
-    for (uint32_t l = 0; tex.isValid() && tex.format == tf.format && l < tex.levels.size(); ++l) {
-        const TexLevel& lv = tex.levels[l];
-        if (lv.faces == 0 || l >= next.mipLevels || l >= tex.mipLevels || lv.width != levelSize(width, l) ||
-            lv.height != levelSize(height, l) || lv.depth != (is3D ? levelSize(depth, l) : (array ? depth : 1)) ||
-            lv.format.internalformat != tf.internalformat)
-            continue;
-        transitionTextureRange(cmd, tex, l, 1, 0, tex.arrayLayers, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-        transitionTextureRange(cmd, next, l, 1, 0, next.arrayLayers, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    const auto copyLevel = [&](VkTextureResource& from, uint32_t fromLevel, VkTextureResource& to, uint32_t toLevel,
+                               const TexLevel& lv) {
+        const VkImageAspectFlags aspects = render::imageAspectFor(from.format);
+        transitionTextureRange(cmd, from, fromLevel, 1, 0, from.arrayLayers, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        transitionTextureRange(cmd, to, toLevel, 1, 0, to.arrayLayers, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         VkImageCopy region{};
-        region.srcSubresource = {aspects, l, 0, next.arrayLayers};
-        region.dstSubresource = region.srcSubresource;
+        region.srcSubresource = {aspects, fromLevel, 0, from.arrayLayers};
+        region.dstSubresource = {aspects, toLevel, 0, to.arrayLayers};
         region.extent = {lv.width, lv.height, is3D ? lv.depth : 1};
-        vkCmdCopyImage(cmd, tex.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, next.image,
+        vkCmdCopyImage(cmd, from.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to.image,
                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    };
+    std::vector<TexLevel> kept(std::max<size_t>(next.mipLevels, tex.levels.size()));
+    auto strays = std::move(tex.strays);
+    tex.strays.clear();
+    const auto strayAt = [&](uint32_t l) {
+        return std::find_if(strays.begin(), strays.end(), [l](const auto& s) { return s.first == l; });
+    };
+    for (uint32_t l = 0; l < tex.levels.size(); ++l) {
+        const TexLevel& lv = tex.levels[l];
+        const auto stray = strayAt(l);
+        if (lv.faces == 0 || (stray == strays.end() && (!tex.isValid() || l >= tex.mipLevels))) continue;
+        if (lv.width == 0 || lv.height == 0 || lv.depth == 0) {
+            kept[l] = lv;  // an image without texels
+            continue;
+        }
+        VkTextureResource& from = stray != strays.end() ? *stray->second : tex;
+        const uint32_t fromLevel = stray != strays.end() ? 0 : l;
+        const bool fits = l < next.mipLevels && from.format == tf.format && lv.width == levelSize(width, l) &&
+                          lv.height == levelSize(height, l) &&
+                          lv.depth == (is3D ? levelSize(depth, l) : (array ? depth : 1)) &&
+                          lv.format.internalformat == tf.internalformat;
+        if (fits) {
+            copyLevel(from, fromLevel, next, l, lv);
+            if (stray != strays.end()) {
+                releaseTexture(from);
+                strays.erase(stray);
+                --strayLevels_;
+            }
+        } else if (stray == strays.end()) {
+            VkImageCreateInfo one = info;
+            one.format = lv.format.format;
+            one.extent = {lv.width, lv.height, is3D ? lv.depth : 1};
+            one.mipLevels = 1;
+            one.arrayLayers = tex.arrayLayers;
+            one.flags = 0;
+            one.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+            auto own = std::make_unique<VkTextureResource>();
+            if (!context_.createImage(one, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, own->image, own->memory, own->offset,
+                                      own->allocId)) {
+                LOG_ERROR("WebGLVkContext: no memory to keep level %u of a texture", l);
+                continue;
+            }
+            own->tf = lv.format;
+            own->format = one.format;
+            own->arrayLayers = one.arrayLayers;
+            own->target = tex.target;
+            own->layouts.assign(one.arrayLayers, VK_IMAGE_LAYOUT_UNDEFINED);
+            copyLevel(tex, l, *own, 0, lv);
+            strays.emplace_back(l, std::move(own));
+            ++strayLevels_;
+        }
         kept[l] = lv;
     }
     transitionTexture(cmd, next, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -176,7 +226,29 @@ bool WebGLVkContext::allocateTexture(VkTextureResource& tex, const TexFormat& tf
     tex.arrayLayers = next.arrayLayers;
     tex.layouts = std::move(next.layouts);
     tex.levels = std::move(kept);
+    tex.strays = std::move(strays);
     return true;
+}
+
+// The image of the chain a level of this size and format is a level of.
+bool WebGLVkContext::allocateChain(VkTextureResource& tex, uint32_t level, const TexFormat& tf, uint32_t width,
+                                   uint32_t height, uint32_t depth) {
+    return allocateTexture(tex, tf, std::max(1u, width << level), std::max(1u, height << level),
+                           tex.is3D() ? std::max(1u, depth << level) : depth, 0);
+}
+
+bool WebGLVkContext::homeLevel(VkTextureResource& tex, uint32_t level) {
+    if (std::none_of(tex.strays.begin(), tex.strays.end(), [&](const auto& s) { return s.first == level; })) return true;
+    const TexLevel lv = tex.levels[level];
+    return allocateChain(tex, level, lv.format, lv.width, lv.height, lv.depth);
+}
+
+void WebGLVkContext::homeSampledLevels(const VkProgramResource& prog) {
+    for (const VkSamplerBinding& s : prog.iface.samplers)
+        for (uint32_t e = 0; e < s.count; ++e) {
+            const auto it = textures_.find(textureForSampler(s.type, prog.samplerUnits[s.firstUnit + e]));
+            if (it != textures_.end()) homeLevel(it->second, static_cast<uint32_t>(std::max(it->second.baseLevel, 0)));
+        }
 }
 
 bool WebGLVkContext::defineLevel(VkTextureResource& tex, uint32_t level, uint32_t face, const TexFormat& tf,
@@ -187,18 +259,23 @@ bool WebGLVkContext::defineLevel(VkTextureResource& tex, uint32_t level, uint32_
                       level < tex.mipLevels && levelSize(tex.width, level) == width &&
                       levelSize(tex.height, level) == height &&
                       (is3D ? levelSize(tex.depth, level) == depth : !array || tex.arrayLayers == depth);
-    if (!fits) {
-        // The chain this level is a level of. Level 0 decides when it is
-        // already defined at this level's chain; otherwise this level does.
-        const uint32_t w = std::max(1u, width << level), h = std::max(1u, height << level);
-        const uint32_t d = is3D ? std::max(1u, depth << level) : depth;
-        if (!allocateTexture(tex, tf, w, h, d, 0)) return false;
+    // What the level was is over, unless this is another face of the same.
+    if (level < tex.levels.size()) {
+        TexLevel& was = tex.levels[level];
+        const bool same = was.width == width && was.height == height && was.depth == depth &&
+                          was.format.internalformat == tf.internalformat && was.format.format == tf.format;
+        if (!same) was.faces = 0;
+        const auto stray = std::find_if(tex.strays.begin(), tex.strays.end(), [&](const auto& s) { return s.first == level; });
+        if (!same && stray != tex.strays.end()) {
+            releaseTexture(*stray->second);
+            tex.strays.erase(stray);
+            --strayLevels_;
+        }
     }
+    if (!fits && !allocateChain(tex, level, tf, width, height, depth)) return false;
     if (tex.levels.size() < tex.mipLevels) tex.levels.resize(tex.mipLevels);
     TexLevel& lv = tex.levels[level];
-    const bool same = lv.width == width && lv.height == height && lv.depth == depth &&
-                      lv.format.internalformat == tf.internalformat && lv.format.format == tf.format;
-    lv.faces = static_cast<uint8_t>((same ? lv.faces : 0) | (1u << face));
+    lv.faces |= static_cast<uint8_t>(1u << face);
     lv.width = width;
     lv.height = height;
     lv.depth = depth;
@@ -210,7 +287,7 @@ bool WebGLVkContext::defineLevel(VkTextureResource& tex, uint32_t level, uint32_
 // of src.type (0 for compressed data, which has no alignment to keep).
 bool WebGLVkContext::pboSource(GLintptr offset, PixelSource& src) {
     auto it = boundPixelUnpackBuffer_ != 0 ? buffers_.find(boundPixelUnpackBuffer_) : buffers_.end();
-    if (it == buffers_.end() || it->second.isMapped || unpackFlipY_ || unpackPremultiplyAlpha_ || offset < 0 ||
+    if (it == buffers_.end() || it->second.isMapped || doubleBound(it->first) || unpackFlipY_ || unpackPremultiplyAlpha_ || offset < 0 ||
         static_cast<size_t>(offset) > it->second.shadowData.size() ||
         (src.type != 0 && offset % typeBytes(src.type) != 0)) {
         setSyntheticError(GL_INVALID_OPERATION);
@@ -259,7 +336,7 @@ void WebGLVkContext::zeroTexels(VkTextureResource& tex, uint32_t level, uint32_t
 
 void WebGLVkContext::writeTexels(VkTextureResource& tex, uint32_t level, int32_t x, int32_t y, int32_t z,
                                  uint32_t width, uint32_t height, uint32_t depth, const PixelSource& src) {
-    if (!tex.isValid() || width == 0 || height == 0 || depth == 0) return;
+    if (!tex.isValid() || width == 0 || height == 0 || depth == 0 || !homeLevel(tex, level)) return;
     flushIfOverBudget();
     const TexFormat& tf = tex.tf;
     const bool depthStencil = tf.isDepthOrStencil();
@@ -276,7 +353,7 @@ void WebGLVkContext::writeTexels(VkTextureResource& tex, uint32_t level, int32_t
     render::UploadSlice texels = stage(nullptr, byteCount, 16);
     render::UploadSlice stencils = stencil ? stage(nullptr, count, 16) : render::UploadSlice{};
     if (!texels || (stencil && !stencils)) return;
-    unpackPixels(unpackState(src), src.data, src.format, src.type, width, height, depth, tf,
+    unpackPixels(unpackState(src), src.data, src.dataFormat(), src.dataType(), width, height, depth, tf,
                  static_cast<uint8_t*>(texels.mapped), stencil ? static_cast<uint8_t*>(stencils.mapped) : nullptr);
 
     const bool is3D = tex.is3D();
@@ -319,7 +396,7 @@ void WebGLVkContext::writeTexels(VkTextureResource& tex, uint32_t level, int32_t
 // ---------------------------------------------------------------------------
 
 void WebGLVkContext::texImage(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height,
-                              GLsizei depth, GLint border, const PixelSource& src, bool is3D) {
+                              GLsizei depth, GLint border, PixelSource src, bool is3D) {
     VkTextureResource* tex = textureForTarget(target, is3D ? k3DTargets : k2DTargets);
     if (!tex || !validateLevelSize(target, level, width, height, depth)) return;
     if (border != 0) {
@@ -336,7 +413,8 @@ void WebGLVkContext::texImage(GLenum target, GLint level, GLint internalformat, 
         setSyntheticError(GL_INVALID_OPERATION);
         return;
     }
-    if (src.data && unpackedSize(unpackState(src), src.format, src.type, static_cast<uint32_t>(width),
+    src.volume = is3D;
+    if (src.data && unpackedSize(unpackState(src), src.dataFormat(), src.dataType(), static_cast<uint32_t>(width),
                                  static_cast<uint32_t>(height), static_cast<uint32_t>(depth)) > src.size) {
         setSyntheticError(GL_INVALID_OPERATION);
         return;
@@ -357,7 +435,7 @@ void WebGLVkContext::texImage(GLenum target, GLint level, GLint internalformat, 
 }
 
 void WebGLVkContext::texSubImage(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset,
-                                 GLsizei width, GLsizei height, GLsizei depth, const PixelSource& src, bool is3D) {
+                                 GLsizei width, GLsizei height, GLsizei depth, PixelSource src, bool is3D) {
     VkTextureResource* tex = textureForTarget(target, is3D ? k3DTargets : k2DTargets);
     if (!tex) return;
     if (level < 0 || xoffset < 0 || yoffset < 0 || zoffset < 0 || width < 0 || height < 0 || depth < 0) {
@@ -385,7 +463,8 @@ void WebGLVkContext::texSubImage(GLenum target, GLint level, GLint xoffset, GLin
         setSyntheticError(GL_INVALID_VALUE);
         return;
     }
-    if (unpackedSize(unpackState(src), src.format, src.type, static_cast<uint32_t>(width),
+    src.volume = is3D;
+    if (unpackedSize(unpackState(src), src.dataFormat(), src.dataType(), static_cast<uint32_t>(width),
                      static_cast<uint32_t>(height), static_cast<uint32_t>(depth)) > src.size) {
         setSyntheticError(GL_INVALID_OPERATION);
         return;
@@ -436,95 +515,37 @@ void WebGLVkContext::texSubImage3D(GLenum target, GLint level, GLint xoffset, GL
     texSubImage(target, level, xoffset, yoffset, zoffset, width, height, depth, {pixels, size, format, type}, true);
 }
 
-void WebGLVkContext::texImage2DSource(GLenum target, GLint level, GLint internalformat, GLsizei width,
-                                      GLsizei height, GLenum format, GLenum type, const uint8_t* rgba,
-                                      uint32_t srcWidth, uint32_t srcHeight, SourcePixelKind kind) {
+// A DOM source's size in bytes, and the size of a 2D image that is all of it;
+// false (with the error) for one that cannot be read.
+bool WebGLVkContext::domSource(PixelSource& src, GLsizei& width, GLsizei& height, bool is3D) {
     if (boundPixelUnpackBuffer_ != 0) {
         setSyntheticError(GL_INVALID_OPERATION);
-        return;
+        return false;
     }
-    size_t srcBytes = 0;
-    if (!checkedMulSize(srcWidth, srcHeight, srcBytes) || !checkedMulSize(srcBytes, 4, srcBytes)) {
+    if (!checkedMulSize(src.domWidth, src.domHeight, src.size) || !checkedMulSize(src.size, 4, src.size)) {
         setSyntheticError(GL_OUT_OF_MEMORY);
-        return;
+        return false;
     }
-    PixelSource src{rgba, srcBytes, GL_RGBA, GL_UNSIGNED_BYTE, true,
-                    srcWidth, srcHeight, false, false, kind};
-// The source's data is RGBA8 whatever format / type say; they choose the
-    // internal format and are validated as such.
-    TexFormat tf;
-    GLenum error = GL_NO_ERROR;
-    if (!resolveTexFormat(context_.physicalDevice(), internalformat, format, type, tf, error)) {
-        setSyntheticError(error);
-        return;
-    }
-    if (width < 0) width = static_cast<GLsizei>(srcWidth);
-    if (height < 0) height = static_cast<GLsizei>(srcHeight);
-    // Through texImage with the client type resolved above standing in.
-    VkTextureResource* tex = textureForTarget(target, k2DTargets);
-    if (!tex || !validateLevelSize(target, level, width, height, 1)) return;
-    if (tex->immutable || tf.isDepthOrStencil()) {
-        setSyntheticError(GL_INVALID_OPERATION);
-        return;
-    }
-    const size_t req = unpackedSize(unpackState(src), GL_RGBA, GL_UNSIGNED_BYTE, static_cast<uint32_t>(width),
-                                    static_cast<uint32_t>(height), 1);
-    if (req == std::numeric_limits<size_t>::max() || req > src.size) {
-        setSyntheticError(GL_INVALID_OPERATION);
-        return;
-    }
-    const uint32_t face = faceOf(target);
-    if (width == 0 || height == 0) return;
-    if (!defineLevel(*tex, static_cast<uint32_t>(level), face, tf, static_cast<uint32_t>(width),
-                     static_cast<uint32_t>(height), 1))
-        return;
-    writeTexels(*tex, static_cast<uint32_t>(level), 0, 0, static_cast<int32_t>(face), static_cast<uint32_t>(width),
-                static_cast<uint32_t>(height), 1, src);
+    if (!is3D && width < 0) width = static_cast<GLsizei>(src.domWidth);
+    if (!is3D && height < 0) height = static_cast<GLsizei>(src.domHeight);
+    return true;
 }
 
-void WebGLVkContext::texSubImage2DSource(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width,
-                                         GLsizei height, GLenum format, GLenum type, const uint8_t* rgba,
-                                         uint32_t srcWidth, uint32_t srcHeight, SourcePixelKind kind) {
-    if (boundPixelUnpackBuffer_ != 0) {
-        setSyntheticError(GL_INVALID_OPERATION);
-        return;
-    }
-    VkTextureResource* tex = textureForTarget(target, k2DTargets);
-    if (!tex) return;
-    const auto l = static_cast<uint32_t>(std::max(level, 0));
-    if (level < 0 || l >= tex->levels.size() ||
-        !clientFormatCompatible(context_.physicalDevice(), tex->levels[l].format, format, type)) {
-        setSyntheticError(level < 0 ? GL_INVALID_VALUE : GL_INVALID_OPERATION);
-        return;
-    }
-    if (width < 0) width = static_cast<GLsizei>(srcWidth);
-    if (height < 0) height = static_cast<GLsizei>(srcHeight);
-    size_t srcBytes = 0;
-    if (!checkedMulSize(srcWidth, srcHeight, srcBytes) || !checkedMulSize(srcBytes, 4, srcBytes)) {
-        setSyntheticError(GL_OUT_OF_MEMORY);
-        return;
-    }
-    // The format check is done; the data itself is RGBA8.
-    PixelSource src{rgba, srcBytes, GL_RGBA, GL_UNSIGNED_BYTE, true,
-                    srcWidth, srcHeight, false, false, kind};
-const TexLevel& lv = tex->levels[l];
-    if (!(lv.faces & (1u << faceOf(target))) || lv.format.isDepthOrStencil()) {
-        setSyntheticError(GL_INVALID_OPERATION);
-        return;
-    }
-    if (xoffset < 0 || yoffset < 0 || width < 0 || height < 0 ||
-        static_cast<int64_t>(xoffset) + width > lv.width || static_cast<int64_t>(yoffset) + height > lv.height) {
-        setSyntheticError(GL_INVALID_VALUE);
-        return;
-    }
-    const size_t req = unpackedSize(unpackState(src), GL_RGBA, GL_UNSIGNED_BYTE, static_cast<uint32_t>(width),
-                                    static_cast<uint32_t>(height), 1);
-    if (req == std::numeric_limits<size_t>::max() || req > src.size) {
-        setSyntheticError(GL_INVALID_OPERATION);
-        return;
-    }
-    writeTexels(*tex, l, xoffset, yoffset, static_cast<int32_t>(faceOf(target)), static_cast<uint32_t>(width),
-                static_cast<uint32_t>(height), 1, src);
+void WebGLVkContext::texImageSource(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height,
+                                    GLsizei depth, bool is3D, GLenum format, GLenum type, const uint8_t* rgba,
+                                    uint32_t srcWidth, uint32_t srcHeight, SourcePixelKind kind) {
+    PixelSource src{rgba, 0, format, type, true, srcWidth, srcHeight, false, false, kind, is3D};
+    if (domSource(src, width, height, is3D))
+        texImage(target, level, internalformat, width, height, depth, 0, src, is3D);
+}
+
+void WebGLVkContext::texSubImageSource(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset,
+                                       GLsizei width, GLsizei height, GLsizei depth, bool is3D, GLenum format,
+                                       GLenum type, const uint8_t* rgba, uint32_t srcWidth, uint32_t srcHeight,
+                                       SourcePixelKind kind) {
+    PixelSource src{rgba, 0, format, type, true, srcWidth, srcHeight, false, false, kind, is3D};
+    if (domSource(src, width, height, is3D))
+        texSubImage(target, level, xoffset, yoffset, zoffset, width, height, depth, src, is3D);
 }
 
 void WebGLVkContext::texImage2DFromPBO(GLenum target, GLint level, GLint internalformat, GLsizei width,
@@ -568,12 +589,16 @@ static bool storageTarget(GLenum target, bool is3D) {
 
 void WebGLVkContext::texStorage2D(GLenum target, GLsizei levels, GLenum internalformat, GLsizei width,
                                   GLsizei height) {
-    texStorage3D(target, levels, internalformat, width, height, 1);
+    texStorage(target, levels, internalformat, width, height, 1, false);
 }
 
 void WebGLVkContext::texStorage3D(GLenum target, GLsizei levels, GLenum internalformat, GLsizei width,
                                   GLsizei height, GLsizei depth) {
-    const bool is3D = target == GL_TEXTURE_3D || target == GL_TEXTURE_2D_ARRAY;
+    texStorage(target, levels, internalformat, width, height, depth, true);
+}
+
+void WebGLVkContext::texStorage(GLenum target, GLsizei levels, GLenum internalformat, GLsizei width,
+                                GLsizei height, GLsizei depth, bool is3D) {
     if (!storageTarget(target, is3D)) {
         setSyntheticError(GL_INVALID_ENUM);
         return;

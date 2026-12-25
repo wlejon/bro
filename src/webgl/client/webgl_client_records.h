@@ -24,10 +24,11 @@ struct PixelRef {
     SourcePixelKind kind = SourcePixelKind::Image;
 };
 
-// {target, level, internalformat, width, height, format, type, PixelRef*}
-inline constexpr TypeList<GLenum, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*> kTexImage2DSource{};
-// {target, level, xoffset, yoffset, width, height, format, type, PixelRef*}
-inline constexpr TypeList<GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*> kTexSubImage2DSource{};
+// {target, level, internalformat, width, height, depth, is3D, format, type, PixelRef*}
+inline constexpr TypeList<GLenum, GLint, GLint, GLsizei, GLsizei, GLsizei, bool, GLenum, GLenum, void*> kTexImageSource{};
+// {target, level, xoffset, yoffset, zoffset, width, height, depth, is3D, format, type, PixelRef*}
+inline constexpr TypeList<GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, bool, GLenum, GLenum, void*>
+    kTexSubImageSource{};
 // {target} + GLenum attachments
 inline constexpr TypeList<GLenum> kInvalidateFramebuffer{};
 // {target, x, y, width, height} + GLenum attachments

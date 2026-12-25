@@ -53,7 +53,10 @@ if (!gl) {
     assert(gl.isBuffer(buf) === false, 'objects are gone');
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    assert(gl.createBuffer() === null, 'creating while lost answers null');
+    const orphan = gl.createBuffer();
+    assert(orphan instanceof WebGLBuffer && gl.isBuffer(orphan) === false, 'creating while lost answers an object, of nothing');
+    ext.loseContext();
+    assert(gl.getError() === gl.INVALID_OPERATION, 'losing it again is an error');
     // Each call answers the spec's lost value.
     assert(gl.getShaderParameter(shader, gl.COMPILE_STATUS) === null, 'getShaderParameter: null');
     assert(gl.getShaderInfoLog(shader) === null, 'getShaderInfoLog: null');
@@ -75,9 +78,9 @@ if (!gl) {
     assert(gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT) === null,
            'getShaderPrecisionFormat: null');
     assert(gl.getExtension('EXT_color_buffer_float') === null, 'getExtension: null');
-    assert(gl.createShader(gl.FRAGMENT_SHADER) === null && gl.createProgram() === null &&
-           gl.createTexture() === null && gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) === null,
-           'create*: null');
+    assert(gl.createShader(gl.FRAGMENT_SHADER) instanceof WebGLShader && gl.createProgram() instanceof WebGLProgram &&
+           gl.createTexture() instanceof WebGLTexture, 'create*: an object');
+    assert(gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) === null, 'fenceSync: null');
     assert(gl.getError() === gl.NO_ERROR, 'calls while lost are silent no-ops');
     flush();
     assert(lost === 1, 'webglcontextlost fired at the canvas');

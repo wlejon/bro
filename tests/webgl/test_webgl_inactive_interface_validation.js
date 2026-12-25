@@ -4,9 +4,10 @@
 //      nor remain unbound in VkGraphicsPipelineCreateInfo (VUID-VkGraphicsPipelineCreateInfo-Input-07904).
 //   2. A vertex shader with zero active attributes (gl_VertexIndex only) plus
 //      declared unused attributes must strip the unused inputs cleanly.
-//   3. Fragment shaders with unused or VS-unmatched varyings (e.g. Three.js
-//      MeshBasicMaterial's `varying vec3 vNormal;`) must link, draw, and pass
-//      Vulkan validation (VUID-RuntimeSpirv-OpEntryPoint-08743).
+//   3. Fragment shaders with varyings they do not use, matched or not (e.g.
+//      Three.js MeshBasicMaterial's `varying vec3 vNormal;`), must link, draw,
+//      and pass Vulkan validation (VUID-RuntimeSpirv-OpEntryPoint-08743); one
+//      that reads a varying the vertex shader does not have must not link.
 //   4. Inactive vertex inputs referenced only inside an uncalled helper function
 //      must be demoted to zero-initialized Private variables without validation errors.
 
@@ -20,6 +21,21 @@ const gl = cv.getContext('webgl2', { preserveDrawingBuffer: true });
 if (!gl) {
     missingGpuContext('webgl2');
 } else {
+    // What a link that must fail says.
+    function linkError(vsSrc, fsSrc) {
+        const prog = gl.createProgram();
+        for (const [type, src] of [[gl.VERTEX_SHADER, vsSrc], [gl.FRAGMENT_SHADER, fsSrc]]) {
+            const s = gl.createShader(type);
+            gl.shaderSource(s, src);
+            gl.compileShader(s);
+            assert(gl.getShaderParameter(s, gl.COMPILE_STATUS), 'compile: ' + gl.getShaderInfoLog(s));
+            gl.attachShader(prog, s);
+        }
+        gl.linkProgram(prog);
+        assert(!gl.getProgramParameter(prog, gl.LINK_STATUS), 'the link must fail');
+        return gl.getProgramInfoLog(prog);
+    }
+
     function link(vsSrc, fsSrc, bindMap) {
         const vs = gl.createShader(gl.VERTEX_SHADER);
         gl.shaderSource(vs, vsSrc);
@@ -166,10 +182,11 @@ if (!gl) {
     }
 
     // -------------------------------------------------------------------------
-    // Case 3b: Fragment shader reads an unmatched varying (demoted to zeroed Private)
+    // Case 3b: Fragment shader reads a varying the vertex shader does not have
+    // (GLSL ES 3.00, 4.3.4: a link error)
     // -------------------------------------------------------------------------
     {
-        const prog = link(`#version 300 es
+        const log = linkError(`#version 300 es
             in vec3 position;
             out vec2 vPresent;
             void main() {
@@ -185,21 +202,8 @@ if (!gl) {
                 fragColor = vec4(vMissing.x, vPresent.y, vMissing.z, 1.0);
             }
         `);
-        const vao = gl.createVertexArray();
-        gl.bindVertexArray(vao);
-        gl.useProgram(prog);
-        const locPos = gl.getAttribLocation(prog, 'position');
-        gl.bindBuffer(gl.ARRAY_BUFFER, triVbo);
-        gl.enableVertexAttribArray(locPos);
-        gl.vertexAttribPointer(locPos, 3, gl.FLOAT, false, 0, 0);
-        gl.clearColor(0, 0, 0, 1);
-        gl.clear(gl.COLOR_BUFFER_BIT);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
-        const px = readCenter();
-        assert(px[0] === 0 && px[1] === 255 && px[2] === 0 && px[3] === 255, 'case 3b zeroed unmatched varying: ' + JSON.stringify(px));
+        assert(log.includes('vMissing'), 'case 3b names the varying: ' + log);
         assert(gl.getError() === gl.NO_ERROR, 'case 3b no GL error');
-        gl.deleteVertexArray(vao);
-        gl.deleteProgram(prog);
     }
 
     // -------------------------------------------------------------------------

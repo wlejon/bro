@@ -141,6 +141,8 @@ Value makeExtension(webgl::WebGL2RenderingContext* c, const std::string& name) {
         def("TIMESTAMP_EXT", 0x8E28);
         def("GPU_DISJOINT_EXT", 0x8FBB);
         o.def("queryCounterEXT", 2, [c](Value, std::span<const Value> a) {
+            if (!ev::isObject(argAt(a, 0)))
+                return ev::throwTypeError("Failed to execute 'queryCounterEXT': parameter 1 is not of type 'WebGLQuery'.");
             if (auto* cl = client(c)) cl->queryCounter(idOf(argAt(a, 0), WebGLCell::Query), u32At(a, 1));
             return ev::undefined();
         });
@@ -185,9 +187,7 @@ Value makeExtension(webgl::WebGL2RenderingContext* c, const std::string& name) {
             auto* cl = client(c);
             if (!cl) return ev::fromUtf8("");
             const webgl::WebGLShader s{cell->id, cell->shaderType};
-            return ev::fromUtf8(cl->sync([s](WebGLBackend& gl) {
-                return gl.getShaderParameter(s, GL_COMPILE_STATUS) == GL_TRUE ? gl.getShaderSource(s) : std::string();
-            }));
+            return ev::fromUtf8(cl->sync([s](WebGLBackend& gl) { return gl.getCompiledSource(s); }));
         });
     } else if (name == "WEBGL_debug_renderer_info") {
         def("UNMASKED_VENDOR_WEBGL", 0x9245);
@@ -495,6 +495,17 @@ void installWebGLQueries(WebGLProtoBinder<HcPtr>& b) {
         std::string name = ev::toUtf8(nameV);
         // Re-fetched: converting the name may run script that loses the context.
         auto* cl = client(c);
+        // Found however its letters are cased (WebGL 1.0 5.14.14), and the
+        // same object by any of those names.
+        for (const std::string& known : c->caps().extensions)
+            if (known.size() == name.size() &&
+                std::equal(known.begin(), known.end(), name.begin(), [](char x, char y) {
+                    const auto lower = [](char ch) { return ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch + 32) : ch; };
+                    return lower(x) == lower(y);
+                })) {
+                name = known;
+                break;
+            }
         if (!cl || !cl->getExtension(name)) return ev::null();
         return webglExtension(c, name, [c, &name] { return makeExtension(c, name); });
     });
@@ -608,11 +619,7 @@ void installWebGLQueries(WebGLProtoBinder<HcPtr>& b) {
 
     // --- WebGLQuery: status and result from what the replay published ---
     b.raw("createQuery", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {
-        auto* cl = client(c);
-        if (!cl) return ev::null();
-        const GLuint id = c->newObjectId();
-        cl->createQuery(id);
-        return webglObject(c, WebGLCell::Query, id);
+        return newWebGLObject(c, WebGLCell::Query, [](webgl::WebGLClient& cl, GLuint id) { cl.createQuery(id); });
     });
     b.raw("deleteQuery", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         const GLuint id = idOf(argAt(a, 0), WebGLCell::Query);
@@ -699,6 +706,8 @@ void installWebGLQueries(WebGLProtoBinder<HcPtr>& b) {
         auto* cl = client(c);
         const GLenum target = u32At(a, 0), attachment = u32At(a, 1), pname = u32At(a, 2);
         WebGLBackend::AttachmentParameter p;
+        if (webgl1Refuses(c, WebGL1Enum::Attachment, attachment) || webgl1Refuses(c, WebGL1Enum::AttachmentPname, pname))
+            return ev::null();
         if (!cl ||
             !cl->sync([&](WebGLBackend& gl) {
                 return gl.getFramebufferAttachmentParameter(target, attachment, pname, p);

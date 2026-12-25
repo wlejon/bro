@@ -157,6 +157,15 @@ bool WebGLVkContext::enableExtension(const std::string& name) {
     if (!caps_->supports(name)) return false;
     // COMPLETION_STATUS_KHR and the UNMASKED_* strings are enums from now on.
     if (name == "KHR_parallel_shader_compile") parallelCompileEnabled_ = true;
+    if (name == "WEBGL_color_buffer_float" || name == "EXT_color_buffer_half_float") floatColorEnabled_ = true;
+    if (name == "OES_texture_float_linear") floatLinearEnabled_ = true;
+    if (name == "OES_texture_half_float_linear") halfFloatLinearEnabled_ = true;
+    if (name.find("_linear") != std::string::npos) bindingsChanged();  // textures may be complete now
+    // What shaders compiled from now on can ask for.
+    if (name == "OES_standard_derivatives") shaderExtensions_ |= essl::kDerivatives;
+    if (name == "EXT_shader_texture_lod") shaderExtensions_ |= essl::kTextureLod;
+    if (name == "EXT_frag_depth") shaderExtensions_ |= essl::kFragDepth;
+    if (name == "WEBGL_draw_buffers") shaderExtensions_ |= essl::kDrawBuffers;
     if (name == "WEBGL_debug_renderer_info") rendererInfoEnabled_ = true;
     if (name == "EXT_depth_clamp") depthClampExtEnabled_ = true;
     if (name == "WEBGL_polygon_mode") polygonModeExtEnabled_ = true;

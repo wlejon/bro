@@ -25,12 +25,14 @@ struct Token {
 /// tokens' text lies in `source` and `made`.
 struct Preprocessed {
     Dialect dialect = Dialect::Es100;
+    uint8_t asked = 0;          // the extensions `#extension` turned on, a set of Extension
+    bool invariantAll = false;  // #pragma STDGL invariant(all)
     std::vector<Token> tokens;  // the last is End
     std::string source;
     std::deque<std::string> made;
 };
 
 /// Throws CompileError.
-void preprocess(std::string_view source, Stage stage, Preprocessed& out);
+void preprocess(std::string_view source, Stage stage, const Limits& limits, Preprocessed& out);
 
 } // namespace bro::webgl::essl

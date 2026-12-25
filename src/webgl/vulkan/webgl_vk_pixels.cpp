@@ -358,16 +358,23 @@ void unpackPixels(const UnpackState& state, const void* srcIn, GLenum format, GL
     const size_t rowLength = state.rowLength > 0 ? static_cast<size_t>(state.rowLength) : width;
     const size_t imageHeight = state.imageHeight > 0 ? static_cast<size_t>(state.imageHeight) : height;
     const size_t rowStride = alignUp(rowLength * pixel, static_cast<size_t>(state.alignment));
-    const size_t imageStride = rowStride * imageHeight;
-    const uint8_t* base = src + static_cast<size_t>(state.skipImages) * imageStride +
-                          static_cast<size_t>(state.skipRows) * rowStride +
-                          static_cast<size_t>(state.skipPixels) * pixel;
+    const uint8_t* base = src + static_cast<size_t>(state.skipPixels) * pixel;
 
     const bool depthStencil = tf.isDepthOrStencil();
     const uint32_t texel = depthStencil ? storageTexelSize(tf.format, VK_IMAGE_ASPECT_DEPTH_BIT)
                                         : colorTexelSize(tf.format);
-    const bool premultiply = state.premultiplyAlpha && hasAlpha(format) && !tf.isInteger() && !depthStencil;
-    const bool asIs = !premultiply && storedAsIs(tf, format, type);
+    // (A picture's colours are multiplied before they are made integers.)
+    const bool premultiply =
+        state.premultiplyAlpha && hasAlpha(format) && (!tf.isInteger() || state.pictureType != 0) && !depthStencil;
+    uint32_t keep[4] = {8, 8, 8, 8};  // bits of each component of a picture
+    switch (state.pictureType) {
+        case GL_UNSIGNED_SHORT_5_6_5: keep[0] = keep[2] = 5; keep[1] = 6; break;
+        case GL_UNSIGNED_SHORT_4_4_4_4: keep[0] = keep[1] = keep[2] = keep[3] = 4; break;
+        case GL_UNSIGNED_SHORT_5_5_5_1: keep[0] = keep[1] = keep[2] = 5; keep[3] = 1; break;
+        default: break;
+    }
+    const bool packed = keep[0] != 8;
+    const bool asIs = !premultiply && !packed && storedAsIs(tf, format, type);
     const size_t dstRow = static_cast<size_t>(width) * texel;
     // RGBA bytes premultiplied into an RGBA8 texture, which is every canvas
     // and image upload of a 2D library (pixi's text is one per string): the
@@ -376,11 +383,13 @@ void unpackPixels(const UnpackState& state, const void* srcIn, GLenum format, GL
     // (c * a + 127) / 255 is what that path computes before its round trip
     // through float, which is exact for a byte.
     const bool premultiplyBytes =
-        premultiply && format == GL_RGBA && type == GL_UNSIGNED_BYTE && storedAsIs(tf, format, type);
+        premultiply && !packed && format == GL_RGBA && type == GL_UNSIGNED_BYTE && storedAsIs(tf, format, type);
 
     for (uint32_t z = 0; z < depth; ++z) {
         for (uint32_t y = 0; y < height; ++y) {
-            const uint8_t* in = base + z * imageStride + y * rowStride;
+            size_t row = (static_cast<size_t>(state.skipImages) + z) * imageHeight + static_cast<size_t>(state.skipRows) + y;
+            if (state.flippedHeight != 0) row = state.flippedHeight - 1 - row;
+            const uint8_t* in = base + row * rowStride;
             const size_t outRow = static_cast<size_t>(z) * height + (state.flipY ? height - 1 - y : y);
             uint8_t* out = dst + outRow * dstRow;
             if (asIs) {
@@ -411,13 +420,20 @@ void unpackPixels(const UnpackState& state, const void* srcIn, GLenum format, GL
                 if (premultiply) {
                     // In 8-bit terms when the data is 8-bit, as browsers do.
                     if (format == GL_RGBA && type == GL_UNSIGNED_BYTE) {
-                        for (int c = 0; c < 3; ++c)
-                            t.f[c] = static_cast<float>((in[c] * in[3] + 127) / 255) / 255.0f;
+                        for (int c = 0; c < 3; ++c) {
+                            t.i[c] = (in[c] * in[3] + 127) / 255;
+                            t.u[c] = static_cast<uint32_t>(t.i[c]);
+                            t.f[c] = static_cast<float>(t.i[c]) / 255.0f;
+                        }
                     } else if (format == GL_LUMINANCE_ALPHA && type == GL_UNSIGNED_BYTE) {
                         t.f[0] = t.f[1] = t.f[2] = static_cast<float>((in[0] * in[1] + 127) / 255) / 255.0f;
                     } else {
                         for (int c = 0; c < 3; ++c) t.f[c] *= t.f[3];
                     }
+                }
+                if (packed) {
+                    for (int c = 0; c < 4; ++c)
+                        t.f[c] = unormValue(static_cast<uint32_t>(unorm8(t.f[c])) >> (8 - keep[c]), keep[c]);
                 }
                 encodeStorage(tf, t, out);
             }

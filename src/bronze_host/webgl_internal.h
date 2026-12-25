@@ -11,7 +11,7 @@
 // backend in a sync() round trip, every encoded call before it replayed
 // first. Nothing reaches the backend any other way. While the context is lost
 // there is no client, and each method does nothing and answers what the WebGL
-// spec says a lost context answers: null for objects and queries, false for
+// spec says a lost context answers: null for queries, false for
 // the is* predicates and isEnabled, -1 for the attribute and fragment-data
 // locations, WAIT_FAILED and FRAMEBUFFER_UNSUPPORTED for the two waits and
 // statuses.
@@ -88,6 +88,7 @@ struct WebGLCell {
     GLenum shaderType = 0;
     int32_t location = -1;
     uint32_t program = 0;
+    GLuint owner = 0;   // WebGL2RenderingContext::objectOwner() of its context
 };
 
 // The one wrapper a live object has, so everything that answers the object —
@@ -98,6 +99,9 @@ struct WebGLCell {
 Value webglObject(webgl::WebGL2RenderingContext* c, uint32_t kind, GLuint id, GLenum shaderType = 0);
 // Drop the wrapper of a deleted object; a later lookup makes a new one.
 void forgetWebGLObject(webgl::WebGL2RenderingContext* c, uint32_t kind, GLuint id);
+// The same for a deleted shader, program, texture or renderbuffer, which
+// lives on while it is attached or in use, its wrapper with it.
+void retireWebGLObject(webgl::WebGL2RenderingContext* c, uint32_t kind, GLuint id);
 // Drop every object wrapper: the context was lost, and its objects with it.
 void forgetWebGLObjects(webgl::WebGL2RenderingContext* c);
 // Detach every ArrayBuffer mapBufferRange handed out (webgl_buffers.cpp):
@@ -110,7 +114,15 @@ Value webglExtension(webgl::WebGL2RenderingContext* c, const std::string& name,
 
 // ALLOCATES (makeHandle). null for the -1 location, which is what three.js's
 // `location === null` checks expect — where getUniformLocation answers null.
-Value wrapUniformLocation(webgl::WebGLUniformLocation loc);
+Value wrapUniformLocation(webgl::WebGL2RenderingContext* c, webgl::WebGLUniformLocation loc);
+
+// Whether an argument is an object of another context, or of this one from
+// before it was lost and restored: INVALID_OPERATION, which this raises, for
+// every call but the is* ones. The leaf methods do not ask: the backend
+// refuses a name it does not know, and no two contexts share one.
+bool refusesForeignObject(webgl::WebGL2RenderingContext* c, std::span<const Value> args);
+// What a call that was refused so answers.
+Value refusedAnswer(std::string_view method);
 
 // nullptr for null/undefined/foreign values and kind mismatches — id-0
 // fail-soft, so a wrong argument is a no-op rather than a crash.
@@ -150,6 +162,15 @@ inline webgl::WebGLSampler samplerOf(Value v) noexcept { return {idOf(v, WebGLCe
 // What every call goes to: null while the context is lost.
 inline webgl::WebGLClient* client(webgl::WebGL2RenderingContext* c) noexcept {
     return c ? c->client() : nullptr;
+}
+
+// A new object, `make(client, name)` telling the client of it. While the
+// context is lost there is still an object to hold, no context's.
+template <typename Make>
+Value newWebGLObject(webgl::WebGL2RenderingContext* c, uint32_t kind, Make make) {
+    const GLuint id = c->newObjectId();
+    if (auto* cl = client(c)) make(*cl, id);
+    return webglObject(c, kind, id);
 }
 
 // ---------------------------------------------------------------------------
@@ -206,8 +227,6 @@ struct WebGLContextCell {
 
     // Buffers, VAOs, vertex attributes (webgl_buffers.cpp)
     void bindBuffer(double target, Value buf) noexcept;
-    void bufferSubData(double target, double dstOffset, ev::BufferView data, double srcOffset,
-                       double length) noexcept;
     void copyBufferSubData(double readTarget, double writeTarget, double readOffset, double writeOffset,
                            double size) noexcept;
     void bindBufferBase(double target, double index, Value buf) noexcept;
@@ -346,7 +365,7 @@ void webgl1TexFormat(webgl::WebGL2RenderingContext* c, uint32_t* internalformat,
 // The argument kinds WebGL 1 accepts fewer enums for than WebGL 2.
 enum class WebGL1Enum : uint8_t {
     Pname, Cap, PixelStore, TexParameter,  // a WebGL 2 name: INVALID_ENUM
-    BufferTarget, TextureTarget, FramebufferTarget, BlendEquation, Hint, RenderbufferFormat, TexType,
+    BufferTarget, TextureTarget, FramebufferTarget, Attachment, AttachmentPname, BlendEquation, Hint, RenderbufferFormat, TexType,
     TexInternalFormat,  // not an ES 2.0 format: INVALID_VALUE
 };
 // For a WebGL 1 context, whether `value` is refused as an argument of `kind`
@@ -388,20 +407,13 @@ struct WebGLProtoBinder {
     template <typename F>
     void raw(const char* name, uint32_t arity, F fn) {
         if (webgl1 && isWebGL2OnlyName(name)) return;
-        if constexpr (std::is_empty_v<F> && std::is_default_constructible_v<F>) {
-            cls.rawMethod(name, arity, [](Value self, std::span<const Value> a) -> Value {
-                auto* cell = static_cast<WebGLContextCell*>(HcPtr->unwrap(self));
-                if (!cell || !cell->context) return ev::throwTypeError("Illegal invocation");
-                F body{};
-                return body(cell->context, a);
-            });
-        } else {
-            cls.rawMethod(name, arity, [fn](Value self, std::span<const Value> a) mutable -> Value {
-                auto* cell = static_cast<WebGLContextCell*>(HcPtr->unwrap(self));
-                if (!cell || !cell->context) return ev::throwTypeError("Illegal invocation");
-                return fn(cell->context, a);
-            });
-        }
+        const bool predicate = std::string_view(name).starts_with("is");
+        cls.rawMethod(name, arity, [fn, name, predicate](Value self, std::span<const Value> a) mutable -> Value {
+            auto* cell = static_cast<WebGLContextCell*>(HcPtr->unwrap(self));
+            if (!cell || !cell->context) return ev::throwTypeError("Illegal invocation");
+            if (!predicate && refusesForeignObject(cell->context, a)) return refusedAnswer(name);
+            return fn(cell->context, a);
+        });
     }
 };
 

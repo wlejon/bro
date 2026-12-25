@@ -21,6 +21,9 @@ namespace {
 constexpr size_t kMaxTokens = 2'000'000;
 constexpr int kMaxDepth = 400;
 
+constexpr std::pair<std::string_view, Extension> kExtensions[] = {
+    {"GL_OES_standard_derivatives", kDerivatives}, {"GL_EXT_shader_texture_lod", kTextureLod}, {"GL_EXT_frag_depth", kFragDepth}, {"GL_EXT_draw_buffers", kDrawBuffers}};
+
 [[noreturn]] void fail(int line, std::string_view token, std::string message) {
     throw CompileError{line, std::string(token), std::move(message)};
 }
@@ -158,7 +161,7 @@ struct Macro {
 
 class Preprocessor {
 public:
-    Preprocessor(Preprocessed& out, Stage stage) : out_(out), stage_(stage) {}
+    Preprocessor(Preprocessed& out, Stage stage, const Limits& limits) : out_(out), stage_(stage), limits_(limits) {}
 
     void run() {
         const std::vector<Token> in = Lexer(out_.source).run();
@@ -220,8 +223,8 @@ private:
         macros_["__LINE__"].line = true;
         if (stage_ == Stage::Fragment) define("GL_FRAGMENT_PRECISION_HIGH", "1");
         if (out_.dialect == Dialect::Es100)
-            for (const char* e : {"GL_OES_standard_derivatives", "GL_EXT_shader_texture_lod", "GL_EXT_frag_depth", "GL_EXT_draw_buffers"})
-                define(e, "1");
+            for (const auto& [e, bit] : kExtensions)
+                if (limits_.extensions & bit) define(e, "1");
     }
 
     void flush(std::vector<Token>& text) {
@@ -267,7 +270,9 @@ private:
             extension(rest, name.line);
         } else if (name.is("version")) {
             fail(name.line, "#version", "must be the shader's first line");
-        } else if (!name.is("pragma") && !name.is("line")) {
+        } else if (name.is("pragma")) {
+            if (rest.size() == 5 && rest[0].is("STDGL") && rest[1].is("invariant") && rest[3].is("all")) out_.invariantAll = true;
+        } else if (!name.is("line")) {
             fail(name.line, name.text, "not a directive");
         }
     }
@@ -302,14 +307,18 @@ private:
         macros_[rest[0].text] = std::move(m);
     }
 
-    // The extensions of WebGL 1 are part of both languages here. No other is
-    // known: one that is only wished for is ignored.
+    // No others than those of WebGL 1 are known, and those only as `limits`
+    // has them: one that is only wished for is ignored.
     void extension(const std::vector<Token>& rest, int line) {
         if (rest.size() != 3 || rest[0].kind != Token::Kind::Name || !rest[1].is(":")) fail(line, "extension", "takes a name, ':' and a behaviour");
         const std::string_view name = rest[0].text, how = rest[2].text;
         if (how != "require" && how != "enable" && how != "warn" && how != "disable") fail(line, how, "not an extension's behaviour");
-        for (const char* e : {"GL_OES_standard_derivatives", "GL_EXT_shader_texture_lod", "GL_EXT_frag_depth", "GL_EXT_draw_buffers"})
-            if (name == e) return;
+        for (const auto& [e, bit] : kExtensions)
+            if (name == e && (limits_.extensions & bit)) {
+                if (how == "disable") out_.asked &= static_cast<uint8_t>(~bit);
+                else out_.asked |= bit;
+                return;
+            }
         if (how == "require" || (name == "all" && how == "enable")) fail(line, name, "extension is not supported");
     }
 
@@ -494,6 +503,7 @@ private:
 
     Preprocessed& out_;
     Stage stage_;
+    const Limits& limits_;
     std::unordered_map<std::string_view, Macro> macros_;  // its nodes stay where they are
     std::deque<Hidden> hidden_;
     std::vector<If> ifs_;
@@ -506,9 +516,9 @@ private:
 
 } // namespace
 
-void preprocess(std::string_view source, Stage stage, Preprocessed& out) {
+void preprocess(std::string_view source, Stage stage, const Limits& limits, Preprocessed& out) {
     out.source = joinLines(source);
-    Preprocessor(out, stage).run();
+    Preprocessor(out, stage, limits).run();
     for (Token& t : out.tokens) t.hidden = nullptr;
 }
 

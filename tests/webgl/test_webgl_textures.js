@@ -221,6 +221,40 @@ if (!gl) {
              'texSubImage2D did not clobber explicit level 1 (no implicit generateMipmap)');
 
     // =====================================================================
+    // A level keeps its picture while level 0 is of another size
+    // =====================================================================
+    const fill = (level, size, rgb) => {
+        const data = new Uint8Array(size * size * 4);
+        for (let i = 0; i < size * size; i++) data.set([...rgb, 255], i * 4);
+        gl.texImage2D(gl.TEXTURE_2D, level, gl.RGBA, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    };
+    const tKept = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tKept);
+    nearestParams(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_NEAREST);
+    fill(0, 4, [255, 0, 0]);
+    fill(1, 2, [0, 255, 0]);
+    fill(2, 1, [0, 0, 255]);
+    fill(0, 1, [255, 255, 0]);
+    assertPx(drawSample(tKept, 1, 1, 0, 0), 255, 255, 0, 'level 0 alone is the chain of a 1x1');
+    gl.bindTexture(gl.TEXTURE_2D, tKept);
+    gl.texSubImage2D(gl.TEXTURE_2D, 1, 0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 255, 255, 255]));
+    assert(gl.getError() === gl.NO_ERROR, 'a level that is none of the chain can be written');
+    assertPx(drawSample(tKept, 1, 1, 0, 0), 255, 255, 0, 'and level 0 is what it was');
+    gl.bindTexture(gl.TEXTURE_2D, tKept);
+    fill(0, 4, [255, 0, 0]);
+    assertPx(drawSample(tKept, 1, 1, 0, 0), 0, 0, 255, 'the smallest level is still there');
+    gl.bindTexture(gl.TEXTURE_2D, tKept);
+    const keptFb = gl.createFramebuffer(), keptPx = new Uint8Array(16);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, keptFb);
+    fill(0, 8, [255, 0, 0]);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tKept, 1);
+    gl.readPixels(0, 0, 2, 2, gl.RGBA, gl.UNSIGNED_BYTE, keptPx);
+    assert(keptPx.join() === '0,255,255,255,0,255,0,255,0,255,0,255,0,255,0,255', 'and so is the one written: ' + keptPx);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(keptFb);
+
+    // =====================================================================
     // UNPACK_FLIP_Y_WEBGL flips rows at upload
     // =====================================================================
     const tFlip = gl.createTexture();

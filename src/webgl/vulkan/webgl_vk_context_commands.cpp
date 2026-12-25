@@ -159,6 +159,9 @@ void WebGLVkContext::releaseBuffer(VkBufferResource& res) {
 
 void WebGLVkContext::releaseTexture(VkTextureResource& tex) {
     bindingsChanged();  // a descriptor may name its views
+    for (auto& [level, stray] : tex.strays) releaseTexture(*stray);
+    strayLevels_ -= tex.strays.size();
+    tex.strays.clear();
     render::VulkanContext* ctx = &context_;
     VkDevice dev = context_.device();
     VkImage image = tex.image;

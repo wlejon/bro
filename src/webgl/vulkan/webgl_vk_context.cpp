@@ -290,7 +290,10 @@ void WebGLVkContext::blendEquationSeparate(GLenum modeRGB, GLenum modeAlpha) {
     pipelineStateChanged();
 }
 void WebGLVkContext::blendColor(GLfloat r, GLfloat g, GLfloat b, GLfloat a) {
-    blendColor_[0] = r; blendColor_[1] = g; blendColor_[2] = b; blendColor_[3] = a;
+    // WebGL 1 clamps it unless the context can have float color buffers.
+    const bool clamps = webgl1() && !floatColorEnabled_;
+    const GLfloat c[] = {r, g, b, a};
+    for (int i = 0; i < 4; ++i) blendColor_[i] = clamps ? std::clamp(c[i], 0.0f, 1.0f) : c[i];
 }
 void WebGLVkContext::colorMask(GLboolean r, GLboolean g, GLboolean b, GLboolean a) {
     colorMask_[0] = r; colorMask_[1] = g; colorMask_[2] = b; colorMask_[3] = a;
@@ -458,8 +461,10 @@ WebGLVertexArrayObject WebGLVkContext::createVertexArray(GLuint id) {
 }
 
 void WebGLVkContext::deleteVertexArray(WebGLVertexArrayObject vao) {
-    if (vao.id != 0) {
-        vaos_.erase(vao.id);
+    if (auto it = vaos_.find(vao.id); vao.id != 0 && it != vaos_.end()) {
+        for (VkVertexAttribute& a : it->second.attributes) nameBuffer(a.bufferId, 0);
+        nameBuffer(it->second.elementArrayBufferId, 0);
+        vaos_.erase(it);
         if (currentVaoId_ == vao.id) {
             currentVaoId_ = 0;
             currentVao_ = &vaos_[0];

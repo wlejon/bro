@@ -866,9 +866,15 @@ attributes (placed by `layout(location)`, then
 uniforms of every type including structs, arrays of structs, square,
 non-square and transposed matrices, sampler arrays, `std140` uniform blocks
 (including block arrays) and fragment outputs. ES 1.00 `attribute` /
-`varying` / `gl_FragColor` / `gl_FragData` / `texture2D` work, and the
-`OES_standard_derivatives`, `EXT_shader_texture_lod`, `EXT_frag_depth` and
-`EXT_draw_buffers` directives are accepted. `gl_FragCoord` and
+`varying` / `gl_FragColor` / `gl_FragData` / `texture2D` work. As in a
+browser, `dFdx`, `texture2DLodEXT`, `gl_FragDepthEXT` and more than one
+`gl_FragData` are there once a WebGL 1 context has the extension
+(`getExtension('OES_standard_derivatives')`, `EXT_shader_texture_lod`,
+`EXT_frag_depth`, `WEBGL_draw_buffers`) and the shader asks for it
+(`#extension GL_OES_standard_derivatives : enable`; a GLSL ES 3.00 shader has
+all four without), and a loop in ES 1.00 is a `for`. A link fails when a
+varying the fragment shader reads is not declared in the vertex shader, or is
+`invariant` in only one of two ES 1.00 shaders. `gl_FragCoord` and
 `gl_PointCoord` follow GL's window convention. A link fails when the program
 needs more uniform vectors, samplers or uniform blocks than `getParameter`
 reports; a sampler is visible only to the stages that read it, so the vertex
@@ -1051,17 +1057,23 @@ viewport the page set.
 **Binding layer:** every object a call answers (`createBuffer`,
 `getParameter(CURRENT_PROGRAM)`, `getFramebufferAttachmentParameter(...
 OBJECT_NAME)`, `getVertexAttrib(..._BUFFER_BINDING)`, `getQuery`, ...) is
-the same wrapper object from creation until deletion, so `===` compares
+the same wrapper object from creation until deletion (and after it, while
+another object still names it: a buffer in a vertex array or a transform
+feedback object that is not bound), so `===` compares
 objects, and `getExtension` answers the same object on every call. Array
 results are the typed arrays the IDL names.
 
 **Not implemented:** an antialiased canvas (`antialias` is reported false;
-render into a multisampled renderbuffer and blit instead). The other context
-attributes are not honoured either:
-`getContextAttributes()` reports fixed values, an `alpha: false` canvas
-still composites its alpha, and `preserveDrawingBuffer: false` preserves.
-`toDataURL` on a WebGL canvas encodes premultiplied bytes, and a WebGL canvas
-is not a `texImage2D` source (`INVALID_VALUE`).
+render into a multisampled renderbuffer and blit instead).
+[webgl2-api.js](webgl2-api.js) says how the other context attributes are
+granted.
+
+**Pictures as sources:** an image, a canvas of any kind, a video, a
+`VideoFrame`, an `ImageBitmap` or an `ImageData` goes to `texImage2D` /
+`texSubImage2D` and to `texImage3D` / `texSubImage3D`, whose images are under
+one another in it (`UNPACK_IMAGE_HEIGHT` rows apart, else the height given).
+`UNPACK_FLIP_Y_WEBGL` turns the whole picture before `UNPACK_SKIP_ROWS` and
+the size take a part of it.
 
 #### `BRO_buffer_map`: direct access to buffer storage
 
