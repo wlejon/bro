@@ -137,11 +137,10 @@ void decorateAudioEmitter(ObjectBuilder& proto) {
             if (ev::isNumber(vh)) in.contactHardness = static_cast<float>(ev::toDouble(vh));
             Value vm = ev::getProperty(opts.get(), "strikerMaterial");
             if (ev::isString(vm)) {
-                auto& mats = eng->worldAudio().materials();
-                const uint16_t sm = mats.findOrDefault(ev::toUtf8(vm));
-                // Compute pairwise hardness if emitter material is known via contactHardness.
-                in.contactHardness = mats.get(sm).hardness;
+                in.partnerMaterialId = eng->worldAudio().materials().findOrDefault(ev::toUtf8(vm));
             }
+            Value vs = ev::getProperty(opts.get(), "speed");
+            if (ev::isNumber(vs)) in.impactSpeed = static_cast<float>(std::max(0.0, ev::toDouble(vs)));
             Value vp = ev::getProperty(opts.get(), "point");
             if (readVec3Opt(vp, in.point)) in.hasPoint = true;
         }
@@ -173,8 +172,9 @@ void decorateAudioEmitter(ObjectBuilder& proto) {
         if (!h || !eng || a.empty()) return ev::undefined();
         const float sz = static_cast<float>(ev::toDouble(a[0]));
         const auto sh = a.size() >= 2 ? parseBodyShape(a[1]) : dynamics::BodyShape::Box;
-        const float mass = a.size() >= 3 && ev::isNumber(a[2]) ? static_cast<float>(ev::toDouble(a[2])) : 1.0f;
-        eng->worldAudio().setEmitterGeometry(h->id, sz, sh, mass);
+        const bool hasMass = a.size() >= 3 && ev::isNumber(a[2]);
+        const float mass = hasMass ? static_cast<float>(ev::toDouble(a[2])) : 1.0f;
+        eng->worldAudio().setEmitterGeometry(h->id, sz, sh, mass, hasMass);
         return ev::undefined();
     });
 }
@@ -275,7 +275,10 @@ void installWorldAudioEmittersApi(ObjectBuilder& audioObj) {
             Value vsz = ev::getProperty(opts.get(), "size");
             if (ev::isNumber(vsz)) desc.sizeMetres = static_cast<float>(ev::toDouble(vsz));
             Value vmass = ev::getProperty(opts.get(), "mass");
-            if (ev::isNumber(vmass)) desc.massKg = static_cast<float>(ev::toDouble(vmass));
+            if (ev::isNumber(vmass)) {
+                desc.massKg = static_cast<float>(ev::toDouble(vmass));
+                desc.explicitMass = true;
+            }
             desc.shape = parseBodyShape(ev::getProperty(opts.get(), "shape"));
             readVec3Opt(ev::getProperty(opts.get(), "position"), desc.position);
             readVec3Opt(ev::getProperty(opts.get(), "velocity"), desc.velocity);
@@ -418,8 +421,15 @@ void installWorldAudioEmittersApi(ObjectBuilder& audioObj) {
             eo.set("kind", ev::fromUtf8(exciteKindName(e.kind)));
             eo.set("size", ev::fromDouble(static_cast<double>(e.sizeMetres)));
             eo.set("mass", ev::fromDouble(static_cast<double>(e.massKg)));
+            eo.set("explicitMass", ev::fromBool(e.explicitMass));
             eo.set("magnitude", ev::fromDouble(static_cast<double>(e.magnitude)));
             eo.set("contactHardness", ev::fromDouble(static_cast<double>(e.contactHardness)));
+            if (e.partnerMaterialId < mats.count()) {
+                eo.set("strikerMaterial", ev::fromUtf8(mats.get(e.partnerMaterialId).name));
+            }
+            if (e.impactSpeed > 0.0f) {
+                eo.set("speed", ev::fromDouble(static_cast<double>(e.impactSpeed)));
+            }
             eo.set("position", makeVec3Array(e.position));
             evs.set(ev::setElement(evs.get(), i, eo.get()));
         }
@@ -454,7 +464,15 @@ void installWorldAudioEmittersApi(ObjectBuilder& audioObj) {
                 Value vsz = ev::getProperty(item.get(), "size");
                 if (ev::isNumber(vsz)) r.sizeMetres = static_cast<float>(ev::toDouble(vsz));
                 Value vmass = ev::getProperty(item.get(), "mass");
-                if (ev::isNumber(vmass)) r.massKg = static_cast<float>(ev::toDouble(vmass));
+                if (ev::isNumber(vmass)) {
+                    r.massKg = static_cast<float>(ev::toDouble(vmass));
+                    Value vex = ev::getProperty(item.get(), "explicitMass");
+                    r.explicitMass = ev::isBool(vex) ? ev::toBool(vex) : (r.massKg != 1.0f);
+                }
+                Value vsm = ev::getProperty(item.get(), "strikerMaterial");
+                if (ev::isString(vsm)) r.partnerMaterialId = lib.findOrDefault(ev::toUtf8(vsm));
+                Value vspd = ev::getProperty(item.get(), "speed");
+                if (ev::isNumber(vspd)) r.impactSpeed = static_cast<float>(std::max(0.0, ev::toDouble(vspd)));
                 r.magnitude = static_cast<float>(ev::toDouble(ev::getProperty(item.get(), "magnitude")));
                 Value vh = ev::getProperty(item.get(), "contactHardness");
                 if (ev::isNumber(vh)) r.contactHardness = static_cast<float>(ev::toDouble(vh));
@@ -490,6 +508,13 @@ void installWorldAudioEmittersApi(ObjectBuilder& audioObj) {
             if (ev::isNumber(v)) ro.channels = static_cast<int>(ev::toDouble(v)) >= 2 ? 2 : 1;
             v = ev::getProperty(opts.get(), "acoustics");
             if (ev::isBool(v)) ro.acoustics = ev::toBool(v);
+            v = ev::getProperty(opts.get(), "quality");
+            if (ev::isString(v)) {
+                const std::string q = ev::toUtf8(v);
+                if (q == "film") ro.quality = engine::ReplayQualityMode::Film;
+                else if (q == "realtime") ro.quality = engine::ReplayQualityMode::Realtime;
+                else ro.quality = engine::ReplayQualityMode::Auto;
+            }
             if (readVec3Opt(ev::getProperty(opts.get(), "listener"), ro.listenerPos)) {
                 ro.useListenerOverride = true;
             }
@@ -551,6 +576,7 @@ void installWorldAudioEmittersApi(ObjectBuilder& audioObj) {
                 desc.shape = dynamics::BodyShape::Box;
                 desc.sizeMetres = std::clamp(cellSizeM, 0.25f, 4.0f);
                 desc.massKg = std::clamp(cellSizeM * cellSizeM * cellSizeM * 2200.0f, 1.0f, 5000.0f);
+                desc.explicitMass = true;
                 desc.autoPrune = true;
                 desc.position[0] = wp[0]; desc.position[1] = wp[1]; desc.position[2] = wp[2];
                 const uint32_t eid = wa.createEmitter(desc);

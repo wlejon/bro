@@ -10,7 +10,7 @@ ctx.masterGain = 1.0;
 
 // 1. Material library
 const mats = bro.audio.materials();
-for (const m of ['concrete', 'stone', 'steel', 'sheet_metal', 'glass', 'wood', 'asphalt', 'earth', 'plastic']) {
+for (const m of ['concrete', 'stone', 'steel', 'sheet_metal', 'glass', 'wood', 'asphalt', 'earth', 'plastic', 'rubber']) {
     assert(mats.includes(m), 'built-in material present: ' + m);
 }
 const customId = bro.audio.registerMaterial('bronze_bell', {
@@ -270,6 +270,54 @@ for (const [material, density] of [['stone', 2650], ['concrete', 2400], ['steel'
     const mWoodFrac = measureExcite('wood', 'fracture', 1.0, 0.6);
     assert(mWoodFrac.tonality > 0.04 && mWoodFrac.tonality < 0.65,
         'wood fracture must combine splinter modal snaps with broadband crackle, tonality=' + mWoodFrac.tonality);
+}
+
+// 9. Film-quality cached 3D continuum/FEM pairwise interactions, rubber bounce & 3D rod/box accuracy
+{
+    function pairHit(bodyMat, shape, size, mass, strikerMaterial) {
+        bro.audio.startCapture();
+        const em = bro.audio.createEmitter({ material: bodyMat, shape, size, mass, position: [0, 1.5, 0] });
+        em.excite('impact', 1.0, { simTime: 0.02, strikerMaterial, speed: 2.8 });
+        const cap = bro.audio.stopCapture();
+        em.destroy();
+        return bro.audio.renderReplay(cap, { duration: 1.0, sampleRate: 48000, quality: 'film' });
+    }
+
+    const mSteelOnSteel = bro.ear.measure(pairHit('steel', 'sphere', 0.14, 5.8, 'steel'));
+    const mSteelOnWood  = bro.ear.measure(pairHit('steel', 'sphere', 0.14, 5.8, 'wood'));
+    const mOakOnStone   = bro.ear.measure(pairHit('wood',  'rod',    0.48, 2.2, 'stone'));
+    const mOakOnEarth   = bro.ear.measure(pairHit('wood',  'rod',    0.48, 2.2, 'earth'));
+    console.log('pairwise film centroids:', JSON.stringify({
+        steelOnSteel: mSteelOnSteel.centroidHz,
+        steelOnWood: mSteelOnWood.centroidHz,
+        oakOnStone: mOakOnStone.centroidHz,
+        oakOnEarth: mOakOnEarth.centroidHz,
+    }));
+    assert(mSteelOnSteel.centroidHz > 1400 && mSteelOnSteel.centroidHz > mSteelOnWood.centroidHz * 2.0,
+        'steel ball on steel must ring much brighter than steel ball on wood (' +
+        mSteelOnSteel.centroidHz + ' vs ' + mSteelOnWood.centroidHz + ')');
+    assert(mOakOnStone.centroidHz > mOakOnEarth.centroidHz * 1.6,
+        'oak beam on stone must be brighter than oak beam on earth (' +
+        mOakOnStone.centroidHz + ' vs ' + mOakOnEarth.centroidHz + ')');
+
+    // Rubber sphere continuum reference accuracy
+    const refRubber = bro.ear.reference({ material: 'rubber', floor: 'concrete', radius: 0.10, dropHeight: 1.0,
+        maxImpacts: 1, maxModes: 48, duration: 1.0 });
+    const sevRubber = severity(bro.ear.check(stoneDrop(0.20, refRubber.massUsed, 'rubber'), refRubber));
+    console.log('rubber sphere drop severity:', sevRubber.toFixed(1));
+    assert(sevRubber < 22, 'rubber sphere drop must match continuum reference (<22), got ' + sevRubber);
+
+    // 3D FEM rectangular solid & slender rod accuracy
+    const refWoodBox = bro.ear.reference({ shape: 'box', material: 'oak', floor: 'concrete',
+        size: [0.35, 0.18, 0.06], dropHeight: 0.6, rotationDeg: [12, 7, 0], maxImpacts: 1, maxModes: 32, duration: 1.0 });
+    bro.audio.startCapture();
+    const emBox = bro.audio.createEmitter({ material: 'wood', shape: 'box', size: 0.35, mass: refWoodBox.massUsed, position: [0, 1.5, 0] });
+    emBox.excite('impact', 1.0, { simTime: 0.02 });
+    const capBox = bro.audio.stopCapture();
+    emBox.destroy();
+    const sevWoodBox = severity(bro.ear.check(bro.audio.renderReplay(capBox, { duration: 1.0, sampleRate: 48000 }), refWoodBox));
+    console.log('wood box 3D FEM check severity:', sevWoodBox.toFixed(1));
+    assert(sevWoodBox < 20, 'wood box drop must match 3D FEM reference (<20), got ' + sevWoodBox);
 }
 
 console.log('PASS: test_physical_materials');

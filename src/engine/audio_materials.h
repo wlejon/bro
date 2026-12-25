@@ -96,7 +96,8 @@ public:
                                             float contactHardness = -1.0f,
                                             uint32_t seed = 1,
                                             float massKg = 0.0f,
-                                            bool levelled = true) const;
+                                            bool levelled = true,
+                                            uint16_t partnerMaterialId = 0xFFFFu) const;
 
     // Whether a body of this material, shape and mass is heard stopping: a compact
     // body (sphere, box, capsule) with mass, of a material with stopWeight > 0.

@@ -48,6 +48,7 @@ struct EmitterDesc {
     std::string material = "concrete";
     float sizeMetres = 1.0f;
     float massKg = 1.0f;
+    bool explicitMass = false;
     dynamics::BodyShape shape = dynamics::BodyShape::Box;
     float position[3] = {0.0f, 0.0f, 0.0f};
     float velocity[3] = {0.0f, 0.0f, 0.0f};
@@ -62,7 +63,10 @@ struct EmitterExciteInput {
     AudioExciteKind kind = AudioExciteKind::Impact;
     float magnitude = 0.0f;
     double simTime = -1.0;        // < 0 uses current clock sim time
-    float contactHardness = -1.0f; // < 0 uses emitter's own material hardness
+    float contactHardness = -1.0f; // < 0 uses emitter's own material hardness (or pairwise if partnerMaterialId set)
+    uint16_t partnerMaterialId = 0xFFFFu;
+    float impactSpeed = 0.0f;
+    bool partnerAlreadyVoiced = false;
     bool hasPoint = false;
     float point[3] = {0.0f, 0.0f, 0.0f};
 };
@@ -109,7 +113,8 @@ public:
     bool hasEmitter(uint32_t emitterId) const;
     void setEmitterPose(uint32_t emitterId, const float pos[3], const float vel[3]);
     void setEmitterMaterial(uint32_t emitterId, std::string_view materialName);
-    void setEmitterGeometry(uint32_t emitterId, float sizeMetres, dynamics::BodyShape shape, float massKg);
+    void setEmitterGeometry(uint32_t emitterId, float sizeMetres, dynamics::BodyShape shape,
+                            float massKg, bool explicitMass = true);
     void setEmitterOcclusion(uint32_t emitterId, float occlusion);
     void setEmitterReverbSend(uint32_t emitterId, float sendAmount);
     float emitterOcclusion(uint32_t emitterId) const;
@@ -169,6 +174,7 @@ private:
         dynamics::BodyShape shape = dynamics::BodyShape::Box;
         float sizeMetres = 1.0f;
         float massKg = 1.0f;
+        bool explicitMass = false;
         float pos[3] = {0, 0, 0};
         float vel[3] = {0, 0, 0};
         float occlusion = 0.0f;
@@ -177,6 +183,7 @@ private:
         float continuousSlide = 0.0f;
         float continuousRoll = 0.0f;
         float lastContactHardness = -1.0f;
+        uint16_t lastPartnerMaterialId = 0xFFFFu;
         int voiceSlot = -1;
         uint32_t clockId = AudioTimeline::kEngineClockId;
         bool autoPrune = false;
@@ -190,6 +197,7 @@ private:
         uint32_t ownerEmitterId = 0;
         AudioMaterialArchetype archetype = AudioMaterialArchetype::Modal;
         uint16_t configuredMat = 0xFFFFu;
+        uint16_t configuredPartnerMat = 0xFFFFu;
         dynamics::BodyShape configuredShape = dynamics::BodyShape::Box;
         float configuredSize = -1.0f;
         float configuredHardness = -2.0f;

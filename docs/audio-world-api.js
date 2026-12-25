@@ -31,7 +31,7 @@ class AudioEmitter {
    * magnitude 0 to stop one. The other kinds are single strikes.
    * @param {'impact'|'slide'|'scrape'|'roll'|'fracture'|'break'|'blast'|number} kind
    * @param {number} magnitude  Excitation intensity (>= 0).
-   * @param {{simTime?: number, contactHardness?: number, strikerMaterial?: string, point?: number[]}} [opts]
+   * @param {{simTime?: number, contactHardness?: number, strikerMaterial?: string, speed?: number, point?: number[]}} [opts]
    */
   excite(kind, magnitude, opts) {}
 
@@ -276,7 +276,7 @@ const bro_audio = {
   /**
    * Register or override a physical acoustic material (optionally inheriting from `base`).
    * Built-ins: `'concrete'`, `'stone'`, `'steel'`, `'sheet_metal'`, `'glass'`,
-   * `'wood'`, `'asphalt'`, `'earth'`, `'plastic'`. `loudnessDb` is the material's
+   * `'wood'`, `'asphalt'`, `'earth'`, `'plastic'`, `'rubber'`. `loudnessDb` is the material's
    * level at 1 m against the others, applied whole: -120 silences its bodies.
    *
    * A material with `stopWeight` > 0 makes a compact body ('sphere', 'box' or
@@ -480,10 +480,14 @@ const bro_audio = {
   /**
    * Deterministically render a captured excitation stream offline to mono or
    * stereo binaural HRTF PCM (directly scorable by `bro.ear.measure` / `bro.ear.spatial` / CLAP).
+   * `quality`: `'auto'` (default: cached 3D continuum/FEM pairwise impact bank for massed bodies +
+   * multi-stage fracture cascades), `'film'` (force cached 3D continuum/FEM on all non-static impacts),
+   * or `'realtime'` (strictly the 16-mode realtime `SynthGraph` voices).
    * @param {{startSimTime: number, listener: number[], events: Array<object>}} capture
    * @param {{duration?: number, sampleRate?: number, speedOfSound?: number,
    *          refDistance?: number, compiled?: boolean, listener?: number[],
    *          stereo?: boolean, channels?: number, acoustics?: boolean,
+   *          quality?: 'auto'|'film'|'realtime',
    *          listenerForward?: number[], listenerUp?: number[]}} [opts]
    * @returns {{samples: Float32Array, sampleRate: number, channels: number}|null}
    */
