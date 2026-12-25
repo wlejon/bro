@@ -415,7 +415,7 @@ void DrawTraversal::drawPseudo(dom::Element* host, const std::string& which,
     bool italic = false;
     auto styleIt = style.find("font-style");
     if (styleIt != style.end()) {
-        italic = (styleIt->second == "italic" || styleIt->second == "oblique");
+        italic = styleIt->second == "italic" || styleIt->second.starts_with("oblique");
     }
     render::FontRef fontRef{family, size, weight, italic};
     fontRef.features = styleFontFeatures(style);
@@ -582,7 +582,7 @@ render::FontRef DrawTraversal::styleFontRef(const htmlayout::css::ComputedStyle&
     bool italic = false;
     auto styleIt = style.find("font-style");
     if (styleIt != style.end()) {
-        italic = (styleIt->second == "italic" || styleIt->second == "oblique");
+        italic = styleIt->second == "italic" || styleIt->second.starts_with("oblique");
     }
 
     render::FontRef ref{family, size, weight, italic};

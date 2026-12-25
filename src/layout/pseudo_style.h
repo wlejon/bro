@@ -67,7 +67,7 @@ inline void applyPseudoFont(const htmlayout::css::ComputedStyle& style,
 
     auto st = style.find("font-style");
     if (st != style.end())
-        font.italic = (st->second == "italic" || st->second == "oblique");
+        font.italic = st->second == "italic" || st->second.starts_with("oblique");
 }
 
 // Parse `prop` from a resolved pseudo style into a color; false when the

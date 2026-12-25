@@ -48,7 +48,7 @@ SvgFont resolveFont(const dom::Element* el) {
     f.size = styleFloat(el, "font-size", 16.0f);
     f.weight = parseWeight(styleOr(el, "font-weight", "400"));
     std::string st = styleOr(el, "font-style", "normal");
-    f.italic = (st == "italic" || st == "oblique");
+    f.italic = st == "italic" || st.starts_with("oblique");
     return f;
 }
 
