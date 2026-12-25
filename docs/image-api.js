@@ -1015,6 +1015,25 @@ bro.image.encodeImageFile = function(path, pixels, width, height, channels, form
 bro.image.encodeSmall = function(pixels, width, height, channels, format, options) {};
 
 /**
+ * An AVIF still, 8 or 10 bits a sample. It is slower to write than a JPEG or a
+ * WebP; it runs on the calling thread and, for a picture over about 1000 pixels
+ * a side, on others beside it. Alpha is stored where some pixel is not opaque.
+ * @param {Uint8Array} pixels interleaved, tightly packed
+ * @param {number} width
+ * @param {number} height
+ * @param {number} channels 1, 3 or 4
+ * @param {{quality?:number, lossless?:boolean, depth?:8|10, fullColour?:boolean}} [options]
+ *   quality: 0 to 100 (default 70); lossless: the same pixels back, whatever the
+ *   quality; depth: 8 (default) or 10, which bands less; fullColour: colour at
+ *   full size (4:4:4), not at half each way (4:2:0, the default)
+ * @returns {Uint8Array}
+ * @throws {TypeError} pixels of another type
+ * @throws {RangeError} a size, channel count, quality or depth it does not take
+ * @example const avif = bro.image.encodeAvif(rgba, w, h, 4, { quality: 60 });
+ */
+bro.image.encodeAvif = function(pixels, width, height, channels, options) {};
+
+/**
  * The smallest file that looks as wanted: for each format the least quality
  * whose picture, read back, differs by no more than `seen`, weighed against the
  * lossless forms. `seen` is 0 for the same picture and about 1 for what can just

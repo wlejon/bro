@@ -737,7 +737,8 @@ void TextShapingEngine::shapeInto(ShapedRun& run, const gfx::Font& primary, gfx:
 
     if (fonts_->made.size() > Fonts::kMost) fonts_->made.clear();
     hb_buffer_t* const buffer = fonts_->buffer;
-    static const hb_language_t language = hb_language_from_string("und", -1);
+    // Fonts have forms of their letters for some languages (locl).
+    const hb_language_t language = hb_language_from_string(primary.language.empty() ? "und" : primary.language.c_str(), -1);
     float pen = 0;
     std::size_t f = 0, l = 0, s = 0;
     for (std::size_t at = 0; at < utf8.size();) {
@@ -752,7 +753,9 @@ void TextShapingEngine::shapeInto(ShapedRun& run, const gfx::Font& primary, gfx:
         if (!font.get()) return;
         hb_buffer_clear_contents(buffer);
         hb_buffer_set_content_type(buffer, HB_BUFFER_CONTENT_TYPE_UNICODE);
-        hb_buffer_set_cluster_level(buffer, HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS);
+        // A letter and its marks are one cluster, and so is an emoji sequence:
+        // no caret stands within and no letter-spacing goes there.
+        hb_buffer_set_cluster_level(buffer, HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES);
         // The whole text, for what lies either side of the part to shape to
         // join it; clusters are places in the whole.
         hb_buffer_add_utf8(buffer, utf8.data(), static_cast<int>(utf8.size()), static_cast<unsigned>(at),

@@ -40,6 +40,8 @@ struct TextMetrics {
     float descent = 0.0f;  // distance from baseline to bottom (positive value)
     float leading = 0.0f;  // recommended extra line gap 
     float xHeight = 0.0f;  // height of lowercase 'x'; 0 if unknown
+    float underline = 0.0f;           // distance from baseline down to an underline's top
+    float underlineThickness = 0.0f;  // as the font has it; 0 if unknown
 };
 
 // Derived font line metrics for text layout and vertical centering.
@@ -178,6 +180,7 @@ struct GradientPaint {
     float  center[2] = {0, 0};                  // Radial: circle center
     float  radius = 0.0f;                        // Radial: circle radius
     float  focal[2] = {0, 0};                    // Radial: focal point
+    float  focalRadius = 0.0f;                   // Radial: where the stops begin (`fr`)
     bool   hasFocal = false;                     // focal != center
     float  transform[6] = {1, 0, 0, 1, 0, 0};    // gradientTransform (a,b,c,d,e,f)
 };
@@ -377,6 +380,11 @@ public:
     virtual void drawPicture(const gfx::ImageRef& /*picture*/, float /*sx*/, float /*sy*/, float /*sw*/,
                                   float /*sh*/, float /*x*/, float /*y*/, float /*w*/, float /*h*/,
                                   ImageSampling /*sampling*/ = ImageSampling::Smooth) {}
+
+    // Fill the box (x, y, w, h) with `tile`, tileW by tileH, over and over from
+    // the origin both ways (an SVG pattern of many small tiles).
+    virtual void drawPicturePattern(const gfx::ImageRef& /*tile*/, float /*tileW*/, float /*tileH*/, float /*x*/,
+                                    float /*y*/, float /*w*/, float /*h*/) {}
 
     // SVG drawing primitives
     virtual void drawCircle(float cx, float cy, float r,

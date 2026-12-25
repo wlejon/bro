@@ -5,6 +5,7 @@
 #include "bronze_host/host_audio_worklet.h"
 #include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_element_video.h"
+#include "bronze_host/host_image_encode.h"
 #include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_media_hooks.h"
 #include "bronze_host/host_natives.h"
@@ -55,6 +56,7 @@ void installCoreMediaApis(engine::Engine& engine, bool installHooks) {
     setPathResolverOnce<&broimage::api::setPathResolver, &brokit::api::resolveAssetPath>();
     render::registerImageCodecs();
     broimage::api::installImage();
+    installImageEncode();
 
     setPathResolverOnce<&bro::themes::api::setPathResolver, &brokit::api::resolveAssetPath>();
 
@@ -80,6 +82,7 @@ void installWorkerCoreMediaApis() {
     setPathResolverOnce<&broimage::api::setPathResolver, &brokit::api::resolveAssetPath>();
     render::registerImageCodecs();
     broimage::api::installImage();
+    installImageEncode();
     setPathResolverOnce<&bro::themes::api::setPathResolver, &brokit::api::resolveAssetPath>();
     bro::themes::api::installThemes();
     brosearch::api::installSearch();

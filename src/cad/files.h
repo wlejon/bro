@@ -45,6 +45,7 @@ std::string write3mfModel(const std::vector<Named>& parts);
 struct StepPart {
     std::string name;
     const Body* body = nullptr;
+    int color = -1;  // 0xRRGGBB, or none
 };
 /// ISO 10303-21, schema AUTOMOTIVE_DESIGN (AP214) or AP242's.
 std::string writeStep(const std::vector<StepPart>& parts, bool ap242);
@@ -58,10 +59,13 @@ struct StepNode {
 };
 /// Nodes with the same solids and no children are written as one product.
 std::string writeStepTree(const std::vector<StepNode>& nodes, const std::vector<const Body*>& bodies, bool ap242);
+/// `colors` go with the solids: 0xRRGGBB, or -1 for none.
+std::string writeStepTree(const std::vector<StepNode>& nodes, const std::vector<const Body*>& bodies, bool ap242, const std::vector<int>& colors);
 struct StepRead {
     struct Part {
         std::string name;
         Body body;
+        int color = -1;  // 0xRRGGBB where the file gives the whole solid one
     };
     std::vector<Part> parts;      // each solid once, where it was drawn
     std::vector<StepNode> nodes;  // where they are; a part that is used twice is in two

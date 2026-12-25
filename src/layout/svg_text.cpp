@@ -1,4 +1,5 @@
 #include "layout/svg_text.h"
+#include "layout/draw_traversal.h"   // applyTextTransform
 #include "layout/svg_common.h"
 #include "dom/element.h"
 #include "dom/text_node.h"
@@ -429,7 +430,9 @@ void walk(const dom::Element* el, bool isRoot, WalkState& st) {
     for (dom::Node* child : el->childNodes()) {
         if (child->nodeType() == dom::NodeType::Text) {
             auto* tn = static_cast<dom::TextNode*>(child);
-            const std::string t = collapseWs(tn->data(), st.prevSpace, st.any, preserve);
+            std::string t = collapseWs(tn->data(), st.prevSpace, st.any, preserve);
+            if (const std::string to = styleOr(el, "text-transform", "none"); to != "none")
+                t = DrawTraversal::applyTextTransform(t, to, el);
             if (!t.empty()) addText(el, t, font, shift, st);
         } else if (child->nodeType() == dom::NodeType::Element) {
             auto* ce = static_cast<dom::Element*>(child);

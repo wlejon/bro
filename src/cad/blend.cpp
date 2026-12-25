@@ -287,14 +287,8 @@ private:
     // with them those that they go on into.
     void rollOthers() {
         std::set<int> left;
-        for (const int i : chosen_) {
-            try {
-                crossAt(b_, edge(i), true, 0.5);
-                crossAt(b_, edge(i), true, 0);
-            } catch (const std::runtime_error&) {
-                left.insert(i);
-            }
-        }
+        for (const int i : chosen_)
+            if (!exactAt(i)) left.insert(i);
         std::vector<int> todo(left.begin(), left.end());
         while (!todo.empty()) {
             const int i = todo.back();
@@ -351,7 +345,34 @@ private:
         }
     }
 
-    // Three edges between planes, all hollow or all proud, end in a ball.
+    // The middle of the ball that touches the three faces at a corner.
+    bool ballAt(uint32_t v, bool out, V3& c) const {
+        const double to = out ? -how_.r : how_.r;
+        const V3 at = b_.x[v];
+        LeastStep first;
+        for (const uint32_t f : around_[v]) first.row(b_.faces[f].out(at), -to);
+        c = at + first.solve();
+        for (int i = 0; i < 60; ++i) {
+            LeastStep s;
+            double worst = 0;
+            for (const uint32_t f : around_[v]) {
+                const Face& g = b_.faces[f];
+                V3 n;
+                const double d = g.s->distance(c, &n) * g.sense - to;
+                worst = std::max(worst, std::abs(d));
+                s.row(n * static_cast<double>(g.sense), d);
+            }
+            if (worst < 1e-12 * (1 + how_.r + len(c))) break;
+            const V3 step = s.solve();
+            if (!finite(step)) return false;
+            c += step;
+        }
+        for (const uint32_t f : around_[v])
+            if (!(std::abs(b_.faces[f].s->distance(c) * b_.faces[f].sense - to) < 1e-7)) return false;
+        return len(c - at) < 30 * how_.r;
+    }
+
+    // Three edges of flat faces, all hollow or all proud, end in a ball.
     void findCorners() {
         if (!how_.round) return;
         for (const auto& [v, on] : at_) {
@@ -362,14 +383,28 @@ private:
             const auto& faces = around_[v];
             const bool out = edge(mine[0]).convex;
             bool good = mine.size() == 3 && faces.size() == 3;
-            for (const int i : mine) good = good && edge(i).convex == out && edge(i).c.kind == CurveKind::Line;
+            for (const int i : mine) good = good && edge(i).convex == out && exactAt(i);
             for (const uint32_t f : faces) good = good && b_.faces[f].s->flat();
-            if (!good) fail("the fillets meet at a corner that has no ball: only three edges of planes, all proud or all hollow, do. Fillet some of the edges first");
-            const double s = out ? -1 : 1;
-            LeastStep c;
-            for (const uint32_t f : faces) c.row(b_.faces[f].out(b_.x[v]), -s * how_.r);
-            corners_[v] = b_.x[v] + c.solve();
+            V3 c;
+            if (!good || !ballAt(v, out, c)) fail("the fillets meet at a corner that has no ball: only three edges of three flat faces, all proud or all hollow, do. Fillet some of the edges first");
+            corners_[v] = c;
         }
+    }
+    // Is the edge's blend a plane, cylinder, cone, torus or ball?
+    bool exactAt(int i) const {
+        try {
+            crossAt(b_, edge(i), true, 0.5);
+            crossAt(b_, edge(i), true, 0);
+            return true;
+        } catch (const std::runtime_error&) {
+            return false;
+        }
+    }
+    // How far about a round leg's axis it is from its end `at` to beside a ball's middle.
+    static double turnTo(const Leg& l, V3 at, V3 c) {
+        const V3 a = at - l.o, b = c - l.o, u = a - l.axis * dot(a, l.axis), w = b - l.axis * dot(b, l.axis);
+        if (len(u) < kTol || len(w) < kTol) fail("a fillet at a corner is as large as the round edge that ends there");
+        return std::atan2(dot(cross3(u, w), l.axis), dot(u, w));
     }
 
     // The step that this one goes on into: smoothly, or round a mitred corner.
@@ -470,6 +505,19 @@ private:
             e1 = endAt(last(sn), y.f.z, y, toolAt(b_, edge(sn.edge), y, how_, sn.forward), !path.back().arc);
             const auto stretch = [&](bool front, double by) {
                 Leg& l = front ? path.front() : path.back();
+                const auto corner = corners_.find(front ? last({s0.edge, !s0.forward}) : last(sn));
+                if (l.arc && corner != corners_.end()) {
+                    // It ends in the plane through the axis and the ball's middle.
+                    const double turn = turnTo(l, front ? l.a : l.b, corner->second), angle = front ? l.angle - turn : l.angle + turn;
+                    if (!(angle * l.angle > 0) || std::abs(angle) * len(l.a - l.o) < 1e-6) fail("the fillets at two corners take more than the edge between them");
+                    if (front) {
+                        for (V3* d : {&f.x, &f.y, &f.z}) *d = turned(*d, l.axis, turn);
+                        l = Leg::turn(turnedAbout(l.a, l.o, l.axis, turn), l.o, l.axis, angle);
+                    } else {
+                        l = Leg::turn(l.a, l.o, l.axis, angle);
+                    }
+                    return;
+                }
                 if (by == 0) return;
                 const V3 d = front ? -l.startDir() : l.endDir();
                 if (!l.arc) {
@@ -477,7 +525,6 @@ private:
                     (front ? l.a : l.b) += d * by;
                 } else {
                     const V3 p = front ? l.a : l.b;
-                    if (by < 0) fail("a round edge ends at a corner of three fillets, which is not made here");
                     if (front) path.insert(path.begin(), Leg::line(p + d * by, p));
                     else path.push_back(Leg::line(p, p + d * by));
                 }
@@ -527,17 +574,24 @@ private:
         const auto& faces = around_[v];
         V3 n[3], s[3], q[3], far[3];
         for (size_t i = 0; i < 3; ++i) {
-            n[i] = b_.faces[faces[i]].out(at);
+            n[i] = b_.faces[faces[i]].out(c);
             s[i] = c + n[i] * (out * how_.r);
-            q[i] = s[i] + n[i] * (out * more);
         }
+        // Beyond the faces, also where one of them bends away from the plane that it has where the ball touches.
+        for (size_t i = 0; i < 3; ++i) more = std::max(more, 1.5 * std::abs(dot(at - s[i], n[i])));
+        for (size_t i = 0; i < 3; ++i) q[i] = s[i] + n[i] * (out * more);
         LeastStep t;
-        for (const V3& k : n) t.row(k, -out * more);
+        for (size_t i = 0; i < 3; ++i) t.row(n[i], -dot(q[i] - at, n[i]));
         const V3 tip = at + t.solve();
         for (size_t i = 0; i < 3; ++i) {
-            // Across the edge between this face and the next.
-            const V3 &a = n[i], &b = n[(i + 1) % 3], d = norm(bro::cad::cross(a, b)), e = at + d * dot(c - at, d);
-            far[i] = e + (a + b) * (out * more / (1 + dot(a, b)));
+            // Across the edge between this face and the next, in the plane where that edge's fillet ends.
+            const size_t j = (i + 1) % 3;
+            const V3 d = norm(bro::cad::cross(n[i], n[j]));
+            LeastStep k;
+            k.row(n[i], -dot(q[i] - at, n[i]));
+            k.row(n[j], -dot(q[j] - at, n[j]));
+            k.row(d, -dot(c - at, d));
+            far[i] = at + k.solve();
         }
         Maker m;
         uint32_t is[3], iq[3], ifar[3];

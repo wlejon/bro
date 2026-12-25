@@ -41,6 +41,9 @@ struct NurbsSurface {
     V3 at(double u, double v, V3* su = nullptr, V3* sv = nullptr) const;
     /// The parameters of the nearest point.
     V2 nearest(V3 p) const;
+    /// The same where the surface may pass by several times (the coils of a spring):
+    /// of the places nearest by, one whose normal goes `way` where there is one.
+    V2 nearest(V3 p, const V3* way) const;
     /// The same, begun at a place that is known to be close by.
     V2 nearest(V3 p, V2 from) const;
     bool closedU() const;
@@ -48,6 +51,13 @@ struct NurbsSurface {
     /// Works out what `nearest` starts from. Call once when made.
     void prepare();
     void reverseU();
+    /// How far it may be from the surface that it was laid along.
+    double off = 0;
+    /// The surface at a distance along its normal, laid through places of it that
+    /// are taken closer together until it is no more than `good` off. It goes on a
+    /// little past its open borders where it can. Throws where the distance is as
+    /// much as the surface is bent.
+    NurbsSurface offset(double by, double good) const;
 
     /// A curve moved along a line, u along the curve.
     static NurbsSurface extruded(const NurbsCurve& c, V3 by);
@@ -57,12 +67,16 @@ struct NurbsSurface {
     static NurbsSurface through(const std::vector<V3>& grid, size_t rows, size_t cols, const std::vector<double>& us, const std::vector<double>& vs);
 
 private:
+    // As `at`, past the borders as the pieces there go on.
+    V3 beyond(double u, double v, V3* su, V3* sv) const;
+    NurbsSurface laid(double by, double good, bool longer) const;
     struct Ball {
         V3 o;
         double r = 0;
     };
     std::vector<V3> seeds_;    // places on it, sv_ + 1 rows across u
     std::vector<Ball> balls_;  // about each row
+    std::vector<double> reach_;  // no place by a row is further from a seed than this
     size_t su_ = 0, sv_ = 0;
     bool roundU_ = false, roundV_ = false;
 };

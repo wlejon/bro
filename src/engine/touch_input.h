@@ -1,5 +1,5 @@
 #pragma once
-// Touch input for the app document: W3C Pointer Events + Touch Events from
+// Touch input for one window's document: W3C Pointer Events + Touch Events from
 // A window's touches, DRM's libinput touch, or the headless touchDown /
 // touchMove / touchUp / touchCancel seam, plus two-finger gestures.
 //
@@ -23,8 +23,9 @@
 //     suppresses it. Touch movement does NOT synthesize mousemove.
 //   * Touch never drives hover: :hover and mouseover/out/enter/leave stay
 //     mouse-only.
-//   * Touch targets the app document only (system panels, overlays, and
-//     engine chrome are mouse-driven).
+//   * The app document has one of these (Engine::touch), and each window of
+//     bro.window.open() its own (Engine::hostTouch). System panels, overlays,
+//     and engine chrome are mouse-driven.
 //   * Gestures: no window system reports them alike, so while 2+ fingers are down
 //     the two OLDEST contacts (the founding pair) drive WebKit-style
 //     gesturestart / gesturechange / gestureend with `scale`, `rotation`
@@ -33,14 +34,17 @@
 //     lifetime. Pointer and touch events are unaffected.
 
 #include "dom/node_handle.h"
+#include "engine/pointer_track.h"
 #include "platform/pointer_sample.h"
 
 #include <cstdint>
+#include <unordered_map>
 #include <vector>
 
 namespace bro::engine {
 
 class Engine;
+struct WindowHost;  // engine/window_host.h
 
 class TouchInput {
 public:
@@ -55,9 +59,11 @@ public:
         bool compatSuppressed = false;  // preventDefault on pointerdown/touchstart
         dom::ElementHandle startTarget;
         std::vector<platform::PointerSample> reports;  // since the last move
+        std::vector<dom::PointerPoint> ahead;          // the move's predicted points
     };
 
-    explicit TouchInput(Engine& engine);
+    // Of the app document, or of the document in `host`'s window, which owns this.
+    explicit TouchInput(Engine& engine, WindowHost* host = nullptr);
 
     void down(uint64_t fingerId, float x, float y, float pressure = 1.0f);
     void move(uint64_t fingerId, float x, float y, float pressure = 1.0f);
@@ -86,7 +92,11 @@ private:
 
     Contact* byFinger(uint64_t fingerId);
     void erase(uint64_t fingerId);
-    // The element under a window-space point of the app document.
+    // The document touched, where it begins in the window and how far it is
+    // scrolled, and the element under a window-space point of it.
+    dom::Document* document() const;
+    float top() const;
+    float scroll() const;
     dom::Element* hitAt(float x, float y);
     bool dispatchPointerEvent(const char* type, const Contact& c, bool cancelable);
     bool dispatchTouchEvent(const char* type, const Contact& changed, bool cancelable);
@@ -96,8 +106,9 @@ private:
     void gestureEndIfFounder(uint64_t endedFinger);
 
     Engine& engine_;
+    WindowHost* host_ = nullptr;
     std::vector<Contact> contacts_;   // in landing order
-    int nextPointerId_ = 2;
+    std::unordered_map<uint64_t, PointerTrack> tracks_;  // by finger, for contacts_
     Gesture gesture_;
 };
 

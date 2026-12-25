@@ -516,6 +516,8 @@
         listFrom() { return null; }
         // The content control, or the field with settings, that a run is in there.
         controlOf() { return null; }
+        // The XML of rows or cells, inside the controls that were around them.
+        around(items, xmls) { return xmls.join(''); }
         tableStyle(id) { return id; }
         style(name, look) {
             const key = styleKey(name), have = this.styles.get(key);
@@ -545,11 +547,18 @@
                     if (done.has(o)) continue;
                     if (o.box || office.doc.runSig(all.filter((x) => tied(x) === o)) === o.sig) {
                         done.add(o);
-                        const xml = this.changed(r, this.piece(o));
-                        put(o.inRun ? this.linked(r.link, xml) : xml);
+                        put(this.linked(r.link, this.changed(r, this.piece(o))));
                         continue;
                     }
-                    if (o.node.name === 'w:sdt') this.unbound(o.tree.raw(o.node), given.text);
+                    if (o.node.name === 'w:sdt') {
+                        this.unbound(o.tree.raw(o.node), given.text);
+                        const ticked = this.ticked(o, given);
+                        if (ticked) {
+                            done.add(o);
+                            put(this.linked(r.link, this.changed(r, ticked)));
+                            continue;
+                        }
+                    }
                 }
                 const same = o && !o.node && o.look === office.doc.runKey(given), special = this.special(r);
                 let body, style = !same && r.style && this.styleId(r.style, 'character');
@@ -577,7 +586,7 @@
                 }
                 if (r.code && !style && !same) style = this.styleId('Code', 'character');
                 if (r.link && !style && !same) style = this.styleId('Hyperlink', 'character');
-                const look = r.image !== undefined || r.chart !== undefined ? '' : same ? o.tree.raw(o.props) : this.looks(r, style);
+                const look = r.image !== undefined || r.chart !== undefined ? '' : same ? o.tree.raw(o.props) : o && !o.node && o.look ? this.relookRun(o, r) : this.looks(r, style);
                 put(this.linked(r.link, this.fielded(r, body || r.instr === undefined ? this.changed(r, el('w:r', {}, look + body)) : '')));
             }
             return out;
@@ -629,9 +638,12 @@
                 props = o.tree.raw(o.props);
             } else {
                 const p = { ...at.para, ...b };
-                const own = b.style ? this.styleId(b.style) : more.style || (at.num || at.level >= 0 ? this.styleId('List Paragraph') : at.style);
-                if (at.level >= 0 && !at.num && b.indent === undefined) p.indent = 36 * (at.level + 1);
-                props = paragraphProperties(p, { ...more, style: own, num: at.num, tail: this.paraTail(b, o) });
+                const fresh = () => {
+                    const own = b.style ? this.styleId(b.style) : more.style || (at.num || at.level >= 0 ? this.styleId('List Paragraph') : at.style);
+                    const indent = at.level >= 0 && !at.num && b.indent === undefined ? { indent: 36 * (at.level + 1) } : {};
+                    return paragraphProperties({ ...p, ...indent }, { ...more, style: own, num: at.num, tail: this.paraTail(b, o) });
+                };
+                props = o && !('grid' in o) ? this.relookPara(o, b, p, at.here, fresh) : fresh();
             }
             this.edits = at.edits || [];
             const marked = o && b.id === o.id, all = runsOf(b.runs !== undefined ? b.runs : b.text);
@@ -678,7 +690,7 @@
                 const carried = () => {
                     while (open[c]) {
                         const o = open[c];
-                        line.push({ col: c, span: o.span, cell: o.cell, more: true });
+                        line.push({ col: c, span: o.span, cell: o.cell, more: true, nth: o.nth++ });
                         if (--o.left === 0) open[c] = undefined;
                         c += o.span;
                     }
@@ -690,7 +702,7 @@
                     for (let k = 1; k < span; k++) if (open[c + k]) span = k;
                     const down = Math.max(1, Math.floor(o.rowspan || 1));
                     line.push({ col: c, span, cell, first: down > 1 });
-                    if (down > 1) open[c] = { span, cell, left: down - 1 };
+                    if (down > 1) open[c] = { span, cell, left: down - 1, nth: 0 };
                     c += span;
                 }
                 for (; c < open.length; c++) {
@@ -708,30 +720,41 @@
             const known = given.reduce((s, w) => s + (w || 0), 0), missing = given.filter((w) => !w).length;
             const share = missing ? Math.max(18, (at.width - known) / missing) : 0;
             let widths = given.map((w) => w || share);
-            const total = widths.reduce((s, w) => s + w, 0), was = at.origin, { tableLook, cellLook } = office.doc;
+            const total = widths.reduce((s, w) => s + w, 0), was = at.origin && 'grid' in at.origin ? at.origin : null, { tableLook, cellLook } = office.doc;
             const sameGrid = was && was.grid && was.columns === count && was.widths === sig(t.widths);
             if (total > at.width + 1 && !sameGrid) widths = widths.map((w) => w * at.width / total);
             const wide = (c, n) => widths.slice(c, c + n).reduce((s, w) => s + w, 0);
             const cellXml = (x, row) => {
                 const o = x.cell && typeof x.cell === 'object' && !Array.isArray(x.cell) ? x.cell : {}, width = wide(x.col, x.span);
-                const from = x.more ? null : this.from(o), size = el('w:tcW', { 'w:w': twips(width), 'w:type': 'dxa' }), old = from && kid(from.props, 'w:tcW');
-                const props = from && from.look === cellLook(o) ? from.tree.raw(from.props, old && !sameGrid ? [{ from: old.from, to: old.to, xml: size }] : []) : el('w:tcPr', {}, [
-                    size, x.span > 1 && val('w:gridSpan', x.span), x.first ? val('w:vMerge', 'restart') : x.more && '<w:vMerge/>',
+                const from = this.from(o), size = el('w:tcW', { 'w:w': twips(width), 'w:type': 'dxa' }), then = from && x.more && from.more[x.nth], held = then ? then.props : from && from.props, old = kid(held, 'w:tcW');
+                const looks = (o, span, first, more) => el('w:tcPr', {}, [
+                    size, span > 1 && val('w:gridSpan', span), first ? val('w:vMerge', 'restart') : more && '<w:vMerge/>',
                     o.fill && el('w:shd', { 'w:val': 'clear', 'w:color': 'auto', 'w:fill': needColor(o.fill, 'doc') }), o.valign && val('w:vAlign', o.valign === 'middle' ? 'center' : o.valign),
                 ]);
+                let props;
+                if (!from || (x.more && !then)) {
+                    props = looks(o, x.span, x.first, x.more);
+                } else if (from.look === cellLook(o)) {
+                    props = from.tree.raw(held, old && !sameGrid ? [{ from: old.from, to: old.to, xml: size }] : []);
+                } else {
+                    const was = JSON.parse(from.look), span = was.colspan || 1;
+                    props = this.relook('w:tcPr', { tree: from.tree, props: held }, looks(was, span, !x.more && was.rowspan > 1, x.more), looks(o, x.span, x.first, x.more), sameGrid && span === x.span ? {} : { 'w:tcW': size });
+                }
                 const inside = { width: Math.max(9, width - 10.8), para: o.align ? { align: o.align } : {}, run: { ...at.run, ...(o.header && !row.header ? { bold: true } : {}) } };
-                return el('w:tc', {}, props + filled(x.more ? '' : this.blocks(cellBlocks(x.cell), inside)));
+                return (x.more || !from ? '' : this.beside(from, 'lead')) + el('w:tc', {}, props + filled(then ? from.tree.raws(then.nodes) : x.more ? '' : this.blocks(cellBlocks(x.cell), inside)));
             };
-            const xml = placed.map((line, i) => {
-                const last = line.sort((a, b) => a.col - b.col)[line.length - 1], o = this.from(rows[i]), same = o && o.look === sig([!!rows[i].header, rows[i].changes]), changes = same ? '' : this.rowChanges(rows[i]);
-                const short = same && (kid(o.props, 'w:gridBefore') || kid(o.props, 'w:gridAfter'));
+            const xml = this.around(rows, placed.map((line, i) => {
+                const last = line.sort((a, b) => a.col - b.col)[line.length - 1], o = this.from(rows[i]), same = o && o.look === sig([!!rows[i].header, rows[i].changes]), changes = o ? '' : this.rowChanges(rows[i]);
+                const short = o && (kid(o.props, 'w:gridBefore') || kid(o.props, 'w:gridAfter'));
                 for (let c = last ? last.col + last.span : 0; c < count && !short; c++) line.push({ col: c, span: 1, cell: null });
-                return el('w:tr', {}, (same ? o.tree.raw(o.props) : rows[i].header || changes ? el('w:trPr', {}, (rows[i].header ? '<w:cantSplit/><w:tblHeader/>' : '') + changes) : '') + line.map((x) => cellXml(x, rows[i])).join(''));
-            }).join('');
-            const caption = t.caption ? this.para({ type: 'paragraph', runs: [t.caption] }, { ...at, num: undefined, level: undefined }, { style: this.styleId('caption') }) : '';
+                const looks = same ? o.tree.raw(o.props) : o ? this.relookRow(o, rows[i]) : rows[i].header || changes ? el('w:trPr', {}, (rows[i].header ? '<w:cantSplit/><w:tblHeader/>' : '') + changes) : '';
+                const cells = this.around(line.map((x) => x.more ? null : x.cell), line.map((x) => cellXml(x, rows[i])));
+                return o ? this.beside(o, 'lead') + el('w:tr', {}, o.tree.raw(o.except) + looks + cells + this.beside(o, 'tail')) : el('w:tr', {}, looks + cells);
+            })) + (was && was.tail ? this.beside(was, 'tail') : '');
+            const caption = t.caption ? this.para({ type: 'paragraph', runs: [t.caption] }, { ...at, num: undefined, level: undefined, origin: undefined }, { style: this.styleId('caption') }) : '';
             const indent = at.level >= 0 ? el('w:tblInd', { 'w:w': 720 * (at.level + 1), 'w:type': 'dxa' }) : '';
             return caption + el('w:tbl', {}, [
-                was && was.props && was.look === tableLook(t) ? was.tree.raw(was.props) : el('w:tblPr', {}, [
+                was && was.props ? (was.look === tableLook(t) ? was.tree.raw(was.props) : this.relookTable(was, t)) : el('w:tblPr', {}, [
                     val('w:tblStyle', this.tableStyle(t.border === false ? 'TablePlain' : 'TableGrid')), el('w:tblW', { 'w:w': widths.reduce((s, w) => s + twips(w), 0), 'w:type': 'dxa' }),
                     t.align && val('w:jc', t.align), indent, '<w:tblLayout w:type="fixed"/>',
                     el('w:tblLook', { 'w:val': rows[0].header ? '0420' : '0400', 'w:firstRow': rows[0].header ? '1' : '0', 'w:lastRow': '0', 'w:firstColumn': '0', 'w:lastColumn': '0', 'w:noHBand': '0', 'w:noVBand': '1' }),
@@ -784,7 +807,7 @@
                     if (field) here.field = [field.begin, i === until ? field.end : ''];
                 } else if (field && i === until) here.field = ['', field.end];
                 const k = this.keep(list, i, here) || { count: 1 };
-                const xml = k.xml !== undefined ? k.xml : this.block(list[i], { ...here, origin: k.origin, edits: k.edits, sameLook: k.sameLook });
+                const xml = k.xml !== undefined ? k.xml : this.block(list[i], { ...here, origin: k.origin, edits: k.edits, sameLook: k.sameLook, here: k.here });
                 // Word joins tables that touch.
                 if (out.endsWith('</w:tbl>') && !k.lead && /^<w:tbl[\s>]/.test(xml)) out += '<w:p/>';
                 out += (k.lead || '') + xml + (k.tail || '');

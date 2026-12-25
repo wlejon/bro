@@ -1,7 +1,7 @@
 // The steps of a filter on the GPU (gpu_filter.cpp): each makes a picture from
 // one or two others, pixel by pixel as filter_run.cpp has it. Drawn with
 // draw.bk's vertex stage and records; a step's words are
-//   0 the step, 1 where the first picture's texture starts, 3 what of it there
+//   0 the step | 256 for half floats (color.bk's `bounded`), 1 where the first picture's texture starts, 3 what of it there
 //   is, 7 and 9 the same of the second, 13 on: its own numbers.
 
 struct Push {
@@ -78,8 +78,10 @@ fn straight(c: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(c.xyz / c.w, c.w);
 }
 
-fn multiplied(v: vec4<f32>) -> vec4<f32> {
-    let c = clamp(v, vec4<f32>(0.0), vec4<f32>(1.0));
+fn is_wide(at: u32) -> bool { return (words[at as i32] & 256u) != 0u; }
+
+fn multiplied(at: u32, v: vec4<f32>) -> vec4<f32> {
+    let c = bounded(is_wide(at), v);
     return vec4<f32>(c.xyz * c.w, c.w);
 }
 
@@ -92,9 +94,6 @@ fn entry(at: u32, channel: u32, v: f32) -> f32 {
     let k = channel * 256u + ((clamp(v, 0.0, 1.0) * 255.0 + 0.5) as u32);
     return ((words[(at + (k >> 2u)) as i32] >> ((k & 3u) * 8u)) & 255u) as f32 / 255.0;
 }
-
-fn to_linear(c: f32) -> f32 { return select(c <= 0.04045, c / 12.92, pow((c + 0.055) / 1.055, 2.4)); }
-fn to_srgb(c: f32) -> f32 { return select(c <= 0.0031308, c * 12.92, 1.055 * pow(c, 1.0 / 2.4) - 0.055); }
 
 // 13: down, 14: how far, 15: the most rather than the least.
 fn grow(at: u32, p: vec2<i32>) -> vec4<f32> {
@@ -165,7 +164,8 @@ fn turbulence(at: u32, pixel: vec2<f32>) -> vec4<f32> {
         }
         out[c] = select(fractal, (sum + 1.0) * 0.5, sum);
     }
-    return multiplied(out);
+    let c = clamp(out, vec4<f32>(0.0), vec4<f32>(1.0));
+    return vec4<f32>(c.xyz * c.w, c.w);
 }
 
 // 13: the light's kind, 14: diffuse, 15: the surface's height, 16: the
@@ -198,12 +198,12 @@ fn light(at: u32, p: vec2<i32>) -> vec4<f32> {
     let color = vec3<f32>(f(at + 26u), f(at + 27u), f(at + 28u));
     if (i(at + 14u) != 0) {
         k *= f(at + 16u) * max(0.0, dot(n, l));
-        return vec4<f32>(clamp(color * k, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+        return bounded(is_wide(at), vec4<f32>(color * k, 1.0));
     }
     let h = normalize(l + vec3<f32>(0.0, 0.0, 1.0));
     k *= f(at + 16u) * pow(max(dot(n, h), 1e-9), f(at + 17u));
-    let c = clamp(color * k, vec3<f32>(0.0), vec3<f32>(1.0));
-    return vec4<f32>(c, max(c.x, max(c.y, c.z)));
+    let c = bounded(is_wide(at), vec4<f32>(color * k, 0.0));
+    return vec4<f32>(c.xyz, clamp(max(c.x, max(c.y, c.z)), 0.0, 1.0));
 }
 
 // 13: the kernel's size, 15: the pixel of it that is this one, 17: the steps,
@@ -226,8 +226,9 @@ fn convolve(at: u32, p: vec2<i32>) -> vec4<f32> {
             sum += q * f(at + 27u + ((y * wide + x) as u32));
         }
     }
-    let v = clamp(sum * f(at + 25u) + vec4<f32>(f(at + 26u) * own.w), vec4<f32>(0.0), vec4<f32>(1.0));
+    let v = bounded(is_wide(at), sum * f(at + 25u) + vec4<f32>(f(at + 26u) * own.w));
     if (keep) { return vec4<f32>(v.xyz * own.w, own.w); }
+    if (is_wide(at)) { return v; }
     return min(v, vec4<f32>(v.w));
 }
 
@@ -235,29 +236,30 @@ fn convolve(at: u32, p: vec2<i32>) -> vec4<f32> {
     let at = a.w;
     let pixel = frag_coord().xy + push.origin;
     let p = vec2<i32>(floor(pixel));
-    let step = words[at as i32];
+    let step = words[at as i32] & 255u;
     let own = at + 13u;
     var c = vec4<f32>(0.0);
     if (step == STEP_BLUR) {
         c = blur(at, p);
     } else if (step == STEP_MATRIX) {
         let v = straight(get(at, p));
-        c = multiplied(vec4<f32>(row(own, v), row(own + 5u, v), row(own + 10u, v), row(own + 15u, v)));
+        c = multiplied(at, vec4<f32>(row(own, v), row(own + 5u, v), row(own + 10u, v), row(own + 15u, v)));
     } else if (step == STEP_TABLE) {
         let v = straight(get(at, p));
-        c = multiplied(vec4<f32>(entry(own, 0u, v.x), entry(own, 1u, v.y), entry(own, 2u, v.z), entry(own, 3u, v.w)));
+        c = multiplied(at, vec4<f32>(entry(own, 0u, v.x), entry(own, 1u, v.y), entry(own, 2u, v.z), entry(own, 3u, v.w)));
     } else if (step == STEP_TO_LINEAR) {
-        let v = clamp(straight(get(at, p)), vec4<f32>(0.0), vec4<f32>(1.0));
-        c = multiplied(vec4<f32>(to_linear(v.x), to_linear(v.y), to_linear(v.z), v.w));
+        let v = bounded(is_wide(at), straight(get(at, p)));
+        c = multiplied(at, vec4<f32>(curve_off(v.xyz), v.w));
     } else if (step == STEP_TO_SRGB) {
-        let v = clamp(straight(get(at, p)), vec4<f32>(0.0), vec4<f32>(1.0));
-        c = multiplied(vec4<f32>(to_srgb(v.x), to_srgb(v.y), to_srgb(v.z), v.w));
+        let v = bounded(is_wide(at), straight(get(at, p)));
+        c = multiplied(at, vec4<f32>(curve_on(v.xyz), v.w));
     } else if (step == STEP_ARITHMETIC) {
         // The backdrop, then what goes on it.
         let d = get(at, p);
         let s = get2(at, p);
-        let v = clamp(f(own) * s * d + f(own + 1u) * s + f(own + 2u) * d + vec4<f32>(f(own + 3u)), vec4<f32>(0.0), vec4<f32>(1.0));
-        c = min(v, vec4<f32>(v.w));
+        let v = bounded(is_wide(at), f(own) * s * d + f(own + 1u) * s + f(own + 2u) * d + vec4<f32>(f(own + 3u)));
+        c = v;
+        if (!is_wide(at)) { c = min(v, vec4<f32>(v.w)); }
     } else if (step == STEP_GROW) {
         c = grow(at, p);
     } else if (step == STEP_NOISE) {

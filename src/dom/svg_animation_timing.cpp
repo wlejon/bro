@@ -74,7 +74,9 @@ bool parseCondition(std::string_view text, SmilCondition& c) {
         c.event = argument;
         return !argument.empty();
     }
-    if (s.substr(0, 10) == "wallclock(") return false;
+    std::string start(s.substr(0, 10));
+    for (char& ch : start) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    if (start == "wallclock(" || start == "accesskey(") return false;   // (nor an event of that name)
     size_t dot = std::string_view::npos;
     for (size_t i = s.size(); i-- > 0;)
         if (s[i] == '.' && (i == 0 || s[i - 1] != '\\')) { dot = i; break; }

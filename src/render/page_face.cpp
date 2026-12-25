@@ -21,7 +21,8 @@ PageFace::PageFace(gfx::FaceRef file, const htmlayout::css::FontFaceDescriptors&
       weight_(says.weight),
       weightMax_(std::max(says.weight, says.weightMax)),
       stretch_(says.stretch),
-      stretchMax_(std::max(says.stretch, says.stretchMax)) {
+      stretchMax_(std::max(says.stretch, says.stretchMax)),
+      italic_(says.italic) {
     if (!says.variationSettings.empty()) htmlayout::css::parseFontVariations(says.variationSettings, axes_);
     for (const auto& r : says.unicodeRange)
         changes_.characters.emplace_back(static_cast<char32_t>(r.first), static_cast<char32_t>(r.last));
@@ -65,7 +66,10 @@ gfx::FaceRef PageFace::at(const gfx::FontStyle& style, float opticalSize) const 
     if (size > 0) axes.emplace_back(kOpticalSize, size);
     gfx::FaceRef face = axes.empty() ? nullptr : file_->varied(axes);
     if (made_.size() >= kMostDesigns) made_.erase(made_.begin());
-    made_.push_back({weight, stretch, size, gfx::changed(face ? std::move(face) : file_, changes_)});
+    // It counts as what the rule says it is.
+    gfx::FaceChanges changes = changes_;
+    changes.style = gfx::FontStyle{byWeight_ ? weight : weightMax_, italic_, byWidth_ ? stretch : stretch_};
+    made_.push_back({weight, stretch, size, gfx::changed(face ? std::move(face) : file_, std::move(changes))});
     return made_.back().face;
 }
 

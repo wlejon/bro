@@ -7,6 +7,7 @@
 #include "dom/text_node.h"
 #include "layout/draw_traversal.h"
 #include "pdf/write/page_content.h"
+#include "pdf/write/page_floats.h"
 
 #include <algorithm>
 #include <cmath>
@@ -84,6 +85,8 @@ public:
 
     void element(const dom::Element* el, float originY) {
         if (!view_ || !view_->cache || el->layoutParent() != root_ || view_->gaps.count(el) || view_->notes.count(el)) return walk(el, originY);
+        // What a figure leaves behind is of its neighbours too.
+        if (!valueOf(el->computedStyle(), dom::kPageFloat).empty()) return walk(el, originY);
         // A block right in the root, which leaves nothing behind for the next
         // nor has anything from the one before, is as it was the last time.
         FlowCache& cache = *view_->cache;
@@ -138,6 +141,14 @@ public:
         const std::string outerName = name_;
         if (flows) enter(el, s, top - std::max(0.0f, box.margin.top), top);
         sets(el, s, top);
+        if (el->tagName() == "A")
+            if (const std::string& href = el->getAttribute("href"); href.size() > 1 && href[0] == '#')
+                f_.mentions.push_back({href.substr(1), dom::absoluteBorderBox(el).y - above_});
+        const bool within = within_;
+        if (const std::string_view edge = valueOf(s, dom::kPageFloat); !edge.empty() && flows && el != root_ && !within_) {
+            figure(el, edge, originY, top, bottom);
+            within_ = true;
+        }
 
         if (decorated(el, s)) add(f_.boxes, top, bottom);
         if (isReplaced(el)) {
@@ -151,7 +162,10 @@ public:
                 clipTop_ = std::max(clipTop_, top);
                 clipBottom_ = std::min(clipBottom_, bottom);
                 inner -= el->scrollTopValue();
+                within_ = true;
             }
+            // Where the root itself stands does not matter.
+            within_ = within_ || besides(s, display, el == root_ ? std::string_view() : position);
             const bool table = display == "table" || display == "inline-table";
             const size_t at = f_.tables.size();
             if (table) f_.tables.push_back({top, bottom, {}, {}});
@@ -164,6 +178,7 @@ public:
             clipTop_ = clipTop;
             clipBottom_ = clipBottom;
         }
+        within_ = within;
 
         if (el->hasPseudo("after")) count(el->pseudoStyle("after"), bottom);
         if (flows) {
@@ -209,6 +224,12 @@ public:
             f_.bottom = std::max(f_.bottom, most);
         }
         settle(f_.bottom - kEps);
+        std::stable_sort(f_.floats.begin(), f_.floats.end(),
+                         [](const Flow::Float& a, const Flow::Float& b) { return a.box.top < b.box.top; });
+        for (Flow::Float& f : f_.floats) {
+            f.mention = f.box.top;
+            if (!f_.mentions.empty()) mentioned(f, f.element);
+        }
 
         // A name nothing is printed under is none.
         std::vector<Flow::Name> names;
@@ -231,11 +252,13 @@ private:
 
     // How much there is of what blocks add to a flow.
     struct Counts {
-        size_t lines = 0, pictures = 0, kept = 0, boxes = 0, tables = 0, breaks = 0, names = 0, sets = 0, notes = 0, gaps = 0, labels = 0;
+        size_t lines = 0, pictures = 0, kept = 0, boxes = 0, tables = 0, breaks = 0, names = 0, sets = 0, notes = 0, gaps = 0, labels = 0,
+               floats = 0, mentions = 0;
     };
     Counts counts() const {
         return {f_.lines.size(), f_.pictures.size(), f_.kept.size(), f_.boxes.size(), f_.tables.size(), f_.breaks.size(),
-                f_.names.size(), f_.sets.size(), f_.notes.size(), f_.gaps.size(), f_.labels.size()};
+                f_.names.size(), f_.sets.size(), f_.notes.size(), f_.gaps.size(), f_.labels.size(),
+                f_.floats.size(), f_.mentions.size()};
     }
     bool settled() const { return !pending_ && waiting_.empty() && name_.empty(); }
 
@@ -262,6 +285,90 @@ private:
             if (n.paragraph >= 0) n.paragraph += by;
             to.notes.push_back(n);
         }
+        for (size_t i = first.floats; i < from.floats.size(); ++i) {
+            Flow::Float f = from.floats[i];
+            for (float* y : {&f.box.top, &f.box.bottom, &f.gone.top, &f.gone.bottom}) *y += by;
+            to.floats.push_back(f);
+        }
+        for (size_t i = first.mentions; i < from.mentions.size(); ++i) to.mentions.push_back({from.mentions[i].id, from.mentions[i].top + by});
+    }
+
+    // ---- Figures that may stand elsewhere ------------------------------------------
+
+    // Whether what is in an element of this style is beside something else, or
+    // has its place in it and no other.
+    static bool besides(const Style& s, std::string_view display, std::string_view position) {
+        for (const char* kind : {"flex", "grid", "table", "inline-block"})
+            if (display.find(kind) != std::string_view::npos) return true;
+        const auto set = [&](const char* name, std::string_view none) {
+            const std::string_view v = valueOf(s, name);
+            return !v.empty() && v != none;
+        };
+        return position == "absolute" || set("float", "none") || set("column-count", "auto") || set("column-width", "auto");
+    }
+
+    void figure(const dom::Element* el, std::string_view edge, float originY, float top, float bottom) {
+        struct Beside {
+            float edge, margin;
+        };
+        std::optional<Beside> before, after;
+        bool passed = false;
+        for (const dom::Node* child : el->layoutParent()->composedChildNodes()) {
+            if (child == el) {
+                passed = true;
+                continue;
+            }
+            float from = 1e30f, to = -1e30f, over = 0, under = 0;
+            if (child->nodeType() == dom::NodeType::Text) {
+                for (const auto& run : static_cast<const dom::TextNode*>(child)->layoutBox().textRuns) {
+                    if (run.text.empty()) continue;
+                    from = std::min(from, originY + run.y);
+                    to = std::max(to, originY + run.y + run.height);
+                }
+            } else if (child->nodeType() == dom::NodeType::Element) {
+                const auto* c = static_cast<const dom::Element*>(child);
+                const Style& s = c->computedStyle();
+                const auto& box = c->layoutBox();
+                const std::string_view display = valueOf(s, "display"), position = valueOf(s, "position"), floats = valueOf(s, "float");
+                if (display == "none" || display == "contents" || box.clampHidden || position == "absolute" || position == "fixed" ||
+                    (!floats.empty() && floats != "none") || (view_ && view_->gaps.count(c)))
+                    continue;
+                from = originY + box.contentRect.y - box.padding.top - box.border.top;
+                to = from + box.fullHeight();
+                over = std::max(0.0f, box.margin.top);
+                under = std::max(0.0f, box.margin.bottom);
+            }
+            if (to < from) continue;
+            if (passed) {
+                after = Beside{from, over};
+                break;
+            }
+            before = Beside{to, under};
+        }
+
+        Flow::Float f;
+        f.edge = edge == "top" ? Flow::Float::Edge::Top : edge == "bottom" ? Flow::Float::Edge::Bottom : Flow::Float::Edge::Place;
+        f.element = el;
+        f.box = f.gone = {top, bottom};
+        if (passed && before && after) {
+            const float space = std::max(before->margin, after->margin);
+            f.gone.top = std::min(top, before->edge + space);
+            f.gone.bottom = std::max(bottom, f.gone.top + after->edge - before->edge - space);
+        } else if (passed && before) {
+            f.gone.top = std::min(top, before->edge + std::max(0.0f, before->margin - std::max(0.0f, el->layoutBox().margin.bottom)));
+        } else if (passed && after) {
+            f.gone.bottom = std::max(bottom, after->edge);
+        }
+        f_.floats.push_back(f);
+        add(f_.kept, top, bottom);
+    }
+
+    // The first link before `f` that leads to `el` or into it.
+    void mentioned(Flow::Float& f, const dom::Element* el) const {
+        if (const std::string& id = el->getAttribute("id"); !id.empty())
+            for (const Flow::Mention& m : f_.mentions)
+                if (m.id == id) f.mention = std::min(f.mention, m.top);
+        for (const dom::Element* child : el->children()) mentioned(f, child);
     }
 
     // Gaps and the calls of footnotes, which are not gone into.
@@ -320,6 +427,9 @@ private:
             move(n.top), move(n.bottom);
             if (n.paragraph >= 0) move(n.paragraph);
         }
+        for (Flow::Float& f : f_.floats)
+            for (float* y : {&f.box.top, &f.box.bottom, &f.gone.top, &f.gone.bottom}) move(*y);
+        for (Flow::Mention& m : f_.mentions) move(m.top);
     }
 
     // Where the paragraph `el` is in begins, if it goes with the note.
@@ -498,6 +608,7 @@ private:
     float above_ = 0;                      // of the document, over what is 0 here
     uint64_t epoch_ = 0;
     float clipTop_ = -1e30f, clipBottom_ = 1e30f;
+    bool within_ = false;                  // a figure here has no other place to go to
     std::optional<Flow::Break> pending_;   // after what was just left
     std::vector<Flow::Span> glued_;
     std::vector<float> gluedBefore_;
@@ -621,135 +732,165 @@ Flow screenFlowOf(dom::Element* root, const FlowView& view) {
     return flow;
 }
 
+namespace {
+
+using BeginSheet = std::function<Sheet(const std::vector<Sheet>& before, bool blank)>;
+
+// One page, as PageCutter::cut says.
+PageEnd cutPage(const Flow& flow, float at, float to, Side side, float above, float below, const BeginSheet& begin,
+                std::vector<Sheet>& sheets) {
+    const bool left = ((sheets.size() + 1) % 2 == 0) != flow.leftFirst;
+    if (side != Side::Any && left != (side == Side::Left)) sheets.push_back(begin(sheets, true));
+    Sheet sheet = begin(sheets, false);
+    const float full = std::max(8.0f, sheet.style.contentHeight() / sheet.scale);
+    const float page = std::max(8.0f, full - above - below);   // of it, for the text and its notes
+    const bool shared = above + below > 0;
+    const auto withoutText = [&] {
+        Sheet bare = begin(sheets, false);
+        bare.from = bare.to = at;
+        sheets.push_back(std::move(bare));
+        return PageEnd{at};
+    };
+
+    float used = 0;
+    for (const Flow::Table& t : flow.tables) {
+        const float head = t.head.bottom - t.head.top;
+        if (head <= 0 || at < t.head.bottom - kEps || at > t.bottom - 1 || used + head > page * 0.4f) continue;
+        if (t.foot.bottom > t.foot.top && at >= t.foot.top - kEps) continue;
+        sheet.pieces.push_back({t.head.top, t.head.bottom, above + used, 1, true});
+        used += head;
+    }
+
+    // A picture no page is tall enough for has one to itself, made to fit.
+    const Flow::Span* tall = nullptr;
+    beginning(flow.pictures, at - 2 * kEps, at + page, [&](const Flow::Span& s) {
+        if (!tall && s.bottom - s.top > page + 1 && s.bottom <= to + 1 && !flow.hasContent(at, s.top)) tall = &s;
+    });
+    if (tall && shared) return withoutText();
+
+    const Flow::Break* forcedBreak = nullptr;
+    for (const Flow::Break& b : flow.breaks) {
+        if (b.cut <= at + kEps || !flow.hasContent(at, b.cut)) continue;
+        if (b.cut < to - kEps) forcedBreak = &b;
+        break;
+    }
+
+    PageEnd out;
+    bool last = false;
+    if (tall) {
+        const float room = page - used;
+        sheet.pieces.push_back({tall->top, tall->bottom, used, room / (tall->bottom - tall->top)});
+        out.next = resumeAt(flow, tall->bottom);
+    } else {
+        float end = 0;
+        const auto decide = [&](float room) {
+            last = false;
+            out = PageEnd{};
+            if (forcedBreak && forcedBreak->cut <= at + room + kEps) {
+                end = forcedBreak->cut;
+                out = {forcedBreak->start, forcedBreak->side, true};
+            } else if (to <= at + room + kEps) {
+                end = to;
+                last = true;
+            } else {
+                end = cutAt(flow, at, at + room, full);
+                out.next = resumeAt(flow, end);
+            }
+        };
+        const auto open = [&](const Flow::Table& t) {
+            return t.foot.bottom > t.foot.top && end > std::max(t.head.bottom, t.top) + kEps && end < t.foot.top - kEps;
+        };
+        // The footnotes called between here and the cut, and their height.
+        const float area = noteAreaOf(sheet.style).height() / sheet.scale;
+        const auto called = [&](const Flow::Note& n) {
+            const float middle = (n.top + n.bottom) / 2;
+            return middle >= at - kEps && (middle < end || last);
+        };
+        const auto notesHeight = [&] {
+            float sum = 0;
+            for (const Flow::Note& n : flow.notes)
+                if (n.top < to && called(n)) sum += n.height;
+            return sum;
+        };
+        const float most = page * 0.7f;   // of them on a page
+
+        decide(page - used);
+        const float without = end;        // where the page would end but for the notes
+        float feet = 0, notes = 0;
+        for (int turn = 0; turn < 40; ++turn) {
+            feet = 0;
+            for (const Flow::Table& t : flow.tables)
+                if (open(t)) feet += t.foot.bottom - t.foot.top;
+            if (feet > page * 0.3f) feet = 0;
+            notes = notesHeight();
+            const float room = page - used - feet - (notes > 0 ? std::min(notes + area, most) : 0);
+            if (end - at <= room + kEps) break;
+            const float before = end;
+            decide(std::max(8.0f, room));
+            if (flow.hasContent(at, end) && end < before - kEps) continue;
+            decide(before - at);   // no less can be on it
+            notes = notesHeight();
+            break;
+        }
+        for (const Flow::Note& n : flow.notes) {
+            if (n.paragraph <= at + kEps || n.paragraph >= end - kEps || n.top >= without || called(n)) continue;
+            if (!flow.hasContent(at, n.paragraph)) continue;
+            decide(n.paragraph - at);
+            notes = notesHeight();
+        }
+        if (shared && !last && !flow.hasContent(at, end)) return withoutText();
+        sheet.pieces.push_back({at, end, above + used, 1});
+        if (notes > 0) {
+            const float scale = std::min(1.0f, std::max(8.0f, most - area) / notes);
+            sheet.notesAt = full - area - notes * scale;
+            float y = full - notes * scale;
+            for (const Flow::Note& n : flow.notes) {
+                if (n.top >= to || !called(n)) continue;
+                sheet.notes.push_back({n.element, y, scale});
+                y += n.height * scale;
+            }
+        }
+        if (feet > 0) {
+            float y = above + used + end - at;
+            for (auto t = flow.tables.rbegin(); t != flow.tables.rend(); ++t) {   // the innermost first
+                if (!open(*t)) continue;
+                sheet.pieces.push_back({t->foot.top, t->foot.bottom, y, 1, true});
+                y += t->foot.bottom - t->foot.top;
+            }
+        }
+    }
+    sheet.from = at;
+    sheet.to = out.next.value_or(to);
+    sheets.push_back(std::move(sheet));
+    if (out.next) out.next = std::max(at + kEps, *out.next);
+    return out;
+}
+
+} // namespace
+
 void paginate(const Flow& flow, float from, float to, float width, const std::string& name, Side side,
               const std::function<PageStyle(const PageKind&)>& styleOf, std::vector<Sheet>& sheets) {
-    const auto begin = [&](bool blank) {
+    const BeginSheet begin = [&](const std::vector<Sheet>& before, bool blank) {
         Sheet s;
-        s.number = s.counter = int(sheets.size()) + 1;
+        s.number = s.counter = int(before.size()) + 1;
         s.kind = {name, s.number == 1, (s.number % 2 == 0) != flow.leftFirst, blank};
         s.style = styleOf(s.kind);
         s.scale = width > 0 ? std::min(1.0f, s.style.contentWidth() / width) : 1.0f;
         return s;
     };
+    if (std::any_of(flow.floats.begin(), flow.floats.end(), [&](const Flow::Float& f) { return f.box.top >= from - kEps && f.box.top < to; })) {
+        PageCutter cutter;
+        cutter.begin = [&](const std::vector<Sheet>& before) { return begin(before, false); };
+        cutter.cut = [&](const Flow& of, float at, float end, Side on, float above, float below, std::vector<Sheet>& out) {
+            return cutPage(of, at, end, on, above, below, begin, out);
+        };
+        return paginateFloats(flow, from, to, side, cutter, sheets);
+    }
     for (float at = from;;) {
-        const bool left = ((sheets.size() + 1) % 2 == 0) != flow.leftFirst;
-        if (side != Side::Any && left != (side == Side::Left)) sheets.push_back(begin(true));
-        side = Side::Any;
-        Sheet sheet = begin(false);
-        const float page = std::max(8.0f, sheet.style.contentHeight() / sheet.scale);
-
-        float used = 0;
-        for (const Flow::Table& t : flow.tables) {
-            const float head = t.head.bottom - t.head.top;
-            if (head <= 0 || at < t.head.bottom - kEps || at > t.bottom - 1 || used + head > page * 0.4f) continue;
-            if (t.foot.bottom > t.foot.top && at >= t.foot.top - kEps) continue;
-            sheet.pieces.push_back({t.head.top, t.head.bottom, used, 1, true});
-            used += head;
-        }
-
-        // A picture no page is tall enough for has one to itself, made to fit.
-        const Flow::Span* tall = nullptr;
-        beginning(flow.pictures, at - 2 * kEps, at + page, [&](const Flow::Span& s) {
-            if (!tall && s.bottom - s.top > page + 1 && s.bottom <= to + 1 && !flow.hasContent(at, s.top)) tall = &s;
-        });
-
-        const Flow::Break* forcedBreak = nullptr;
-        for (const Flow::Break& b : flow.breaks) {
-            if (b.cut <= at + kEps || !flow.hasContent(at, b.cut)) continue;
-            if (b.cut < to - kEps) forcedBreak = &b;
-            break;
-        }
-
-        bool last = false;
-        std::optional<float> next;
-        if (tall) {
-            const float room = page - used;
-            sheet.pieces.push_back({tall->top, tall->bottom, used, room / (tall->bottom - tall->top)});
-            next = resumeAt(flow, tall->bottom);
-        } else {
-            float end = 0;
-            const auto decide = [&](float room) {
-                last = false;
-                next.reset();
-                side = Side::Any;
-                if (forcedBreak && forcedBreak->cut <= at + room + kEps) {
-                    end = forcedBreak->cut;
-                    next = forcedBreak->start;
-                    side = forcedBreak->side;
-                } else if (to <= at + room + kEps) {
-                    end = to;
-                    last = true;
-                } else {
-                    end = cutAt(flow, at, at + room, page);
-                    next = resumeAt(flow, end);
-                }
-            };
-            const auto open = [&](const Flow::Table& t) {
-                return t.foot.bottom > t.foot.top && end > std::max(t.head.bottom, t.top) + kEps && end < t.foot.top - kEps;
-            };
-            // The footnotes called between here and the cut, and their height.
-            const float area = noteAreaOf(sheet.style).height() / sheet.scale;
-            const auto called = [&](const Flow::Note& n) {
-                const float middle = (n.top + n.bottom) / 2;
-                return middle >= at - kEps && (middle < end || last);
-            };
-            const auto notesHeight = [&] {
-                float sum = 0;
-                for (const Flow::Note& n : flow.notes)
-                    if (n.top < to && called(n)) sum += n.height;
-                return sum;
-            };
-            const float most = page * 0.7f;   // of them on a page
-
-            decide(page - used);
-            const float without = end;        // where the page would end but for the notes
-            float feet = 0, notes = 0;
-            for (int turn = 0; turn < 40; ++turn) {
-                feet = 0;
-                for (const Flow::Table& t : flow.tables)
-                    if (open(t)) feet += t.foot.bottom - t.foot.top;
-                if (feet > page * 0.3f) feet = 0;
-                notes = notesHeight();
-                const float room = page - used - feet - (notes > 0 ? std::min(notes + area, most) : 0);
-                if (end - at <= room + kEps) break;
-                const float before = end;
-                decide(std::max(8.0f, room));
-                if (flow.hasContent(at, end) && end < before - kEps) continue;
-                decide(before - at);   // no less can be on it
-                notes = notesHeight();
-                break;
-            }
-            for (const Flow::Note& n : flow.notes) {
-                if (n.paragraph <= at + kEps || n.paragraph >= end - kEps || n.top >= without || called(n)) continue;
-                if (!flow.hasContent(at, n.paragraph)) continue;
-                decide(n.paragraph - at);
-                notes = notesHeight();
-            }
-            sheet.pieces.push_back({at, end, used, 1});
-            if (notes > 0) {
-                const float scale = std::min(1.0f, std::max(8.0f, most - area) / notes);
-                sheet.notesAt = page - area - notes * scale;
-                float y = page - notes * scale;
-                for (const Flow::Note& n : flow.notes) {
-                    if (n.top >= to || !called(n)) continue;
-                    sheet.notes.push_back({n.element, y, scale});
-                    y += n.height * scale;
-                }
-            }
-            if (feet > 0) {
-                float y = used + end - at;
-                for (auto t = flow.tables.rbegin(); t != flow.tables.rend(); ++t) {   // the innermost first
-                    if (!open(*t)) continue;
-                    sheet.pieces.push_back({t->foot.top, t->foot.bottom, y, 1, true});
-                    y += t->foot.bottom - t->foot.top;
-                }
-            }
-        }
-        sheet.from = at;
-        sheet.to = last || !next ? to : *next;
-        sheets.push_back(std::move(sheet));
-        if (last || !next || *next >= to - kEps) return;
-        at = std::max(at + kEps, *next);
+        const PageEnd end = cutPage(flow, at, to, side, 0, 0, begin, sheets);
+        if (!end.next || *end.next >= to - kEps) return;
+        at = *end.next;
+        side = end.side;
     }
 }
 

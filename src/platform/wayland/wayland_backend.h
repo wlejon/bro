@@ -8,6 +8,7 @@
 // engine calls from the thread that presents, and the clipboard reads, which
 // browl allows from any thread.
 
+#include "platform/keyboard.h"
 #include "platform/keys.h"
 #include "platform/window.h"
 
@@ -17,6 +18,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -104,6 +106,8 @@ private:
 /// active layout (`keymap` null: US-QWERTY), or its scancode keycode for a
 /// key that types nothing.
 Keycode layoutKeycode(const browl::Keymap* keymap, Scancode scancode, KeyMods mods);
+/// Keyboard::typedKey for `keymap`.
+std::optional<TypedKey> typedKey(const browl::Keymap& keymap, Scancode scancode, KeyMods mods);
 /// The evdev key code for a scancode; 0 for none.
 uint32_t evdevKeyFromScancode(Scancode scancode);
 /// bro modifier bits as browl::modifier bits, and back (locks and AltGr only;

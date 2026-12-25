@@ -7,6 +7,7 @@
 #include "dom/paged_content.h"
 #include "layout/draw_traversal.h"
 #include "layout/el_input.h"
+#include "layout/el_select.h"
 #include "layout/el_textarea.h"
 #include "layout/element_ref_adapter.h"
 #include "layout/image_loading.h"
@@ -23,13 +24,17 @@
 #include "pdf/write/painter.h"
 #include "pdf/write/pdf_renderer.h"
 #include "pdf/write/picture_files.h"
+#include "pdf/write/script.h"
 #include "pdf/write/tags.h"
 #include "render/paint_helpers.h"
 #include "render/layer_source.h"
 
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <memory>
 #include <optional>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -141,8 +146,12 @@ void takeArt(dom::Element* root, const PrintHost& host, Arts& arts, int depth = 
         if (auto* scene = static_cast<canvas::CanvasScene*>(el->canvasScene())) {
             Art& art = arts[el];
             scene->flush();
-            art.drawing = scene->drawing();
-            art.flat = scene->snapshotImage();
+            if (scene->format().plain()) {
+                art.drawing = scene->drawing();
+                art.flat = scene->snapshotImage();
+            } else if (const int w = scene->width(), h = scene->height(); const uint8_t* px = scene->snapshotPixels(w, h)) {
+                art.flat = gfx::Image::copy(px, w, h, size_t(w) * 4, false);   // a PDF's pictures are sRGB
+            }
         }
         if ((el->sceneGraph() || el->webglContext() || el->kernelCanvas() || el->webgpuContext() ||
              el->controlKind() == dom::ControlKind::RemoteView) &&
@@ -172,6 +181,9 @@ struct Job {
     Tags* tags = nullptr;
     bool again = false;         // what is drawn now is on another sheet too: decoration
     Fields* fields = nullptr;   // where controls become fields
+    // The document as it is laid out now, drawn: by the size of the viewport,
+    // and whether it is what is fixed or all the rest.
+    std::map<std::tuple<int, int, bool>, std::unique_ptr<Script>> scripts;
 };
 
 void drawArt(Job& job, Painter& p, const layout::DrawTraversal::LayerBreak& lb, int depth);
@@ -247,18 +259,68 @@ void findApart(Job& job) {
 
 // One of `job.apart`, its margin box's corner at (x, y) of the sheet.
 void drawApart(Job& job, Painter& p, const dom::Element* el, float x, float y, float scale) {
-    const std::unordered_set<dom::Element*> one{const_cast<dom::Element*>(el)};
+    const auto& margin = el->layoutBox().margin;
     p.save();
-    p.concat(gfx::Matrix::translate(x, y) * gfx::Matrix::scale(scale, scale));
+    p.concat(gfx::Matrix::translate(x, y) * gfx::Matrix::scale(scale, scale) * gfx::Matrix::translate(margin.left, margin.top));
     {
         PdfRenderer r(p, *job.host.renderer);
         layout::DrawTraversal traversal(&r);
         setUp(job, traversal, p, job.doc, 0);
-        traversal.setPromotedElements(&one);
-        traversal.setPaintMode(layout::DrawTraversal::PaintMode::PromotedOnly);
-        traversal.draw(job.doc.documentElement(), 0, 0, int(std::ceil(job.doc.layoutViewportWidth())), 1 << 16, 0);
+        traversal.setViewport(int(std::ceil(job.doc.layoutViewportWidth())), 1 << 16);
+        traversal.drawAlone(const_cast<dom::Element*>(el));
     }
     p.restore();
+}
+
+// All of the column, or with `fixed` what is on every page, in a viewport of
+// this size: drawn the first time it is asked for.
+const Script& scriptOf(Job& job, int across, int down, bool fixed) {
+    std::unique_ptr<Script>& kept = job.scripts[{across, down, fixed}];
+    if (kept) return *kept;
+    kept = std::make_unique<Script>();
+    Script& script = *kept;
+    PdfRenderer r(script, *job.host.renderer);
+    layout::DrawTraversal traversal(&r);
+    traversal.setBasePath(job.doc.basePath());
+    traversal.setViewportCallback([&script](bool begins) { begins ? script.beginPage() : script.endPage(); });
+    traversal.setLayerBreakCallback([&job, &script](const layout::DrawTraversal::LayerBreak& lb) {
+        script.put(gfx::Rect::xywh(lb.localX, lb.localY, lb.localW, lb.localH), [&job, lb](Painter& p) { drawArt(job, p, lb, 0); });
+    });
+    if (job.tags)
+        traversal.setSubjectCallback([&job, &script](const dom::Node* node, std::string_view part) {
+            script.setSubject(node ? job.tags->subject(node, part) : 0);
+        });
+    if (job.fields)
+        traversal.setControlCallback([&job, &script, &r](dom::Element* el, float x, float y) {
+            // What the structure leaves out as decoration is no field either.
+            if (!Fields::suits(el) || (job.tags && job.tags->subject(el, {}) == 0)) return false;
+            const auto& box = el->layoutBox();
+            const float left = box.padding.left + box.border.left, top = box.padding.top + box.border.top;
+            script.unless(gfx::Rect::xywh(box.contentRect.x + x - left, box.contentRect.y + y - top, box.fullWidth(), box.fullHeight()),
+                          [&job, el, x, y](Painter& p) { return !job.again && job.fields->take(el, p, x, y); },
+                          [&] {
+                              const auto& style = el->computedStyle();
+                              if (layout::ElInput* input = el->inputControl()) input->draw(&r, box, style, x, y);
+                              else if (layout::ElTextarea* area = el->textareaControl()) area->draw(&r, box, style, x, y);
+                              else if (layout::ElSelect* select = el->selectControl()) select->draw(&r, box, style, x, y);
+                          });
+            return true;
+        });
+    const std::unordered_set<dom::Element*>& apart = fixed ? job.fixed : job.skipped;
+    if (!apart.empty()) {
+        traversal.setPromotedElements(&apart);
+        traversal.setPaintMode(fixed ? layout::DrawTraversal::PaintMode::PromotedOnly : layout::DrawTraversal::PaintMode::BaseSkipPromoted);
+    }
+    if (fixed) {
+        traversal.draw(job.root, 0, 0, across, down, 0);
+    } else if (job.whole) {
+        traversal.draw(job.root, -job.left, 0, across, down, 0);
+    } else {
+        traversal.setViewport(across, down);
+        traversal.drawSubtree(job.root, job.originX - job.left, job.originY);
+    }
+    script.finish();
+    return script;
 }
 
 // A sheet's footnotes, under their line.
@@ -306,6 +368,7 @@ void drawSheet(Job& job, Painter& p, const Sheet& sheet, bool first, bool last) 
     const float width = style.contentWidth() / sheet.scale, height = style.contentHeight() / sheet.scale;
     const int across = int(std::ceil(width)), down = int(std::ceil(height));
 
+    const bool figures = !sheet.pieces.empty() && sheet.pieces.back().figure;
     for (size_t k = 0; k < sheet.pieces.size(); ++k) {
         const Piece& piece = sheet.pieces[k];
         const float high = (piece.to - piece.from) * piece.scale;
@@ -313,8 +376,8 @@ void drawSheet(Job& job, Painter& p, const Sheet& sheet, bool first, bool last) 
         p.save();
         p.concat(gfx::Matrix::translate(style.left, style.top) * gfx::Matrix::scale(sheet.scale, sheet.scale));
         // The document's own edges may be drawn over into the margins.
-        const float top = first && k == 0 ? (paper.top - style.top) / sheet.scale : piece.at;
-        const float bottom = last && k + 1 == sheet.pieces.size() ? (paper.bottom - style.top) / sheet.scale : piece.at + high;
+        const float top = first && !figures && k == 0 ? (paper.top - style.top) / sheet.scale : piece.at;
+        const float bottom = last && !figures && k + 1 == sheet.pieces.size() ? (paper.bottom - style.top) / sheet.scale : piece.at + high;
         p.clipRect({(paper.left - style.left) / sheet.scale, top, (paper.right - style.left) / sheet.scale, bottom});
         p.keepLines(style.top + piece.at * sheet.scale - 0.01f, style.top + (piece.at + high) * sheet.scale + 0.01f);
         float y = piece.at - piece.from;
@@ -324,21 +387,7 @@ void drawSheet(Job& job, Painter& p, const Sheet& sheet, bool first, bool last) 
             y = -piece.from;
         }
         job.again = piece.repeated;
-        {
-            PdfRenderer r(p, *job.host.renderer);
-            layout::DrawTraversal traversal(&r);
-            setUp(job, traversal, p, job.doc, 0);
-            if (!job.skipped.empty()) {
-                traversal.setPromotedElements(&job.skipped);
-                traversal.setPaintMode(layout::DrawTraversal::PaintMode::BaseSkipPromoted);
-            }
-            if (job.whole) {
-                traversal.draw(job.root, -job.left, y, across, down, 0);
-            } else {
-                traversal.setViewport(across, down);
-                traversal.drawSubtree(job.root, job.originX - job.left, job.originY + y);
-            }
-        }
+        scriptOf(job, across, down, false).play(p, y, job.again);
         p.restore();
     }
     p.keepLines(-1e30f, 1e30f);
@@ -349,14 +398,7 @@ void drawSheet(Job& job, Painter& p, const Sheet& sheet, bool first, bool last) 
     job.again = !first;
     p.save();
     p.concat(gfx::Matrix::translate(style.left, style.top) * gfx::Matrix::scale(sheet.scale, sheet.scale));
-    {
-        PdfRenderer r(p, *job.host.renderer);
-        layout::DrawTraversal traversal(&r);
-        setUp(job, traversal, p, job.doc, 0);
-        traversal.setPromotedElements(&job.fixed);
-        traversal.setPaintMode(layout::DrawTraversal::PaintMode::PromotedOnly);
-        traversal.draw(job.root, 0, 0, across, down, 0);
-    }
+    scriptOf(job, across, down, true).play(p, 0, job.again);
     p.restore();
     job.again = false;
 }
@@ -498,12 +540,13 @@ bool print(dom::Document& doc, dom::Element* only, const PrintOptions& options, 
         const float w = std::max(8.0f, base.contentWidth()), h = std::max(8.0f, base.contentHeight());
         if (w == laidWidth && h == laidHeight) return;
         laidWidth = w, laidHeight = h;
+        job.scripts.clear();
+        if (clearLeaders(paged)) state.refill();
         state.layOut(w, h);
-        for (int turn = 0; turn < 4 && !paged.leaders.empty(); ++turn) {
-            if (!fillLeaders(paged, *host.renderer)) break;
+        fillLeaders(paged, *host.renderer, [&] {
             state.refill();
             state.layOut(w, h);
-        }
+        });
         wide = w;
         if (only) {
             const dom::AbsoluteRect box = dom::absoluteBorderBox(root);
@@ -568,26 +611,29 @@ bool print(dom::Document& doc, dom::Element* only, const PrintOptions& options, 
         }
     };
     run(0);
-    const auto fit = [&] {
-        for (int turn = 0; turn < 3 && fitRunning(*host.renderer, sheets, family, running, paged); ++turn) {
-            state.refill();
-            laidWidth = -1;
-            run(0);
+    // Page numbers in the text can move what they count, and so can running
+    // elements made to fit: until neither does. A number can lead to a page it
+    // moves its target from; from the fourth turn on none moves anything.
+    for (int turn = 0; turn < 12; ++turn) {
+        bool changed = turn < 6 && fitRunning(*host.renderer, sheets, family, running, paged);
+        if (paged.used) {
+            std::unordered_map<std::string, int> numbers;
+            marks.numbers(sheets, numbers);
+            if (paged.pageCount != int(sheets.size()) || paged.pages != numbers) {
+                paged.pageCount = int(sheets.size());
+                paged.pages = std::move(numbers);
+                changed = true;
+            }
         }
-    };
-    fit();
-    // Page numbers in the text can move what they count.
-    for (int turn = 0; turn < 5 && paged.used; ++turn) {
-        std::unordered_map<std::string, int> numbers;
-        marks.numbers(sheets, numbers);
-        if (paged.pageCount == int(sheets.size()) && paged.pages == numbers) break;
-        paged.pageCount = int(sheets.size());
-        paged.pages = std::move(numbers);
+        if (!changed) break;
+        if (turn == 3)
+            paged.advance = [&](const std::string& text, const htmlayout::css::ComputedStyle& style) {
+                return advanceOf(text, style, *host.renderer);
+            };
         state.refill();
         laidWidth = -1;
         run(0);
     }
-    fit();
     run(int(sheets.size()));
 
     const int tree = file.reserve();

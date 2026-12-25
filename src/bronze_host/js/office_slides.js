@@ -349,10 +349,10 @@
     };
     const readRuns = (p, rels, tree) => {
         const out = [];
-        const add = (r, props) => out.push(tie(r, { tree, props, look: sig({ ...r, text: undefined }) }));
+        const add = (r, node, props) => out.push(tie(r, { tree, node, props, was: { ...r }, look: sig({ ...r, text: undefined }) }));
         for (const c of kids(p)) {
             const n = kid(c, 'a:rPr');
-            if (c.name === 'a:br') add({ text: '\n' }, n);
+            if (c.name === 'a:br') add({ text: '\n' }, c, n);
             if (c.name !== 'a:r' && c.name !== 'a:fld') continue;
             const a = n ? n.attrs : {}, r = { text: textOf(kid(c, 'a:t')) };
             if (a.b === '1' || a.b === 'true') r.bold = true;
@@ -366,7 +366,7 @@
             if (font && !font.attrs.typeface.startsWith('+')) r.font = font.attrs.typeface;
             const to = link && rels.get(link.attrs['r:id']);
             if (to && to.external) r.link = to.target;
-            if (r.text) add(r, n);
+            if (r.text) add(r, c, n);
         }
         return out;
     };
@@ -377,7 +377,7 @@
         if (align) out.align = align;
         if (kid(n, 'a:buAutoNum')) out.bullet = 'number';
         else if (kid(n, 'a:buChar')) out.bullet = kid(n, 'a:buChar').attrs.char;
-        return tie(out, { tree, node: p, sig: sig(out), look: sig({ ...out, runs: undefined }) });
+        return tie(out, { tree, node: p, sig: sig(out), was: { ...out }, look: sig({ ...out, runs: undefined }) });
     });
     const plain = (list) => list.map((p) => p.runs.map((r) => r.text).join('')).join('\n');
     // A row's cells, without those another one spreads over.

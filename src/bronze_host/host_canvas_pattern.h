@@ -24,6 +24,7 @@ HostCanvasPattern* hostCanvasPatternOf(Value v);
 // image that has not finished loading, or throws the spec's errors
 // (SyntaxError for a bad repetition, InvalidStateError for a broken image,
 // a closed ImageBitmap or a zero-sized canvas, TypeError for a non-image).
-Value createCanvasPatternValue(std::span<const Value> args);
+// `deep`: for a canvas that is not 8 bits of sRGB (HostImage::picture).
+Value createCanvasPatternValue(std::span<const Value> args, bool deep);
 
 }  // namespace bro::bronze_host

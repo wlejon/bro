@@ -15,8 +15,8 @@ namespace bro::canvas {
 // State setters
 // ---------------------------------------------------------------------------
 
-void CanvasScene::setFillColor(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
-    state_.fillPaint.color = gfx::Color::rgba8(r, g, b, a);
+void CanvasScene::setFillColor(const gfx::Color& c) {
+    state_.fillPaint.color = c;
     // Canvas 2D spec: assigning a solid color to fillStyle replaces any
     // gradient/pattern shader that was previously there.
     state_.fillPaint.shader = nullptr;
@@ -32,8 +32,8 @@ void CanvasScene::getFillColor(uint8_t& r, uint8_t& g, uint8_t& b, uint8_t& a) c
     bytesOf(state_.fillPaint.color, r, g, b, a);
 }
 
-void CanvasScene::setStrokeColor(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
-    state_.strokePaint.color = gfx::Color::rgba8(r, g, b, a);
+void CanvasScene::setStrokeColor(const gfx::Color& c) {
+    state_.strokePaint.color = c;
     state_.strokePaint.shader = nullptr;
     state_.strokePattern.reset();
 }
@@ -158,12 +158,8 @@ void CanvasScene::setShadowBlur(float blur) {
     if (std::isfinite(blur) && blur >= 0.0f) state_.shadowBlurVal = blur;
 }
 
-void CanvasScene::setShadowColor(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
-    state_.shadowR = r; state_.shadowG = g; state_.shadowB = b; state_.shadowA = a;
-}
-
 void CanvasScene::getShadowColor(uint8_t& r, uint8_t& g, uint8_t& b, uint8_t& a) const {
-    r = state_.shadowR; g = state_.shadowG; b = state_.shadowB; a = state_.shadowA;
+    bytesOf(state_.shadowColor, r, g, b, a);
 }
 
 void CanvasScene::setShadowOffsetX(float x) { if (std::isfinite(x)) state_.shadowOX = x; }
@@ -295,7 +291,7 @@ render::Spacing CanvasScene::spacing() const {
 // ---------------------------------------------------------------------------
 
 bool CanvasScene::shadowActive() const {
-    return state_.shadowA > 0 &&
+    return state_.shadowColor.a > 0 &&
            (state_.shadowBlurVal > 0.0f || state_.shadowOX != 0.0f || state_.shadowOY != 0.0f);
 }
 
@@ -309,7 +305,7 @@ gfx::FilterRef CanvasScene::shadowFilter() const {
     auto f = std::make_shared<gfx::Filter>();
     f->kind = gfx::Filter::Kind::Shadow;
     f->p = {state_.shadowOX, state_.shadowOY, sigma, sigma};
-    f->color = gfx::Color::rgba8(state_.shadowR, state_.shadowG, state_.shadowB, state_.shadowA);
+    f->color = state_.shadowColor;
     f->only = true;
     // The filter's output is what the shadow is cast from; without one, the
     // draw itself.

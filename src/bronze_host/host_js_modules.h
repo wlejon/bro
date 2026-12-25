@@ -84,6 +84,8 @@ void installEventsModule();
 void installCommonEventsModule();
 // js/clipboard.js: ClipboardItem and navigator.clipboard.write/read.
 void installClipboardModule();
+// js/keyboard.js: navigator.keyboard and its interfaces.
+void installKeyboardModule();
 // js/notification.js: the web Notification API over bro.window.notify.
 void installNotificationModule();
 void installFontFaceModule();

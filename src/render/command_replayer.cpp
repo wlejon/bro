@@ -110,6 +110,8 @@ void CommandReplayer::replay(const CommandBuffer& buffer) {
                 dst_->drawLine(c.x1, c.y1, c.x2, c.y2, c.color, c.thickness);
             } else if constexpr (std::is_same_v<T, Cmd_DrawPicture>) {
                 dst_->drawPicture(buffer.pictureAt(c.index), c.sx, c.sy, c.sw, c.sh, c.x, c.y, c.w, c.h, c.sampling);
+            } else if constexpr (std::is_same_v<T, Cmd_DrawPicturePattern>) {
+                dst_->drawPicturePattern(buffer.pictureAt(c.index), c.tileW, c.tileH, c.x, c.y, c.w, c.h);
 
             } else if constexpr (std::is_same_v<T, Cmd_DrawCircle>) {
                 dst_->drawCircle(c.cx, c.cy, c.r, c.fill, c.stroke, c.strokeWidth);

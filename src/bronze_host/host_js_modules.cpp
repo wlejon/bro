@@ -90,6 +90,7 @@ extern "C" void bro_intl_locale_main();
 extern "C" void bro_events_main();
 extern "C" void bro_common_events_main();
 extern "C" void bro_clipboard_main();
+extern "C" void bro_keyboard_main();
 extern "C" void bro_notification_main();
 extern "C" void bro_image_gpu_main();
 extern "C" void bro_latex_main();
@@ -253,6 +254,12 @@ void installEventsModule() {
 void installClipboardModule() {
     bronze::embed::runEntry(bro_clipboard_main);
     adoptGlobalProperty("ClipboardItem");
+}
+
+void installKeyboardModule() {
+    bronze::embed::runEntry(bro_keyboard_main);
+    adoptGlobalProperty("Keyboard");
+    adoptGlobalProperty("KeyboardLayoutMap");
 }
 
 // js/notification.js reads bro.window.notify at the point of use, so it

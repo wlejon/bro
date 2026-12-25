@@ -22,8 +22,7 @@ constexpr auto kIdle = 2s;
 constexpr auto kIdleVideo = 100ms;
 
 size_t bytesOf(const Texture& t) {
-    const size_t texel = t.format() == VK_FORMAT_R16G16B16A16_SFLOAT ? 8 : t.format() == VK_FORMAT_R8_UNORM ? 1 : t.format() == VK_FORMAT_R16_UNORM ? 2 : 4;
-    const size_t base = size_t(t.width()) * size_t(t.height()) * texel;
+    const size_t base = size_t(t.width()) * size_t(t.height()) * texelBytes(t.format());
     return t.levels() > 1 ? base * 4 / 3 : base;
 }
 
@@ -35,8 +34,17 @@ uint32_t levelsFor(int w, int h) {
 
 } // namespace
 
+size_t texelBytes(VkFormat format) {
+    switch (format) {
+        case VK_FORMAT_R8_UNORM: return 1;
+        case VK_FORMAT_R16_UNORM: return 2;
+        case VK_FORMAT_R16G16B16A16_SFLOAT: return 8;
+        default: return 4;
+    }
+}
+
 void copyRows(VkCommandBuffer cmd, VkBuffer from, const Texture& to, int row, int rows) {
-    const VkDeviceSize texel = to.format() == VK_FORMAT_R8_UNORM ? 1 : to.format() == VK_FORMAT_R16_UNORM ? 2 : 4;
+    const VkDeviceSize texel = texelBytes(to.format());
     VkBufferImageCopy copy{};
     copy.bufferOffset = VkDeviceSize(row) * VkDeviceSize(to.width()) * texel;
     copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -170,7 +178,7 @@ TextureRef GpuCore::textureOf(const Image& image, bool mipmaps) {
         t->chain_ = out;
         return out;
     }
-    if (!image.i420() && !image.device() && !image.pixels()) return nullptr;
+    if (!image.i420() && !image.device() && !image.halves() && !image.pixels()) return nullptr;
     std::unique_lock lock(mutex);
     uint64_t key = image.id() | (mipmaps ? kWithLevels : 0);
     for (uint64_t k : {image.id() | kWithLevels, image.id()}) {
@@ -202,6 +210,7 @@ TextureRef GpuCore::textureOf(const Image& image, bool mipmaps) {
 // The picture's texture, its pixels on the way to it: to be there before what
 // is submitted next, or (`ahead`) copied by now, beside the frames.
 std::shared_ptr<Texture> GpuCore::makePicture(const Image& image, uint32_t levels, bool ahead) {
+    if (image.halves()) return makeHalves(image, levels, ahead);
     const int w = image.width(), h = image.height();
     const uint8_t* const i420 = image.i420();
     const int cw = (w + 1) / 2, ch = (h + 1) / 2;   // of a video's U and V

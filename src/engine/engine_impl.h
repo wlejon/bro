@@ -41,6 +41,7 @@
 #include "engine/view_transitions.h"
 #include "audio_inference/audio_inference.h"
 #include "a11y/a11y_bridge.h"
+#include "dom/context_units.h"
 #include "dom/css_transitions.h"
 #include "dom/node_handle.h"
 #include "dom/scroll_absorber.h"
@@ -110,6 +111,7 @@ struct Engine::Impl {
     std::unique_ptr<render::RecordingRenderer> recordingRenderer_;
     std::unique_ptr<layout::DrawTraversal> drawTraversal_;
     std::unique_ptr<layout::ShapedTextMetrics> textMetrics_;
+    dom::StyleTextMetricsScope styleMetrics_;   // textMetrics_, for the styles' units
     std::unique_ptr<ViewTransitions> viewTransitions_;  // null until a page starts one
     std::unique_ptr<platform::EventLoop> eventLoop_;
     bool running_ = false;
@@ -261,8 +263,9 @@ struct Engine::Impl {
     bool gizmoHandleMouseMove(float x, float y);
     bool gizmoHandleMouseUp(float x, float y, int button);
     void dispatchEvent(dom::Element* target, dom::Event& event);
+    // `doc`: the document of the window the pointer is in; null, the app's.
     void dispatchPointerAlias(const char* type, dom::Element* target,
-                              const dom::MouseEvent& src);
+                              const dom::MouseEvent& src, const dom::Document* doc = nullptr);
     // The device, pressure and tilt of a pointer event of the mouse or pen.
     void describePointer(dom::MouseEvent& pe);
     void pumpVideoEvents();

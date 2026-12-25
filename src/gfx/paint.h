@@ -3,8 +3,11 @@
 // What shapes are filled with: colours, gradients and images, and how the
 // result is mixed with what is there.
 //
-// Colours are sRGB, encoded, as CSS writes them, and mixed as they are.
+// Colours are sRGB, encoded, as CSS writes them; numbers outside 0..1 name what
+// lies outside it. They are mixed as they are, in the numbers of what is drawn
+// on (gfx/color_space.h).
 
+#include "gfx/color_space.h"
 #include "gfx/path.h"
 #include "util/device_picture.h"
 #include "util/yuv_to_rgb.h"
@@ -55,9 +58,12 @@ public:
     /// `premultiplied` says; `owner` keeps them. `id` is for pixels that are
     /// wrapped more than once: newId()'s, the same each time.
     static std::shared_ptr<const Image> wrap(const uint8_t* rgba, int width, int height, bool premultiplied,
-                                             std::shared_ptr<const void> owner, uint64_t id = 0);
+                                             std::shared_ptr<const void> owner, uint64_t id = 0, Space space = Space::Srgb);
     static std::shared_ptr<const Image> copy(const uint8_t* rgba, int width, int height, size_t stride,
-                                             bool premultiplied);
+                                             bool premultiplied, Space space = Space::Srgb);
+    /// Half floats, colours multiplied by alpha, rows packed.
+    static std::shared_ptr<const Image> wide(const uint16_t* rgba, int width, int height, Space space,
+                                             std::shared_ptr<const void> owner);
     /// A video's frame: Y at full size, then U and V at half (rounded up), rows
     /// packed; `colour` says what they mean.
     static std::shared_ptr<const Image> video(const uint8_t* i420, int width, int height, const util::YuvColour& colour,
@@ -65,16 +71,22 @@ public:
     /// A video's frame that is on the GPU: drawn from there, and brought back
     /// only for its pixels().
     static std::shared_ptr<const Image> video(std::shared_ptr<const util::DevicePicture> picture);
-    static std::shared_ptr<const Image> of(std::shared_ptr<const Texture> texture, int width, int height);
+    static std::shared_ptr<const Image> of(std::shared_ptr<const Texture> texture, int width, int height,
+                                           PixelFormat format = {});
 
     int width() const { return width_; }
     int height() const { return height_; }
     /// Of these pixels alone, in this process.
     uint64_t id() const { return id_; }
     static uint64_t newId();
+    /// What pixels(), halves() or the texture are of.
+    PixelFormat format() const { return format_; }
     /// Null for one that is only on the GPU. A video's are worked out when
-    /// first asked for, which takes a while.
-    const uint8_t* pixels() const { return i420_ || device_ ? converted() : pixels_; }
+    /// first asked for, which takes a while, and so are those of one with
+    /// halves(), as sRGB's nearest.
+    const uint8_t* pixels() const { return i420_ || device_ || halves_ ? converted() : pixels_; }
+    /// Of a wide one that is not only on the GPU.
+    const uint16_t* halves() const { return halves_; }
     const uint8_t* i420() const { return i420_; }
     const std::shared_ptr<const util::DevicePicture>& device() const { return device_; }
     const util::YuvColour& colour() const { return colour_; }   // of i420() or device()
@@ -95,6 +107,8 @@ private:
     uint64_t id_ = 0;
     int width_ = 0, height_ = 0;
     bool premultiplied_ = true;
+    PixelFormat format_;
+    const uint16_t* halves_ = nullptr;
     const uint8_t* pixels_ = nullptr;
     const uint8_t* i420_ = nullptr;
     std::shared_ptr<const util::DevicePicture> device_;

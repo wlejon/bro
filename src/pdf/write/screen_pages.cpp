@@ -131,7 +131,7 @@ bool alike(const Sheet& a, const Sheet& b, float moved) {
     if (!a.kind.blank && (!equalPx(a.from + moved, b.from) || !equalPx(a.to + moved, b.to))) return false;
     for (size_t i = 0; i < a.pieces.size(); ++i) {
         const Piece &m = a.pieces[i], &n = b.pieces[i];
-        if (m.repeated != n.repeated || !equalPx(m.at, n.at) || !equalPx(m.to - m.from, n.to - n.from) || m.scale != n.scale) return false;
+        if (m.repeated != n.repeated || m.figure != n.figure || !equalPx(m.at, n.at) || !equalPx(m.to - m.from, n.to - n.from) || m.scale != n.scale) return false;
     }
     for (size_t i = 0; i < a.notes.size(); ++i)
         if (a.notes[i].element != b.notes[i].element || !equalPx(a.notes[i].at, b.notes[i].at) || a.notes[i].scale != b.notes[i].scale) return false;
@@ -241,6 +241,9 @@ std::optional<size_t> ScreenPages::sheetOf(const dom::Element* root, Place place
         return std::nullopt;
     }
     y = flow_.withoutGaps(y);
+    for (size_t i = 0; !flow_.floats.empty() && i < sheets_.size(); ++i)
+        for (const Piece& piece : sheets_[i].pieces)
+            if (piece.figure && y >= piece.from && y < piece.to) return i;
     const auto after = std::upper_bound(starts_.begin(), starts_.end(), y + kNear,
                                         [](float at, const std::pair<float, size_t>& s) { return at < s.first; });
     return after == starts_.begin() ? starts_.front().second : std::prev(after)->second;

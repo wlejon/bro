@@ -330,8 +330,9 @@ private:
         Ligatures     ligatures;
         std::string   features;      // FontRef::features; empty for nearly all text
         bool          geometric;     // FontRef::geometric: unhinted advances and glyphs
-        // Script is derived from the text itself and language is the process
-        // locale, so neither adds information to this key today. Note what is
+        // Script is derived from the text itself and language is the page's,
+        // which clears the cache when it changes (FontFaceList::language), so
+        // neither adds information to this key. Note what is
         // NOT here: letter-spacing and word-spacing. Spacing does not change
         // which glyphs the shaper produces, so it must not multiply the cache.
         bool operator==(const Key& o) const {

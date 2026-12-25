@@ -79,7 +79,7 @@ struct Paged {
     dom::ElementHandle root;
     writer::ScreenPages pages;
     Found gaps, calls;
-    std::unordered_map<const dom::Element*, dom::ElementHandle> notes;   // of the last update
+    std::unordered_map<const dom::Element*, dom::ElementHandle> notes, figures;   // of the last update
     bool busy = false;
 };
 
@@ -174,6 +174,11 @@ Value updateFn(Value self, std::span<const Value> args) {
     if (engine::Engine* engine = hostEngine()) engine->flushLayoutForRead(root->document());
 
     const writer::ScreenPages::Change change = paged.pages.update(root, std::move(gaps), std::move(notes));
+    paged.figures.clear();
+    for (const writer::Flow::Float& f : paged.pages.flow().floats) {
+        auto* el = const_cast<dom::Element*>(f.element);
+        paged.figures.emplace(f.element, dom::ElementHandle(el->document(), el));
+    }
     ObjectBuilder out;
     out.set("from", static_cast<uint32_t>(change.from));
     out.set("to", static_cast<uint32_t>(change.to));
@@ -208,15 +213,27 @@ Value pageFn(Value self, std::span<const Value> args) {
 
     float head = 0, foot = 0, scale = 1;
     bool past = false;
+    ArrayBuilder figures;
     for (const writer::Piece& piece : sheet.pieces) {
-        if (piece.repeated) (past ? foot : head) += piece.to - piece.from;
+        if (piece.figure) {
+            const auto known = paged.figures.find(piece.figure);
+            dom::Element* el = known == paged.figures.end() ? nullptr : known->second.get();
+            if (!el) continue;
+            ObjectBuilder f;
+            f.set("element", hostElementValue(el));
+            f.set("y", static_cast<double>(piece.at));
+            f.set("scale", static_cast<double>(piece.scale));
+            figures.push(f.get());
+        } else if (piece.repeated) (past ? foot : head) += piece.to - piece.from;
         else past = true, scale = piece.scale;
     }
     const bool blank = sheet.kind.blank;
     out.set("y", blank ? 0.0 : static_cast<double>(paged.pages.flow().onScreen(sheet.from)));
     out.set("head", static_cast<double>(head));
     out.set("foot", static_cast<double>(foot));
-    out.set("filled", blank ? 0.0 : static_cast<double>(head + sheet.to - sheet.from));
+    out.set("above", static_cast<double>(sheet.above));
+    out.set("filled", blank ? 0.0 : static_cast<double>(sheet.above + head + sheet.to - sheet.from));
+    out.set("figures", figures.get());
     out.set("scale", static_cast<double>(scale));
 
     const std::optional<writer::ScreenPages::Place> start = paged.pages.beginning(i);

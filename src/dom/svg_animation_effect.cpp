@@ -50,8 +50,11 @@ std::string_view initialOf(std::string_view name) {
 
 // A transform's arguments with the ones left out: rotate(a cx cy),
 // translate(x y), scale(x y), skewX(a).
+// Empty for what is not a list of as many as the type takes.
 std::vector<double> transformArguments(const std::string& type, std::string_view text) {
-    std::vector<double> v = smilNumbers(text);
+    std::vector<double> v;
+    const size_t most = type == "rotate" ? 3 : type == "translate" || type == "scale" ? 2 : 1;
+    if (!smilOnlyNumbers(text, v) || v.size() > most) return {};
     if (type == "rotate") v.resize(3, 0.0);
     else if (type == "translate") v.resize(2, 0.0);
     else if (type == "scale") { if (v.empty()) v.push_back(1); if (v.size() < 2) v.push_back(v[0]); v.resize(2); }
@@ -163,6 +166,19 @@ void SvgAnimations::parse(Animation& a, Element* el) {
     a.transformType = lowered(smilTrim(attr(el, "type")));
     if (a.transformType.empty()) a.transformType = "translate";
 
+    std::string timing;
+    for (const char* name : {"begin", "end", "dur", "min", "max", "repeatCount", "repeatDur", "restart"})
+        timing += attr(el, name) + '\n';
+    if (!a.timingText.empty() && a.timingText != timing) {
+        // Its intervals are made again, from its new timing and the events
+        // and calls it has had.
+        a.hold();
+        a.past.clear();
+        a.hasCurrent = a.begun = false;
+        a.lastIteration = 0;
+    }
+    a.timingText = std::move(timing);
+
     SmilTiming& t = a.timing;
     t.begin = parseSmilConditions(attr(el, "begin"), true);
     t.end = parseSmilConditions(attr(el, "end"), false);
@@ -207,7 +223,10 @@ void SvgAnimations::parse(Animation& a, Element* el) {
     list("keyPoints", a.keyPoints);
     for (const std::string& s : smilSplit(attr(el, "keySplines"), ';')) {
         const std::vector<double> n = smilNumbers(s);
-        if (n.size() != 4) { a.splines.clear(); break; }
+        if (n.size() != 4 || std::any_of(n.begin(), n.end(), [](double v) { return v < 0 || v > 1; })) {
+            a.splines.clear();
+            break;
+        }
         a.splines.push_back(TimingFunction::fromCubic({static_cast<float>(n[0]), static_cast<float>(n[1]),
                                                        static_cast<float>(n[2]), static_cast<float>(n[3])}));
     }
@@ -248,6 +267,9 @@ void SvgAnimations::parse(Animation& a, Element* el) {
     if (a.calc == SmilCalc::Spline)
         ok = ok && !a.splines.empty() && (a.keyTimes.empty() || a.splines.size() + 1 == a.keyTimes.size());
     if (a.calc != SmilCalc::Spline) a.splines.clear();
+    if (a.tag == Tag::Transform)
+        ok = ok && (a.transformType == "translate" || a.transformType == "scale" || a.transformType == "rotate" ||
+                    a.transformType == "skewx" || a.transformType == "skewy");
     a.valid = ok;
 }
 
@@ -263,7 +285,13 @@ void SvgAnimations::readValues(Animation& a, const std::string& fontSize, const 
 
     std::vector<double> gaps;   // between neighbours, for paced animation
     if (a.tag == Tag::Transform) {
-        for (const std::string& s : a.raw) a.transforms.push_back(transformArguments(a.transformType, s));
+        // (A from-by animation's second place is made of `by` below.)
+        for (const std::string& s : a.raw)
+            a.transforms.push_back(transformArguments(a.transformType, &s == &a.raw.back() && !a.rawBy.empty() ? a.rawBy : s));
+        if (std::any_of(a.transforms.begin(), a.transforms.end(), [](const auto& v) { return v.empty(); })) {
+            a.transforms.clear();
+            return;   // a value it cannot read: without effect
+        }
         if (a.toOnly) a.transforms.insert(a.transforms.begin(), transformIdentity(a.transformType));
         if (a.byOnly || !a.rawBy.empty()) {
             const std::vector<double> from = a.byOnly ? transformIdentity(a.transformType) : a.transforms[0];
@@ -283,7 +311,12 @@ void SvgAnimations::readValues(Animation& a, const std::string& fontSize, const 
         const SmilType type = smilTypeOf(a.name);
         const std::vector<double> size = smilNumbers(fontSize);
         const double em = size.empty() ? 16.0 : size[0];
-        for (const std::string& s : a.raw) a.values.push_back(parseSmilValue(s, type, em, color));
+        for (const std::string& s : a.raw)
+            a.values.push_back(parseSmilValue(&s == &a.raw.back() && !a.rawBy.empty() ? a.rawBy : s, type, em, color));
+        if (std::any_of(a.values.begin(), a.values.end(), [&](const SmilValue& v) { return !smilLegal(v, type, a.name); })) {
+            a.values.clear();
+            return;
+        }
         if (!a.rawBy.empty()) a.values[1] = smilAdd(a.values[0], parseSmilValue(a.rawBy, type, em, color));
         if (a.byOnly) {
             SmilValue zero = a.values[0];
@@ -391,13 +424,17 @@ void SvgAnimations::readMotion(Animation& a, Element* el) {
         path = gfx::parseSvgPath(key);
     } else {
         std::vector<gfx::Point> at;
-        const auto point = [](std::string_view s) {
-            const std::vector<double> n = smilNumbers(s);
-            return gfx::Point{n.empty() ? 0.0f : static_cast<float>(n[0]), n.size() < 2 ? 0.0f : static_cast<float>(n[1])};
+        bool legal = true;
+        const auto point = [&legal](std::string_view s) {
+            std::vector<double> n;
+            if (!smilOnlyNumbers(s, n) || n.size() != 2) { legal = false; return gfx::Point{}; }
+            return gfx::Point{static_cast<float>(n[0]), static_cast<float>(n[1])};
         };
         if (a.toOnly || a.byOnly) at.push_back({});
-        for (const std::string& s : a.raw) { at.push_back(point(s)); key += s + ';'; }
-        if (!a.rawBy.empty() && at.size() == 2) { at[1] = at[0] + point(a.rawBy); key += a.rawBy; }
+        const bool fromBy = !a.rawBy.empty();
+        for (size_t i = 0; i < (fromBy ? size_t{1} : a.raw.size()); ++i) { at.push_back(point(a.raw[i])); key += a.raw[i] + ';'; }
+        if (fromBy) { at.push_back(at[0] + point(a.rawBy)); key += a.rawBy; }
+        if (!legal) at.clear();
         gfx::Path p;
         for (size_t i = 0; i < at.size(); ++i) {
             if (i == 0) p.moveTo(at[i]);
@@ -416,7 +453,8 @@ void SvgAnimations::readMotion(Animation& a, Element* el) {
     a.rotate = rotate == "auto" ? Animation::Rotate::Auto
                : rotate == "auto-reverse" ? Animation::Rotate::AutoReverse
                                           : Animation::Rotate::Fixed;
-    a.angle = a.rotate == Animation::Rotate::Fixed ? numberOf(el, "rotate") : 0.0;
+    std::vector<double> angle;
+    a.angle = smilOnlyNumbers(rotate, angle) && angle.size() == 1 ? angle[0] : 0.0;
 }
 
 void SvgAnimations::composeMotion(Target& target) {

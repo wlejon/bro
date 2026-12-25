@@ -9,7 +9,10 @@ Body resurface(const Body& b, const std::vector<SurfacePtr>& on, const std::stri
     if (!b.exact) fail(what + ": the part is not exact (" + b.why + ")");
     Body r = b;
     for (size_t i = 0; i < on.size(); ++i) r.faces[i].s = on[i];
-    const double most = std::max(b.tol, 1e-9 * b.scale());
+    // A spline laid at a distance from another is a little off.
+    for (const SurfacePtr& s : on)
+        if (s->n) r.tol = std::max(r.tol, 4 * s->n->off);
+    const double most = std::max(r.tol, 1e-9 * b.scale());
     const auto around = b.facesOfVertex();
     for (size_t v = 0; v < b.x.size(); ++v) {
         std::vector<const Surface*> s;
@@ -20,7 +23,10 @@ Body resurface(const Body& b, const std::vector<SurfacePtr>& on, const std::stri
         }
         if (!changed) continue;
         V3 x = b.x[v];
-        if (settle(s, x) > most) fail(what + ": at a corner the faces no longer meet; the part would need a face more or less there");
+        double off = kInf;
+        if (s.size() > 1 && std::any_of(s.begin(), s.end(), [](const Surface* o) { return o->kind == SurfaceKind::Nurbs; })) off = settle(s, x, kTouchCut);
+        if (!(off <= most)) x = b.x[v], off = settle(s, x);
+        if (!(off <= most)) fail(what + ": at a corner the faces no longer meet; the part would need a face more or less there");
         r.x[v] = x;
         r.p[v] = x;
     }

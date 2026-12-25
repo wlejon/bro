@@ -7,7 +7,9 @@
 #include "util/asset_mounts.h"
 
 #include <functional>
+#include <span>
 #include <string>
+#include <string_view>
 
 namespace bro::engine {
 class Engine;
@@ -48,6 +50,17 @@ bronze::embed::CallResult evalScriptJitResult(engine::Engine& engine, const std:
                                               bronze::embed::ModuleHandle* moduleHandleOut = nullptr,
                                               bool moduleFile = false, ScriptGoal goal = ScriptGoal::Unit,
                                               bool allowAot = true);
+
+/// An event handler content attribute's function, `function name(params)
+/// { body }` with `scopes`, the outermost first, as its scope chain inside
+/// the realm's globals; or the SyntaxError, thrown. A text is compiled once a
+/// compartment and bound to each element's scopes, so equal handlers on many
+/// elements are one program.
+bronze::embed::CallResult bindHandlerFunction(engine::Engine& engine, const std::string& name,
+                                              std::string_view params, std::string_view body,
+                                              std::span<const bronze::embed::Persistent> scopes);
+/// How many handler texts are compiled (`__host.handlerTexts()`).
+size_t compiledHandlerTexts();
 
 /// Answers an `import()` the compiler could not read, on the page or in a
 /// worker: a promise of the namespace of `specifier` as the module at

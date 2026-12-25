@@ -26,17 +26,34 @@
  *  - Lofts of three sections or more, sweeps along a spline, and a thread's faces in
  *    a STEP file are splines through points close together. So is a fillet or chamfer
  *    of an edge that is neither straight between planes and cylinders along it, nor
- *    round between faces about one axis: a ball rolled along it, place by place.
+ *    round between faces about one axis: a ball rolled along it, place by place. So
+ *    is a spline face that `shell` or `offsetFaces` moves. `tolerance` says how near
+ *    such faces come to their neighbours.
  *
  * Solids are made with manifold, which comes with bromesh. In a build without it all
  * that makes, joins or slices a solid throws and says so; outlines and sketches work.
  *
  * What throws rather than give a wrong solid:
  *  - `fillet` and `chamfer` for a radius that runs off a face, for an edge that ends
- *    at a face which is not flat or does not cross it, and at a corner of three
- *    filleted edges other than three planes, all proud or all hollow.
- *  - `shell`, `offsetFaces` and `draft` when a face would vanish or appear. Shell
- *    before filleting with a radius smaller than the wall.
+ *    at a face which is not flat or does not cross it, and for balls at two corners
+ *    that take more than the edge between them.
+ *  - `fillet` at a corner of three filleted edges, unless they are of three flat
+ *    faces and all proud or all hollow: those end in a ball.
+ *  - `shell`, `offsetFaces` and `draft` when a face would vanish or appear, as a
+ *    proud fillet does when its radius is no more than the wall within it: shell
+ *    first and fillet then. Also when a spline face is bent more tightly than the
+ *    distance, for a thread's faces, and for some solids with a rolled fillet: a
+ *    cylinder with a branch filleted on to it is not hollowed, nor is a box with
+ *    all its edges rounded: shell first and round after.
+ *
+ * What `bro.cad.read` does not bring back from a STEP file that `bro.cad` wrote:
+ *  - A loft that was hollowed, closed or with an open end, comes back filled, as a
+ *    mesh that is not `exact`, and `warnings` does not tell of it. Compare `volume`
+ *    and look at `check()`.
+ *  - A loft whose side was moved by `offsetFaces` is left out, and `warnings` says so.
+ *  - A plate with a slot and all its edges filleted comes back in several lumps, with
+ *    other faces and some without names; `check()` tells of it.
+ *  - Colours: they are in the file, but `color` is undefined.
  *
  * @example
  *   // A bracket: a plate, a boss, a hole for an M6 screw at each corner, a bore.
@@ -682,7 +699,7 @@ bro.cad.drawing = function(solid, options) {};
 /** Faces and crisp edges as two mesh nodes. `scale` is the scene's units to a millimetre. @param {Scene} scene @param {(CadSolid|CadPart)} solid @param {{color?: Array<number>, metallic?: number, roughness?: number, edges?: boolean, edgeColor?: Array<number>, width?: number, chord?: number, position?: CadPoint, rotation?: Array<number>, scale?: number}} [options] @returns {{faces: SceneNode, edges: (SceneNode|null)}} */
 bro.cad.show = function(scene, solid, options) {};
 
-/** Solids as a file's contents: 'step', 'stl', '3mf' or 'obj'. In STEP an assembly, and what `read` gave, is a tree of parts with their places, a solid that is used twice written once. @param {(CadSolid|CadPart|CadAssembly|Array|Object<string, CadSolid>)} what @param {string} format @param {{chord?: number, schema?: string}} [options] - `chord`: how far the triangles may be off; `schema`: 'AP214' or 'AP242' @returns {(string|Uint8Array)} */
+/** Solids as a file's contents: 'step', 'stl', '3mf' or 'obj'. In STEP an assembly, and what `read` gave, is a tree of parts with their places, a solid that is used twice written once (once in each colour). The names of parts and faces are written in STEP. A list may have `{ name, solid, color }`, `color` as [red, green, blue] from 0 to 1, which is written in STEP and 3MF. @param {(CadSolid|CadPart|CadAssembly|Array|Object<string, CadSolid>)} what @param {string} format @param {{chord?: number, schema?: string}} [options] - `chord`: how far the triangles may be off; `schema`: 'AP214' or 'AP242' @returns {(string|Uint8Array)} */
 bro.cad.encode = function(what, format, options) {};
 
 /** Outlines as 'dxf' or 'svg', in millimetres: one, a list, or by the name of their layer. @param {(CadOutline|Array<CadOutline>|Object<string, CadOutline>)} what @param {string} format @param {{chord?: number, margin?: number}} [options] @returns {string} */
@@ -696,10 +713,13 @@ bro.cad.write = function(path, what, options) {};
  * where it stands in the assembly, one that is used twice in two places. `nodes` is
  * the assembly's tree: a parent comes before its children, or is -1; `place` is where
  * a node's x, y and z axes go in its parent and then its origin, twelve numbers; and
- * `solids` are as they were drawn. A solid with a surface that is not read is left
- * out and told of in `warnings`.
+ * `solids` are as they were drawn, with their `colors` beside them. A colour is [red,
+ * green, blue] from 0 to 1, or undefined where the file gives the whole solid none or
+ * says it in more steps than are followed, as files that `encode` wrote do. A solid
+ * with a surface that is not read is left out and told of in `warnings`. What else
+ * does not come back is told at the top of this file.
  * @param {(string|Uint8Array|ArrayBuffer)} source - a path, or the contents
- * @returns {{parts: Array<{name: string, node: number, solid: CadSolid}>, nodes: Array<{name: string, parent: number, place: Array<number>, solids: Array<CadSolid>}>, warnings: Array<string>}}
+ * @returns {{parts: Array<{name: string, node: number, solid: CadSolid, color: (Array<number>|undefined)}>, nodes: Array<{name: string, parent: number, place: Array<number>, solids: Array<CadSolid>, colors: Array<(Array<number>|undefined)>}>, warnings: Array<string>}}
  */
 bro.cad.read = function(source) {};
 

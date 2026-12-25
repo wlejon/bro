@@ -80,8 +80,16 @@ private:
 std::optional<Path> parseSvgPath(std::string_view d);
 /// The same, but nothing where there is an error anywhere: a CSS path().
 std::optional<Path> wholeSvgPath(std::string_view d);
+/// One command of path data as it was written: its letter in upper case, where
+/// it ends, and how many verbs the path has by then. An arc is several verbs, a
+/// second Z in a row none.
+struct SvgCommand {
+    char op = 0;
+    Point at;
+    size_t verbs = 0;
+};
 /// Adds the path to `out` up to the first error; false if there is one.
-bool readSvgPath(std::string_view d, Path& out);
+bool readSvgPath(std::string_view d, Path& out, std::vector<SvgCommand>* commands = nullptr);
 std::string toSvgPath(const Path& p);
 
 /// `p` with every place it covers wound once, whatever its fill rule: what a

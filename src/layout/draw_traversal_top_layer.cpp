@@ -51,8 +51,10 @@ void DrawTraversal::paintBackdrop(dom::Element* elem) {
     if (!pseudoColor(style, "background-color", bg) || bg.a <= 0.0f) return;
     bg.a *= pseudoOpacity(style);
     if (bg.a <= 0.0f) return;
+    if (viewportCb_) viewportCb_(true);
     renderer_->fillRect(0.0f, static_cast<float>(viewportTop_),
                         static_cast<float>(viewportW_), static_cast<float>(viewportH_), bg);
+    if (viewportCb_) viewportCb_(false);
 }
 
 void DrawTraversal::paintTopLayer(dom::Element* root) {

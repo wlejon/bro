@@ -1,5 +1,6 @@
 #include "canvas/canvas2d.h"
 #include "render/renderer.h"
+#include "gfx/paint.h"
 
 #include <bromath/color.h>
 #include "css/color.h"
@@ -91,6 +92,19 @@ static int hexVal(char c) {
     if (c >= 'a' && c <= 'f') return 10 + c - 'a';
     if (c >= 'A' && c <= 'F') return 10 + c - 'A';
     return -1;
+}
+
+bool parseCSSColorUnclipped(const std::string& str, gfx::Color& out) {
+    float c[4];
+    if (htmlayout::css::tryParseColorUnclipped(str, c)) {
+        out = {c[0], c[1], c[2], c[3]};
+        return true;
+    }
+    // (What this file's own parser takes besides.)
+    uint8_t r, g, b, a;
+    if (!parseCSSColor(str, r, g, b, a)) return false;
+    out = gfx::Color::rgba8(r, g, b, a);
+    return true;
 }
 
 bool parseCSSColor(const std::string& str, uint8_t& r, uint8_t& g, uint8_t& b, uint8_t& a) {

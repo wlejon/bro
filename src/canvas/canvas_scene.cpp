@@ -92,6 +92,7 @@ bool CanvasScene::isOrphaned() const {
 
 void CanvasScene::dropSurface() {
     surface_.reset();
+    shown_.reset();
     canvas_.reset();
     list_.clear();
     surfWidth_ = surfHeight_ = 0;
@@ -112,12 +113,12 @@ void CanvasScene::ensureSurface(int w, int h, bool forceRaster, bool checkOrphan
     surfHeight_ = h;
     const bool useRaster = !gpu() || preferRaster_ || forceRaster || (checkOrphaned && isOrphaned());
     gpuRefused_ = false;
-    if (!useRaster) surface_ = render::LayerSurface::make(gpu(), w, h);
+    if (!useRaster) surface_ = render::LayerSurface::make(gpu(), w, h, format_.wide);
     // Refused on the GPU (past the device's image size: a 23232 px wide strip
     // of a mix on a 16384 px Apple GPU): the canvas draws in memory instead,
     // as a browser's oversize canvas does, rather than drawing nothing.
     if (!useRaster && !surface_) gpuRefused_ = true;
-    if (!surface_) surface_ = render::LayerSurface::make(nullptr, w, h);
+    if (!surface_) surface_ = render::LayerSurface::make(nullptr, w, h, format_.wide);
     if (surface_ && opaque_) backWithBlack();
     changed();
 }
@@ -126,7 +127,7 @@ bool CanvasScene::prepareCanvas(bool forceRaster, bool checkOrphaned) {
     ensureSurface(queryLayoutWidth(), queryLayoutHeight(), forceRaster, checkOrphaned);
     if (!surface_) return false;
     if (!canvas_) {
-        canvas_ = std::make_unique<gfx::Canvas>(list_, surfWidth_, surfHeight_);
+        canvas_ = std::make_unique<gfx::Canvas>(list_, surfWidth_, surfHeight_, format_);
         // The drawing state's clip and transform live one save level above the
         // canvas's base, so that kReset can drop a clip() made outside any
         // save() by restoring to the base and opening the level again: there is
@@ -386,6 +387,7 @@ std::vector<uint8_t> CanvasScene::getImageData(int x, int y, int w, int h) {
 
 bool CanvasScene::readCanvas(const gfx::IRect& r, bool premultiplied, uint8_t* rgba) const {
     if (!adopted_ && !surface_) return false;
+    if (!(adopted_ ? adopted_->format() : format_).plain()) return readBytes(r, premultiplied, rgba);
     const int w = adopted_ ? adopted_->width() : surface_.width(), h = adopted_ ? adopted_->height() : surface_.height();
     const gfx::IRect in = r.intersect({0, 0, w, h});
     if (in.empty()) return true;
@@ -417,9 +419,10 @@ bool CanvasScene::readCanvas(const gfx::IRect& r, bool premultiplied, uint8_t* r
 
 gfx::ImageRef CanvasScene::displayImage() const {
     if (adopted_) return adopted_;
-    if (surface_.texture) return gfx::Image::of(surface_.texture, surfWidth_, surfHeight_);
+    if (surface_.texture) return gfx::Image::of(surface_.texture, surfWidth_, surfHeight_, format_);
     const render::BitmapRef& b = surface_.bitmap;
-    return b ? gfx::Image::wrap(b->data(), b->width(), b->height(), true, b) : nullptr;
+    if (b && b->wide()) return gfx::Image::wide(b->halves().rgba, b->width(), b->height(), format_.space, b);
+    return b ? gfx::Image::wrap(b->data(), b->width(), b->height(), true, b, 0, format_.space) : nullptr;
 }
 
 void CanvasScene::drawImage(gfx::ImageRef img,
@@ -464,10 +467,13 @@ gfx::ImageRef CanvasScene::snapshotImage() {
     if (adopted_) return snapshotImage_ = adopted_;
     if (!prepareCanvas()) return nullptr;
     if (surface_.isGpu()) {
-        snapshotImage_ = gfx::Image::of(gpu()->copy(*surface_.texture, {0, 0, surfWidth_, surfHeight_}), surfWidth_, surfHeight_);
+        snapshotImage_ = gfx::Image::of(gpu()->copy(*surface_.texture, {0, 0, surfWidth_, surfHeight_}), surfWidth_, surfHeight_, format_);
+    } else if (const render::Bitmap& b = *surface_.bitmap; b.wide()) {
+        auto own = std::make_shared<render::Bitmap>(b.width(), b.height(), true);
+        std::memcpy(own->data(), b.data(), b.bytes());
+        snapshotImage_ = gfx::Image::wide(own->halves().rgba, b.width(), b.height(), format_.space, own);
     } else {
-        const render::Bitmap& b = *surface_.bitmap;
-        snapshotImage_ = gfx::Image::copy(b.data(), b.width(), b.height(), b.stride(), true);
+        snapshotImage_ = gfx::Image::copy(b.data(), b.width(), b.height(), b.stride(), true, format_.space);
     }
     return snapshotImage_;
 }
@@ -504,7 +510,7 @@ const uint8_t* CanvasScene::snapshotPremulPixels(int w, int h) {
     flushCommands();
     std::lock_guard<std::recursive_mutex> sl(sceneMu_);
     if (!adopted_) prepareCanvas();
-    if (!adopted_ && surface_.bitmap && surface_.width() == w && surface_.height() == h) return surface_.bitmap->data();
+    if (!adopted_ && format_.plain() && surface_.bitmap && surface_.width() == w && surface_.height() == h) return surface_.bitmap->data();
     if (snapshotPremulValid_ && snapshotPremulW_ == w && snapshotPremulH_ == h && !snapshotPremul_.empty()) {
         return snapshotPremul_.data();
     }
@@ -527,6 +533,12 @@ void CanvasScene::putImageData(const uint8_t* data, int w, int h, int dx, int dy
 void CanvasScene::putImageData(const uint8_t* data, int w, int h, int dx, int dy,
                                int dirtyX, int dirtyY, int dirtyWidth, int dirtyHeight) {
     if (!data || !usable(w, h)) return;
+    if (!format_.plain()) {
+        std::vector<float> all(static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
+        for (size_t k = 0; k < all.size(); ++k) all[k] = static_cast<float>(data[k]) / 255.0f;
+        putPixels(all.data(), gfx::Space::Srgb, w, h, dx, dy, dirtyX, dirtyY, dirtyWidth, dirtyHeight);
+        return;
+    }
 
     // The dirty rectangle is a script's four numbers: clamp it in 64 bits, so
     // an edge near INT_MAX cannot overflow on the way into [0, w] x [0, h].

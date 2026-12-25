@@ -10,6 +10,7 @@
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_web_globals.h"
 #include "engine/engine.h"
+#include "engine/key_mapping.h"
 #include "engine/locale_prefs.h"
 #include "platform/clipboard.h"
 #include "platform/system_info.h"
@@ -169,6 +170,13 @@ void installNavigatorGlobal() {
         Value clip = makeClipboardValue();
         nav.set("clipboard", clip);
     }
+    // [code, character, ...], for js/keyboard.js.
+    nav.def("__keyboardLayout", 0, [](Value, std::span<const Value>) {
+        const auto keys = engine::writingKeys();
+        return hostArrayOf(keys.size() * 2, [&keys](size_t i) {
+            return ev::fromUtf8(i % 2 ? keys[i / 2].second : keys[i / 2].first);
+        });
+    });
     // The identity fields libraries sniff (brokit's navigator polyfill used to
     // supply them; bro installs its own navigator, so they live here). An
     // embedded runtime has no network-status source: a

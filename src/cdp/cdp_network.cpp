@@ -4,6 +4,7 @@
 // read again when asked for.
 
 #include "cdp/cdp_host.h"
+#include "cdp/cdp_text.h"
 
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_cookies.h"
@@ -62,6 +63,7 @@ void reportResponse(Host& h, const NetworkLoad& r) {
         h.eventAt(pageOf(h, r), "Network.loadingFailed", object([&](JsonOut& j) {
             common(j, r, r.end);
             j.key("errorText").string(r.error).key("canceled").boolean(false);
+            if (r.blocked) j.key("blockedReason").string("inspector");
         }));
         return;
     }
@@ -72,6 +74,16 @@ void reportResponse(Host& h, const NetworkLoad& r) {
         j.key("statusText").string(r.status == 200 ? "OK" : "").key("headers").beginObject().key("content-type").string(r.mime).endObject();
         j.key("mimeType").string(r.mime).key("charset").string("").key("connectionReused").boolean(false);
         j.key("connectionId").integer(0).key("encodedDataLength").integer(r.bytes);
+        // Read all at once: the whole of it is the waiting.
+        const double took = (r.end - r.start) * 1000;
+        j.key("timing").beginObject().key("requestTime").raw(number(r.start));
+        for (const char* phase : {"proxyStart", "proxyEnd", "dnsStart", "dnsEnd", "connectStart", "connectEnd",
+                                  "sslStart", "sslEnd", "workerStart", "workerReady", "workerFetchStart",
+                                  "workerRespondWithSettled"})
+            j.key(phase).integer(-1);
+        for (const char* phase : {"sendStart", "sendEnd", "pushStart", "pushEnd"}) j.key(phase).integer(0);
+        for (const char* phase : {"receiveHeadersStart", "receiveHeadersEnd"}) j.key(phase).raw(number(took));
+        j.endObject();
         j.key("fromDiskCache").boolean(false).key("fromServiceWorker").boolean(false);
         j.key("fromPrefetchCache").boolean(false).key("protocol").string("bro").key("securityState").string("secure");
         j.endObject();
@@ -109,6 +121,66 @@ void getResponseBody(Host& h, const CallPtr& c) {
     if (id.find('.') == std::string::npos || !h.compartmentOf(c, comp, why))
         return h.fail(c, kServerError, "No resource with given identifier found");
     h.toAgent(comp, c);
+}
+
+void searchInResponseBody(Host& h, const CallPtr& c) {
+    const Host::LoadedFile* file = h.loadedFile(c->str("requestId"));
+    if (!file) {
+        uint64_t comp = 0;
+        std::string why;
+        if (c->str("requestId").find('.') == std::string::npos || !h.compartmentOf(c, comp, why))
+            return h.fail(c, kServerError, "No resource with given identifier found");
+        return h.toAgent(comp, c);
+    }
+    std::string list;
+    if (!searchLines(file->given ? file->bytes : readText(file->path), *c, list))
+        return h.fail(c, kInvalidParams, "Invalid regular expression");
+    h.reply(c, "{\"result\":[" + list + "]}");
+}
+
+// ---- the network a client asks for ---------------------------------------------
+
+// Of fetch() and XMLHttpRequest: what the engine reads for a page is as fast as
+// it is.
+void setConditions(Host& h, const CallPtr& c, const JsonValue& from, bool offline) {
+    const auto rate = [&](const char* name) {
+        const JsonValue& v = from.get(name);
+        return v.isNumber() && v.number > 0 ? v.number : 0.0;
+    };
+    Host::PageNetwork& net = h.networkAt[h.pageOf(c)];
+    net.offline = offline;
+    net.latency = rate("latency");
+    net.down = rate("downloadThroughput");
+    net.up = rate("uploadThroughput");
+    h.syncAgents();
+}
+
+// DevTools' way: a list of conditions, each for some URLs. One for all of them
+// is what bro has.
+void conditionsByRule(Host& h, const CallPtr& c) {
+    const std::vector<JsonValue>& rules = c->param("matchedNetworkConditions").array;
+    for (const JsonValue& rule : rules)
+        if (rule.get("urlPattern").isString() && !rule.get("urlPattern").string.empty())
+            return h.fail(c, kServerError, "bro slows every request of the page, or none");
+    setConditions(h, c, rules.empty() ? JsonValue{} : rules.front(), c->flag("offline"));
+    h.reply(c, rules.empty() ? "{\"ruleIds\":[]}" : "{\"ruleIds\":[\"all\"]}");
+}
+
+// `urls` are Chrome's patterns, which match any part of a URL; `urlPatterns`,
+// DevTools' newer ones, start with "*://*:*" for every host.
+void setBlockedUrls(Host& h, const CallPtr& c) {
+    std::vector<std::string> patterns;
+    for (const JsonValue& v : c->param("urls").array)
+        if (v.isString() && !v.string.empty()) patterns.push_back("*" + v.string + "*");
+    for (const JsonValue& v : c->param("urlPatterns").array) {
+        if (!v.get("urlPattern").isString() || !v.get("block").boolean) continue;
+        std::string pattern = v.get("urlPattern").string;
+        if (pattern.rfind("*://*:*", 0) == 0) pattern = pattern.substr(6);
+        patterns.push_back(pattern);
+    }
+    h.networkAt[h.pageOf(c)].blocked = std::move(patterns);
+    h.syncAgents();
+    h.reply(c);
 }
 
 // An answer to a paused request goes to the frame that made it.
@@ -210,6 +282,16 @@ void deleteCookies(Host& h, const CallPtr& c) {
 
 }  // namespace
 
+bool clearCookies(Host& h, const CallPtr& c) {
+    std::string jar;
+    if (!cookieJar(h, c, jar)) return false;
+    for (bronze_host::CookieRecord& k : bronze_host::originCookies(jar)) {
+        k.expires = 0;
+        bronze_host::putOriginCookie(jar, k);
+    }
+    return true;
+}
+
 // A document the frame has just begun: read from the app's files.
 void Host::documentLoaded(const Frame& f) {
     Response r;
@@ -248,7 +330,11 @@ void Host::pageLoaded(const Load& load) {
     r.bytes = static_cast<int64_t>(load.bytes);
     r.failed = load.bytes <= 0;
     LoadedFile file{load.source, r.mime, {}, false};
-    const bool asked = takeIntercepted(load.source, r, file);
+    if (r.failed && blockedByClient(r.url)) {
+        r.blocked = true;
+        r.error = "net::ERR_BLOCKED_BY_CLIENT";
+    }
+    const bool asked = !r.blocked && takeIntercepted(load.source, r, file);
     if (!asked) r.id = newLoadId();
     if (loadedFiles_.size() >= kLoadsKept) loadedFiles_.clear();
     if (!load.source.empty() && !r.failed) loadedFiles_[r.id] = std::move(file);
@@ -272,16 +358,24 @@ void registerNetworkMethods(Host& h) {
         h.syncAgents();
         h.reply(c);
     });
-    // Offline is all of the conditions there is: nothing slows a request.
     h.on("Network.emulateNetworkConditions", [](Host& h, const CallPtr& c) {
-        if (c->num("latency") > 0 || c->num("downloadThroughput", -1) > 0 || c->num("uploadThroughput", -1) > 0)
-            return h.fail(c, kServerError, "bro can take the page offline, not slow its network");
+        setConditions(h, c, c->params, c->flag("offline"));
+        h.reply(c);
+    });
+    h.on("Network.emulateNetworkConditionsByRule", conditionsByRule);
+    h.on("Network.overrideNetworkState", [](Host& h, const CallPtr& c) {
         h.networkAt[h.pageOf(c)].offline = c->flag("offline");
         h.syncAgents();
         h.reply(c);
     });
+    h.on("Network.canEmulateNetworkConditions", [](Host& h, const CallPtr& c) { h.reply(c, "{\"result\":true}"); });
+    for (const char* name : {"Network.canClearBrowserCache", "Network.canClearBrowserCookies"})
+        h.on(name, [](Host& h, const CallPtr& c) { h.reply(c, "{\"result\":true}"); });
+    h.on("Network.setBlockedURLs", setBlockedUrls);
+    h.on("Network.searchInResponseBody", searchInResponseBody);
+    h.forward({"Network.replayXHR"});
     h.accept({"Network.setCacheDisabled", "Network.setBypassServiceWorker", "Network.setAttachDebugStack",
-              "Network.clearBrowserCache"});
+              "Network.clearBrowserCache", "Network.clearAcceptedEncodingsOverride"});
 
     for (const char* name : {"Network.getCookies", "Network.getAllCookies", "Storage.getCookies"}) h.on(name, getCookies);
     for (const char* name : {"Network.setCookies", "Storage.setCookies"}) h.on(name, setCookies);

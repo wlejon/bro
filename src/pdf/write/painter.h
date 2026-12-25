@@ -12,6 +12,7 @@
 #include "pdf/write/doc.h"
 #include "pdf/write/fonts.h"
 #include "pdf/write/images.h"
+#include "pdf/write/surface.h"
 #include "pdf/write/tags.h"
 #include "render/text_blob.h"
 
@@ -77,45 +78,40 @@ struct Recolour {
     gfx::Color of(gfx::Color c) const;
 };
 
-class Painter {
+class Painter final : public Surface {
 public:
     /// `backdrops`: something on the page filters what lies under it, so what
     /// is drawn is also kept as pixels. `bleed`: how far past its edges the page
     /// is drawn.
     Painter(Pool& pool, float width, float height, bool backdrops, float bleed = 0);
-    ~Painter();
+    ~Painter() override;
 
-    void save();
-    void saveLayer(const gfx::Layer& layer);
-    void restore();
+    void save() override;
+    void saveLayer(const gfx::Layer& layer) override;
+    void restore() override;
     /// The same, for a layer whose blend is known only now. False when PDF has
     /// no such one.
     bool restoreAs(gfx::Blend b);
-    int saveCount() const { return int(stack_.size()) + 1; }
+    int saveCount() const override { return int(stack_.size()) + 1; }
     void restoreToCount(int count) { while (saveCount() > count) restore(); }
 
-    const gfx::Matrix& matrix() const { return now_.matrix; }
-    void setMatrix(const gfx::Matrix& m);
-    void concat(const gfx::Matrix& m) { setMatrix(now_.matrix * m); }
+    const gfx::Matrix& matrix() const override { return now_.matrix; }
+    void setMatrix(const gfx::Matrix& m) override;
 
-    void clipPath(const gfx::Path& p, bool outside = false);
-    void clipRect(const gfx::Rect& r);
-    void clipRRect(const gfx::RRect& r, bool outside = false);
-    /// Of the page, what the clip leaves at most.
-    const gfx::Rect& clipBounds() const { return now_.clip; }
+    void clipPath(const gfx::Path& p, bool outside = false) override;
+    void clipRect(const gfx::Rect& r) override;
+    void clipRRect(const gfx::RRect& r, bool outside = false) override;
+    const gfx::Rect& clipBounds() const override { return now_.clip; }
 
-    void drawPath(const gfx::Path& path, const gfx::Paint& paint);
-    void drawRect(const gfx::Rect& r, const gfx::Paint& paint);
-    void drawRRect(const gfx::RRect& r, const gfx::Paint& paint);
-    void drawAround(const gfx::RRect& r, const gfx::Paint& paint);
+    void drawPath(const gfx::Path& path, const gfx::Paint& paint) override;
+    void drawRect(const gfx::Rect& r, const gfx::Paint& paint) override;
+    void drawRRect(const gfx::RRect& r, const gfx::Paint& paint) override;
+    void drawAround(const gfx::RRect& r, const gfx::Paint& paint) override;
     void drawImage(const gfx::ImageRef& image, const gfx::Rect& src, const gfx::Rect& dst, gfx::Sampling sampling,
-                   const gfx::Paint& paint);
-    /// `texts` in order; glyphs of none are looked up in their font. `selectable`
-    /// false: a mark only (a shadow of text drawn elsewhere).
+                   const gfx::Paint& paint) override;
     void drawText(const render::TextBlob& blob, std::span<const GlyphText> texts, float x, float y,
-                  const gfx::Paint& paint, bool selectable = true);
-    /// What lies under `box`, passed through the filter of `layer`.
-    void drawBackdrop(const gfx::Layer& layer, const gfx::RRect& box);
+                  const gfx::Paint& paint, bool selectable = true) override;
+    void drawBackdrop(const gfx::Layer& layer, const gfx::RRect& box) override;
 
     /// Text only where its baseline lies in [top, bottom) of the page.
     void keepLines(float top, float bottom) { lineTop_ = top, lineBottom_ = bottom; }

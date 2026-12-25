@@ -4,12 +4,15 @@
 #include "bronze_host/host_access.h"
 #include "bronze_host/host_context.h"
 #include "bronze_host/host_gc.h"
+#include "bronze_host/host_builder.h"
+#include "bronze_host/host_list_proxy.h"
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_trusted_types.h"
 
 #include "api/api.h"  // brokit::api::RequireDirGuard
 #include "embed/embed.h"
+#include "eval/scoped_function.h"
 #include "modules/modules.h"
 #include "engine/engine.h"
 #include "util/asset_mounts.h"
@@ -408,6 +411,94 @@ Value answerDynamicImport(Value specifierValue, const std::string& referrerUrl, 
         ev::resolvePromise(promise.get(), value.get());
     }
     return promise.get();
+}
+
+namespace {
+
+// The compiled form of a handler's text: a function that takes the scope
+// objects and gives the handler inside them. The handler is a declaration
+// after the `return`, so whatever a text that closes the function's braces
+// goes on to say is never reached.
+ev::CallResult handlerFactory(engine::Engine& engine, const std::string& local, std::string_view params,
+                              std::string_view body, size_t scopeCount) {
+    std::string scopeParams;
+    std::string text;
+    for (size_t i = 0; i < scopeCount; ++i) {
+        const std::string scope = "__bronze_handler_scope" + std::to_string(i);
+        scopeParams += (i == 0 ? "" : ", ") + scope;
+        text += "with (" + scope + ") { ";
+    }
+    text += "return " + local + "; function " + local + "(" + std::string(params) + "\n) {\n" + std::string(body) + "\n}";
+    for (size_t i = 0; i < scopeCount; ++i) text += " }";
+    const bronze::eval::EvalOptions opts = scriptEvalOptions(engine, "<event handler>", false, ScriptGoal::Module);
+    return bronze::eval::compileScopedFunction("", scopeParams, text, {}, opts);
+}
+
+ev::CallResult syntaxError(const char* message) {
+    const ev::Persistent ctor(ev::globalValue("SyntaxError").value);
+    const Value args[1] = {ev::fromUtf8(message)};
+    ev::CallResult made = ev::construct(ctor.get(), std::span<const Value>(args, 1));
+    made.thrown = true;
+    return made;
+}
+
+std::string functionText(const ev::Persistent& fn) {
+    const ev::Persistent toString(ev::getProperty(fn.get(), "toString"));
+    const ev::CallResult r = ev::call(toString.get(), fn.get(), {});
+    return r.thrown ? std::string() : ev::toUtf8(r.value);
+}
+
+}  // namespace
+
+ev::CallResult bindHandlerFunction(engine::Engine& engine, const std::string& name, std::string_view params,
+                                   std::string_view body, std::span<const ev::Persistent> scopes) {
+    HostEvalScope evalScope;
+    // The function's own name is in scope in its text, where `onclick` is the
+    // element's: a text that says it is given a function under another.
+    const bool ownName = !name.empty() && body.find(name) == std::string_view::npos;
+    const std::string local = ownName ? name : "__bronze_handler";
+    const std::string key = std::to_string(currentCompartmentId()) + "\nhandler " + std::to_string(scopes.size()) +
+                            "\n" + local + "\n" + std::string(params) + "\n" + std::string(body);
+    auto& cache = evalDynCache().dynFnCache;
+    ev::Persistent factory;
+    const auto it = cache.find(key);
+    const bool compiled = it != cache.end();
+    if (compiled) {
+        factory.set(it->second.get());
+    } else {
+        const ev::CallResult made = handlerFactory(engine, local, params, body, scopes.size());
+        if (made.thrown) return made;
+        factory.set(made.value);
+    }
+
+    std::vector<Value> args;
+    args.reserve(scopes.size());
+    for (const ev::Persistent& scope : scopes) args.push_back(scope.get());
+    const ev::CallResult bound = ev::call(factory.get(), ev::undefined(), args);
+    if (bound.thrown) return bound;
+    const ev::Persistent fn(bound.value);
+    if (!compiled) {
+        const std::string whole = "function " + local + "(" + std::string(params) + "\n) {\n" + std::string(body) + "\n}";
+        if (!ev::isFunction(fn.get()) || functionText(fn) != whole) return syntaxError("Unexpected token '}'");
+        evalDynCache().dynFnCache[key].set(factory.get());
+    }
+    if (!ownName) {
+        ObjectBuilder named;
+        named.set("value", ev::fromUtf8(name));
+        named.set("configurable", ev::fromBool(true));
+        const ev::Persistent descriptor(named.get());
+        const ev::Persistent property(ev::fromUtf8("name"));
+        reflectCall("defineProperty", {fn.get(), property.get(), descriptor.get()});
+    }
+    return ev::CallResult{fn.get(), false};
+}
+
+size_t compiledHandlerTexts() {
+    const auto* c = hostContext().slotIfPresent<EvalDynCache>(HostSlot::Eval);
+    size_t n = 0;
+    if (c)
+        for (const auto& [key, factory] : c->dynFnCache) n += key.compare(key.find('\n') + 1, 8, "handler ") == 0;
+    return n;
 }
 
 void installDynamicHooks(engine::Engine& engine) {

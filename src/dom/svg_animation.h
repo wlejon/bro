@@ -63,6 +63,8 @@ public:
 
     /// The animated value of an attribute (its name in any case), or null.
     const std::string* attribute(const Element* el, std::string_view name) const;
+    /// The animated `class`, which may be empty, or null.
+    const std::string* classOf(const Element* el) const;
     /// The matrix (a b c d e f) of the element's <animateMotion>s, or null.
     const double* motion(const Element* el) const;
     /// Some property of `el`'s style is animated.
@@ -161,6 +163,7 @@ private:
     bool animating_ = false;
     bool changed_ = false;
     bool any_ = false;
+    int classes_ = 0;   // this document's part of animatedClassCount
 };
 
 } // namespace bro::dom

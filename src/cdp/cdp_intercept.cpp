@@ -29,6 +29,7 @@
 #include <iterator>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <thread>
 
 namespace bro::cdp {
@@ -70,6 +71,7 @@ struct State {
     std::mutex mutex;
     std::condition_variable changed;
     std::vector<Pattern> patterns;
+    std::vector<std::string> blocked;   // patterns of URLs that fail unasked
     engine::Engine* engine = nullptr;
     std::thread::id pageThread;
     Clock::time_point heard;            // of the page thread
@@ -136,6 +138,13 @@ const char* typeOf(ResourceKind kind) {
 bool wanted(const State& s, const std::string& url, const std::string& type) {
     for (const Pattern& p : s.patterns)
         if ((p.type.empty() || p.type == type) && globMatches(p.url, url)) return true;
+    return false;
+}
+
+// With the state locked.
+bool blocks(const State& s, const std::string& url) {
+    for (const std::string& pattern : s.blocked)
+        if (globMatches(pattern, url)) return true;
     return false;
 }
 
@@ -276,6 +285,23 @@ void keepDone(State& s, const ItemPtr& item) {
     s.done[item->source].push_back(item);
 }
 
+// What is answered while the page thread waits in the middle of a load: the
+// decisions, and what neither runs a script, lays out nor opens or closes a
+// page. The rest waits for the load to go on.
+bool answersMeanwhile(const std::string& method) {
+    for (const char* domain : {"Fetch.", "IO.", "Schema.", "SystemInfo."})
+        if (method.rfind(domain, 0) == 0) return true;
+    static const std::set<std::string> safe = {
+        "Browser.getVersion",      "Browser.getWindowForTarget", "Browser.getWindowBounds",
+        "Browser.close",           "Browser.setDownloadBehavior", "Target.getTargets",
+        "Target.getTargetInfo",    "Target.getBrowserContexts",  "Target.setDiscoverTargets",
+        "Target.setAutoAttach",    "Target.attachToTarget",      "Target.attachToBrowserTarget",
+        "Target.setRemoteLocations", "Target.activateTarget",    "Network.getCookies",
+        "Network.getAllCookies",   "Storage.getCookies",         "Network.canEmulateNetworkConditions",
+        "Network.canClearBrowserCache", "Network.canClearBrowserCookies"};
+    return safe.count(method) != 0;
+}
+
 std::optional<InterceptedResource> askOnPageThread(const ItemPtr& item, ResourceKind kind) {
     State& s = state();
     Host& h = Host::get();
@@ -285,7 +311,7 @@ std::optional<InterceptedResource> askOnPageThread(const ItemPtr& item, Resource
         announceQueued(h);
         std::lock_guard<std::mutex> lock(s.mutex);
         return item->decision.has_value();
-    }, [](const std::string& method) { return method.rfind("Fetch.", 0) == 0; });
+    }, answersMeanwhile);
     auto answer = carryOut(item, take(s, item), kind);
     if (kind == ResourceKind::Document) documentOver(h, item);
     else keepDone(s, item);
@@ -344,6 +370,11 @@ std::optional<InterceptedResource> intercept(const std::string& source, Resource
     bool asks = false;
     {
         std::lock_guard<std::mutex> lock(s.mutex);
+        if (kind != ResourceKind::Document && blocks(s, item->load.url)) {
+            InterceptedResource none;
+            none.failed = true;
+            return none;  // told of as a load that failed (Host::pageLoaded)
+        }
         asks = wanted(s, item->load.url, item->load.type);
         // Only what waits from now on counts the page thread's silence.
         if (asks && s.queue.empty() && s.asked.empty()) s.heard = Clock::now();
@@ -379,8 +410,11 @@ void syncInterception(Host& h) {
     State& s = state();
     // The engine's loads are told of under the app's page, whichever they are for.
     const std::string text = h.hasEngine() ? h.fetchPatternsOf(h.pageTarget()) : std::string("null");
-    if (text == s.patternText) return;
-    s.patternText = text;
+    std::vector<std::string> blocked = h.hasEngine() ? h.blockedOf(h.pageTarget()) : std::vector<std::string>{};
+    std::string all = text;
+    for (const std::string& pattern : blocked) all += "\n" + pattern;
+    if (all == s.patternText) return;
+    s.patternText = all;
     std::vector<Pattern> patterns;
     JsonValue list;
     std::string error;
@@ -392,16 +426,23 @@ void syncInterception(Host& h) {
             patterns.push_back({url.empty() ? "*" : url, field("resourceType")});
         }
     }
-    const bool on = !patterns.empty();
+    const bool asks = !patterns.empty(), on = asks || !blocked.empty();
     {
         std::lock_guard<std::mutex> lock(s.mutex);
         s.patterns = std::move(patterns);
+        s.blocked = std::move(blocked);
         s.engine = on ? &h.engine() : nullptr;
         s.pageThread = std::this_thread::get_id();
         s.heard = Clock::now();
     }
     util::setToolInterceptor(on ? &intercept : nullptr, on ? ++s.generation : 0);
-    if (!on) releaseAll(s);
+    if (!asks) releaseAll(s);
+}
+
+bool blockedByClient(const std::string& url) {
+    State& s = state();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    return blocks(s, url);
 }
 
 void tickInterception(Host& h) { announceQueued(h); }
@@ -412,7 +453,7 @@ void interceptionPageStarting() {
     s.documentNext = true;
     hear(s);
     // Pictures are kept by the interceptor's number: a new page asks for its own again.
-    if (s.patternText == "null" || !s.engine) return;
+    if (!s.engine) return;
     util::setToolInterceptor(&intercept, ++s.generation);
 }
 

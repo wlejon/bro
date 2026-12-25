@@ -43,12 +43,17 @@
     }
 
     // What <worksheet> holds, in the order it must.
-    const ORDER = ['sheetPr', 'dimension', 'sheetViews', 'sheetFormatPr', 'cols', 'sheetData', 'sheetProtection', 'protectedRanges', 'autoFilter', 'mergeCells',
-        'conditionalFormatting', 'dataValidations', 'hyperlinks', 'printOptions', 'pageMargins', 'pageSetup', 'headerFooter', 'rowBreaks', 'colBreaks', 'ignoredErrors', 'drawing', 'legacyDrawing', 'legacyDrawingHF', 'tableParts', 'extLst'];
+    const ORDER = ['sheetPr', 'dimension', 'sheetViews', 'sheetFormatPr', 'cols', 'sheetData', 'sheetCalcPr', 'sheetProtection', 'protectedRanges', 'scenarios', 'autoFilter', 'sortState', 'dataConsolidate', 'customSheetViews', 'mergeCells', 'phoneticPr',
+        'conditionalFormatting', 'dataValidations', 'hyperlinks', 'printOptions', 'pageMargins', 'pageSetup', 'headerFooter', 'rowBreaks', 'colBreaks', 'customProperties', 'cellWatches', 'ignoredErrors', 'drawing', 'legacyDrawing', 'legacyDrawingHF',
+        'picture', 'oleObjects', 'controls', 'webPublishItems', 'tableParts', 'extLst'];
     // Of those, what is carried from a file as it was.
     const KEPT = ['sheetPr', 'sheetFormatPr', 'sheetProtection', 'protectedRanges', 'printOptions', 'pageMargins', 'pageSetup', 'headerFooter', 'rowBreaks', 'colBreaks', 'ignoredErrors', 'legacyDrawing', 'legacyDrawingHF'];
+    // The same, byte for byte: they have extensions and names of their own in them.
+    const TAKEN = ['sheetCalcPr', 'scenarios', 'sortState', 'dataConsolidate', 'customSheetViews', 'phoneticPr', 'customProperties', 'cellWatches', 'picture', 'oleObjects', 'controls', 'webPublishItems'];
+    // What is taken of <workbook> so.
+    const BOOK_TAKEN = ['fileSharing', 'workbookProtection', 'functionGroups', 'oleSize', 'customWorkbookViews', 'webPublishing', 'fileRecoveryPr', 'webPublishObjects'];
     // And the parts a workbook is related to that go along as they were.
-    const CARRIED = /^(?:theme|pivotCacheDefinition|externalLink|slicerCache|timelineCache|person|sheetMetadata|connections|customXml|powerPivotData|rd[A-Z]\w*|rich[A-Z]\w*)$/;
+    const CARRIED = /^(?:theme|xmlMaps|pivotCacheDefinition|externalLink|slicerCache|timelineCache|person|sheetMetadata|connections|customXml|powerPivotData|rd[A-Z]\w*|rich[A-Z]\w*)$/;
     const DATA_MODEL = '{FCE2AD5D-F65C-4FA6-A056-5C36A1767C68}';
 
     class Sheet {
@@ -58,8 +63,11 @@
             this._cols = new Map();  // by number: { width, hidden, style, outline }
             this._merges = [];
             this._links = new Map();
+            this._tips = new Map();  // of links: { area, display, tooltip }
             this._frozen = null;
             this._view = {};
+            this._panes = null;      // of the file's view: { frozen, xml }
+            this._views = [];        // the file's further views, as XML
             this._tables = [];
             this._charts = [];
             this._images = [];
@@ -320,6 +328,7 @@
         }
         link(ref, url) {
             const a = at(ref), name = refName(a.r0, a.c0);
+            this._tips.delete(name);
             if (!url) {
                 this._links.delete(name);
                 return this;
@@ -465,13 +474,19 @@
             const rels = new Map(reader.rels(part).map((r) => [r.id, r]));
             for (const n of kids(root)) {
                 if (KEPT.includes(n.name)) this._kept.set(n.name, serialize(n));
-                if (n.name === 'cols') {
+                if (TAKEN.includes(n.name)) this._kept.set(n.name, source.take(n));
+                if (n.name === 'mc:AlternateContent') {  // controls and embedded objects are often in one
+                    const xml = source.take(n), what = /<(?:[\w.-]+:)?(controls|oleObjects)[\s>]/.exec(xml);
+                    if (what) this._kept.set(what[1], xml);
+                } else if (n.name === 'cols') {
                     for (const c of kids(n, 'col')) {
                         const a = c.attrs, col = {};
                         if (a.width !== undefined) col.width = Number(a.width);
                         if (a.hidden === '1' || a.hidden === 'true') col.hidden = true;
                         if (a.style && a.style !== '0') col.style = Number(a.style);
                         if (a.outlineLevel) col.outline = Number(a.outlineLevel);
+                        const more = P.others(c, 'min', 'max', 'width', 'hidden', 'style', 'outlineLevel', 'customWidth');
+                        if (Object.keys(more).length) col.more = more;
                         for (let i = Number(a.min) - 1; i < Math.min(Number(a.max), P.MAX_COL); i++) {
                             this._cols.set(i, col);
                             if (col.style) this._cells.setColumnStyle(this._index, i, col.style);
@@ -483,9 +498,11 @@
                     const v = kid(n, 'sheetView');
                     if (!v) continue;
                     this._view = { ...v.attrs };
-                    for (const k of ['workbookViewId', 'tabSelected', 'topLeftCell']) delete this._view[k];
+                    for (const k in this._view) if (k === 'workbookViewId' || k === 'tabSelected' || k.includes(':')) delete this._view[k];
                     const p = kid(v, 'pane');
                     if (p && /^frozen/.test(p.attrs.state || '')) this._frozen = { r: Number(p.attrs.ySplit || 0), c: Number(p.attrs.xSplit || 0) };
+                    this._panes = { frozen: JSON.stringify(this._frozen), xml: kids(v).map((x) => source.take(x)).join('') };
+                    this._views = kids(n, 'sheetView').slice(1).map((x) => source.take(x));
                 } else if (n.name === 'autoFilter') {
                     this._filter = { xml: serialize(n) };
                 } else if (n.name === 'conditionalFormatting') {
@@ -496,12 +513,15 @@
                     for (const h of kids(n, 'hyperlink')) {
                         const r = h.attrs['r:id'] ? rels.get(h.attrs['r:id']) : null, a = parseRef(h.attrs.ref);
                         const to = (r ? r.target : '') + (h.attrs.location ? '#' + h.attrs.location : '');
-                        if (a && to) this._links.set(refName(a.r0, a.c0), to);
+                        if (!a || !to) continue;
+                        const { display, tooltip } = h.attrs, name = refName(a.r0, a.c0);
+                        this._links.set(name, to);
+                        if (display !== undefined || tooltip !== undefined || areaName(a) !== name) this._tips.set(name, { area: a, display, tooltip });
                     }
                 } else if (n.name === 'tableParts') {
                     for (const t of kids(n, 'tablePart')) {
                         const r = rels.get(t.attrs['r:id']);
-                        const table = r && reader.has(r.target) && P.readTable(reader.xml(r.target));
+                        const table = r && reader.has(r.target) && P.readTable(reader, r.target);
                         if (table) this._tables.push(table);
                     }
                 }
@@ -514,15 +534,16 @@
             let drawing = null;
             if (this._part) {
                 for (const r of reader.rels(this._part)) {
-                    // Written again below, or of parts that are not carried.
-                    if (['table', 'hyperlink', 'image', 'queryTable', 'ctrlProp', 'control', 'oleObject', 'package'].includes(r.type)) continue;
-                    if (r.external || !reader.has(r.target)) continue;
-                    pkg.copy(reader, r.target, (x) => x.type === 'worksheet');
-                    pkg.relate(part, r.fullType, r.target, { id: r.id });
+                    // Tables and links are written again below.
+                    if (r.type === 'table' || r.type === 'hyperlink' || (!r.external && !reader.has(r.target))) continue;
+                    pkg.follow(reader, part, r, (x) => x.type === 'worksheet');
                     if (r.type === 'drawing') drawing = r.target;
                 }
             }
             const ids = new Set((pkg.relations.get(part) || []).map((r) => r.id)), extensions = this._ext.filter((x) => P.extLinked(x, ids));
+            // The settings of a printer can go; what is nothing without its part goes with it.
+            if (out.has('pageSetup') && !P.extLinked(out.get('pageSetup'), ids)) out.set('pageSetup', out.get('pageSetup').replace(/\sr:id="[^"]*"/, ''));
+            for (const [k, xml] of [...out]) if (!xml || !P.extLinked(xml, ids)) out.delete(k);
             if (extensions.length) out.set('extLst', el('extLst', {}, extensions));
             if (drawing && this._redrawn) this._redrawn(pkg, drawing);
             if (this._charts.length || this._images.length) drawing = this._writeDrawing(pkg, part, drawing);
@@ -530,20 +551,21 @@
             const u = this._cells.used(index);
             out.set('dimension', el('dimension', { ref: u ? areaName({ r0: u[0], c0: u[1], r1: u[2], c1: u[3] }) : 'A1' }));
             const f = this._frozen, corner = f && refName(f.r, f.c), pane = f && (f.r && f.c ? 'bottomRight' : f.r ? 'bottomLeft' : 'topRight');
-            out.set('sheetViews', el('sheetViews', {}, el('sheetView', { ...this._view, tabSelected: book.active === this ? 1 : undefined, workbookViewId: 0 },
-                f && el('pane', { xSplit: f.c || undefined, ySplit: f.r || undefined, topLeftCell: corner, activePane: pane, state: 'frozen' }) + el('selection', { pane }))));
+            const old = this._panes, same = old && old.frozen === JSON.stringify(f) && P.extLinked(old.xml, ids);
+            out.set('sheetViews', el('sheetViews', {}, [el('sheetView', { ...this._view, tabSelected: book._front() === this ? 1 : undefined, workbookViewId: 0 },
+                same ? old.xml : f && el('pane', { xSplit: f.c || undefined, ySplit: f.r || undefined, topLeftCell: corner, activePane: pane, state: 'frozen' }) + el('selection', { pane })), ...this._views.slice(0, Math.max(0, book._windows - 1))]));
             if (!out.has('sheetFormatPr')) out.set('sheetFormatPr', '<sheetFormatPr defaultRowHeight="15"/>');
             if (!out.has('pageMargins')) out.set('pageMargins', '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>');
-            const cols = [...this._cols.entries()].filter(([, c]) => c.width !== undefined || c.hidden || c.style || c.outline).sort((a, b) => a[0] - b[0]);
+            const cols = [...this._cols.entries()].filter(([, c]) => c.width !== undefined || c.hidden || c.style || c.outline || c.more).sort((a, b) => a[0] - b[0]);
             const runs = [];
             for (const [i, c] of cols) {
-                const last = runs[runs.length - 1], key = JSON.stringify([c.width, !!c.hidden, c.style || 0, c.outline || 0]);
+                const last = runs[runs.length - 1], key = JSON.stringify([c.width, !!c.hidden, c.style || 0, c.outline || 0, c.more || 0]);
                 if (last && last.key === key && last.max === i) last.max = i + 1;
                 else runs.push({ key, c, min: i + 1, max: i + 1 });
             }
             if (runs.length) {
                 out.set('cols', el('cols', {}, runs.map((r) => el('col', {
-                    min: r.min, max: r.max, width: r.c.width === undefined ? 9.140625 : r.c.width, style: r.c.style || undefined, hidden: r.c.hidden, customWidth: r.c.width !== undefined, outlineLevel: r.c.outline || undefined,
+                    ...r.c.more, min: r.min, max: r.max, width: r.c.width === undefined ? 9.140625 : r.c.width, style: r.c.style || undefined, hidden: r.c.hidden, customWidth: r.c.width !== undefined, outlineLevel: r.c.outline || undefined,
                 }))));
             }
             if (this._filter) out.set('autoFilter', this._filter.xml || el('autoFilter', { ref: this._filter }));
@@ -552,15 +574,17 @@
             if (this._validations.length) out.set('dataValidations', el('dataValidations', { count: this._validations.length }, this._validations));
             if (this._links.size) {
                 out.set('hyperlinks', el('hyperlinks', {}, [...this._links].map(([ref, to]) => {
-                    const hash = to.indexOf('#');
-                    if (hash === 0) return el('hyperlink', { ref, location: to.slice(1) });
-                    return el('hyperlink', { ref, 'r:id': pkg.relate(part, 'hyperlink', hash > 0 ? to.slice(0, hash) : to, { external: true }), location: hash > 0 ? to.slice(hash + 1) : undefined });
+                    const hash = to.indexOf('#'), { area, ...more } = this._tips.get(ref) || {}, on = area ? areaName(area) : ref;
+                    if (hash === 0) return el('hyperlink', { ref: on, location: to.slice(1), ...more });
+                    return el('hyperlink', { ref: on, 'r:id': pkg.relate(part, 'hyperlink', hash > 0 ? to.slice(0, hash) : to, { external: true }), location: hash > 0 ? to.slice(hash + 1) : undefined, ...more });
                 })));
             }
             if (this._tables.length) {
                 out.set('tableParts', el('tableParts', { count: this._tables.length }, this._tables.map((t) => {
-                    const p = pkg.free('xl/tables/table', '.xml');
-                    pkg.add(p, P.writeTable(t, t.id || ++book._tableId),TYPE + 'table+xml');
+                    // Under its own name; a copy of it gets another.
+                    const p = t.part && !pkg.has(t.part) ? t.part : pkg.free('xl/tables/table', '.xml');
+                    pkg.add(p, P.writeTable(t, t.id || ++book._tableId), TYPE + 'table+xml');
+                    if (t.part) for (const r of reader.rels(t.part)) pkg.follow(reader, p, r);  // the query it is filled by
                     return el('tablePart', { 'r:id': pkg.relate(part, 'table', p) });
                 })));
             }
@@ -605,6 +629,17 @@
             this.properties = {};
             this.iterate = options.iterate === true ? {} : options.iterate || null;
             this.active = null;
+            this._others = [];   // the file's sheets that are only a chart or a dialog: { name, state, id, type, part, after }
+            this._shown = null;  // of those, the one in front, as long as `active` stays { other, active }
+            this._windows = 1;
+            this._notes = [];    // what the file says of its names: { name, on, attrs }
+        }
+        // The sheet the file opens at.
+        _front() { return this._shown && this._shown.active === this.active ? this._shown.other : this.active; }
+        // All sheets in their order, those with no cells too.
+        _order() {
+            const after = (s) => this._others.filter((o) => o.after === s);
+            return [...after(null), ...this.sheets.flatMap((s) => [s, ...after(s)]), ...this._others.filter((o) => o.after && !this.sheets.includes(o.after))];
         }
         // The kinds of the formats, so cells know which numbers are dates.
         _sync() {
@@ -622,7 +657,7 @@
             const n = String(name);
             if (!n || n.length > 31 || /[\\/?*[\]:]/.test(n) || n.startsWith("'") || n.endsWith("'") || /^history$/i.test(n))
                 throw new TypeError("'" + n + "' cannot be a sheet's name: 1 to 31 characters, none of \\ / ? * [ ] :");
-            if (this.sheets.some((s) => s !== self && s.name.toLowerCase() === n.toLowerCase())) throw new Error("there already is a sheet '" + n + "'");
+            if ([...this.sheets, ...this._others].some((s) => s !== self && s.name.toLowerCase() === n.toLowerCase())) throw new Error("there already is a sheet '" + n + "'");
             return n;
         }
         _hasName(name) {
@@ -646,7 +681,7 @@
         // A new sheet, with rows (as setRows takes them) or without.
         add(name, rows, options) {
             let n = name;
-            for (let i = this.sheets.length + 1; n === undefined; i++) if (!this.has('Sheet' + i)) n = 'Sheet' + i;
+            for (let i = this.sheets.length + 1; n === undefined; i++) if (!this.has('Sheet' + i) && !this._others.some((o) => o.name === 'Sheet' + i)) n = 'Sheet' + i;
             const s = new Sheet(this, this._checkName(n));
             this._cells.addSheet(s._name);
             this.sheets.push(s);
@@ -707,15 +742,20 @@
             const how = kid(root, 'calcPr');
             if (how && /^(1|true)$/.test(how.attrs.iterate || '')) book.iterate = { iterations: Number(how.attrs.iterateCount || 100), change: Number(how.attrs.iterateDelta || 0.001) };
             const styles = reader.related(main, 'styles'), strings = reader.related(main, 'sharedStrings');
-            if (styles) book._styles = P.Styles.read(reader.xml(styles));
+            if (styles) book._styles = P.Styles.read(reader.bytes(styles));
             book._sync();
             if (strings) book._cells.readSharedStrings(reader.bytes(strings));
             const rels = new Map(reader.rels(main).map((r) => [r.id, r]));
-            const places = [];
+            const places = [], fronts = [];
             for (const s of kids(kid(root, 'sheets'), 'sheet')) {
                 const r = rels.get(s.attrs['r:id']);
                 places.push(r && r.type === 'worksheet' && reader.has(r.target) ? book.sheets.length : -1);
-                if (places[places.length - 1] < 0) continue;  // a sheet that is only a chart
+                if (places[places.length - 1] < 0) {
+                    if (!r || (r.type !== 'chartsheet' && r.type !== 'dialogsheet') || !reader.has(r.target)) continue;
+                    fronts[places.length - 1] = { name: s.attrs.name, state: s.attrs.state || 'visible', id: Number(s.attrs.sheetId) || 0, type: r.fullType, part: r.target, after: book.sheets[book.sheets.length - 1] || null };
+                    book._others.push(fronts[places.length - 1]);
+                    continue;
+                }
                 const sheet = new Sheet(book, s.attrs.name);
                 sheet.state = s.attrs.state || 'visible';
                 sheet._id = Number(s.attrs.sheetId) || 0;
@@ -724,13 +764,17 @@
                 sheet._read(reader, r.target);
             }
             if (!book.sheets.length) throw new Error('bro.sheet.open: the workbook has no sheets');
-            const view = kid(kid(root, 'bookViews'), 'workbookView');
-            book.active = book.sheets[places[Number(view && view.attrs.activeTab || 0)]] || book.sheets[0];
+            const views = kids(kid(root, 'bookViews'), 'workbookView'), tab = Number(views[0] && views[0].attrs.activeTab || 0);
+            book._windows = Math.max(1, views.length);
+            book.active = book.sheets[places[tab]] || book.sheets[0];
+            if (fronts[tab]) book._shown = { other: fronts[tab], active: book.active };
             const names = [];
             for (const d of kids(kid(root, 'definedNames'), 'definedName')) {
                 const on = d.attrs.localSheetId === undefined ? -1 : places[Number(d.attrs.localSheetId)];
                 if (d.attrs.localSheetId !== undefined && !(on >= 0)) continue;
                 names.push({ name: d.attrs.name, text: office.formulaFromFile(textOf(d)), sheet: on });
+                const attrs = P.others(d, 'name', 'localSheetId');
+                if (Object.keys(attrs).length) book._notes.push({ name: d.attrs.name, on: on < 0 ? null : book.sheets[on], attrs });
             }
             // Formulas name another workbook by its place among these: [1]Rates!A1.
             book._cells.setLinks(kids(kid(root, 'externalReferences'), 'externalReference').length);
@@ -749,7 +793,8 @@
             let macros = false;
             pkg.relate('', 'officeDocument', main);
             pkg.add(main, '', TYPE + 'sheet.main+xml');
-            let caches = '', links = '', extensions = [], spills = 1, metadata = false;
+            let caches = '', links = '', extensions = [], spills = 1, metadata = false, about = {}, how = {}, views = [{}];
+            const kept = {};
             if (file) {
                 const old = file.main('save'), source = new P.Source(file.bytes(old)), { root } = source;
                 const used = new Set();
@@ -770,6 +815,10 @@
                     .map((c) => el('pivotCache', { cacheId: c.attrs.cacheId, 'r:id': c.attrs['r:id'] })).join('');
                 links = kids(kid(root, 'externalReferences'), 'externalReference').filter((x) => used.has(x.attrs['r:id'])).map((x) => el('externalReference', { 'r:id': x.attrs['r:id'] })).join('');
                 extensions = source.extensions().filter((x) => P.extLinked(x, used) && (model || !x.includes(DATA_MODEL)));
+                about = P.others(kid(root, 'workbookPr'), 'date1904');
+                how = P.others(kid(root, 'calcPr'), 'calcId', 'iterate', 'iterateCount', 'iterateDelta', 'fullCalcOnLoad', 'calcCompleted');
+                if (kid(kid(root, 'bookViews'), 'workbookView')) views = kids(kid(root, 'bookViews'), 'workbookView').map((v) => P.others(v));
+                for (const n of kids(root)) if (BOOK_TAKEN.includes(n.name)) kept[n.name] = (kept[n.name] || '') + source.take(n);
             }
             if (![...pkg.parts.keys()].some((k) => k.startsWith('xl/theme/'))) {
                 pkg.add('xl/theme/theme1.xml', office.theme({ major: 'Calibri Light', minor: 'Calibri' }), 'application/vnd.openxmlformats-officedocument.theme+xml');
@@ -778,9 +827,16 @@
             if (macros) pkg.parts.get(main).type = 'application/vnd.ms-excel.sheet.macroEnabled.main+xml';
             this._tableId = Math.max(0, ...this.sheets.flatMap((s) => s._tables.map((t) => t.id || 0)));
             this._cells.beginWrite(spills);
-            let lastId = Math.max(0, ...this.sheets.map((s) => s._id));
-            const list = this.sheets.map((s, i) => {
-                const part = 'xl/worksheets/sheet' + (i + 1) + '.xml';
+            const order = this._order(), front = this._front();
+            let lastId = Math.max(0, ...this.sheets.map((s) => s._id), ...this._others.map((o) => o.id));
+            const list = order.map((s) => {
+                if (!(s instanceof Sheet)) {
+                    pkg.copy(file, s.part, (x) => x.type === 'worksheet');
+                    // Two sheets selected would be edited together.
+                    if (s !== front) pkg.parts.get(s.part).data = new globalThis.TextDecoder().decode(file.bytes(s.part)).replace(/(<(?:\w+:)?sheetView\b[^>]*?)\stabSelected="[^"]*"/g, '$1');
+                    return el('sheet', { name: s.name, sheetId: s.id || ++lastId, state: s.state === 'visible' ? undefined : s.state, 'r:id': pkg.relate(main, s.type, s.part) });
+                }
+                const i = this.sheets.indexOf(s), part = 'xl/worksheets/sheet' + (i + 1) + '.xml';
                 s._write(pkg, part, i);
                 return el('sheet', { name: s.name, sheetId: s._id || ++lastId, state: s.state === 'visible' ? undefined : s.state, 'r:id': pkg.relate(main, 'worksheet', part) });
             });
@@ -795,14 +851,18 @@
                 const ref = s._filter && (s._filter.xml ? (/ref="([^"]+)"/.exec(s._filter.xml) || [])[1] : s._filter);
                 if (ref && parseRef(ref)) names.push({ name: '_xlnm._FilterDatabase', text: P.quoteSheet(s.name) + '!' + P.absolute(needRef(ref)), sheet: i, hidden: true });
             });
+            const tab = Math.max(0, order.indexOf(front)), within = (n) => n === undefined ? undefined : Math.min(Number(n), order.length - 1);
+            const noted = (d) => (this._notes.find((n) => n.name === d.name && (n.on ? this.sheets.indexOf(n.on) : -1) === d.sheet) || {}).attrs;
             pkg.parts.get(main).data = HEAD + el('workbook', { xmlns: NS.s, 'xmlns:r': NS.r }, [
-                el('workbookPr', { date1904: this.date1904 }), el('bookViews', {}, el('workbookView', { activeTab: Math.max(0, this.sheets.indexOf(this.active)) })),
-                el('sheets', {}, list), links && el('externalReferences', {}, links),
-                names.length && el('definedNames', {}, names.map((d) => el('definedName', { name: d.name, localSheetId: d.sheet >= 0 ? d.sheet : undefined, hidden: d.hidden }, esc(office.formulaToFile(d.text))))),
-                el('calcPr', { calcId: 191029, iterate: this.iterate ? 1 : undefined, iterateCount: this.iterate ? this.iterate.iterations : undefined, iterateDelta: this.iterate ? this.iterate.change : undefined, fullCalcOnLoad: 1 }), caches && el('pivotCaches', {}, caches),
+                kept.fileSharing, el('workbookPr', { ...about, date1904: this.date1904 }), kept.workbookProtection,
+                el('bookViews', {}, views.map((v, i) => el('workbookView', { ...v, firstSheet: within(v.firstSheet), activeTab: i ? within(v.activeTab) : tab }))),
+                el('sheets', {}, list), kept.functionGroups, links && el('externalReferences', {}, links),
+                names.length && el('definedNames', {}, names.map((d) => el('definedName', { ...noted(d), name: d.name, localSheetId: d.sheet >= 0 ? order.indexOf(this.sheets[d.sheet]) : undefined, ...(d.hidden ? { hidden: true } : {}) }, esc(office.formulaToFile(d.text))))),
+                el('calcPr', { ...how, calcId: 191029, iterate: this.iterate ? 1 : undefined, iterateCount: this.iterate ? this.iterate.iterations : undefined, iterateDelta: this.iterate ? this.iterate.change : undefined, fullCalcOnLoad: 1 }), kept.oleSize, kept.customWorkbookViews,
+                caches && el('pivotCaches', {}, caches), kept.webPublishing, kept.fileRecoveryPr, kept.webPublishObjects,
                 extensions.length && el('extLst', {}, extensions),
             ]);
-            pkg.properties(this.properties, 'Microsoft Excel');
+            pkg.properties(this.properties, 'Microsoft Excel', file);
             return pkg.bytes();
         }
         save(path) {

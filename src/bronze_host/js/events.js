@@ -42,6 +42,8 @@
     const OTHER_MODIFIERS = ['AltGraph', 'CapsLock', 'Fn', 'FnLock', 'Hyper', 'NumLock', 'ScrollLock', 'Super',
                              'Symbol', 'SymbolLock'];
     const RANGES = Symbol('targetRanges');
+    const COALESCED = Symbol('coalescedEvents');
+    const PREDICTED = Symbol('predictedEvents');
     const hide = (o, key, value) =>
         Object.defineProperty(o, key, { value, writable: true, enumerable: false, configurable: true });
 
@@ -60,7 +62,18 @@
             case 'Control': return this.ctrlKey;
             case 'Shift': return this.shiftKey;
             case 'Meta': return this.metaKey;
-            default: return this[MODIFIERS] !== undefined && this[MODIFIERS].includes(String(key));
+            default: break;
+        }
+        if (this[MODIFIERS] !== undefined) return this[MODIFIERS].includes(String(key));
+        // The engine's own key event has them as bits (dom/event.h).
+        const held = this._otherModifiers;
+        if (held === undefined) return false;
+        switch (String(key)) {
+            case 'AltGraph': return (held & 1) !== 0;
+            case 'CapsLock': return (held & 2) !== 0;
+            case 'NumLock': return (held & 4) !== 0;
+            case 'ScrollLock': return (held & 8) !== 0;
+            default: return false;
         }
     }
 
@@ -263,9 +276,17 @@
             this.twist = num(opts, 'twist', 0);
             this.pointerType = str(opts, 'pointerType', '');
             this.isPrimary = flag(opts, 'isPrimary');
+            hide(this, COALESCED, opts && opts.coalescedEvents ? Array.from(opts.coalescedEvents) : []);
+            if (opts && opts.predictedEvents) hide(this, PREDICTED, Array.from(opts.predictedEvents));
         }
-        getCoalescedEvents() { return [this]; }
-        getPredictedEvents() { return []; }
+        // The engine's own move has no list here: it is the one report behind
+        // itself, or has the method on it (host_dom_events_types.cpp).
+        getCoalescedEvents() {
+            const list = this[COALESCED];
+            if (list !== undefined) return list.slice();
+            return this.type === 'pointermove' ? [this] : [];
+        }
+        getPredictedEvents() { return this[PREDICTED] === undefined ? [] : this[PREDICTED].slice(); }
     }
 
     class DragEvent extends MouseEvent {

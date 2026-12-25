@@ -7,6 +7,7 @@
 #include "render/vulkan_util.h"
 #include "util/log.h"
 
+#include "color.bk.src.h"
 #include "draw.bk.src.h"
 #include "filter.bk.src.h"
 #include "smaller.bk.src.h"
@@ -49,11 +50,13 @@ VkPipelineColorBlendAttachmentState blendOf(GpuMix mix) {
 
 bool GpuCore::init() {
     VkDevice device = vulkan->device();
+    // (After its own lines, so that those keep their numbers in what goes wrong.)
+    const std::string draw = std::string(kBkDrawSrc) + kBkColorSrc, filter = std::string(kBkFilterSrc) + kBkColorSrc;
     const struct { const char* text; const char* file; const char* entry; } sources[7] = {
-        {kBkDrawSrc, "draw.bk", "draw_vert"},
-        {kBkDrawSrc, "draw.bk", "draw_frag"},
-        {kBkDrawSrc, "draw.bk", "mix_frag"},
-        {kBkFilterSrc, "filter.bk", "filter_frag"},
+        {draw.c_str(), "draw.bk", "draw_vert"},
+        {draw.c_str(), "draw.bk", "draw_frag"},
+        {draw.c_str(), "draw.bk", "mix_frag"},
+        {filter.c_str(), "filter.bk", "filter_frag"},
         {kBkSmallerSrc, "smaller.bk", "smaller_frag"},
         {kBkVideoSrc, "video.bk", "video_frag"},
         {kBkSmallerSrc, "smaller.bk", "smaller_vert"},
@@ -485,13 +488,13 @@ Gpu::~Gpu() {
 
 render::VulkanContext& Gpu::vulkan() const { return *core_->vulkan; }
 
-TextureRef Gpu::target(int width, int height) {
+TextureRef Gpu::target(int width, int height, bool wide) {
     collect();
     std::shared_ptr<Texture> t;
     std::unique_ptr<GpuCore::Slot> s;
     {
         std::lock_guard lock(core_->mutex);
-        t = core_->make(width, height, VK_FORMAT_R8G8B8A8_UNORM, 1,
+        t = core_->make(width, height, wide ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8G8B8A8_UNORM, 1,
                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                             VK_IMAGE_USAGE_TRANSFER_DST_BIT);
         if (t) s = core_->slot();
@@ -539,10 +542,11 @@ uint64_t Gpu::write(const TextureRef& to, std::span<const Write> writes) {
     if (!to || to->image() == VK_NULL_HANDLE) return 0;
     collect();
     const IRect whole{0, 0, to->width(), to->height()};
+    const size_t texel = texelBytes(to->format());
     size_t bytes = 0;
     for (const Write& w : writes) {
         const IRect r = w.to.intersect(whole);
-        if (!r.empty()) bytes += size_t(r.width()) * size_t(r.height()) * 4;
+        if (!r.empty()) bytes += size_t(r.width()) * size_t(r.height()) * texel;
     }
     GpuCore::Buffer from;
     if (bytes == 0 || !core_->buffer(from, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
@@ -568,8 +572,8 @@ uint64_t Gpu::write(const TextureRef& to, std::span<const Write> writes) {
         for (const Write& w : writes) {
             const IRect r = w.to.intersect(whole);
             if (r.empty()) continue;
-            const size_t row = size_t(r.width()) * 4;
-            const uint8_t* rgba = w.rgba + size_t(r.top - w.to.top) * w.stride + size_t(r.left - w.to.left) * 4;
+            const size_t row = size_t(r.width()) * texel;
+            const uint8_t* rgba = w.rgba + size_t(r.top - w.to.top) * w.stride + size_t(r.left - w.to.left) * texel;
             for (int y = 0; y < r.height(); ++y) std::memcpy(p + at + size_t(y) * row, rgba + size_t(y) * w.stride, row);
             if (!written.intersect(r).empty()) {
                 render::cmdTransitionImage(s->cmd, to->image(), all, kTo, kTo);
@@ -622,43 +626,7 @@ TextureRef Gpu::copy(const Texture& from, const IRect& r) {
 }
 
 bool Gpu::read(const Texture& from, const IRect& r, uint8_t* rgba, size_t stride) {
-    if (r.empty() || !IRect{0, 0, from.width(), from.height()}.contains(r) || from.image() == VK_NULL_HANDLE ||
-        from.format() != VK_FORMAT_R8G8B8A8_UNORM) {
-        return false;
-    }
-    const size_t row = size_t(r.width()) * 4;
-    GpuCore::Buffer to;
-    constexpr VkMemoryPropertyFlags kHost = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-    // From memory the CPU caches: reading any other is many times slower.
-    if (!core_->buffer(to, row * size_t(r.height()), VK_BUFFER_USAGE_TRANSFER_DST_BIT, kHost | VK_MEMORY_PROPERTY_HOST_CACHED_BIT) &&
-        !core_->buffer(to, row * size_t(r.height()), VK_BUFFER_USAGE_TRANSFER_DST_BIT, kHost)) {
-        return false;
-    }
-    std::unique_ptr<GpuCore::Slot> s;
-    {
-        std::lock_guard lock(core_->mutex);
-        s = core_->slot();
-    }
-    bool ok = false;
-    if (s) {
-        const VkImageSubresourceRange all = render::colorRange();
-        render::cmdTransitionImage(s->cmd, from.image(), all, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                   VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-        VkBufferImageCopy copy{};
-        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        copy.imageOffset = {r.left, r.top, 0};
-        copy.imageExtent = {uint32_t(r.width()), uint32_t(r.height()), 1};
-        vkCmdCopyImageToBuffer(s->cmd, from.image(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to.buffer, 1, &copy);
-        render::cmdTransitionImage(s->cmd, from.image(), all, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        render::cmdBufferBarrier(s->cmd, to.buffer, 0, VK_WHOLE_SIZE, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
-                                 VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
-        ok = core_->vulkan->queue().wait(core_->submit(std::move(s)));
-        const uint8_t* p = static_cast<const uint8_t*>(to.mapped);
-        for (int y = 0; ok && y < r.height(); ++y) std::memcpy(rgba + size_t(y) * stride, p + size_t(y) * row, row);
-    }
-    core_->vulkan->destroyBuffer(to.buffer, to.alloc);
-    return ok;
+    return from.format() == VK_FORMAT_R8G8B8A8_UNORM && core_->readBack(from, r, rgba, stride);
 }
 
 } // namespace bro::gfx

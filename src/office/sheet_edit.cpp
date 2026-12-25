@@ -353,7 +353,7 @@ uint64_t bitsOf(const Cell& c) {
     if (c.kind == CellKind::String) return c.str;
     uint64_t v;
     std::memcpy(&v, &c.num, sizeof v);
-    return v;
+    return c.kind == CellKind::Error ? v ^ c.str : v;
 }
 
 bool sameCell(const Cell& a, const Cell& b) {

@@ -21,7 +21,8 @@ namespace rd = pdf::read;
 
 constexpr float kLanguage = 0.6f;   // what a nat of the language weighs against a pixel's worth of ink
 constexpr int kPad = 8;             // columns of a strip before its first ink
-constexpr float kFits = 0.18f;      // the score, to the ink's power, of a font that is the right one
+constexpr float kAlike = 0.28f;     // the score, to the ink's power, of a font that is at least like the right one
+constexpr float kRubbish = 0.6f;    // and of one in which nothing can be read
 
 /// Ink of a line without a wide gap: a word, or a few.
 struct Span {
@@ -41,7 +42,8 @@ struct Found {              // a font the page is set in
 
 struct Setting {            // how a line is read
     int font = -1;
-    float high = 0, shift = 0;   // the latter in a strip's rows
+    float high = 0, soft = 0;    // as in Found
+    float shift = 0, gain = 1;   // in a strip's rows; what its ink is multiplied by
     float value = 1e9f;
 };
 
@@ -97,13 +99,61 @@ public:
 
     Result result(const Options& options) {
         spans();
+        if (std::string why = hopeless(); !why.empty()) return refusal(std::move(why));
         settings();
         readAll();
         learn();
-        return written(options);
+        // What was read, against what is there.
+        float off = 0, kept = 0, all = 0;
+        for (const Span& s : spans_) {
+            const float power = s.strip.power.empty() ? 0.0f : s.strip.power.back();
+            all += power;
+            if (s.reading.letters.empty() || s.reading.share > 0.6f) continue;
+            kept += power;
+            off += s.reading.share * power;
+        }
+        fit_ = kept > 0 ? off / kept : 1;
+        if (!spans_.empty() && !late() && (fonts_.empty() || kept < 0.35f * all)) return refusal("nothing on it looks enough like the letters of a font on this machine");
+        Result out = written(options);
+        double sure = 0, letters = 0;
+        for (size_t i = 0; i < out.confidence.size(); ++i) {
+            const double n = static_cast<double>(out.text->words[i].text.size());
+            sure += n * static_cast<double>(out.confidence[i]);
+            letters += n;
+        }
+        if (letters > 0 && sure < 0.25 * letters) return refusal("its letters cannot be told apart with any confidence");
+        return out;
     }
 
 private:
+    /// Why there is no use in trying, by how the picture was judged; or nothing.
+    std::string hopeless() {
+        Judged& j = ink_.judged;
+        std::vector<float> highs;
+        for (const TextLine& l : layout_.lines) if (l.pieces.size() > 2) highs.push_back(l.high / times());
+        if (highs.empty()) return {};
+        std::sort(highs.begin(), highs.end());
+        j.high = highs[highs.size() / 2];
+        j.dpi = j.high / (10.5f * 0.48f) * 72;
+        const float largest = highs[highs.size() * 9 / 10];
+        const auto pixels = [](float v) { return std::to_string(static_cast<int>(v)) + "." + std::to_string(static_cast<int>(v * 10) % 10); };
+        if (largest < 3.5f) return "its small letters are only " + pixels(largest) + " pixels high: scan it finer, or enlarge what is on the screen";
+        if (j.blur > 0.5f * largest) return "it is too blurred: its edges are spread over " + pixels(2 * j.blur) + " pixels, and its small letters are " + pixels(largest) + " high";
+        if (j.noise > 0.6f) return "the grain of the paper is about as dark as the ink";
+        return {};
+    }
+
+    Result refusal(std::string why) const {
+        Result out;
+        out.text = std::make_shared<rd::PageText>();
+        out.skew = ink_.skew;
+        out.whole = !late();
+        out.refused = std::move(why);
+        out.judged = ink_.judged;
+        out.fit = fit_;
+        return out;
+    }
+
     bool late() const { return std::chrono::steady_clock::now() > until_; }
     const TextLine& line(int i) const { return layout_.lines[static_cast<size_t>(i)]; }
 
@@ -146,17 +196,18 @@ private:
     /// Whether the ink there may be this line's.
     bool mine(int x, int y, int line) const {
         const int32_t p = layout_.piece[static_cast<size_t>(y) * static_cast<size_t>(ink_.w) + static_cast<size_t>(x)];
-        return p < 0 || layout_.pieces[static_cast<size_t>(p)].line == line;
+        return p >= 0 && layout_.pieces[static_cast<size_t>(p)].line == line;
     }
 
     /// The span's ink with its low letters kHigh high, and not leaning.
-    Strip stripOf(const Span& s, float high, float shift, float lean) const {
+    Strip stripOf(const Span& s, const Setting& how, float lean) const {
+        const float high = how.high, shift = how.shift;
         const TextLine& l = line(s.line);
         const float scale = high / static_cast<float>(kHigh);
         Strip out;
         out.cols = std::clamp(static_cast<int>(std::ceil((s.x1 - s.x0) / scale)) + 2 * kPad, 1, 4000);
         out.ink.resize(static_cast<size_t>(out.cols) * static_cast<size_t>(kRows));
-        const float gain = gains_[static_cast<size_t>(s.line)];
+        const float gain = gains_[static_cast<size_t>(s.line)] * how.gain;
         const auto at = [&](int x, int y) { return x < 0 || y < 0 || x >= ink_.w || y >= ink_.h || !mine(x, y, s.line) ? 0.0f : ink_.at(x, y); };
         const auto between = [&](float x, float y) {
             const float fx = std::floor(x - 0.5f), fy = std::floor(y - 0.5f), u = x - 0.5f - fx, v = y - 0.5f - fy;
@@ -180,14 +231,16 @@ private:
     }
 
     /// How soft letters are in a strip: by the picture's own pixels, and its blur.
-    static float blurOf(float high, float soft) {
-        const float up = static_cast<float>(kHigh) / high;
-        return std::max(0.4f, up * std::sqrt(0.25f + soft * soft));
+    float blurOf(float high, float soft) const {
+        const float up = static_cast<float>(kHigh) / high, own = ink_.enlarged > 1 ? 0.38f * times() : 0.5f;
+        return std::clamp(up * std::sqrt(own * own + soft * soft), 0.4f, 6.0f);
     }
     BankRef bankFor(const gfx::FaceRef& face, float high, float soft) const { return bankOf(face, blurOf(high, soft), language_->characters()); }
-    BankRef bankFor(const Found& f, float high) const {
-        return f.bank && std::fabs(high / f.high - 1) < 0.12f ? f.bank : bankFor(f.face, high, f.soft);
+    BankRef bankFor(const Setting& how) const {
+        const Found& f = fonts_[static_cast<size_t>(how.font)];
+        return f.bank && std::fabs(how.high / f.high - 1) < 0.12f ? f.bank : bankFor(f.face, how.high, how.soft);
     }
+    float times() const { return static_cast<float>(ink_.enlarged); }
 
     /// The spans that tell most of a line's font: of a fair length.
     std::vector<size_t> samples(int line, size_t most) const {
@@ -202,11 +255,11 @@ private:
         return all;
     }
 
-    float value(const std::vector<size_t>& some, const BankRef& bank, float high, float shift) const {
-        if (!bank || high < 3) return 1e9f;
+    float value(const std::vector<size_t>& some, const BankRef& bank, const Setting& how) const {
+        if (!bank || how.high < 3) return 1e9f;
         float score = 0, power = 0;
         for (const size_t i : some) {
-            const Strip strip = stripOf(spans_[i], high, shift, bank->lean);
+            const Strip strip = stripOf(spans_[i], how, bank->lean);
             const float own = strip.power.back();
             score += std::min(readStrip(strip, *bank, *language_, kLanguage).score, own * 3);
             power += own;
@@ -217,7 +270,10 @@ private:
     void rate(std::vector<Candidate>& all, const std::vector<size_t>& some) const {
         util::parallelFor(all.size(), 1, [&](size_t i) {
             Candidate& c = all[i];
-            c.value = late() ? 1e9f : value(some, bankFor(c.face, c.high, c.soft), c.high, 0);
+            Setting how;
+            how.high = c.high;
+            how.soft = c.soft;
+            c.value = late() ? 1e9f : value(some, bankFor(c.face, c.high, c.soft), how);
         });
         std::stable_sort(all.begin(), all.end(), [](const Candidate& a, const Candidate& b) { return a.value < b.value; });
     }
@@ -228,28 +284,31 @@ private:
         const std::vector<size_t> some = samples(number, 3), one(some.begin(), some.begin() + (some.empty() ? 0 : 1));
         Candidate best;
         if (some.empty()) return best;
-        const float soft = fonts_.empty() ? 0.4f : fonts_[0].soft;
+        // How blurred it is was judged by its edges, and is told better by the letters themselves.
+        const bool first = fonts_.empty();
+        const float soft = first ? ink_.judged.blur * times() : fonts_[0].soft, unit = times();
         for (const bool common : {true, false}) {
             std::vector<Candidate> all;
             for (const gfx::FaceRef& face : Shelf::it().faces(common)) {
-                all.push_back({face, l.high, soft});
-                if (l.other > 0) all.push_back({face, l.other, soft});
+                all.push_back({face, l.high, soft + 0.1f * unit});
+                if (l.other > 0) all.push_back({face, l.other, soft + 0.1f * unit});
             }
             rate(all, one);
-            if (all.size() > 12) all.resize(12);
+            if (all.size() > 10) all.resize(10);
             std::vector<Candidate> tries;
             for (const Candidate& c : all)
-                for (const float size : {0.93f, 1.0f, 1.07f})
-                    for (const float blur : {0.0f, 0.5f, 1.0f}) tries.push_back({c.face, c.high * size, blur});
+                for (const float size : {0.95f, 1.0f, 1.05f})
+                    for (const float blur : {0.6f * soft, soft + 0.2f * unit, 1.5f * soft + 0.5f * unit}) tries.push_back({c.face, c.high * size, blur});
             rate(tries, some);
             if (tries.size() > 4) tries.resize(4);
             std::vector<Candidate> fine = tries;
             for (const Candidate& c : tries)
-                for (const float size : {0.965f, 1.0f, 1.035f})
-                    for (const float blur : {-0.25f, 0.25f, 0.6f}) if (c.soft + blur >= 0) fine.push_back({c.face, c.high * size, c.soft + blur});
+                for (const float size : {0.975f, 1.0f, 1.025f})
+                    for (const float blur : {-0.2f, 0.2f}) fine.push_back({c.face, c.high * size, std::max(0.0f, c.soft + blur * std::max(c.soft, unit))});
             rate(fine, some);
             if (!fine.empty() && fine[0].value < best.value) best = fine[0];
-            if (best.value < kFits || late()) break;
+            // The rest of the machine's fonts take longer: once, where none of the usual ones is alike.
+            if (best.value < kAlike || !first || late()) break;
         }
         return best;
     }
@@ -264,9 +323,10 @@ private:
             order.emplace_back(-std::min(n, 30.0f) - 0.1f * std::min(line(i).high, 40.0f), i);
         }
         std::sort(order.begin(), order.end());
-        int searches = 0;
+        int searches = 0, vain = 0;
         float least = 1;
         for (const auto& [n, i] : order) {
+            if (vain >= 3 && fonts_.empty()) return;   // not the fourth time either
             if (late()) break;
             const TextLine& l = line(i);
             Setting& to = settings_[static_cast<size_t>(i)];
@@ -278,30 +338,45 @@ private:
                 std::vector<float> highs{l.high};
                 if (l.other > 0) highs.push_back(l.other);
                 if (std::any_of(highs.begin(), highs.end(), [&](float h) { return std::fabs(h / known - 1) < 0.2f; })) highs.push_back(known);
-                for (const float h : highs) all.push_back({f, h, 0, 1e9f});
+                for (const float h : highs) all.push_back({f, h, fonts_[static_cast<size_t>(f)].soft});
             }
-            util::parallelFor(all.size(), 1, [&](size_t k) { all[k].value = value(some, bankFor(fonts_[static_cast<size_t>(all[k].font)], all[k].high), all[k].high, 0); });
+            util::parallelFor(all.size(), 1, [&](size_t k) { all[k].value = value(some, bankFor(all[k]), all[k]); });
             for (const Setting& s : all) if (s.value < to.value) to = s;
-            // A search takes a while: only for a line that says enough to tell a font by.
-            if (to.value > std::max(std::min(kFits, 1.4f * least), 0.08f) && searches < 12 && (fonts_.empty() || n < -4)) {
+            // A search takes a while: only for a line that says enough to tell a font
+            // by, and that is read worse than the page's others.
+            const float enough = fonts_.empty() ? 0.0f : std::max(0.1f, 1.45f * least);
+            if (to.value > enough && searches < 6 && (fonts_.empty() || n < -8)) {
                 ++searches;
                 const Candidate c = search(i);
-                if (c.face && c.value < 0.85f * to.value) {
-                    to = {static_cast<int>(fonts_.size()), c.high, 0, c.value};
+                if (!c.face || c.value > kRubbish) {
+                    ++vain;
+                } else if (c.value < 0.85f * to.value) {
+                    to = {static_cast<int>(fonts_.size()), c.high, c.soft};
+                    to.value = c.value;
                     fonts_.push_back({c.face, c.high, c.soft, nullptr});
                 }
             }
-            if (to.font < 0) continue;
-            // Set right by parts of a pixel: how high it stands, and how large it is.
-            for (const float step : {1.0f, 0.5f}) {
-                std::vector<Setting> tries;
-                for (const float d : {-step, step}) tries.push_back({to.font, to.high, to.shift + d, 1e9f});
-                for (const float d : {-step, step}) tries.push_back({to.font, to.high * (1 + 0.04f * d), to.shift, 1e9f});
-                util::parallelFor(tries.size(), 1, [&](size_t k) { tries[k].value = value(some, bankFor(fonts_[static_cast<size_t>(to.font)], tries[k].high), tries[k].high, tries[k].shift); });
-                for (const Setting& s : tries) if (s.value < to.value) to = s;
-            }
-            if (n < -8) least = std::min(least, to.value);
+            if (to.font >= 0 && n < -8) least = std::min(least, to.value);
         }
+        // Each line set right by parts of a pixel: how high it stands, how large,
+        // how blurred and how dark it is.
+        util::parallelFor(settings_.size(), 1, [&](size_t i) {
+            Setting& to = settings_[i];
+            const std::vector<size_t> some = samples(static_cast<int>(i), 2);
+            if (to.font < 0 || some.empty()) return;
+            for (const float step : {1.0f, 0.5f})
+                for (int what = 0; what < 4; ++what)
+                    for (const float d : {-step, step}) {
+                        if (late()) return;
+                        Setting s = to;
+                        if (what == 0) s.shift += d;
+                        else if (what == 1) s.high *= 1 + 0.03f * d;
+                        else if (what == 2) s.gain *= 1 + 0.12f * d;
+                        else s.soft = std::max(0.0f, s.soft + 0.25f * d * std::max(s.soft, times()));
+                        s.value = value(some, bankFor(s), s);
+                        if (s.value < to.value) to = s;
+                    }
+        });
     }
 
     void readAll() {
@@ -309,10 +384,11 @@ private:
             Span& s = spans_[i];
             const Setting& how = settings_[static_cast<size_t>(s.line)];
             if (how.font < 0 || late()) return;
-            const BankRef bank = bankFor(fonts_[static_cast<size_t>(how.font)], how.high);
+            const BankRef bank = bankFor(how);
             if (!bank) return;
-            s.strip = stripOf(s, how.high, how.shift, bank->lean);
+            s.strip = stripOf(s, how, bank->lean);
             s.reading = readStrip(s.strip, *bank, *language_, kLanguage);
+            chooseWords(s.strip, *bank, *language_, s.reading);
             s.margins = marginsOf(s.strip, *bank, *language_, kLanguage, s.reading);
         });
     }
@@ -322,7 +398,7 @@ private:
     void learn() {
         for (size_t f = 0; f < fonts_.size(); ++f) {
             Found& font = fonts_[f];
-            const BankRef drawn = bankFor(font, font.high);
+            const BankRef drawn = bankFor(font.face, font.high, font.soft);
             if (!drawn || late()) continue;
             struct Seen { std::vector<float> sum; int n = 0; };
             std::vector<Seen> seen(drawn->shapes.size());
@@ -370,7 +446,7 @@ private:
 
     Result written(const Options& options) {
         // Laid out as a page whose text is about ten points large.
-        float unit = options.scale > 0 ? 1 / options.scale : 0;
+        float unit = options.scale > 0 ? 1 / (options.scale * times()) : 0;
         if (!(unit > 0)) {
             std::vector<float> sizes;
             for (const Span& s : spans_) if (const Setting& how = settings_[static_cast<size_t>(s.line)]; how.font >= 0) sizes.push_back(sizeOf(how));
@@ -426,6 +502,8 @@ private:
         Result out;
         out.skew = ink_.skew;
         out.whole = !late();
+        out.judged = ink_.judged;
+        out.fit = fit_;
         for (rd::Word& w : text->words) {
             // Its letters follow one another from the first on; one may be two characters.
             std::vector<const float*> own;
@@ -436,26 +514,25 @@ private:
         }
         const rd::PageOf whole{text, static_cast<float>(ink_.h) * unit};
         out.markdown = rd::markdown(rd::articleOfPage(whole, static_cast<float>(ink_.w) * unit, rd::stylesOf({whole})), [](const rd::Node&) { return std::string(); });
-        place(*text, unit, options.scale > 0 ? unit : 1.0f);
+        place(*text, unit, options.scale > 0 ? 1 / options.scale : 1.0f);
         out.text = std::move(text);
         return out;
     }
 
     /// The font's size in the picture's pixels.
     float sizeOf(const Setting& how) const {
-        const Found& f = fonts_[static_cast<size_t>(how.font)];
-        const BankRef bank = bankFor(f, how.high);
+        const BankRef bank = bankFor(how);
         return bank ? bank->em * how.high / static_cast<float>(kHigh) : how.high * 2;
     }
 
-    /// From the straight page back to the picture as it was given, `to` units to its pixel.
+    /// From the straight page, `from` units to its pixel, back to the picture as it was given, `to` units to its own.
     void place(rd::PageText& t, float from, float to) const {
+        const float size = to / (from * times());
         const auto box = [&](gfx::Rect& r) {
             const gfx::Point middle = ink_.before({(r.left + r.right) / 2 / from, (r.top + r.bottom) / 2 / from});
-            const float w = r.width() / from * to / 2, h = r.height() / from * to / 2;
+            const float w = r.width() * size / 2, h = r.height() * size / 2;
             r = {middle.x * to - w, middle.y * to - h, middle.x * to + w, middle.y * to + h};
         };
-        const float size = to / from;
         for (rd::Word& w : t.words) box(w.box), w.size *= size;
         for (rd::Line& l : t.lines) box(l.box);
         for (rd::Paragraph& p : t.paragraphs) box(p.box), p.size *= size;
@@ -475,6 +552,7 @@ private:
     std::vector<float> gains_;
     std::vector<Setting> settings_;
     std::vector<Found> fonts_;
+    float fit_ = 0;
 };
 
 } // namespace

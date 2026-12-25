@@ -51,6 +51,13 @@ gfx::ImageRef pictureOf(const std::shared_ptr<const DecodedImage>& img) {
     return gfx::Image::wrap(img->rgba.data(), img->width, img->height, false, img, img->id);
 }
 
+gfx::ImageRef deepPictureOf(const std::shared_ptr<const DecodedImage>& img) {
+    if (img && img->deep)
+        if (gfx::ImageRef deep = img->deep->picture(); deep && deep->width() == img->width && deep->height() == img->height)
+            return deep;
+    return pictureOf(img);
+}
+
 bool decodeImageData(const uint8_t* bytes, size_t len, bool orient, DecodedImage& out,
                      std::string& err, bool animate) {
     registerImageCodecs();
@@ -128,6 +135,7 @@ bool decodeImageData(const uint8_t* bytes, size_t len, bool orient, DecodedImage
     }
     out.orientation = exifOrientationOf(bytes, len);
     out.oriented = orient;
+    if (out.orientation == 1) out.deep = DeepPicture::of(bytes, len);
     if (orient) orientInPlace(out, out.orientation);
     return true;
 }

@@ -8,8 +8,10 @@
 #include "dom/element_scroll.h"
 #include "dom/node.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <functional>
+#include <string_view>
 #include <unordered_set>
 
 namespace bro::layout {
@@ -30,6 +32,33 @@ bool isPositioned(const htmlayout::css::ComputedStyle& s) {
 }
 
 using dom::establishesFixedContainingBlock;
+
+// Whether z-index is for this box: a positioned one, or an item of a flex or
+// grid container.
+bool takesZIndex(const dom::Element* elem) {
+    if (isPositioned(elem->computedStyle())) return true;
+    const dom::Element* parent = elem->layoutParent();
+    if (!parent) return false;
+    const auto& s = parent->computedStyle();
+    const auto it = s.find("display");
+    return it != s.end() && (it->second.ends_with("flex") || it->second.ends_with("grid"));
+}
+
+// Whether will-change names a property that makes a stacking context when set.
+bool willStack(const htmlayout::css::ComputedStyle& s) {
+    const auto it = s.find("will-change");
+    if (it == s.end()) return false;
+    const std::string_view names = it->second;
+    for (size_t at = 0; at < names.size();) {
+        const size_t end = std::min(names.find_first_of(", ", at), names.size());
+        const std::string_view name = names.substr(at, end - at);
+        for (const std::string_view later :
+             {"opacity", "isolation", "clip-path", "mask", "mask-image", "mix-blend-mode", "z-index", "position"})
+            if (name == later) return true;
+        at = end + 1;
+    }
+    return false;
+}
 
 } // namespace
 
@@ -76,9 +105,6 @@ bool getZIndex(const htmlayout::css::ComputedStyle& s, int& outZ) {
 }
 
 // Returns true if this element creates a new stacking context.
-// CSS 2.1 + commonly-implemented CSS3 triggers, restricted to what parity
-// tests exercise. Does not yet trigger on: will-change, contain:layout/paint,
-// container-type.
 bool createsStackingContext(dom::Element* elem, bool isRoot) {
     if (isRoot) return true; // root element always creates SC
     auto& s = elem->computedStyle();
@@ -88,11 +114,12 @@ bool createsStackingContext(dom::Element* elem, bool isRoot) {
     std::string pos = (posIt != s.end()) ? posIt->second : "static";
     if (pos == "fixed" || pos == "sticky") return true;
 
-    // position: relative/absolute with z-index != auto → SC
-    if (pos == "relative" || pos == "absolute") {
-        int z; bool isAuto = getZIndex(s, z);
-        if (!isAuto) return true;
-    }
+    // position: relative/absolute, or a flex or grid item, with z-index != auto → SC
+    if (int z = 0; !getZIndex(s, z) && takesZIndex(elem)) return true;
+
+    // What holds fixed boxes does: a filter, a perspective, layout or paint
+    // containment, and will-change naming what would.
+    if (establishesFixedContainingBlock(elem) || willStack(s)) return true;
 
     // opacity < 1
     auto opIt = s.find("opacity");
@@ -313,6 +340,10 @@ std::unique_ptr<StackingContext> DrawTraversal::buildStackingContextTree(
             sc->offsetX = offX;
             sc->offsetY = offY;
             sc->zIsAuto = getZIndex(style, sc->zIndex);
+            if (!sc->zIsAuto && !takesZIndex(elem)) {
+                sc->zIsAuto = true;
+                sc->zIndex = 0;
+            }
             sc->treeOrder = dfsCounter++;
             sc->ancestorClips = ownClips;
             sc->captured = captured;

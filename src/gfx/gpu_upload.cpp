@@ -128,7 +128,7 @@ bool GpuCore::copyAhead(Upload& u) {
         u.from = {};
     };
     if (!copies) {
-        const int rows = int(std::max<VkDeviceSize>(1, kBand / (VkDeviceSize(t.width()) * 4)));
+        const int rows = int(std::max<VkDeviceSize>(1, kBand / (VkDeviceSize(t.width()) * texelBytes(t.format()))));
         while (t.height() - u.row > rows) {
             uint64_t ticket = 0;
             {

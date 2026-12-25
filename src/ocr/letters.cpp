@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <list>
 #include <mutex>
+#include <utility>
 
 namespace bro::ocr {
 
@@ -211,6 +212,8 @@ Reading readStrip(const Strip& strip, const Bank& bank, const Language& language
     constexpr size_t kBest = 6;            // ways to get to a column that are gone on with
     constexpr float kNever = 1e9f;
     constexpr float kWorse = 40;           // than the best letter in a place: not tried there
+    constexpr float kBehind = 16;
+    constexpr size_t kTried = 18;          // letters in a place, the likeliest
     constexpr size_t kR = static_cast<size_t>(kRows);
     struct Way { float score, off; int from, shape, at; float own; char32_t a, b; };
     Reading out;
@@ -224,9 +227,11 @@ Reading readStrip(const Strip& strip, const Bank& bank, const Language& language
     std::vector<Way> ways;
     ways.reserve(4096);
     std::vector<std::vector<int>> at(static_cast<size_t>(strip.cols + 2 * side));
+    std::vector<float> lead(at.size(), kNever);   // the best score of those that got to each column
     const auto put = [&](int x, const Way& w) {
         if (x + side < 0 || static_cast<size_t>(x + side) >= at.size()) return;
         std::vector<int>& here = at[static_cast<size_t>(x + side)];
+        lead[static_cast<size_t>(x + side)] = std::min(lead[static_cast<size_t>(x + side)], w.score);
         // Those that end in the same two letters have the same before them: the better stays.
         for (int& i : here)
             if (ways[static_cast<size_t>(i)].a == w.a && ways[static_cast<size_t>(i)].b == w.b) {
@@ -251,6 +256,7 @@ Reading readStrip(const Strip& strip, const Bank& bank, const Language& language
     }
 
     std::vector<float> look(shapes.size());
+    std::vector<std::pair<float, size_t>> tried;
     float reached = kNever;                // the best score there is of a whole reading
     for (int x = strip.first - 6; x < strip.last; ++x) {
         const std::vector<int> here = at[static_cast<size_t>(x + side)];
@@ -258,6 +264,8 @@ Reading readStrip(const Strip& strip, const Bank& bank, const Language& language
         float least = kNever;
         for (const int i : here) least = std::min(least, ways[static_cast<size_t>(i)].score);
         if (least > reached) continue;
+        // Others are further on with less against them, and all that is to come only adds to it.
+        if (least > *std::min_element(lead.begin() + x + side + 1, lead.begin() + std::min<std::ptrdiff_t>(x + side + 81, static_cast<std::ptrdiff_t>(lead.size()))) + kBehind) continue;
         // How each letter looks here: first by its columns alone, which is quick and never says too much.
         float best = kNever;
         for (size_t g = 0; g < shapes.size(); ++g) {
@@ -276,9 +284,15 @@ Reading readStrip(const Strip& strip, const Bank& bank, const Language& language
             // A wide letter has more to be wrong in.
             best = std::min(best, look[g] / static_cast<float>(s.cols) * 12);
         }
-        for (size_t g = 0; g < shapes.size(); ++g) {
+        tried.clear();
+        for (size_t g = 0; g < shapes.size(); ++g)
+            if (const float v = look[g] / static_cast<float>(shapes[g].cols) * 12; v <= best + kWorse) tried.emplace_back(v, g);
+        if (tried.size() > kTried) {
+            std::nth_element(tried.begin(), tried.begin() + static_cast<std::ptrdiff_t>(kTried), tried.end());
+            tried.resize(kTried);
+        }
+        for (const auto& [v, g] : tried) {
             const Shape& s = shapes[g];
-            if (look[g] / static_cast<float>(s.cols) * 12 > best + kWorse) continue;
             for (const int i : here) {
                 const Way w = ways[static_cast<size_t>(i)];
                 const float score = w.score + look[g] + weight * language.cost(w.a, w.b, s.c), off = w.off + look[g];
@@ -294,8 +308,9 @@ Reading readStrip(const Strip& strip, const Bank& bank, const Language& language
         // A space: up to where the next ink begins.
         int ink = x + std::max(2, static_cast<int>(0.5f * bank.space));
         const float blank = power(x, ink);
-        while (ink < strip.last && strip.sums[static_cast<size_t>(std::max(ink, 0))] < 0.5f) ++ink;
-        if (blank < 1 && ink < strip.last && x > strip.first)
+        // Blurred letters reach a little into the space beside them.
+        while (ink < strip.last && strip.sums[static_cast<size_t>(std::max(ink, 0))] < 0.5f + 0.3f * bank.blur) ++ink;
+        if (blank < 1 + 2 * bank.blur && ink < strip.last && x > strip.first)
             for (const int i : here) {
                 const Way w = ways[static_cast<size_t>(i)];
                 if (w.b == ' ') continue;
@@ -326,45 +341,142 @@ Reading readStrip(const Strip& strip, const Bank& bank, const Language& language
         std::reverse(all.begin(), all.end());
         return all;
     };
-    const auto words = [&](const std::vector<Letter>& l) {   // for each the dictionary knows, a little; more against one it should
-        float sum = 0;
-        std::u32string word;
-        const auto finish = [&] {
-            size_t from = 0, to = word.size(), letters = 0;
-            const auto part = [](char32_t c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c >= 0xC0; };
-            while (from < to && (!part(word[from]) || (word[from] >= 0x2010 && word[from] < 0x2030))) ++from;
-            while (to > from && (!part(word[to - 1]) || (word[to - 1] >= 0x2010 && word[to - 1] < 0x2030))) --to;
-            for (size_t i = from; i < to; ++i) letters += part(word[i]) ? 1 : 0;
-            if (to - from >= 2 && letters + 1 >= to - from) {
-                if (language.knows(std::u32string_view(word).substr(from, to - from))) sum -= weight * std::min(4.0f, 1.0f + 0.7f * static_cast<float>(to - from));
-                else if (language.complete()) sum += weight * 1.5f;
-            }
-            word.clear();
-        };
-        for (const Letter& c : l) {
-            if (c.shape < 0) finish();
-            else if (c.c >= 0xFB00 && c.c <= 0xFB04) word += c.c == 0xFB00 ? U"ff" : c.c == 0xFB01 ? U"fi" : c.c == 0xFB02 ? U"fl" : c.c == 0xFB03 ? U"ffi" : U"ffl";
-            else word.push_back(c.c);
-        }
-        finish();
-        return sum;
-    };
-    std::sort(ends.begin(), ends.end(), [](const End& a, const End& b) { return a.score < b.score; });
-    if (ends.size() > 24) ends.resize(24);
-    for (const End& e : ends) {
-        std::vector<Letter> l = lettersOf(e.way);
-        const float score = e.score + words(l);
-        if (score >= out.score) continue;
-        out.score = score;
-        out.off = e.off;
-        out.letters = std::move(l);
-    }
+    const End& best = *std::min_element(ends.begin(), ends.end(), [](const End& a, const End& b) { return a.score < b.score; });
+    out.score = best.score;
+    out.off = best.off;
+    out.letters = lettersOf(best.way);
     out.share = out.off / std::max(power(0, strip.cols), 1.0f);
     return out;
 }
 
-std::vector<float> marginsOf(const Strip& strip, const Bank& bank, const Language& language, float weight, const Reading& reading) {
+namespace {
+
+/// The ink from one column to another that a letter, or two, leave unexplained.
+float unexplained(const Strip& strip, int from, int to, const Shape& a, int aAt, const Shape* b = nullptr, int bAt = 0) {
     constexpr size_t kR = static_cast<size_t>(kRows);
+    const auto column = [&](const Shape& s, int c) { return c >= 0 && c < s.cols ? s.ink.data() + static_cast<size_t>(c) * kR : nullptr; };
+    float off = 0;
+    for (int x = from; x < to; ++x) {
+        const float* ink = x >= 0 && x < strip.cols ? strip.ink.data() + static_cast<size_t>(x) * kR : nullptr;
+        const float* own = column(a, x - aAt);
+        const float* more = b ? column(*b, x - bAt) : nullptr;
+        for (size_t r = 0; r < kR; ++r) {
+            const float v = (ink ? ink[r] : 0.0f) - std::max(own ? own[r] : 0.0f, more ? more[r] : 0.0f);
+            off += v * v;
+        }
+    }
+    return off;
+}
+
+bool ofWord(char32_t c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= 0xC0 && c < 0x250 && c != 0xD7 && c != 0xF7) || (c >= 0xFB00 && c <= 0xFB04); }
+
+void spell(std::u32string& to, char32_t c) {
+    switch (c) {
+    case 0xFB00: to += U"ff"; break;
+    case 0xFB01: to += U"fi"; break;
+    case 0xFB02: to += U"fl"; break;
+    case 0xFB03: to += U"ffi"; break;
+    case 0xFB04: to += U"ffl"; break;
+    default: to.push_back(c);
+    }
+}
+
+} // namespace
+
+void chooseWords(const Strip& strip, const Bank& bank, const Language& language, Reading& reading) {
+    // What one letter may be instead: two, and the other way round.
+    struct Pair { char32_t one, a, b; };
+    static constexpr Pair kPairs[] = {{'m', 'r', 'n'}, {'d', 'c', 'l'}, {'w', 'v', 'v'}, {'u', 'i', 'i'}, {'h', 'l', 'i'}, {'n', 'r', 'i'}, {'k', 'l', 'c'}, {'H', 'I', 'I'}};
+    struct Edit { size_t at, count; std::vector<Letter> to; float extra; };
+    const float close = language.complete() ? 4.5f : 2.0f;   // how much worse it may look
+    const auto shapeOf = [&](char32_t c) {
+        for (size_t g = 0; g < bank.shapes.size(); ++g) if (bank.shapes[g].c == c) return static_cast<int>(g);
+        return -1;
+    };
+    std::vector<Letter>& l = reading.letters;
+    std::vector<Letter> out;
+    for (size_t i = 0; i < l.size();) {
+        if (l[i].shape < 0 || !ofWord(l[i].c)) {
+            out.push_back(l[i++]);
+            continue;
+        }
+        size_t end = i;
+        std::u32string word;
+        while (end < l.size() && l[end].shape >= 0 && ofWord(l[end].c)) spell(word, l[end++].c);
+        if (word.size() < 2 || end - i > 24 || language.knows(word)) {
+            out.insert(out.end(), l.begin() + static_cast<std::ptrdiff_t>(i), l.begin() + static_cast<std::ptrdiff_t>(end));
+            i = end;
+            continue;
+        }
+        std::vector<Edit> edits;
+        for (size_t k = i; k < end; ++k) {
+            const Letter& own = l[k];
+            const Shape& shape = bank.shapes[static_cast<size_t>(own.shape)];
+            const float now = unexplained(strip, own.at, own.at + own.cols, shape, own.at);
+            for (size_t g = 0; g < bank.shapes.size(); ++g) {
+                const Shape& s = bank.shapes[g];
+                if (s.c == own.c || !ofWord(s.c) || std::abs(s.cols - own.cols) > 4) continue;
+                float least = 1e9f;
+                int at = own.at;
+                for (int d = -1; d <= 1; ++d)
+                    if (const float v = unexplained(strip, own.at, own.at + own.cols, s, own.at + d); v < least) least = v, at = own.at + d;
+                if (least - now < close) edits.push_back({k, 1, {{static_cast<int>(g), s.c, at, s.cols, least}}, least - now});
+            }
+            for (const Pair& p : kPairs) {
+                if (own.c == p.one) {
+                    const int a = shapeOf(p.a), b = shapeOf(p.b);
+                    if (a < 0 || b < 0) continue;
+                    const Shape &first = bank.shapes[static_cast<size_t>(a)], &second = bank.shapes[static_cast<size_t>(b)];
+                    if (std::abs(first.cols + second.cols - own.cols) > 3) continue;
+                    const int bAt = own.at + own.cols - second.cols;
+                    const float v = unexplained(strip, own.at, own.at + own.cols, first, own.at, &second, bAt);
+                    if (v - now < close) edits.push_back({k, 1, {{a, p.a, own.at, first.cols, v / 2}, {b, p.b, bAt, second.cols, v / 2}}, v - now});
+                } else if (own.c == p.a && k + 1 < end && l[k + 1].c == p.b) {
+                    const int one = shapeOf(p.one), to = l[k + 1].at + l[k + 1].cols;
+                    if (one < 0) continue;
+                    const Shape& s = bank.shapes[static_cast<size_t>(one)];
+                    if (std::abs(s.cols - (to - own.at)) > 3) continue;
+                    const float both = unexplained(strip, own.at, to, shape, own.at, &bank.shapes[static_cast<size_t>(l[k + 1].shape)], l[k + 1].at), v = unexplained(strip, own.at, to, s, own.at);
+                    if (v - both < close) edits.push_back({k, 2, {{one, p.one, own.at, s.cols, v}}, v - both});
+                }
+            }
+        }
+        std::sort(edits.begin(), edits.end(), [](const Edit& a, const Edit& b) { return a.extra < b.extra; });
+        if (edits.size() > 16) edits.resize(16);
+        const auto with = [&](const Edit* a, const Edit* b) {   // in the order they stand
+            std::vector<Letter> all;
+            for (size_t k = i; k < end;) {
+                const Edit* e = a && a->at == k ? a : b && b->at == k ? b : nullptr;
+                if (e) all.insert(all.end(), e->to.begin(), e->to.end()), k += e->count;
+                else all.push_back(l[k++]);
+            }
+            return all;
+        };
+        const auto known = [&](const std::vector<Letter>& all) {
+            std::u32string s;
+            for (const Letter& c : all) spell(s, c.c);
+            return language.knows(s);
+        };
+        std::vector<Letter> best = with(nullptr, nullptr);
+        float least = close;
+        for (size_t a = 0; a < edits.size(); ++a) {
+            if (edits[a].extra >= least) break;
+            if (std::vector<Letter> all = with(&edits[a], nullptr); known(all)) least = edits[a].extra, best = std::move(all);
+            for (size_t b = a + 1; b < edits.size(); ++b) {
+                const float extra = std::max(edits[a].extra, 0.0f) + std::max(edits[b].extra, 0.0f) + 1;   // one change is likelier than two
+                if (extra >= least) break;
+                const Edit &x = edits[a], &y = edits[b];
+                if (x.at < y.at + y.count && y.at < x.at + x.count) continue;
+                if (std::vector<Letter> all = with(&x, &y); known(all)) least = extra, best = std::move(all);
+            }
+        }
+        out.insert(out.end(), best.begin(), best.end());
+        i = end;
+    }
+    l = std::move(out);
+}
+
+std::vector<float> marginsOf(const Strip& strip, const Bank& bank, const Language& language, float weight, const Reading& reading) {
     const std::vector<Letter>& l = reading.letters;
     std::vector<float> out(l.size(), 100.0f);
     for (size_t i = 0; i < l.size(); ++i) {
@@ -372,20 +484,7 @@ std::vector<float> marginsOf(const Strip& strip, const Bank& bank, const Languag
         const char32_t a = i > 1 ? l[i - 2].c : U' ', b = i ? l[i - 1].c : U' ', next = i + 1 < l.size() ? l[i + 1].c : U' ';
         const auto written = [&](char32_t c) { return weight * (language.cost(a, b, c) + language.cost(b, c, next)); };
         // The ink in this letter's columns that `s` leaves unexplained, set `d` columns on.
-        const auto look = [&](const Shape& s, int d) {
-            float off = 0;
-            for (int c = 0; c < l[i].cols; ++c) {
-                const int x = l[i].at + c, k = c - d;
-                const float* ink = x >= 0 && x < strip.cols ? strip.ink.data() + static_cast<size_t>(x) * kR : nullptr;
-                const float* own = k >= 0 && k < s.cols ? s.ink.data() + static_cast<size_t>(k) * kR : nullptr;
-                if (!ink && !own) continue;
-                for (size_t r = 0; r < kR; ++r) {
-                    const float v = (ink ? ink[r] : 0.0f) - (own ? own[r] : 0.0f);
-                    off += v * v;
-                }
-            }
-            return off;
-        };
+        const auto look = [&](const Shape& s, int d) { return unexplained(strip, l[i].at, l[i].at + l[i].cols, s, l[i].at + d); };
         const float mine = look(bank.shapes[static_cast<size_t>(l[i].shape)], 0) + written(l[i].c);
         for (size_t g = 0; g < bank.shapes.size(); ++g) {
             const Shape& s = bank.shapes[g];

@@ -13,6 +13,7 @@
 #include "render/svg_image.h"
 #include "util/string_utils.h"
 
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -73,7 +74,7 @@ std::vector<uint8_t> dataUriBytes(const std::string& uri) {
     return out;
 }
 
-void paintDoc(render::Renderer* r, SvgImageDoc& d, float x, float y, float w, float h) {
+void paintDoc(render::Renderer* r, SvgImageDoc& d, float x, float y, float w, float h, bool stretch = false) {
     if (!d.root || w <= 0 || h <= 0) return;
     SvgImageDoc* dp = &d;
     SvgImageResolver images = [dp](const std::string& href) -> std::shared_ptr<const render::DecodedImage> {
@@ -96,7 +97,7 @@ void paintDoc(render::Renderer* r, SvgImageDoc& d, float x, float y, float w, fl
     r->save();
     r->setClip(x, y, w, h);
     if (d.hasViewBox) {
-        paintSvgSubtree(r, d.root, x, y, w, h, images);
+        paintSvgSubtree(r, d.root, x, y, w, h, images, stretch);
     } else {
         // No viewBox: the content is in px of the intrinsic size (or of the
         // box when it has none), scaled into the box.
@@ -118,7 +119,7 @@ bool painter(render::Renderer* r, const char* data, size_t len, float w, float h
 
 } // namespace
 
-bool paintSvgImage(render::Renderer* r, const render::DecodedImage& img, float x, float y, float w, float h) {
+bool paintSvgImage(render::Renderer* r, const render::DecodedImage& img, float x, float y, float w, float h, bool stretch) {
     if (!r || img.svgMarkup.empty()) return false;
     // Parsed once per image (the page thread's), bounded: an evicted image
     // reparses if it paints again. Recorded once per image and size too: a
@@ -129,6 +130,7 @@ bool paintSvgImage(render::Renderer* r, const render::DecodedImage& img, float x
     struct Entry {
         std::shared_ptr<SvgImageDoc> doc;
         float recW = 0, recH = 0;
+        bool stretched = false;
         uint64_t fontGen = 0;
         double start = -1, time = 0;   // its animations' clock
         std::shared_ptr<const render::CommandBuffer> recorded;
@@ -159,19 +161,20 @@ bool paintSvgImage(render::Renderer* r, const render::DecodedImage& img, float x
     }
     auto* rec = dynamic_cast<render::RecordingRenderer*>(r);
     if (!rec) {
-        paintDoc(r, *e.doc, x, y, w, h);
+        paintDoc(r, *e.doc, x, y, w, h, stretch);
         return animated;
     }
     const uint64_t curFontGen = render::fontGeneration();
-    if (!e.recorded || e.recW != w || e.recH != h || e.fontGen != curFontGen) {
+    if (!e.recorded || e.recW != w || e.recH != h || e.stretched != stretch || e.fontGen != curFontGen) {
         auto span = std::make_shared<render::CommandBuffer>();
         render::CommandBuffer* outer = rec->buffer();
         rec->setBuffer(span.get());
-        paintDoc(rec, *e.doc, 0, 0, w, h);
+        paintDoc(rec, *e.doc, 0, 0, w, h, stretch);
         rec->setBuffer(outer);
         e.recorded = std::move(span);
         e.recW = w;
         e.recH = h;
+        e.stretched = stretch;
         e.fontGen = curFontGen;
     }
     rec->save();
@@ -179,6 +182,30 @@ bool paintSvgImage(render::Renderer* r, const render::DecodedImage& img, float x
     rec->recordSpan(e.recorded);
     rec->restore();
     return animated;
+}
+
+bool paintSvgImageFitted(render::Renderer* r, const render::DecodedImage& img, float x, float y, float w, float h,
+                         const std::string& preserveAspectRatio) {
+    float iw = static_cast<float>(img.width), ih = static_cast<float>(img.height);
+    if (float vb[4]; !(iw > 0 && ih > 0) && render::svgViewBox(img.svgMarkup.data(), img.svgMarkup.size(), vb)) {
+        iw = vb[2];
+        ih = vb[3];
+    }
+    if (!r || !(iw > 0) || !(ih > 0)) return paintSvgImage(r, img, x, y, w, h);
+    const gfx::Matrix fit =
+        svgcommon::viewportMatrix(w, h, "0 0 " + std::to_string(iw) + " " + std::to_string(ih), preserveAspectRatio);
+    r->save();
+    r->setClip(x, y, w, h);
+    r->translate(x + fit.e, y + fit.f);
+    bool moves;
+    if (std::abs(fit.a - fit.d) <= 1e-4f * std::abs(fit.a)) {
+        moves = paintSvgImage(r, img, 0, 0, iw * fit.a, ih * fit.d, true);
+    } else {
+        r->scale(fit.a, fit.d);
+        moves = paintSvgImage(r, img, 0, 0, iw, ih, true);
+    }
+    r->restore();
+    return moves;
 }
 
 void installSvgImagePainter() { render::setSvgPainter(&painter); }

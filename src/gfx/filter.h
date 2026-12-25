@@ -57,6 +57,7 @@ struct Filter {
     std::array<float, 6> p{};
     Tile tile = Tile::None;
     Color color;
+    bool linear = false;                 // `color` is sRGB decoded, as a filter that works so reads it
     gfx::Blend blend = gfx::Blend::SrcOver;
     bool only = false;
     std::vector<float> values;

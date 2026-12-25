@@ -126,6 +126,12 @@ CanvasColorSpace readColorSpace(Value from, CanvasColorSpace usual) {
     return static_cast<CanvasColorSpace>(readWord(settings, "colorSpace", kColorSpaces, static_cast<int>(usual)));
 }
 
+bool readFloat16(Value from) {
+    if (!ev::isObject(from)) return false;
+    const ev::Persistent settings(from);
+    return readWord(settings, "pixelFormat", {"rgba-unorm8", "rgba-float16"}, 0) == 1;
+}
+
 void convertFromSrgb(uint8_t* rgba, size_t pixels, CanvasColorSpace to) {
     if (to != CanvasColorSpace::Srgb) convert(rgba, pixels, isP3(to) ? &kSrgbToP3 : nullptr, false, isLinear(to));
 }

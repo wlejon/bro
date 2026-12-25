@@ -16,6 +16,7 @@ namespace {
 enum : uint32_t { kAll, kRRect, kRing, kMask, kEmoji, kSoft, kSoftAround };
 constexpr uint32_t kLuminance = 0x10000, kKeep = 0x20000;
 constexpr uint32_t kPaintImage = 3, kPaintExact = 4;
+constexpr uint32_t kWideImage = 64;   // color.bk's CODE_WIDE, beside Conversion::code()
 
 // Whether no pixel of `r` is near a corner or an edge of it.
 bool wellWithin(const RRect& k, const IRect& r) {
@@ -107,15 +108,17 @@ GpuCompiler::Source GpuCompiler::sourceOf(const Fill& fill) {
         level = std::min(level, out.texture->levels() - 1);
         const int w = std::max(1, image.width() >> level), h = std::max(1, image.height() >> level);
         const float kx = float(w) / float(image.width()), ky = float(h) / float(image.height());
+        const uint32_t change = Conversion{image.format(), list_.format}.code() | (image.format().wide ? kWideImage : 0u);
         out.paint = here();
         word(kPaintImage | uint32_t(s->tileX) << 4 | uint32_t(s->tileY) << 6 | uint32_t(s->sampling.filter) << 8 |
-             (s->within ? 1024u : 0u) | level << 12);
+             (s->within ? 1024u : 0u) | (change ? 2048u : 0u) | level << 12);
         words(Matrix::scale(kx, ky) * m);
         word(w), word(h), word(0), word(0);
         const Rect r = s->within.value_or(Rect{});
         const int x0 = int(std::floor(r.left * kx)), y0 = int(std::floor(r.top * ky));
         word(x0), word(y0);
         word(std::max(x0, int(std::ceil(r.right * kx)) - 1)), word(std::max(y0, int(std::ceil(r.bottom * ky)) - 1));
+        if (change) word(change);
     } else {
         out.paint = here();
         word(uint32_t(s->kind) | uint32_t(s->tile) << 4 | (s->straightMix ? 256u : 0u));
@@ -151,7 +154,7 @@ uint32_t GpuCompiler::exactPaint(const GpuPicture& p) {
 void GpuCompiler::open(const IRect& at) {
     Target t;
     if (!at.empty()) {
-        t.to = frame_.borrow(VK_FORMAT_R8G8B8A8_UNORM, at.width(), at.height());
+        t.to = frame_.borrow(list_.format.wide ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8G8B8A8_UNORM, at.width(), at.height());
         if (t.to) {
             t.at = at;
             t.cornerX = at.left;
@@ -191,7 +194,11 @@ GpuCompiler::How GpuCompiler::how(Blend mode, const Source& s, bool partial, con
         case Blend::DstOut: h.mix = GpuMix::Out; return h;
         case Blend::SrcATop: h.mix = GpuMix::Atop; return h;
         case Blend::Xor: h.mix = GpuMix::Xor; return h;
-        case Blend::Plus: h.mix = GpuMix::Plus; return h;
+        case Blend::Plus:
+            // The blend unit leaves half floats' alpha above 1.
+            if (list_.format.wide) break;
+            h.mix = GpuMix::Plus;
+            return h;
         case Blend::Screen: h.mix = GpuMix::Screen; return h;
         case Blend::Dst: h.nothing = true; return h;
         case Blend::DstIn: h.mix = GpuMix::Keep, h.flags = kKeep; return h;
@@ -406,6 +413,7 @@ void GpuCompiler::glyphs(const Op& op) {
     const How h = how(op.blend, s, true, r);
     if (h.nothing) return;
     const float alpha = list_.fills[op.fill].color.a;
+    const uint32_t change = Conversion{{}, list_.format}.code();   // a font's own colours are sRGB
     for (uint32_t k = op.first; k < op.first + op.count; ++k) {
         const DisplayList::Glyph& g = list_.glyphs[k];
         const IRect b{g.mask->bounds.left + g.x, g.mask->bounds.top + g.y, g.mask->bounds.right + g.x,
@@ -422,6 +430,7 @@ void GpuCompiler::glyphs(const Op& op) {
         if (g.mask->color) {
             q.kind |= h.blank ? kAll : kEmoji;
             q.shape = it->second + skip;
+            if (!h.blank) q.paint = change;
             for (float& v : q.color) v = h.blank ? 1 : alpha;
         } else {
             q.kind |= kMask;

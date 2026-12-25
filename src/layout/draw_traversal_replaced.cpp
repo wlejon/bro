@@ -28,6 +28,7 @@ void DrawTraversal::paintReplacedContent(dom::Element* elem,
                                          const htmlayout::css::ComputedStyle& style,
                                          const htmlayout::layout::LayoutBox& box,
                                          float offsetX, float offsetY) {
+    if (const auto cv = style.find("content-visibility"); cv != style.end() && cv->second == "hidden") return;
     auto* inputCtrl = elem->inputControl();
     // A form control paints its value, label and state, which reach it
     // through attributes and restyles (stamped). While it has focus (or

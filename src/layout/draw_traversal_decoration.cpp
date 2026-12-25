@@ -4,6 +4,7 @@
 // clip-path of ::before and ::after.
 
 #include "layout/draw_traversal_internal.h"
+#include "layout/svg_paint.h"
 
 #include <algorithm>
 #include <cmath>
@@ -66,7 +67,10 @@ std::vector<TextDecoration> textDecorations(const htmlayout::css::ComputedStyle*
             if (c.empty() || c == "currentcolor" || c == "currentColor" || !DrawTraversal::tryParseColor(c, t.color)) t.color = styleCurrentColor(s);
             t.thickness = std::max(1.0f, decorationLength(styleOf(s, "text-decoration-thickness"), fs, std::round(fs / 15.0f)));
             t.offset = decorationLength(styleOf(s, "text-underline-offset"), fs, NAN);
-            t.under = styleOf(s, "text-underline-position").find("under") != std::string::npos;
+            const std::string& position = styleOf(s, "text-underline-position");
+            t.under = position.find("under") != std::string::npos;
+            t.fontPosition = position.find("from-font") != std::string::npos;
+            t.fontThickness = styleOf(s, "text-decoration-thickness") == "from-font";
             const std::string& skip = styleOf(s, "text-decoration-skip-ink");
             t.skipInk = skip == "none"  ? TextDecoration::SkipInk::None
                         : skip == "all" ? TextDecoration::SkipInk::All
@@ -92,7 +96,11 @@ void DrawTraversal::drawTextDecorations(const std::vector<TextDecoration>& layer
                                         float ascent, float descent, const DecoratedText* text) {
     if (!(lineWidth > 0)) return;
     for (const TextDecoration& t : layers) {
-        const float th = t.thickness;
+        // Where the font says; one that does not is `auto`.
+        const render::TextMetrics own =
+            text && (t.fontThickness || t.fontPosition) ? renderer_->measureText("", text->font) : render::TextMetrics{};
+        const bool said = own.underlineThickness > 0;
+        const float th = t.fontThickness && said ? std::max(1.0f, own.underlineThickness) : t.thickness;
         const auto waveSwing = [](float thick) { return 0.5f + std::round(3 * thick + 0.5f); };
         const bromath::Color color = maskText_ ? cfromColor8({0, 0, 0, 255}) : t.color;
         // `y` is the line's middle; `away` the side a second line or a wave goes.
@@ -152,7 +160,7 @@ void DrawTraversal::drawTextDecorations(const std::vector<TextDecoration>& layer
             if (from < lineX + lineWidth - (gaps.empty() ? 0.0f : 0.5f)) stretch(from, lineX + lineWidth - from, y, away);
         };
         if (t.underline) {
-            const float from = t.under ? descent : std::isnan(t.offset) ? std::max(1.0f, std::round(descent * 0.45f)) : 0.0f;
+            const float from = t.under ? descent : t.fontPosition && said ? own.underline : std::isnan(t.offset) ? std::max(1.0f, std::round(descent * 0.45f)) : 0.0f;
             line(baseline + from + (std::isnan(t.offset) ? 0.0f : t.offset) + th / 2, 1);
         }
         if (t.overline) line(baseline - ascent + th / 2, -1);
@@ -205,11 +213,10 @@ int DrawTraversal::beginPseudoEffects(dom::Element* host, const htmlayout::css::
         }
     }
     if (const std::string& f = styleOf(style, "filter"); !f.empty() && f != "none") {
-        const auto filters = parseCSSFilter(f, styleCurrentColor(style), shadowLengthContext(host, style, viewportW_, viewportH_));
-        if (!filters.empty()) {
-            renderer_->saveLayerWithFilter(filters, bx - 50, by - 50, bw + 100, bh + 100);
-            ++saved;
-        }
+        saved += pushFilterLayers(renderer_, host, f, gfx::Rect::xywh(bx, by, bw, bh), styleCurrentColor(style),
+                                  shadowLengthContext(host, style, viewportW_, viewportH_),
+                                  [this, host](const std::string& href) { return paintImage(href, true, host); });
+        if (f.find("url(") != std::string::npos) noteVolatile(SpanMiss::SvgReference);
     }
     if (pushClipPath(*renderer_, style, bx, by, bw, bh)) ++saved;
     return saved;

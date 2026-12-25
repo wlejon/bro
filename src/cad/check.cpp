@@ -47,7 +47,7 @@ std::vector<Thin> walls(const Body& b, double least, int samples) {
     Thin thinnest;
     for (const Sample& s : samplesOf(t, area / std::max(samples, 1))) {
         const Hit h = t.ray(s.p - s.n * lift, -s.n);
-        if (!h || dot(t.normal(h.tri), s.n) > -0.7) continue;  // the far side leans too much to be a wall's
+        if (!h || dot(t.normal(h.tri), s.n) > -0.72) continue;  // the far side leans by 45 degrees or so: an edge, and no wall
         const Thin w{h.t + lift, s.p, s.p - s.n * (h.t + lift), static_cast<int>(t.skin().of[s.tri]), static_cast<int>(t.skin().of[h.tri])};
         if (w.thick < thinnest.thick) thinnest = w;
         if (w.thick >= least) continue;

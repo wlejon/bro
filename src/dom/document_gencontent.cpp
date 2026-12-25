@@ -8,6 +8,7 @@
 // content or box moved owes a layout for the same reasons a real element does.
 
 #include "dom/base_select.h"
+#include "dom/context_units.h"
 #include "dom/document.h"
 #include "dom/document_internal.h"
 #include "dom/css_transitions.h"
@@ -140,6 +141,10 @@ struct Document::GenContentState {
             for (const CounterEntry& e : stack) to[name].push_back(e.value);
     }
 
+    // Font-size and the units of `elem`'s container, line and font to px in
+    // the style of a pseudo-element of it that inherits from `over`.
+    static void finishUnits(Document& doc, Element* elem, htmlayout::css::ComputedStyle& style,
+                            const htmlayout::css::ComputedStyle& over);
     static void resolveTextParts(Document& doc);
     static void resolveTextPart(Document& doc, Element* elem, int part, bool applies);
 };
@@ -204,6 +209,18 @@ void markFirstLineDirty(Element* elem) {
 
 } // namespace
 
+void Document::GenContentState::finishUnits(Document& doc, Element* elem, htmlayout::css::ComputedStyle& style,
+                                            const htmlayout::css::ComputedStyle& over) {
+    const bool media = doc.hasMediaContext_;
+    htmlayout::css::setLengthViewport(media ? doc.mediaContext_.viewportWidth : doc.layoutViewportW_,
+                                      media ? doc.mediaContext_.viewportHeight : doc.layoutViewportH_);
+    htmlayout::css::setLengthRootFontSize(doc.rootFontSize_);
+    resolveFontUnits(doc, elem, style, &over, /*ofBox=*/true);
+    if (const auto size = style.find("font-size"); size != style.end() && !size->second.ends_with("px"))
+        computeFontSize(style, over);
+    resolveContextUnits(doc, elem, style, /*ofBox=*/true);
+}
+
 void Document::GenContentState::resolveTextPart(Document& doc, Element* elem, int part,
                                                 bool applies) {
     using htmlayout::css::ComputedStyle;
@@ -217,8 +234,7 @@ void Document::GenContentState::resolveTextPart(Document& doc, Element* elem, in
             *ElementRefAdapter::getOrCreate(elem), part == 1 ? "first-letter" : "first-line", over);
         if (!resolved.empty()) {
             doc.resolveColorSchemeValues(resolved);
-            htmlayout::css::setLengthRootFontSize(doc.rootFontSize_);
-            computeFontSize(resolved, over);
+            finishUnits(doc, elem, resolved, over);
             htmlayout::layout::notePartStyles();
             style = std::make_unique<ComputedStyle>(std::move(resolved));
         }
@@ -441,11 +457,7 @@ void Document::applyPseudo(Element* elem, const char* which, int depth, GenConte
     const Element* over = call && elem->layoutParent() ? elem->layoutParent() : elem;
     auto pseudoStyle = cascade_.resolvePseudo(*adapter, rules, over->computedStyle());
     resolveColorSchemeValues(pseudoStyle);
-    if (const auto size = pseudoStyle.find("font-size");
-        size != pseudoStyle.end() && !size->second.ends_with("px")) {
-        htmlayout::css::setLengthRootFontSize(rootFontSize_);
-        computeFontSize(pseudoStyle, over->computedStyle());
-    }
+    if (!pseudoStyle.empty()) GenContentState::finishUnits(*this, elem, pseudoStyle, over->computedStyle());
     auto cIt = pseudoStyle.find("content");
     if (cIt == pseudoStyle.end()) { dropPseudo(); return; }
     const std::string& raw = cIt->second;
@@ -580,6 +592,9 @@ void Document::applyPseudo(Element* elem, const char* which, int depth, GenConte
         }
         // Bare idents (e.g. `normal`) contribute nothing.
     }
+
+    // A leader takes what a number leaves of its line by itself.
+    if (paged && raw.find("leader(") == std::string::npos) holdWidth(*pagedContent_, elem, which, out, pseudoStyle);
 
     // Its transitions and animations, as an element's (document_style.cpp).
     if (!call) {

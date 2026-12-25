@@ -791,14 +791,19 @@
         throw new TypeError('bro.cad: a solid, a list of them or { name: solid } is needed');
     }
     const colorNumber = (c) => (Array.isArray(c) ? c.slice(0, 3).reduce((n, v) => n * 256 + Math.round(Math.min(Math.max(v, 0), 1) * 255), 0) : isNum(c) ? c : -1);
+    const colorParts = (n) => (n >= 0 ? [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255] : undefined);
 
     function encode(what, format, options) {
         const o = options || {};
-        if ((format === 'step' || format === 'stp') && what && (typeof what._nodes === 'function' || Array.isArray(what.nodes))) return encodeTree(what._nodes ? what._nodes() : what.nodes, o.schema === 'AP242');
+        if ((format === 'step' || format === 'stp') && what && (typeof what._nodes === 'function' || Array.isArray(what.nodes))) {
+            // An assembly's first node is itself, and the others its parts.
+            const nodes = what._nodes ? what._nodes().map((n) => (n.parent < 0 ? n : { ...n, colors: [what._part(n.name).color] })) : what.nodes;
+            return encodeTree(nodes, o.schema === 'AP242');
+        }
         const parts = partsOf(what), solids = parts.map((p) => p.solid), names = parts.map((p) => p.name);
         const chord = num(o.chord, Math.max(...solids.map((s) => len(s.bounds.size))) / 5000);
         switch (format) {
-            case 'step': case 'stp': return N.step(solids, names, o.schema === 'AP242');
+            case 'step': case 'stp': return N.step(solids, names, o.schema === 'AP242', parts.map((p) => colorNumber(p.color)));
             case 'stl': return N.stl(solids, names, chord);
             case 'obj': return N.obj(solids, names, chord);
             case '3mf': return globalThis.bro.zip.pack({
@@ -846,10 +851,10 @@
             whole.push(all);
             const still = all.every((v, k) => Math.abs(v - HERE[k]) < 1e-12);
             for (const k of n.bodies) {
-                const { name, solid } = r.parts[k];
-                parts.push({ name: (n.bodies.length > 1 && name) || n.name || name, node: i, solid: still ? solid : N.moved(solid, new Float64Array(all)) });
+                const { name, solid, color } = r.parts[k];
+                parts.push({ name: (n.bodies.length > 1 && name) || n.name || name, node: i, solid: still ? solid : N.moved(solid, new Float64Array(all)), color: colorParts(color) });
             }
-            return { name: n.name, parent: n.parent, place, solids: n.bodies.map((k) => r.parts[k].solid) };
+            return { name: n.name, parent: n.parent, place, solids: n.bodies.map((k) => r.parts[k].solid), colors: n.bodies.map((k) => colorParts(r.parts[k].color)) };
         });
         return { parts, nodes, warnings: r.warnings };
     }
@@ -863,18 +868,21 @@
             open: Array.from(r.open, (o) => ({ layer: o.layer, points: Array.from({ length: o.points.length / 2 }, (_, i) => [o.points[2 * i], o.points[2 * i + 1]]) })),
         };
     }
-    // An assembly as nodes; the same solid in several places is written once.
+    // An assembly as nodes; the same solid in several places is written once, or once
+    // in each of its colours.
     function encodeTree(nodes, ap242) {
-        const solids = [], numbers = [];
+        const solids = [], colors = [], numbers = [];
         for (const n of nodes) {
             const own = (n.solids || []).map(solidOf);
             numbers.push(isNum(n.parent) ? n.parent : -1, ...(n.place || HERE), own.length);
-            for (const s of own) {
-                if (!solids.includes(s)) solids.push(s);
-                numbers.push(solids.indexOf(s));
-            }
+            own.forEach((s, i) => {
+                const color = colorNumber(n.colors && n.colors[i]);
+                let at = solids.findIndex((k, j) => k === s && colors[j] === color);
+                if (at < 0) at = solids.push(s) - 1, colors.push(color);
+                numbers.push(at);
+            });
         }
-        return N.stepTree(solids, nodes.map((n) => String(n.name || 'part')), new Float64Array(numbers), ap242);
+        return N.stepTree(solids, nodes.map((n) => String(n.name || 'part')), new Float64Array(numbers), ap242, colors);
     }
 
     const BEADS = ['outer', 'inner', 'solid', 'infill', 'support', 'skirt', 'brim', 'bridge'];

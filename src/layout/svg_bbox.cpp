@@ -44,16 +44,25 @@ struct Extent {
 
 class Measure {
 public:
-    Measure(const dom::Element* root, const SvgBoxParts& parts, render::Renderer* renderer) : parts_(parts) {
+    // `screen` maps the space of the answer to the screen.
+    Measure(const dom::Element* root, const SvgBoxParts& parts, render::Renderer* renderer, const gfx::Matrix& screen)
+        : parts_(parts) {
+        ctx_.ctm = screen;
         ctx_.r = renderer;
         ctx_.root = root;
     }
+    explicit Measure(const SvgPaintCtx& ctx) : ctx_(ctx) {}
+
+    // Whether anything measured, but `top`, has a filter, which draws where the
+    // shapes do not.
+    bool filteredWithin(const dom::Element* top) const { return filtered_ && filtered_ != top; }
 
     // `m` maps el's user space to that of the answer.
     Extent of(const dom::Element* el, const gfx::Matrix& m, const SvgBoxParts& parts) {
         Extent out;
         if (ctx_.depth > SvgPaintCtx::kMaxDepth || ++ctx_.visited > SvgPaintCtx::kMaxVisits) return out;
         viewportOf(el, ctx_.vpW, ctx_.vpH);
+        if (styleOr(el, "filter", "none") != "none") filtered_ = el;
         const std::string tag = lower(el->tagName());
         if (tag == "g" || tag == "a" || tag == "svg" || tag == "switch") out = children(el, m, parts, tag == "switch");
         else if (tag == "use") out = use(el, m, parts);
@@ -72,6 +81,7 @@ public:
 private:
     SvgPaintCtx ctx_;
     SvgBoxParts parts_;
+    const dom::Element* filtered_ = nullptr;   // the last met; the top one is met first
 
     static bool shown(const dom::Element* el) {
         return !isNonRendered(lower(el->tagName())) && styleOr(el, "display", "inline") != "none" && conditionsHold(el);
@@ -135,7 +145,12 @@ private:
         if (parts.fill) out.add(path->transformed(m).bounds());
         if (parts.stroke && styleOr(el, "stroke", "none") != "none") {
             const gfx::Stroke s = strokeOf(el, ctx_.diag(), &*path);
-            if (s.width > 0) {
+            bool ok = false;
+            const gfx::Matrix back = ctx_.ctm.inverse(&ok);
+            if (s.width > 0 && ok && styleOr(el, "vector-effect", "none") == "non-scaling-stroke") {
+                const gfx::Path line = gfx::strokeOutline(path->transformed(ctx_.ctm * m), s);   // so wide on the screen
+                if (!line.empty()) out.add(line.transformed(back).bounds());
+            } else if (s.width > 0) {
                 const gfx::Path line = gfx::strokeOutline(*path, s);
                 if (!line.empty()) out.add(line.transformed(m).bounds());
             }
@@ -155,7 +170,7 @@ private:
     void markers(const dom::Element* el, const gfx::Matrix& m, const std::string& d, Extent& out) {
         const dom::Element* at[3] = {markerOf(el, "marker-start"), markerOf(el, "marker-mid"), markerOf(el, "marker-end")};
         if ((!at[0] && !at[1] && !at[2]) || ctx_.depth >= SvgPaintCtx::kMaxDepth) return;
-        const float strokeW = styleLength(el, "stroke-width", ctx_.diag(), 1.0f);
+        const float strokeW = userStrokeWidth(el, ctx_.diag(), ctx_.ctm * m);
         const std::vector<MarkerPt> points = markerVertices(d);
         ++ctx_.depth;
         for (size_t i = 0; i < points.size(); ++i) {
@@ -165,7 +180,7 @@ private:
             if (!(w > 0) || !(h > 0)) continue;
             const std::string& orient = attrOf(marker, "orient");
             const bool reverse = orient.find("auto-start-reverse") != std::string::npos;
-            float angle = orient.find("auto") != std::string::npos ? autoAngleDeg(points[i], role) : parseAngleDeg(orient);
+            float angle = orient.find("auto") != std::string::npos ? autoAngleDeg(points[i]) : parseAngleDeg(orient);
             if (reverse && role == 0) angle += 180.0f;
             const gfx::Matrix content = viewportMatrix(w, h, attrOf(marker, "viewBox"), attrOf(marker, "preserveAspectRatio"));
             const gfx::Point ref = content.map(gfx::Point{attrFloat(marker, "refX"), attrFloat(marker, "refY")});
@@ -215,6 +230,15 @@ private:
 
 }  // namespace
 
+gfx::Rect svgPaintedBounds(const SvgPaintCtx& ctx, const dom::Element* el) {
+    Measure measure(ctx);
+    const Extent all = measure.of(el, gfx::Matrix{}, {true, true, true, false});
+    if (!all.any) return {};
+    const float hang = measure.filteredWithin(el) ? std::max(ctx.vpW, ctx.vpH)
+                                                  : std::max(styleFloat(el, "font-size", 16.0f), all.r.height() * 0.25f);
+    return all.r.outset(hang, hang);
+}
+
 bool svgElementBBox(const dom::Element* el, const SvgBoxParts& parts, float out[4], render::Renderer* renderer) {
     if (!el) return false;
     const dom::Element* root = nullptr;
@@ -225,7 +249,10 @@ bool svgElementBBox(const dom::Element* el, const SvgBoxParts& parts, float out[
     if (styleOr(el, "display", "inline") == "none") return true;
     const auto& box = root->layoutBox().contentRect;
     const SvgPassScope pass(root, box.width, box.height, renderer);
-    const Extent all = Measure(root, parts, renderer).of(el, gfx::Matrix{}, parts);
+    gfx::Matrix screen;   // for strokes that do not scale
+    if (double c[6]; (parts.stroke || parts.markers) && svgElementCTM(el, true, c))
+        screen = {float(c[0]), float(c[1]), float(c[2]), float(c[3]), float(c[4]), float(c[5])};
+    const Extent all = Measure(root, parts, renderer, screen).of(el, gfx::Matrix{}, parts);
     if (!all.any) return true;
     out[0] = all.r.left;
     out[1] = all.r.top;

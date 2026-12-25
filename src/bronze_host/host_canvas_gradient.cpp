@@ -31,6 +31,10 @@ void decorateCanvasGradientProto(ObjectBuilder& b) {
         // A gradient belongs to no element, so its currentcolor is opaque
         // black (HTML, addColorStop).
         const bool current = util::toLower(util::trim(color)) == "currentcolor";
+        if (gfx::Color exact; g->unclipped && !current) {
+            if (canvas::parseCSSColorUnclipped(color, exact)) g->stops.push_back({static_cast<float>(offset), exact});
+            return ev::undefined();
+        }
         if (!current && !canvas::parseCSSColor(color, r, gc, b_col, a_col)) return ev::undefined();
         g->stops.push_back({static_cast<float>(offset), gfx::Color::rgba8(r, gc, b_col, a_col)});
         return ev::undefined();
@@ -39,10 +43,14 @@ void decorateCanvasGradientProto(ObjectBuilder& b) {
 
 }  // namespace
 
-gfx::ShaderRef HostCanvasGradient::buildShader() const {
+gfx::ShaderRef HostCanvasGradient::buildShader(bool plain) const {
     if (stops.empty()) return nullptr;
     // By offset, those at one offset in the order they were added.
     std::vector<gfx::GradientStop> sorted = stops;
+    if (unclipped && plain)
+        for (gfx::GradientStop& s : sorted)
+            for (float* c : {&s.color.r, &s.color.g, &s.color.b})
+                *c = std::round(std::clamp(*c, 0.0f, 1.0f) * 255.0f) / 255.0f;
     std::stable_sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a.at < b.at; });
     // Colours mix before alpha is multiplied in, as canvas gradients do.
     std::shared_ptr<const gfx::Shader> made;

@@ -6,8 +6,8 @@
 
 (function () {
     const office = globalThis.__bro_office;
-    const { el, kids, kid, tied, sig } = office;
-    const { styleKey, twips, filled, paragraphProperties, runProperties, TABLES, TYPE, AFTER, BOX, INSIDE, CONTROL, lookOf, listLook, DocWriter, holds, inBox, numberingOf, NO_NUMBER } = office.doc;
+    const { el, textEl, kids, kid, tied, sig } = office;
+    const { styleKey, twips, filled, paragraphProperties, runProperties, TABLES, TYPE, AFTER, BOX, INSIDE, CONTROL, HELD, lookOf, listLook, DocWriter, holds, inBox, numberingOf, NO_NUMBER, changesOf } = office.doc;
 
     const NAMES = ['w', 'r', 'a', 'pic', 'wp'];
     const MACRO = 'application/vnd.ms-word.';
@@ -66,6 +66,39 @@
         if (!bare || /^<w:pPr\b[^<>]*\/>$/.test(bare)) return '<w:pPr>' + numbers + '</w:pPr>';
         return bare.replace(/^<w:pPr\b[^<>]*>(?:\s*<w:(?:pStyle|keepNext|keepLines|pageBreakBefore|framePr|widowControl)\b[^<>]*\/>)*/, (m) => m + numbers);
     };
+
+    // ---- properties of which some are new ----
+
+    const orderOf = (names) => names.split(' ').map((n) => 'w:' + n);
+    const ORDER = {
+        'w:rPr': orderOf('rStyle rFonts b bCs i iCs caps smallCaps strike dstrike outline shadow emboss imprint noProof snapToGrid vanish webHidden color spacing w kern position sz szCs highlight u effect bdr shd fitText vertAlign rtl cs em lang eastAsianLayout specVanish oMath'),
+        'w:pPr': orderOf('pStyle keepNext keepLines pageBreakBefore framePr widowControl numPr suppressLineNumbers pBdr shd tabs suppressAutoHyphens kinsoku wordWrap overflowPunct topLinePunct autoSpaceDE autoSpaceDN bidi adjustRightInd snapToGrid spacing ind '
+            + 'contextualSpacing mirrorIndents suppressOverlap jc textDirection textAlignment textboxTightWrap outlineLvl divId cnfStyle rPr sectPr pPrChange'),
+        'w:tcPr': orderOf('cnfStyle tcW gridSpan hMerge vMerge tcBorders shd noWrap tcMar textDirection tcFitText vAlign hideMark headers cellIns cellDel cellMerge tcPrChange'),
+        'w:trPr': orderOf('cnfStyle divId gridBefore gridAfter wBefore wAfter cantSplit trHeight tblHeader tblCellSpacing jc hidden ins del trPrChange'),
+        'w:tblPr': orderOf('tblStyle tblpPr tblOverlap bidiVisual tblStyleRowBandSize tblStyleColBandSize tblW jc tblCellSpacing tblInd tblBorders shd tblLayout tblCellMar tblLook tblCaption tblDescription tblPrChange'),
+    };
+    // Attributes that say the same another way, and would win over a new one.
+    const ALIKE = {
+        'w:before': ['w:beforeLines', 'w:beforeAutospacing'], 'w:after': ['w:afterLines', 'w:afterAutospacing'], 'w:left': ['w:start', 'w:leftChars', 'w:startChars'],
+        'w:firstLine': ['w:hanging', 'w:firstLineChars', 'w:hangingChars'], 'w:hanging': ['w:firstLine', 'w:firstLineChars', 'w:hangingChars'],
+    };
+    // The elements in properties just written, by name, the first of each.
+    const partsOf = (xml) => {
+        const out = new Map();
+        for (const m of String(xml).replace(/^<w:\w+>/, '').matchAll(/<(w:\w+)\b(?:[^<>]*\/>|[^<>]*>[\s\S]*?<\/\1>)/g)) if (!out.has(m[1])) out.set(m[1], m[0]);
+        return out;
+    };
+    const attributesIn = (xml) => Object.fromEntries([...(xml || '').matchAll(/ (w:\w+)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
+    // An element with those attributes new that `was` and `now` have different.
+    const joined = (node, was, now) => {
+        const attrs = { ...node.attrs }, a = attributesIn(was), b = attributesIn(now), names = Object.keys({ ...a, ...b }).filter((k) => a[k] !== b[k]);
+        for (const k of names) for (const other of [k, ...(ALIKE[k] || [])]) delete attrs[other];
+        for (const k of names) if (b[k] !== undefined) attrs[k] = b[k];
+        return Object.keys(attrs).length ? el(node.name, attrs) : '';
+    };
+    const kindOf = (r) => r.style || (r.code ? 'Code' : r.link ? 'Hyperlink' : '');
+    const formatOf = (x) => sig(changesOf(x).filter((c) => c.kind === 'format'));
 
     class Keeper extends DocWriter {
         constructor(options, file, trees, extension) {
@@ -127,6 +160,7 @@
                 const xml = tree.raws(nodes).replace(NOTED, '');
                 return this.commented(runs[0], this.linked(props.link, this.changed({ changes: props.changes }, xml)));
             }
+            this.loses(c.mute, { type: 'text', runs });
             const field = !c.pr && c.end === undefined, same = field && runs.every((r) => r.instr === c.instr);
             const side = (list) => list.map((x) => this.piece({ ...x, tree })).join('');
             const inner = side(c.starts) + this.runs(runs.map((r) => {
@@ -135,9 +169,134 @@
                 if (same) delete out.instr;
                 return out;
             }), base, width) + side(c.ends);
+            if (c.wrap) return this.linked(props.link, this.wrapped(tree, nodes[0], inner));
             if (field) return !same ? inner : c.until === undefined ? tree.raws(nodes) + inner : tree.raws(nodes.slice(0, c.until + 1)) + inner + tree.raw(nodes[nodes.length - 1]);
             this.unbound(tree.raw(nodes[0]), wordsIn({ runs }));
             return el('w:sdt', {}, [this.controlProperties(tree, c.pr), tree.raw(c.end), el('w:sdtContent', {}, inner)]);
+        }
+        // The control of a box to tick with the other sign in it, or '' when it is not that simple.
+        ticked(o, r) {
+            const { tree, node } = o, was = JSON.parse(o.sig)[0], now = JSON.parse(office.doc.runSig([r]))[0];
+            if (typeof r.check !== 'boolean' || sig({ ...was, check: 0, text: 0 }) !== sig({ ...now, check: 0, text: 0 })) return '';
+            const box = kids(kid(node, 'w:sdtPr')).find((n) => /:checkbox$/.test(n.name)), named = (name) => kids(box).find((n) => n.name.endsWith(':' + name)), state = named('checked');
+            const sign = named(r.check ? 'checkedState' : 'uncheckedState'), code = sign && Object.entries(sign.attrs).find(([k]) => k.endsWith(':val')), key = state && Object.keys(state.attrs).find((k) => k.endsWith(':val'));
+            const places = kids(kid(node, 'w:sdtContent')).flatMap((run) => kids(run).filter((n) => n.name === 'w:t' || n.name === 'w:sym'));
+            if (!key || places.length !== 1) return '';
+            const xml = tree.raw(node, [tree.attribute(state, key, r.check ? '1' : '0'), { from: places[0].from, to: places[0].to, xml: textEl('w:t', String.fromCharCode(parseInt(code ? code[1] : r.check ? '2612' : '2610', 16))) }]);
+            return this.options.unbind ? xml.replace(BINDING, '') : xml;
+        }
+        // Markers between rows or cells, once.
+        beside(o, key) {
+            const nodes = o[key];
+            if (!nodes || !nodes.length || this.used.has(nodes)) return '';
+            this.used.add(nodes);
+            return o.tree.raws(nodes);
+        }
+        // Properties as they were, but for what differs between `was` and `now`, both as
+        // this writer says them, and for what `set` has by name; `tail` ends them.
+        relook(name, { tree, props }, was, now, set = {}, tail = '') {
+            const order = ORDER[name], items = kids(props).map((n) => [n.name, tree.raw(n), n]), a = partsOf(was), b = partsOf(now);
+            const place = (n) => order.includes(n) ? order.indexOf(n) : n === 'w:rPrChange' ? order.length + 1 : order.length;
+            const put = (n, xml) => {
+                const i = items.findIndex((x) => x[0] === n);
+                if (i >= 0) items[i][1] = xml;
+                else if (xml) {
+                    const j = items.findIndex((x) => place(x[0]) > place(n));
+                    items.splice(j < 0 ? items.length : j, 0, [n, xml]);
+                }
+            };
+            for (const n of new Set([...a.keys(), ...b.keys()])) {
+                if (a.get(n) === b.get(n) || n in set) continue;
+                const had = items.find((x) => x[0] === n && x[2]);
+                put(n, had && (n === 'w:spacing' || n === 'w:ind') ? joined(had[2], a.get(n), b.get(n)) : b.get(n) || '');
+            }
+            for (const n in set) put(n, set[n]);
+            const xml = items.map((x) => x[1]).join('') + tail;
+            return xml ? el(name, {}, xml) : '';
+        }
+        relookRun(o, r) {
+            const old = JSON.parse(o.look), styled = kindOf(old) !== kindOf(r), style = styled && kindOf(r) ? this.styleId(kindOf(r), 'character') : undefined, set = {};
+            const noted = changesOf(r).some((c) => c.kind === 'format'), anew = noted && formatOf(old) !== formatOf(r);
+            if (old.background !== r.background) set['w:highlight'] = '';  // which wins over a shade
+            if (!noted) set['w:rPrChange'] = '';
+            return this.relook('w:rPr', o, runProperties(old, styled && kindOf(old) ? 'was' : undefined), anew ? this.looks(r, style) : runProperties(r, style), set);
+        }
+        // `here`: it is still where it was, in a list or out of it; `fresh` writes all anew.
+        relookPara(o, b, p, here, fresh) {
+            const old = JSON.parse(o.look), set = {};
+            if (old.type === 'rule' || b.type === 'rule') return fresh();
+            if (!here || ['type', 'level', 'style', 'numbered'].some((k) => old[k] !== b[k])) {
+                const all = partsOf(fresh());
+                for (const n of ['w:pStyle', 'w:numPr', 'w:outlineLvl']) set[n] = all.get(n) || '';
+                if (!here) set['w:ind'] = all.get('w:ind') || '';
+            }
+            for (const n of ['w:rPr', 'w:sectPr', 'w:pPrChange']) set[n] = '';
+            return this.relook('w:pPr', o, paragraphProperties(old), paragraphProperties(p), set, this.paraTail(b, o));
+        }
+        relookRow(o, row) {
+            const old = JSON.parse(o.look), set = {};
+            if (old[0] !== !!row.header) set['w:tblHeader'] = row.header ? '<w:tblHeader/>' : '';
+            if (sig(old[1]) !== sig(row.changes || null)) {
+                const now = partsOf('<w:trPr>' + this.rowChanges(row));
+                for (const n of ['w:ins', 'w:del']) set[n] = now.get(n) || '';
+            }
+            return this.relook('w:trPr', o, '', '', set);
+        }
+        relookTable(o, t) {
+            const old = JSON.parse(o.look), set = {};
+            if ((old[0] || '') !== (t.align || '')) set['w:jc'] = t.align ? el('w:jc', { 'w:val': t.align }) : '';
+            if ((old[1] === false) !== (t.border === false)) {
+                set['w:tblStyle'] = el('w:tblStyle', { 'w:val': this.tableStyle(t.border === false ? 'TablePlain' : 'TableGrid') });
+                set['w:tblBorders'] = '';
+            }
+            return this.relook('w:tblPr', o, '', '', set);
+        }
+        // An element around `inner`, which takes the place of all in it but its properties.
+        wrapped(tree, node, inner) {
+            const all = kids(node).filter((n) => !/Pr$/.test(n.name));
+            return all.length ? tree.raw(node, [{ from: all[0].from, to: all[all.length - 1].to, xml: inner }]) : inner;
+        }
+        // Rows or cells side by side that were in one control are in it again.
+        around(items, xmls, depth = 0) {
+            const holder = (x) => (tied(x, HELD) || [])[depth];
+            let out = '';
+            for (let i = 0; i < items.length;) {
+                const h = holder(items[i]), from = i++;
+                if (!h || h.tree.part !== this.part || h.tree.reader !== this.file.reader || this.used.has(h)) {
+                    out += xmls[from];
+                    continue;
+                }
+                while (i < items.length && holder(items[i]) === h) i++;
+                this.used.add(h);
+                const own = items.slice(from, i), pr = kid(h.node, 'w:sdtPr'), same = sig(own) === h.sig;
+                const inner = this.around(own, xmls.slice(from, i), depth + 1) + this.beside(h, 'tail');
+                out += this.beside(h, 'lead');
+                if (h.node.name === 'w:customXml') {
+                    out += this.wrapped(h.tree, h.node, inner);
+                    continue;
+                }
+                if (pr && !same) this.unbound(h.tree.raw(pr), own.flatMap((x) => x.cells || [x]).flatMap((c) => (c.blocks || []).map(wordsIn)).join(' '));
+                out += el('w:sdt', {}, [pr && (same ? h.tree.raw(pr) : this.controlProperties(h.tree, pr)), h.tree.raw(kid(h.node, 'w:sdtEndPr')), el('w:sdtContent', {}, inner)]);
+            }
+            return out;
+        }
+        // A link's tip and frame, which its address alone does not say, as in the file.
+        linked(link, run) {
+            const xml = super.linked(link, run);
+            if (!link) return xml;
+            this.tips = this.tips || new Map();
+            if (!this.tips.has(this.part)) {
+                const tips = new Map(), { reader } = this.file, rels = new Map((reader.has(this.part) ? reader.rels(this.part) : []).map((r) => [r.id, r.target]));
+                const text = reader.has(this.part) ? new globalThis.TextDecoder().decode(reader.bytes(this.part)) : '';
+                for (const m of text.matchAll(/<w:hyperlink\b[^<>]*>/g)) {
+                    const say = (name) => (new RegExp('\\s' + name + '="([^"]*)"').exec(m[0]) || [])[1], anchor = say('w:anchor'), to = (rels.get(say('r:id')) || '') + (anchor ? '#' + anchor : '');
+                    const more = (m[0].match(/\sw:(?:tooltip|tgtFrame|docLocation)="[^"]*"/g) || []).join('');
+                    if (more && !tips.has(to)) tips.set(to, more);
+                }
+                this.tips.set(this.part, tips);
+            }
+            const more = this.tips.get(this.part).get(link);
+            return more ? xml.replace(/^<w:hyperlink/, (m) => m + more) : xml;
         }
         listFrom(list) {
             const o = tied(list);
@@ -183,9 +342,10 @@
                     }
                     const own = list.slice(i, last + 1);
                     if (pr) this.unbound(tree.raw(pr), own.map(wordsIn).join(' '));
-                    k.xml = el('w:sdt', {}, [pr && this.controlProperties(tree, pr), tree.raw(kid(node, 'w:sdtEndPr')), el('w:sdtContent', {}, this.blocks(own, at))]);
+                    k.xml = node.name === 'w:customXml' ? this.wrapped(tree, node, this.blocks(own, at)) : el('w:sdt', {}, [pr && this.controlProperties(tree, pr), tree.raw(kid(node, 'w:sdtEndPr')), el('w:sdtContent', {}, this.blocks(own, at))]);
                     return this.after(list, i, { ...k, count: own.length });
                 }
+                this.loses(new Set(['a content control around it and the end of a section']), b);
             }
             const o = this.once(b);
             if (!o || !o.nodes) return this.after(list, i, k);
@@ -209,14 +369,20 @@
             } else {
                 k.origin = o;
                 k.edits = edits;
+                k.here = here;
                 k.sameLook = here && lookOf(b) === o.look;
                 this.said(o.unsaid || (o.unsaidLook && !k.sameLook), b);
+                this.loses(o.mute, b);
             }
             return this.after(list, i, k);
         }
         // Tracked changes nobody was told of do not go without a word.
         said(unsaid, b) {
             if (unsaid) throw new Error('doc: the ' + b.type + ' ' + shown(wordsIn(b)) + ' has tracked changes, which a new one would lose; read the file with { changes: true } to have them in its blocks, or with { changes: false } to accept them');
+        }
+        // Nor does what blocks have no words for.
+        loses(mute, b) {
+            if (mute && mute.size && !this.options.drop) throw new Error('doc: the ' + b.type + ' ' + shown(wordsIn(b)) + ' has ' + [...mute].join(' and ') + ', which a new one would lose; change another block, or write with { drop: true } to let that go');
         }
         after(list, i, k) {
             k.tail = '';

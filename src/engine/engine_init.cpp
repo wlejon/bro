@@ -696,6 +696,7 @@ void Engine::Impl::construct(const EngineConfig& config) {
     recordingRenderer_ = std::make_unique<render::RecordingRenderer>(nullptr, renderer_.get());
     drawTraversal_ = std::make_unique<layout::DrawTraversal>(recordingRenderer_.get());
     textMetrics_ = std::make_unique<layout::ShapedTextMetrics>(renderer_.get());
+    styleMetrics_.use(textMetrics_.get());
 
     if (displayMode_ == DisplayMode::Windowed) {
         eventLoop_ = platform::windowSystem().createEventLoop();

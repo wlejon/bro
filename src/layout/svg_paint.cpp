@@ -177,6 +177,40 @@ gfx::Path runOutline(render::Renderer* r, const SvgTextRun& run) {
     return b;
 }
 
+// The bounds of what `parent` holds, in its space. A level line counts, though
+// its own box has no height.
+gfx::Rect childBounds(SvgPaintCtx& ctx, const dom::Element* parent) {
+    gfx::Rect all;
+    bool any = false;
+    for (const dom::Element* c : parent->children()) {
+        const std::string tag = lower(c->tagName());
+        if (isNonRendered(tag) || displayNone(c) || !conditionsHold(c)) continue;
+        gfx::Rect b = svgObjectBounds(ctx, c);
+        if (!(b.width() > 0) && !(b.height() > 0)) continue;
+        b = ownTransform(c, tag).map(b);
+        all = any ? gfx::Rect{std::min(all.left, b.left), std::min(all.top, b.top), std::max(all.right, b.right),
+                              std::max(all.bottom, b.bottom)}
+                  : b;
+        any = true;
+    }
+    return all;
+}
+
+// The box an <image> is drawn in: a side it does not give is the picture's own,
+// or follows from the other by the picture's shape.
+gfx::Rect imageBox(const SvgPaintCtx& ctx, const dom::Element* el, const render::DecodedImage* img) {
+    float w = attrLength(el, "width", ctx.vpW, -1.0f), h = attrLength(el, "height", ctx.vpH, -1.0f);
+    const float iw = img ? static_cast<float>(img->width) : 0, ih = img ? static_cast<float>(img->height) : 0;
+    if (w < 0) w = h >= 0 && ih > 0 ? h * iw / ih : iw;
+    if (h < 0) h = iw > 0 ? w * ih / iw : ih;
+    return gfx::Rect::xywh(attrLength(el, "x", ctx.vpW), attrLength(el, "y", ctx.vpH), w, h);
+}
+
+std::shared_ptr<const render::DecodedImage> pictureOf(const SvgPaintCtx& ctx, const dom::Element* el) {
+    const std::string& href = hrefOf(el);
+    return href.empty() || !ctx.images || !*ctx.images ? nullptr : (*ctx.images)(href);
+}
+
 } // namespace
 
 gfx::Rect svgObjectBounds(SvgPaintCtx& ctx, const dom::Element* el) {
@@ -185,16 +219,7 @@ gfx::Rect svgObjectBounds(SvgPaintCtx& ctx, const dom::Element* el) {
     if (!ctx.activeUse.empty()) ++ctx.visited;
     const std::string tag = lower(el->tagName());
     if (isGroupTag(tag)) {
-        gfx::Rect r;
-        for (const dom::Element* c : el->children()) {
-            const std::string ctag = lower(c->tagName());
-            if (isNonRendered(ctag) || displayNone(c)) continue;
-            gfx::Rect cb = svgObjectBounds(ctx, c);
-            if (cb.empty()) continue;
-            cb = ownTransform(c, ctag).map(cb);
-            r = r.join(cb);
-        }
-        return r;
+        return childBounds(ctx, el);
     }
     if (tag == "use") {
         const dom::Element* target = hrefTarget(el, ctx.root);
@@ -213,13 +238,7 @@ gfx::Rect svgObjectBounds(SvgPaintCtx& ctx, const dom::Element* el) {
         gfx::Rect tb;
         const std::string ttag = lower(target->tagName());
         if (ttag == "symbol") {
-            tb = gfx::Rect{};
-            for (const dom::Element* c : target->children()) {
-                gfx::Rect cb = svgObjectBounds(ctx, c);
-                if (cb.empty()) continue;
-                cb = ownTransform(c, lower(c->tagName())).map(cb);
-                tb = tb.join(cb);
-            }
+            tb = childBounds(ctx, target);
         } else {
             tb = svgObjectBounds(ctx, target);
             tb = ownTransform(target, ttag).map(tb);
@@ -233,7 +252,8 @@ gfx::Rect svgObjectBounds(SvgPaintCtx& ctx, const dom::Element* el) {
         gfx::Rect tb;
         return svgTextElementBounds(el, meas, tb) ? tb : gfx::Rect{};
     }
-    if (tag == "image" || tag == "foreignobject") {
+    if (tag == "image") return imageBox(ctx, el, pictureOf(ctx, el).get());
+    if (tag == "foreignobject") {
         return gfx::Rect::xywh(attrLength(el, "x", ctx.vpW), attrLength(el, "y", ctx.vpH),
                                attrLength(el, "width", ctx.vpW), attrLength(el, "height", ctx.vpH));
     }
@@ -587,7 +607,7 @@ void paintMarker(SvgPaintCtx& ctx, const dom::Element* mk, const MarkerPt& v, in
     std::string orient = trimStr(attrOf(mk, "orient"));
     float angleDeg;
     if (orient == "auto" || orient == "auto-start-reverse") {
-        angleDeg = autoAngleDeg(v, role);
+        angleDeg = autoAngleDeg(v);
         if (role == 0 && orient == "auto-start-reverse") angleDeg += 180.0f;
     } else {
         angleDeg = parseAngleDeg(orient);
@@ -633,7 +653,7 @@ void paintMarkers(SvgPaintCtx& ctx, const dom::Element* el, const std::string& d
 
     std::vector<MarkerPt> verts = markerVertices(d);
     if (verts.empty()) return;
-    const float strokeW = styleLength(el, "stroke-width", ctx.diag(), 1.0f);
+    const float strokeW = userStrokeWidth(el, ctx.diag(), ctx.ctm);
     const ContextScope context(ctx, el);
 
     for (size_t i = 0; i < verts.size(); ++i) {
@@ -657,9 +677,7 @@ const dom::Element* resolveMask(SvgPaintCtx& ctx, const dom::Element* el) {
 // drawn into a mask layer, which keeps the content where the mask is.
 void paintMaskLayer(SvgPaintCtx& ctx, const dom::Element* mask, const gfx::Rect& bbox) {
     render::Renderer* r = ctx.r;
-    std::string type = attrOf(mask, "mask-type");
-    if (type.empty()) type = styleOr(mask, "mask-type", "luminance");
-    r->saveLayerMask(type == "alpha" ? render::MaskMode::Alpha : render::MaskMode::Luminance);
+    r->saveLayerMask(styleOr(mask, "mask-type", "luminance") == "alpha" ? render::MaskMode::Alpha : render::MaskMode::Luminance);
 
     // The mask region: objectBoundingBox fractions (default -10% / 120%) or
     // user-space lengths. Outside it the mask is empty.
@@ -706,24 +724,19 @@ void paintMaskLayer(SvgPaintCtx& ctx, const dom::Element* mask, const gfx::Rect&
 // ---- <image> -------------------------------------------------------------------------
 
 void paintImage(SvgPaintCtx& ctx, const dom::Element* el) {
-    if (isHidden(el) || !ctx.images || !*ctx.images) return;
-    const std::string& href = hrefOf(el);
-    if (href.empty()) return;
-    std::shared_ptr<const render::DecodedImage> img = (*ctx.images)(href);
+    if (isHidden(el)) return;
+    const std::shared_ptr<const render::DecodedImage> img = pictureOf(ctx, el);
     if (!img) return;
-    const float x = attrLength(el, "x", ctx.vpW), y = attrLength(el, "y", ctx.vpH);
-    float w = attrLength(el, "width", ctx.vpW, -1.0f), h = attrLength(el, "height", ctx.vpH, -1.0f);
+    const gfx::Rect box = imageBox(ctx, el, img.get());
+    if (box.empty()) return;
+    const float x = box.left, y = box.top, w = box.width(), h = box.height();
     const float iw = static_cast<float>(img->width), ih = static_cast<float>(img->height);
-    // One side alone gives the other by the picture's shape.
-    if (w < 0) w = h >= 0 && ih > 0 ? h * iw / ih : iw;
-    if (h < 0) h = iw > 0 ? w * ih / iw : ih;
-    if (w <= 0 || h <= 0) return;
 
     render::Renderer* r = ctx.r;
     r->save();
     r->setClip(x, y, w, h);
     if (img->isSvg) {
-        if (paintSvgImage(r, *img, x, y, w, h)) noteReadOutside();   // it moves
+        if (paintSvgImageFitted(r, *img, x, y, w, h, attrOf(el, "preserveAspectRatio"))) noteReadOutside();   // it moves
     } else if (iw > 0 && ih > 0 && !img->rgba.empty()) {
         // preserveAspectRatio fits the picture into the viewport like a viewBox.
         char vb[96];
@@ -867,31 +880,13 @@ void svgPaintNode(SvgPaintCtx& ctx, const dom::Element* el) {
     if (op <= 0.0f) return;
     const dom::Element* mask = ctx.depth < SvgPaintCtx::kMaxDepth ? resolveMask(ctx, el) : nullptr;
 
-    // Filter: an SVG <filter> by url(), else CSS filter functions.
-    std::vector<render::SvgFilterPrimitive> prims;
-    std::vector<float> fdata;
-    gfx::Rect region;
-    std::vector<render::CssFilterParams> cssFilters;
     const std::string filterV = styleOr(el, "filter", "none");
-    bool svgFilter = false;
     gfx::Rect bbox;
     bool haveBox = false;
     auto box = [&]() -> const gfx::Rect& {
         if (!haveBox) { bbox = svgObjectBounds(ctx, el); haveBox = true; }
         return bbox;
     };
-    if (filterV != "none") {
-        if (filterV.rfind("url(", 0) == 0) {
-            svgFilter = buildSvgFilter(ctx, el, box(), prims, fdata, region);
-            if (svgFilter && region.empty()) return;   // nothing survives the filter
-        } else {
-            CssLengthContext lengths;
-            lengths.fontSize = styleFloat(el, "font-size", 16.0f);
-            lengths.viewportW = ctx.vpW;
-            lengths.viewportH = ctx.vpH;
-            cssFilters = parseCSSFilter(filterV, currentColorOf(el), lengths);
-        }
-    }
 
     r->save();
     const gfx::Matrix own = ownTransform(el, tag);
@@ -909,16 +904,18 @@ void svgPaintNode(SvgPaintCtx& ctx, const dom::Element* el) {
     // The group: opacity, and the layer a mask keeps part of.
     const bool group = op < 0.999f || mask || drawnClip;
     if (group) r->saveLayerAlpha(toByte(op));
-    if (svgFilter) {
-        r->saveLayerWithSvgFilter(prims, fdata, region.left, region.top, region.width(), region.height());
-    } else if (!cssFilters.empty()) {
-        const gfx::Rect& b = box();
-        r->saveLayerWithFilter(cssFilters, b.left, b.top, b.width(), b.height());
+    int filters = 0;
+    if (filterV != "none") {
+        CssLengthContext lengths;
+        lengths.fontSize = styleFloat(el, "font-size", 16.0f);
+        lengths.viewportW = ctx.vpW;
+        lengths.viewportH = ctx.vpH;
+        filters = pushFilterLayers(ctx, filterV, box(), svgPaintedBounds(ctx, el), currentColorOf(el), lengths);
     }
 
     paintContent(ctx, el, tag);
 
-    if (svgFilter || !cssFilters.empty()) r->restore();
+    while (filters-- > 0) r->restore();
     if (mask) paintMaskLayer(ctx, mask, box());
     if (drawnClip) paintClipMask(ctx, el, drawnClip);
     if (group) r->restore();
@@ -927,7 +924,7 @@ void svgPaintNode(SvgPaintCtx& ctx, const dom::Element* el) {
 }
 
 void paintSvgSubtree(render::Renderer* r, const dom::Element* svgRoot,
-                     float x, float y, float w, float h, const SvgImageResolver& images) {
+                     float x, float y, float w, float h, const SvgImageResolver& images, bool stretch) {
     if (!r || !svgRoot || w <= 0 || h <= 0) return;
     SvgPaintCtx ctx;
     ctx.r = r;
@@ -943,7 +940,7 @@ void paintSvgSubtree(render::Renderer* r, const dom::Element* svgRoot,
     // The viewBox maps user units into the content rect; identity (user==px)
     // when absent, which matches the CSS-sized replaced box.
     const SvgPassScope pass(svgRoot, w, h, r);
-    ctx.ctm = viewportMatrix(w, h, attrOf(svgRoot, "viewBox"), attrOf(svgRoot, "preserveAspectRatio"));
+    ctx.ctm = viewportMatrix(w, h, attrOf(svgRoot, "viewBox"), stretch ? "none" : attrOf(svgRoot, "preserveAspectRatio"));
     applyMatrix(r, ctx.ctm);
     for (const dom::Element* c : svgRoot->children()) svgPaintNode(ctx, c);
     r->restore();

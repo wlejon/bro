@@ -196,8 +196,6 @@ double Surface::distance(V3 p, V3* out) const {
 }
 
 V3 Surface::normal(V3 p) const {
-    V3 m;
-    distance(p, &m);
     if (kind == SurfaceKind::Nurbs) {
         const V2 q = uv(p);
         V3 a1, b1;
@@ -209,6 +207,8 @@ V3 Surface::normal(V3 p) const {
         n->at(u, v, &a1, &b1);
         return norm(cross(a1, b1));
     }
+    V3 m;
+    distance(p, &m);
     return m;
 }
 
@@ -241,6 +241,7 @@ Surface Surface::offset(double d) const {
             s.r2 += d;
             if (s.r2 <= kTol) fail("the offset is as much as the radius of a fillet or tube (" + std::to_string(r2) + ")");
             return s;
+        case SurfaceKind::Nurbs: return nurbs(n->offset(d, std::max(1e-5, 2e-7 * bend())));
         default: break;
     }
     fail(std::string("a ") + name() + " face has no exact offset; shell or offset the part before that face is made");
@@ -297,30 +298,36 @@ int same(const Surface& a, const Surface& b) {
     return 1;
 }
 
-double settle(const std::vector<const Surface*>& on, V3& p) {
-    double worst = 0;
+double settle(const std::vector<const Surface*>& on, V3& p) { return settle(on, p, 1e-10); }
+
+double settle(const std::vector<const Surface*>& on, V3& p, double cut) {
     if (on.size() == 1) {
         p = on[0]->nearest(p);
         return std::abs(on[0]->distance(p));
     }
-    for (int i = 0; i < 60; ++i) {
+    // Surfaces that ought to touch may miss each other by as much as a spline is off,
+    // and the steps then leap about: the best place on the way is the one kept.
+    V3 kept = p;
+    double least = kInf;
+    int since = 0;
+    for (int i = 0; i < 60 && since < 12; ++i, ++since) {
         LeastStep s;
-        worst = 0;
+        double worst = 0;
         for (const Surface* f : on) {
             V3 n;
             const double d = f->distance(p, &n);
             worst = std::max(worst, std::abs(d));
             s.row(n, d);
         }
+        if (worst < least) least = worst, kept = p, since = 0;
         if (worst < 1e-13 * (1 + len(p))) break;
-        const V3 step = s.solve();
+        const V3 step = s.solve(cut);
         if (!finite(step)) break;
         p += step;
         if (len(step) < 1e-15 * (1 + len(p))) break;
     }
-    worst = 0;
-    for (const Surface* f : on) worst = std::max(worst, std::abs(f->distance(p)));
-    return worst;
+    p = kept;
+    return least;
 }
 
 // ---- curves --------------------------------------------------------------------------
@@ -382,7 +389,7 @@ V3 Curve::at(double t) const {
     if (s == 0) return pts[i];
     if (s == 1) return pts[i + 1];
     V3 p = lerp(pts[i], pts[i + 1], s);
-    if (kind == CurveKind::Meeting) settle({a.get(), b.get()}, p);
+    if (kind == CurveKind::Meeting) settle({a.get(), b.get()}, p, kTouchCut);
     return p;
 }
 
@@ -410,7 +417,7 @@ V3 Curve::tangent(double t) const {
     const V3 chord = norm(pts[hi] - pts[lo]);
     if (kind == CurveKind::Broken) return chord;
     const V3 p = at(t), c = cross(a->normal(p), b->normal(p));
-    if (len(c) < 1e-6) return chord;
+    if (len(c) < 1e-3) return chord;
     const V3 u = norm(c);
     return dot(u, chord) < 0 ? -u : u;
 }

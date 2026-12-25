@@ -38,7 +38,8 @@ bool eqArena(const CommandBuffer& A, uint32_t ao, uint32_t an, const CommandBuff
 bool eqGradient(const GradientPaint& a, const GradientPaint& b) {
     return a.kind == b.kind && a.spread == b.spread && eqColor(a.color, b.color) && eqMem(a.p0, b.p0, sizeof a.p0) &&
            eqMem(a.p1, b.p1, sizeof a.p1) && eqMem(a.center, b.center, sizeof a.center) && a.radius == b.radius &&
-           eqMem(a.focal, b.focal, sizeof a.focal) && a.hasFocal == b.hasFocal &&
+           eqMem(a.focal, b.focal, sizeof a.focal) && a.focalRadius == b.focalRadius &&
+           a.hasFocal == b.hasFocal &&
            eqMem(a.transform, b.transform, sizeof a.transform);
 }
 
@@ -107,6 +108,11 @@ bool sameCommand(const CommandBuffer& A, const DrawCommand& a, const CommandBuff
                 return pa && pb && pa->id() == pb->id() && x.sx == y.sx && x.sy == y.sy &&
                        x.sw == y.sw && x.sh == y.sh && x.x == y.x && x.y == y.y && x.w == y.w && x.h == y.h &&
                        x.sampling == y.sampling;
+            } else if constexpr (std::is_same_v<T, Cmd_DrawPicturePattern>) {
+                const gfx::ImageRef& pa = A.pictureAt(x.index);
+                const gfx::ImageRef& pb = B.pictureAt(y.index);
+                return pa && pb && pa->id() == pb->id() && x.tileW == y.tileW && x.tileH == y.tileH &&
+                       x.x == y.x && x.y == y.y && x.w == y.w && x.h == y.h;
             } else if constexpr (std::is_same_v<T, Cmd_DrawPath>) {
                 return eqColor(x.fill, y.fill) && eqColor(x.stroke, y.stroke) && x.strokeWidth == y.strokeWidth &&
                        eqArena(A, x.pathOffset, x.pathLen, B, y.pathOffset, y.pathLen, 1);
@@ -339,7 +345,7 @@ bool commandBounds(const CommandBuffer& buf, const DrawCommand& cmd, gfx::Rect& 
             } else if constexpr (std::is_same_v<T, Cmd_DrawLine>) {
                 r = gfx::Rect{c.x1, c.y1, c.x2, c.y2}.sorted();
                 r = r.outset(c.thickness, c.thickness);
-            } else if constexpr (std::is_same_v<T, Cmd_DrawPicture>) {
+            } else if constexpr (std::is_same_v<T, Cmd_DrawPicture> || std::is_same_v<T, Cmd_DrawPicturePattern>) {
                 rect(c.x, c.y, c.w, c.h, 0);
             } else if constexpr (std::is_same_v<T, Cmd_DrawCircle>) {
                 rect(c.cx - c.r, c.cy - c.r, 2 * c.r, 2 * c.r, c.strokeWidth);

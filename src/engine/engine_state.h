@@ -11,6 +11,7 @@
 #include "engine/frame_trace.h"
 #include "engine/input_assist.h"
 #include "engine/mouse_dispatch_state.h"
+#include "engine/pointer_track.h"
 #include "engine/scroll_layers.h"
 #include "engine/ui_layer.h"
 #include "platform/pointer_sample.h"
@@ -197,6 +198,7 @@ struct EngineInputState {
     // and every report since its last event.
     platform::PointerSample pointerNow;
     std::vector<platform::PointerSample> pointerSamples;
+    PointerTrack pointerTrack;
     MouseDispatchState appMouseState;
     int pressedButtons = 0;
     int heldModifierMask = 0;

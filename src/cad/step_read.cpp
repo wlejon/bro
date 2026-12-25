@@ -173,13 +173,15 @@ public:
             }
         std::sort(ids.begin(), ids.end());
         std::map<int, size_t> made;
+        const std::map<int, int> colored = colors();
         if (sheets) r.warnings.push_back("the file has open surfaces as well; only solids are read");
         for (const int id : ids) {
             const Item& e = all_.at(id)[0];
             std::string name = !e.list.empty() ? e[0].text : "";
             if (name.empty()) name = nameOf(id);
             try {
-                r.parts.push_back({name, solid(id)});
+                const auto color = colored.find(id);
+                r.parts.push_back({name, solid(id), color == colored.end() ? -1 : color->second});
                 made.emplace(id, r.parts.size() - 1);
             } catch (const std::runtime_error& x) {
                 r.warnings.push_back("solid #" + std::to_string(id) + (name.empty() ? "" : " (" + name + ")") + " is left out: " + x.what());
@@ -234,6 +236,7 @@ private:
         std::sort(order.begin(), order.end());
         for (const int id : order) {
             const std::vector<Item>& e = all_.at(id);
+            if (e.empty()) continue;
             const Item& i = e[0];
             if (i.text == "PRODUCT_DEFINITION" || i.text == "PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS") defs.push_back(id);
             if (i.text == "NEXT_ASSEMBLY_USAGE_OCCURRENCE") uses.emplace(id, &i);
@@ -377,6 +380,40 @@ private:
             return m[0].list.empty() ? 1 : m[0][0].num * unit(m[1], deep + 1);
         }
         return 1;
+    }
+    // The colour that a style leads to, -1 where it has none.
+    int colorIn(const Item& style, int deep) const {
+        if (deep > 12) return -1;
+        if (style.kind == Item::Ref) {
+            const auto it = all_.find(style.ref);
+            if (it == all_.end()) return -1;
+            for (const Item& e : it->second)
+                if (const int c = colorIn(e, deep + 1); c >= 0) return c;
+            return -1;
+        }
+        if (style.kind == Item::Entity && style.text == "COLOUR_RGB" && style.list.size() > 3) {
+            int c = 0;
+            for (size_t i = 1; i < 4; ++i) c = c * 256 + static_cast<int>(std::lround(std::clamp(style[i].num, 0.0, 1.0) * 255));
+            return c;
+        }
+        if (style.kind == Item::Entity && style.text == "DRAUGHTING_PRE_DEFINED_COLOUR" && !style.list.empty()) {
+            static const std::map<std::string, int> known{{"red", 0xff0000}, {"green", 0x00ff00}, {"blue", 0x0000ff}, {"yellow", 0xffff00}, {"magenta", 0xff00ff}, {"cyan", 0x00ffff}, {"black", 0}, {"white", 0xffffff}};
+            const auto it = known.find(style[0].text);
+            return it == known.end() ? -1 : it->second;
+        }
+        for (const Item& k : style.list)
+            if (const int c = colorIn(k, deep + 1); c >= 0) return c;
+        return -1;
+    }
+    // The colours of what is styled, by its number.
+    std::map<int, int> colors() const {
+        std::map<int, int> r;
+        for (const auto& [id, e] : all_)
+            for (const Item& i : e) {
+                if ((i.text != "STYLED_ITEM" && i.text != "OVER_RIDING_STYLED_ITEM") || i.list.size() < 3) continue;
+                if (const int c = colorIn(i[1], 0); c >= 0) r[i[2].ref] = c;
+            }
+        return r;
     }
     // The product's name, by way of the representation the solid is in.
     std::string nameOf(int id) const {
@@ -624,7 +661,14 @@ private:
             if (!along) std::reverse(ring.begin(), ring.end());
             rings.push_back(std::move(ring));
         }
-        const uint32_t id = k.m.face(s, sense, (*f)[0].text);
+        // Its names, with ';' between them.
+        const uint32_t id = k.m.face(s, sense, "");
+        const std::string& said = (*f)[0].text;
+        for (size_t from = 0; from < said.size();) {
+            const size_t to = std::min(said.find(';', from), said.size());
+            if (to > from) k.m.b.faces[id].tags.push_back(said.substr(from, to - from));
+            from = to + 1;
+        }
         if (rings.empty()) {
             whole(k, s, sense, id);
             return;

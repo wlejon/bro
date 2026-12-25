@@ -45,6 +45,10 @@ void svgPaintNode(SvgPaintCtx& ctx, const dom::Element* el);
 // excluded): what objectBoundingBox units resolve against.
 gfx::Rect svgObjectBounds(SvgPaintCtx& ctx, const dom::Element* el);
 
+// What painting it can reach, in the same space: its strokes and markers too,
+// and what hangs out of its letters' cells (svg_bbox.cpp).
+gfx::Rect svgPaintedBounds(const SvgPaintCtx& ctx, const dom::Element* el);
+
 // ---- paint servers (svg_paint_server.cpp) ----------------------------------
 
 // A resolved fill or stroke.
@@ -79,8 +83,9 @@ gfx::Stroke gfxStroke(const render::StrokeStyle& ss, const std::vector<float>& d
 
 // ---- markers (svg_marker.cpp) ----------------------------------------------
 
-// A marker vertex: position plus incoming/outgoing unit tangents (either may be
-// zero at path ends). Markers sit at every path command endpoint.
+// A marker vertex: position plus incoming/outgoing unit tangents. One end of an
+// open path has only one of them; the ends of a closed contour have each
+// other's. Markers sit at every path command endpoint.
 struct MarkerPt {
     gfx::Point p{0, 0};
     gfx::Point in{0, 0};
@@ -89,16 +94,19 @@ struct MarkerPt {
 std::vector<MarkerPt> markerVertices(const std::string& d);
 // An `orient` angle in degrees: a number, or one with deg, grad, rad or turn.
 float parseAngleDeg(const std::string& s);
-// The degrees `auto` turns a marker at `m`; role 0 start, 1 mid, 2 end.
-float autoAngleDeg(const MarkerPt& m, int role);
+// The degrees `auto` turns a marker at `m`.
+float autoAngleDeg(const MarkerPt& m);
+// The stroke width of `el` in its own user space, which `space` takes to the
+// screen: what markerUnits="strokeWidth" is of. A stroke that does not scale is
+// as wide on the screen as it says.
+float userStrokeWidth(const dom::Element* el, float diag, const gfx::Matrix& space);
 
 // ---- filters (svg_filter.cpp) ----------------------------------------------
 
-// The `filter` of `el` as an SVG filter graph, resolved to `el`'s user space.
-// `region` receives the filter region. False when the element has no
-// (resolvable) url() filter.
-bool buildSvgFilter(const SvgPaintCtx& ctx, const dom::Element* el, const gfx::Rect& bbox,
-                    std::vector<render::SvgFilterPrimitive>& prims, std::vector<float>& data,
-                    gfx::Rect& region);
+// Open a layer on ctx.r for every step of `filter`, on something whose bounds
+// are `box`, the last one outermost; answers how many restore()s close them.
+// `painted` is what drawing it covers: nothing past that goes into a function.
+int pushFilterLayers(const SvgPaintCtx& ctx, const std::string& filter, const gfx::Rect& box, const gfx::Rect& painted,
+                     const bromath::Color& currentColor, const CssLengthContext& lengths);
 
 } // namespace bro::layout

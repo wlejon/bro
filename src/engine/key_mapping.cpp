@@ -1,5 +1,6 @@
 #include "engine/key_mapping.h"
 
+#include "platform/keyboard.h"
 #include "platform/keys.h"
 
 namespace bro::engine {
@@ -71,6 +72,8 @@ std::string utf8Of(uint32_t c) {
     return s;
 }
 
+std::string characterText(uint32_t c) { return c < 0x80 ? std::string(1, static_cast<char>(c)) : utf8Of(c); }
+
 // The capital of a letter keyboards have on a key: Latin-1, Greek, Cyrillic.
 uint32_t upperOf(uint32_t c) {
     if (c >= 0xE0 && c <= 0xFE && c != 0xF7) return c - 0x20;
@@ -111,6 +114,7 @@ std::string keycodeToWebKey(int32_t keycode, int mod)
         case platform::kc::LCtrl:  case platform::kc::RCtrl:  return "Control";
         case platform::kc::LAlt:   case platform::kc::RAlt:   return "Alt";
         case platform::kc::LGui:   case platform::kc::RGui:   return "Meta";
+        case platform::kc::Mode:       return "AltGraph";
         case platform::kc::CapsLock:   return "CapsLock";
         case platform::kc::NumLockClear: return "NumLock";
         case platform::kc::ScrollLock: return "ScrollLock";
@@ -178,6 +182,35 @@ std::string keycodeToWebKey(int32_t keycode, int mod)
     return "Unidentified";
 }
 
+std::string webKeyOfEvent(int32_t keycode, int32_t scancode, int mod)
+{
+    platform::Keyboard& keyboard = platform::keyboard();
+    // Another keycode is input that brings its own layout (a remote viewer's,
+    // a tool's).
+    if (scancode > 0 && keyboard.eventKeycode(scancode) == keycode) {
+        if (const auto typed = keyboard.typedKey(scancode, static_cast<platform::KeyMods>(mod)))
+            return typed->dead ? std::string("Dead") : characterText(typed->character);
+    }
+    return keycodeToWebKey(keycode, mod);
+}
+
+std::vector<std::pair<std::string, std::string>> writingKeys()
+{
+    platform::Keyboard& keyboard = platform::keyboard();
+    std::vector<std::pair<std::string, std::string>> keys;
+    const auto add = [&](platform::Scancode s) {
+        const auto typed = keyboard.typedKey(s, platform::kmod::None);
+        const int32_t c = typed ? static_cast<int32_t>(typed->character) : keyboard.layoutKeycode(s, platform::kmod::None);
+        if (c > 0x20 && c != 0x7F && c < 0x110000) keys.emplace_back(scancodeToWebCode(s), characterText(static_cast<uint32_t>(c)));
+    };
+    for (platform::Scancode s = platform::sc::A; s <= platform::sc::Digit0; ++s) add(s);
+    for (platform::Scancode s = platform::sc::Minus; s <= platform::sc::Slash; ++s)
+        if (s != platform::sc::NonUsHash) add(s);  // Backslash by another name
+    for (platform::Scancode s : {platform::sc::NonUsBackslash, platform::sc::International1, platform::sc::International3})
+        add(s);
+    return keys;
+}
+
 std::string scancodeToWebCode(int32_t scancode)
 {
     // Letters (platform::sc::A=4 through platform::sc::Z=29)
@@ -239,6 +272,14 @@ std::string scancodeToWebCode(int32_t scancode)
         case 100: return "IntlBackslash";
         case 101: return "ContextMenu";
         case 103: return "NumpadEqual";
+        case 133: return "NumpadComma";
+        case 135: return "IntlRo";
+        case 136: return "KanaMode";
+        case 137: return "IntlYen";
+        case 138: return "Convert";
+        case 139: return "NonConvert";
+        case 144: return "Lang1";
+        case 145: return "Lang2";
         // Modifiers, in USB HID's order: LCTRL, LSHIFT, LALT, LGUI,
         // then the right-hand four. GUI is the Windows key / Command (⌘),
         // which the web calls Meta.

@@ -42,6 +42,12 @@ struct PagedContent {
     // content the margin box is that it stands in, px.
     std::map<std::string, float, std::less<>> insets;
 
+    // Set once the numbers have been given out a few times and still move what
+    // they count: from then on what says one takes the room of the widest it
+    // has said, so that another number moves nothing. How far a text goes.
+    std::function<float(const std::string& text, const htmlayout::css::ComputedStyle& style)> advance;
+    std::map<std::pair<const Element*, std::string>, float> widest;
+
     // Whether some content is made from the above.
     bool used = false;
 };
@@ -52,15 +58,25 @@ inline constexpr const char* kPagedRole = "-bro-paged";
 std::string_view pagedRole(const Element* el);
 inline bool isFootnote(const Element* el) { return pagedRole(el) == "footnote"; }
 
+// Of a figure that may stand at an edge of a page, `float: top`, `bottom` or
+// `snap-block` as it was said. To the layout it is a block in its place.
+inline constexpr const char* kPageFloat = "-bro-page-float";
+
 // `float: footnote` and `position: running(name)` as computed: printed, a box
 // out of the flow as wide as the page's content (or its margin box), with its
-// role noted; on the screen (`paged` null), neither is anything.
+// role noted; on the screen (`paged` null), neither is anything. Also notes
+// kPageFloat.
 void computePagedRole(htmlayout::css::ComputedStyle& style, const PagedContent* paged);
 
 // What target-counter(), target-counters() and target-text() in the content of
 // `el` say; `args` is what is between the parentheses.
 std::string targetContent(Document& doc, const Element* el, std::string_view function, std::string_view args,
                           const PagedContent& paged);
+
+// The room `text` of the pseudo-element `which` leaves of the widest it has
+// been (PagedContent::advance), as a margin after it.
+void holdWidth(PagedContent& paged, const Element* el, const std::string& which, const std::string& text,
+               htmlayout::css::ComputedStyle& style);
 
 // The string a leader() repeats, its spaces made ones no line is broken at.
 std::string leaderText(std::string_view args);

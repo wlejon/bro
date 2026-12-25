@@ -10,6 +10,7 @@ struct PointerSample {
     enum class Device : uint8_t { Mouse, Pen, Touch };
     Device device = Device::Mouse;
     bool eraser = false;              // the pen's other end, or its eraser button
+    double time = 0;                  // ms, on a clock of the device's own
     float x = 0, y = 0;               // window coordinates
     float pressure = -1;              // 0..1; below 0 where the device has none
     float tiltX = 0, tiltY = 0;       // degrees from upright, -90..90

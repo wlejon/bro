@@ -28,6 +28,16 @@
  *     where it was. `@page { @footnote { ... } }` styles the line over them. A note
  *     there is no room for goes to the next page with the line that calls it, or
  *     with `footnote-policy: block` on the note, with that line's paragraph
+ *   - figures that leave their place in the text, which goes on where they stood:
+ *     `float: bottom` puts an element, caption and all, at the foot of the page it
+ *     stands on, `float: top` at the top, and `float: snap-block` leaves it in place
+ *     unless the page has no room for it. What has no room is at the top of the next
+ *     page. None is lost, passes another one or a forced page break, or is above the
+ *     first link to it (above its own place, where nothing links to it) on the same
+ *     page: `float: top` is then the top of the next. Figures away from their places
+ *     take up to four fifths of a page, or one alone all of it, with 12px beside
+ *     each. One stays where it stands if no text would take its place, if a footnote
+ *     is called in it, and in tables, flex boxes, grids, columns and boxes that clip
  *   - `bleed` and `marks: crop cross` in `@page`: what reaches over the page's edges
  *     is drawn that far, and the file says where it is to be cut (TrimBox)
  *   - `direction: rtl` or `writing-mode: vertical-rl` on `<html>`: the first page is
@@ -212,11 +222,16 @@ bro.pdf.validate = function(source, options) {};
  * @property {{top: number, right: number, bottom: number, left: number}} margins
  * @property {{node: Node, offset: number}|null} start - Where in the text it begins: before a character of a text node; at a
  *   picture, a control or an element with nothing in it (offset 0); or after the last child of an element that ends with an
- *   empty line. Null on a blank page.
+ *   empty line. Null on a blank page, and on one of nothing but figures after the end of the text.
  * @property {number} y - Where that is below the top of the element, as the screen has it.
  * @property {number} head - How high the table heads are that are shown again at its top.
  * @property {number} foot - And the table feet shown again after its text.
- * @property {number} filled - How far below its top margin the next page's text would go on, `head` included: a gap of
+ * @property {Array<{element: Element, y: number, scale: number}>} figures - The figures (`float: top`, `bottom`,
+ *   `snap-block`) that are on it away from their places in the text, `y` px below its top margin. On the screen they stay
+ *   where they stand in the text.
+ * @property {number} above - How high the figures above its text are, with the space under them.
+ * @property {number} filled - How far below its top margin the next page's text would go on, `above`, `head` and the room
+ *   of figures that stand in its text on the screen included: a gap of
  *   `height + between - filled` before that text puts it at the top of the next sheet, `between` px below this one.
  * @property {number} scale - Below 1 where a picture higher than a page is made to fit this one.
  * @property {Array<{call: Element, y: number, scale: number}>} notes - The footnotes on it, `y` px below its top margin;

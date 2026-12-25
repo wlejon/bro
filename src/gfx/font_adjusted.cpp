@@ -11,7 +11,7 @@ class ChangedFace final : public Face {
 public:
     ChangedFace(FaceRef face, FaceChanges how) : face_(std::move(face)), how_(std::move(how)) {
         family_ = face_->family();
-        style_ = face_->style();
+        style_ = how_.style.value_or(face_->style());
         unitsPerEm_ = face_->unitsPerEm();
         sizeAdjust_ = face_->sizeAdjust() * how_.size;
         features_ = how_.features.empty() ? face_->features() : how_.features;
@@ -38,6 +38,7 @@ public:
     std::vector<uint8_t> table(uint32_t tag) const override { return face_->table(tag); }
     std::vector<std::pair<uint32_t, float>> axes() const override { return face_->axes(); }
     FaceRef varied(std::span<const std::pair<uint32_t, float>> at) const override { return changed(face_->varied(at), how_); }
+    FaceRef unmade(bool boldness, bool slant) const override { return changed(face_->unmade(boldness, slant), how_); }
     float advance(uint16_t g, float size, Hint hint) const override { return face_->advance(g, size, hint); }
     Path outline(uint16_t g, float size, Hint hint) const override { return face_->outline(g, size, hint); }
     bool mask(uint16_t g, float size, const Matrix& m, Point origin, Hint hint, GlyphMask& out) const override {

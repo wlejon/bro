@@ -276,6 +276,11 @@ public:
         return wl::layoutKeycode(km.get(), scancode, mods);
     }
 
+    std::optional<TypedKey> typedKey(Scancode scancode, KeyMods mods) override {
+        auto km = keymap();
+        return km ? wl::typedKey(*km, scancode, mods) : std::nullopt;
+    }
+
     Scancode scancodeFromKey(Keycode key, KeyMods* mods) override { return findKeyInLayout(*this, key, mods); }
 
 private:

@@ -194,19 +194,16 @@ void Engine::Impl::installWindowEventHandlers() {
         else engine_.hostMouseMove(host(id), x, y, xr, yr);
         input_.pointerSamples.clear();
     };
-    eventLoop_->onPointerSamples = [this, mainWin](uint32_t id, uint64_t finger,
+    // The touch a window's fingers go to; null while there is none to take them.
+    auto fingers = [this, mainWin, host](uint32_t id) -> TouchInput* {
+        if (appReloading_) return nullptr;
+        return mainWin(id) ? touch_.get() : engine_.hostTouch(host(id));
+    };
+    eventLoop_->onPointerSamples = [this, fingers](uint32_t id, uint64_t finger,
                                                    const std::vector<platform::PointerSample>& samples) {
-        if (appReloading_ || !mainWin(id) || samples.empty()) return;
-        if (finger) {
-            touch_->samples(finger, samples);
-            return;
-        }
-        // Reports no event followed (the system took the gesture) go with the
-        // change of device, or when there are too many to be one move's.
-        std::vector<platform::PointerSample>& held = input_.pointerSamples;
-        if (held.size() > 1024 || samples.back().device != input_.pointerNow.device) held.clear();
-        input_.pointerNow = samples.back();
-        held.insert(held.end(), samples.begin(), samples.end());
+        if (appReloading_ || samples.empty()) return;
+        if (!finger) engine_.notePointerSamples(samples);
+        else if (TouchInput* t = fingers(id)) t->samples(finger, samples);
     };
     eventLoop_->onKeyDown = [this, mainWin, host](uint32_t id, int32_t k, int32_t s, uint16_t m, bool r) {
         if (appReloading_) return;
@@ -257,17 +254,17 @@ void Engine::Impl::installWindowEventHandlers() {
         if (mainWin(id)) engine_.handleOwnDragDrop(x, y);
     };
     eventLoop_->onOwnDragEnd = [this](const std::string& action) { if (!appReloading_) engine_.handleOwnDragEnd(action); };
-    eventLoop_->onFingerDown = [this, mainWin](uint32_t wid, uint64_t id, float x, float y, float p) {
-        if (!appReloading_ && mainWin(wid)) touch_->down(id, x, y, p);
+    eventLoop_->onFingerDown = [fingers](uint32_t wid, uint64_t id, float x, float y, float p) {
+        if (TouchInput* t = fingers(wid)) t->down(id, x, y, p);
     };
-    eventLoop_->onFingerMove = [this, mainWin](uint32_t wid, uint64_t id, float x, float y, float p) {
-        if (!appReloading_ && mainWin(wid)) touch_->move(id, x, y, p);
+    eventLoop_->onFingerMove = [fingers](uint32_t wid, uint64_t id, float x, float y, float p) {
+        if (TouchInput* t = fingers(wid)) t->move(id, x, y, p);
     };
-    eventLoop_->onFingerUp = [this, mainWin](uint32_t wid, uint64_t id, float x, float y) {
-        if (!appReloading_ && mainWin(wid)) touch_->up(id, x, y);
+    eventLoop_->onFingerUp = [fingers](uint32_t wid, uint64_t id, float x, float y) {
+        if (TouchInput* t = fingers(wid)) t->up(id, x, y);
     };
-    eventLoop_->onFingerCancel = [this, mainWin](uint32_t wid, uint64_t id, float x, float y) {
-        if (!appReloading_ && mainWin(wid)) touch_->cancel(id, x, y);
+    eventLoop_->onFingerCancel = [fingers](uint32_t wid, uint64_t id, float x, float y) {
+        if (TouchInput* t = fingers(wid)) t->cancel(id, x, y);
     };
     eventLoop_->onGamepadAdded = [this](uint32_t id) { if (!appReloading_) gameInput_->handleGamepadAdded(id); };
     eventLoop_->onGamepadRemoved = [this](uint32_t id) { if (!appReloading_) gameInput_->handleGamepadRemoved(id); };

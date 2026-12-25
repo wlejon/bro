@@ -163,6 +163,13 @@ std::string contentOf(const dom::Element* el, std::string_view value, const std:
 void Carried::give(const Flow& flow, float from, float to, std::vector<Sheet>& sheets, size_t first) {
     std::vector<bool> given(flow.sets.size(), false);
     const auto within = [&](const Flow::Set& s) { return s.top >= from - 0.5f && s.top < to; };
+    // The sheet with what a set is in, where that is a figure away from its place.
+    std::vector<size_t> away(flow.sets.size(), sheets.size());
+    if (!flow.floats.empty())
+        for (size_t i = first; i < sheets.size(); ++i)
+            for (const Piece& piece : sheets[i].pieces)
+                for (size_t at = 0; piece.figure && at < flow.sets.size(); ++at)
+                    if (flow.sets[at].top >= piece.from - 0.05f && flow.sets[at].top < piece.to) away[at] = i;
     for (size_t i = first; i < sheets.size(); ++i) {
         Sheet& sheet = sheets[i];
         int step = 1;
@@ -192,7 +199,8 @@ void Carried::give(const Flow& flow, float from, float to, std::vector<Sheet>& s
             const Flow::Set& s = flow.sets[at];
             // Beside a column that goes on to the next page, the one after it
             // begins on this one: what comes later is not always further down.
-            if (given[at] || !within(s) || (!last && s.top >= sheet.to - 0.05f)) continue;
+            if (given[at] || !within(s)) continue;
+            if (away[at] < sheets.size() ? away[at] != i : !last && s.top >= sheet.to - 0.05f) continue;
             given[at] = true;
             switch (s.kind) {
                 case Flow::Set::Kind::String:

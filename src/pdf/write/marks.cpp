@@ -4,10 +4,11 @@
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/element_geometry.h"
-#include "layout/selection_geometry.h"
+#include "dom/text_node.h"
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <optional>
 #include <string_view>
@@ -86,9 +87,48 @@ gfx::Rect onSheet(const Sheet& s, const Piece& piece, float left, const gfx::Rec
             x + (box.right - left) * k, s.style.top + (piece.at + (box.bottom - piece.from) * piece.scale) * s.scale};
 }
 
+// The runs of the text in `el`, where they are before any transform.
+void runsIn(const dom::Element* el, std::vector<gfx::Rect>& out) {
+    std::optional<dom::AbsoluteFrame> frame;
+    for (const dom::Node* child : el->composedChildNodes()) {
+        if (child->nodeType() == dom::NodeType::Element) {
+            runsIn(static_cast<const dom::Element*>(child), out);
+        } else if (child->nodeType() == dom::NodeType::Text) {
+            for (const auto& run : static_cast<const dom::TextNode*>(child)->layoutBox().textRuns) {
+                if (run.text.empty() || !(run.width > 0) || !(run.height > 0)) continue;
+                if (!frame) frame = dom::computeAbsoluteFrame(el);
+                out.push_back(gfx::Rect::xywh(frame->ox + run.x, frame->oy + run.y, run.width, run.height));
+            }
+        }
+    }
+}
+
+// An inline element's box on each line it is on, from its own runs alone:
+// layout::inlineFragmentRects goes through the whole document for each element.
+std::vector<gfx::Rect> lineBoxesOf(const dom::Element* el) {
+    std::vector<gfx::Rect> runs, lines;
+    runsIn(el, runs);
+    for (const gfx::Rect& r : runs) {
+        const float middle = (r.top + r.bottom) / 2;
+        const auto on = std::find_if(lines.rbegin(), lines.rend(), [&](const gfx::Rect& l) { return middle >= l.top && middle <= l.bottom; });
+        if (on == lines.rend()) lines.push_back(r);
+        else *on = {std::min(on->left, r.left), std::min(on->top, r.top), std::max(on->right, r.right), std::max(on->bottom, r.bottom)};
+    }
+    if (lines.empty()) return lines;
+    std::stable_sort(lines.begin(), lines.end(), [](const gfx::Rect& a, const gfx::Rect& b) { return a.top < b.top; });
+    const auto& box = el->layoutBox();
+    for (gfx::Rect& l : lines) {
+        l.top -= box.padding.top + box.border.top;
+        l.bottom += box.padding.bottom + box.border.bottom;
+    }
+    lines.front().left -= box.padding.left + box.border.left;
+    lines.back().right += box.padding.right + box.border.right;
+    return lines;
+}
+
 } // namespace
 
-void Marks::collect(dom::Element* root, htmlayout::layout::TextMetrics& metrics, const Placing& placing,
+void Marks::collect(dom::Element* root, htmlayout::layout::TextMetrics&, const Placing& placing,
                     const std::unordered_set<dom::Element*>& fixed, const std::unordered_set<dom::Element*>& apart) {
     const std::vector<Sheet>& sheets = placing.sheets;
     const float right = 1e6f;
@@ -99,23 +139,45 @@ void Marks::collect(dom::Element* root, htmlayout::layout::TextMetrics& metrics,
         float x, y, scale;
     };
 
+    // The pieces of all those sheets by where they begin in the column, and how
+    // far down each of them and all before it go.
+    struct Part {
+        const Piece* piece;
+        size_t sheet, order;
+    };
+    std::vector<Part> parts;
+    for (size_t s = placing.first; s < sheets.size(); ++s)
+        for (const Piece& piece : sheets[s].pieces) parts.push_back({&piece, s, parts.size()});
+    std::stable_sort(parts.begin(), parts.end(), [](const Part& a, const Part& b) { return a.piece->from < b.piece->from; });
+    std::vector<float> reach;
+    for (const Part& part : parts) reach.push_back(reach.empty() ? part.piece->to : std::max(reach.back(), part.piece->to));
+    // Those that begin above `bottom` and end below `top`, in the sheets' order.
+    const auto among = [&](float top, float bottom) {
+        std::vector<Part> out;
+        auto i = size_t(std::lower_bound(parts.begin(), parts.end(), bottom, [](const Part& a, float y) { return a.piece->from < y; }) -
+                        parts.begin());
+        while (i-- > 0 && reach[i] > top)
+            if (parts[i].piece->to > top) out.push_back(parts[i]);
+        std::sort(out.begin(), out.end(), [](const Part& a, const Part& b) { return a.order < b.order; });
+        return out;
+    };
+
     const auto placeOf = [&](const dom::AbsoluteRect& b, const Put* put) -> std::optional<Place> {
         if (put) return Place{put->sheet, put->x + b.x * put->scale, put->y + b.y * put->scale};
         if (b.y < placing.from - 0.5f || b.y >= placing.to + 0.5f) return std::nullopt;
         // On the first sheet that has it; or, in the space a cut dropped, where
         // the document goes on.
-        const Piece* on = nullptr;
-        size_t sheet = 0;
-        for (size_t s = placing.first; s < sheets.size(); ++s)
-            for (const Piece& piece : sheets[s].pieces) {
-                if (b.y >= piece.to - 0.05f || (on && std::max(b.y, on->from) <= std::max(b.y, piece.from))) continue;
-                on = &piece;
-                sheet = s;
-            }
-        if (!on) return std::nullopt;
-        const float y = std::max(b.y, on->from);
-        const gfx::Rect at = onSheet(sheets[sheet], *on, placing.left, {b.x, y, b.x, y});
-        return Place{sheet, at.left, at.top};
+        const std::vector<Part> there = among(b.y + 0.05f, std::nextafter(b.y, 1e30f));
+        const Part* on = there.empty() ? nullptr : &there.front();
+        if (!on) {
+            auto next = std::lower_bound(parts.begin(), parts.end(), b.y, [](const Part& a, float y) { return a.piece->from < y; });
+            while (next != parts.end() && next->piece->to <= b.y + 0.05f) ++next;
+            if (next == parts.end()) return std::nullopt;
+            on = &*next;
+        }
+        const float y = std::max(b.y, on->piece->from);
+        const gfx::Rect at = onSheet(sheets[on->sheet], *on->piece, placing.left, {b.x, y, b.x, y});
+        return Place{on->sheet, at.left, at.top};
     };
 
     const auto addLink = [&](Link link, const gfx::Rect& box, const Put* put) {
@@ -126,14 +188,13 @@ void Marks::collect(dom::Element* root, htmlayout::layout::TextMetrics& metrics,
             links_.push_back(link);
             return;
         }
-        for (size_t s = placing.first; s < sheets.size(); ++s)
-            for (const Piece& piece : sheets[s].pieces) {
-                const gfx::Rect part = box.intersect({-right, piece.from, right, piece.to});
-                if (part.empty()) continue;
-                link.sheet = s;
-                link.box = onSheet(sheets[s], piece, placing.left, part);
-                links_.push_back(link);
-            }
+        for (const Part& on : among(box.top, box.bottom)) {
+            const gfx::Rect part = box.intersect({-right, on.piece->from, right, on.piece->to});
+            if (part.empty()) continue;
+            link.sheet = on.sheet;
+            link.box = onSheet(sheets[on.sheet], *on.piece, placing.left, part);
+            links_.push_back(link);
+        }
     };
 
     const auto visit = [&](auto&& self, dom::Element* el, bool pinned, const Put* put) -> void {
@@ -188,8 +249,8 @@ void Marks::collect(dom::Element* root, htmlayout::layout::TextMetrics& metrics,
 
             std::vector<gfx::Rect> boxes;
             if (styleOf(e, "display") == "inline")
-                for (const auto& r : layout::inlineFragmentRects(e->document(), e, metrics)) {
-                    const dom::AbsoluteRect a = dom::projectRectThroughAncestors(e, r.x, r.y, r.width, r.height);
+                for (const gfx::Rect& r : lineBoxesOf(e)) {
+                    const dom::AbsoluteRect a = dom::projectRectThroughAncestors(e, r.left, r.top, r.width(), r.height());
                     boxes.push_back(gfx::Rect::xywh(a.x, a.y, a.width, a.height));
                 }
             // An inline link round a picture has the picture's box.

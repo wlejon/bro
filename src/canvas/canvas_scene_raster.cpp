@@ -63,7 +63,7 @@ void CanvasScene::stageCommandsForRaster() {
 void CanvasScene::drawList() {
     if (list_.empty()) return;
     if (surface_.isGpu()) gpu()->draw(list_, surface_.texture);
-    else if (surface_) gfx::draw(list_, surface_.bitmap->pixels());
+    else if (surface_) surface_.bitmap->draw(list_);
     list_.clear();
     canvas_->listCleared();
 }
@@ -78,13 +78,13 @@ void CanvasScene::setOpaque() {
 void CanvasScene::backWithBlack() {
     drawList();
     gfx::DisplayList list;
-    gfx::Canvas c(list, surfWidth_, surfHeight_);
+    gfx::Canvas c(list, surfWidth_, surfHeight_, format_);
     gfx::Paint black;
     black.blend = gfx::Blend::DstOver;
     black.smooth = false;
     c.drawRect(gfx::Rect::xywh(0, 0, float(surfWidth_), float(surfHeight_)), black);
     if (surface_.isGpu()) gpu()->draw(list, surface_.texture);
-    else gfx::draw(list, surface_.bitmap->pixels());
+    else surface_.bitmap->draw(list);
 }
 
 // putImageData's pixels replace the surface's: copied, not drawn, so they are
@@ -103,35 +103,53 @@ void CanvasScene::writePuts() {
     if (surface_.isGpu()) {
         gpu()->write(surface_.texture, puts_);
     } else if (surface_) {
-        const gfx::Pixels to = surface_.bitmap->pixels();
+        render::Bitmap& to = *surface_.bitmap;
+        const size_t texel = format_.bytes();
         for (const gfx::Gpu::Write& w : puts_)
             for (int y = 0; y < w.to.height(); ++y)
-                std::memcpy(to.pixel(w.to.left, w.to.top + y), w.rgba + size_t(y) * w.stride, size_t(w.to.width()) * 4);
+                std::memcpy(to.data() + size_t(w.to.top + y) * to.stride() + size_t(w.to.left) * texel,
+                            w.rgba + size_t(y) * w.stride, size_t(w.to.width()) * texel);
     }
     puts_.clear();
 }
 
 void CanvasScene::put(const CanvasCmd& cmd) {
     const gfx::ImageRef& img = cmd.img;
-    if (!img || !img->pixels() || !std::isfinite(cmd.p[0]) || !std::isfinite(cmd.p[1])) return;
+    if (!img || !std::isfinite(cmd.p[0]) || !std::isfinite(cmd.p[1])) return;
+    // (Put before the context said what the canvas is in: drawn, for its colours.)
+    if (img->format() != format_) {
+        canvas_->save();
+        canvas_->setMatrix({});
+        canvas_->drawImage(img, cmd.p[0], cmd.p[1], replacing());
+        canvas_->restore();
+        return;
+    }
+    const uint8_t* const from = format_.wide ? reinterpret_cast<const uint8_t*>(img->halves()) : img->pixels();
+    if (!from) return;
     const int64_t dx = std::llround(cmd.p[0]), dy = std::llround(cmd.p[1]);
     constexpr int64_t kFar = 1 << 29;
     if (std::abs(dx) > kFar || std::abs(dy) > kFar) return;
     const gfx::IRect to = gfx::IRect::xywh(int(dx), int(dy), img->width(), img->height()).intersect({0, 0, surface_.width(), surface_.height()});
     if (to.empty()) return;
     drawList();
-    const size_t stride = size_t(img->width()) * 4;
-    puts_.push_back({img->pixels() + size_t(to.top - int(dy)) * stride + size_t(to.left - int(dx)) * 4, stride, to});
+    const size_t texel = format_.bytes(), stride = size_t(img->width()) * texel;
+    puts_.push_back({from + size_t(to.top - int(dy)) * stride + size_t(to.left - int(dx)) * texel, stride, to});
 }
 
 // A picture that is only on the GPU (a snapshot of another canvas), for a
 // surface in memory.
 gfx::ImageRef CanvasScene::drawable(const gfx::ImageRef& img) const {
-    if (!img || surface_.isGpu() || img->pixels() || !img->texture()) return img;
+    if (!img || surface_.isGpu() || img->halves() || img->pixels() || !img->texture()) return img;
     const int w = img->width(), h = img->height();
+    if (img->format().wide) {
+        auto own = std::make_shared<render::Bitmap>(w, h, true);
+        const gfx::HalfPixels to = own->halves();
+        if (!gpu() || !gpu()->readHalves(*img->texture(), to.at, to.rgba, to.stride)) return nullptr;
+        return gfx::Image::wide(to.rgba, w, h, img->format().space, std::move(own));
+    }
     std::vector<uint8_t> rgba(size_t(w) * size_t(h) * 4);
     if (!gpu() || !gpu()->read(*img->texture(), {0, 0, w, h}, rgba.data(), size_t(w) * 4)) return nullptr;
-    return gfx::Image::copy(rgba.data(), w, h, size_t(w) * 4, true);
+    return gfx::Image::copy(rgba.data(), w, h, size_t(w) * 4, true, img->format().space);
 }
 
 void CanvasScene::replayOne(CanvasCmd& cmd) {
@@ -501,7 +519,7 @@ void CanvasScene::rasterize(bool mayDefer) {
         std::lock_guard<std::recursive_mutex> sl(sceneMu_);
         preferRaster_ = false;
         if (surfWidth_ == canvasW && surfHeight_ == canvasH) {
-            render::LayerSurface there = render::LayerSurface::make(gpu(), canvasW, canvasH);
+            render::LayerSurface there = render::LayerSurface::make(gpu(), canvasW, canvasH, format_.wide);
             if (there) {
                 const gfx::Gpu::Write all{surface_.bitmap->data(), surface_.bitmap->stride(), {0, 0, canvasW, canvasH}};
                 gpu()->write(there.texture, {&all, 1});
@@ -514,10 +532,12 @@ void CanvasScene::rasterize(bool mayDefer) {
     }
     ensureSurface(canvasW, canvasH);
 
-    if (dirty_ || !commands_.empty() || canvasW != rasterizedW_ || canvasH != rasterizedH_) ++contentGeneration_;
+    const bool redrawn = dirty_ || !commands_.empty() || canvasW != rasterizedW_ || canvasH != rasterizedH_;
+    if (redrawn) ++contentGeneration_;
     rasterizedW_ = canvasW;
     rasterizedH_ = canvasH;
     flushCommands();
+    if (redrawn || !shown_) show();
     dirty_ = false;
 }
 

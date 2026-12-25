@@ -147,8 +147,20 @@ void curveOf(Body& b, Edge& e, bool settled) {
     const V3 q = e.at(0.5), t = e.along(0.5);
     const V3 n0 = b.faces[static_cast<size_t>(e.f0)].out(q), n1 = b.faces[static_cast<size_t>(e.f1)].out(q);
     e.angle = std::atan2(len(cross(n0, n1)), dot(n0, n1));
-    e.smooth = e.angle < 0.003;
+    // Where a spline touches a face is found less nearly than where a cylinder does.
+    e.smooth = e.angle < (e.c.kind == CurveKind::Meeting && b.tol > 2 * kTol ? kTouch : 0.003);
     e.convex = dot(n1, cross(n0, t)) < 0;
+}
+
+// Does a spline surface that comes by here several times (a coil beside the next) have
+// a place close to `q` that looks the way `c` of a facet `wide` across?
+bool passes(const Face& f, V3 q, V3 c, double wide) {
+    if (f.s->kind != SurfaceKind::Nurbs) return false;
+    const V3 way = c * static_cast<double>(f.sense);
+    const V2 at = f.s->n->nearest(q, &way);
+    V3 du, dv;
+    const V3 p = f.s->n->at(at.x, at.y, &du, &dv);
+    return dot(cross(du, dv), way) > 0 && len(p - q) < 0.05 * wide;
 }
 
 // How much of the skin faces the wrong way once its vertices are in place.
@@ -161,7 +173,9 @@ bool agrees(const Body& b) {
         all += a;
         if (a < 1e-14) continue;
         const Face& f = b.faces[b.of[t]];
-        if (dot(c, f.out((b.x[v[0]] + b.x[v[1]] + b.x[v[2]]) * (1.0 / 3))) <= 0) wrong += a;
+        const V3 q = (b.x[v[0]] + b.x[v[1]] + b.x[v[2]]) * (1.0 / 3);
+        const double wide = std::max({len(b.x[v[1]] - b.x[v[0]]), len(b.x[v[2]] - b.x[v[1]]), len(b.x[v[0]] - b.x[v[2]])});
+        if (dot(c, f.out(q)) <= 0 && !passes(f, q, c, wide)) wrong += a;
     }
     return wrong <= 1e-3 * all;
 }
@@ -331,7 +345,13 @@ void finish(Body& b) {
             if (!s->flat()) room = std::max(room, 0.03 * s->bend());
         }
         V3 x = b.p[v];
-        const double off = settle(on, x);
+        // Where a spline touches a face the place is as good as it is, if it is on both.
+        double off = kInf;
+        if (on.size() > 1 && std::any_of(on.begin(), on.end(), [](const Surface* s) { return s->kind == SurfaceKind::Nurbs; })) off = settle(on, x, kTouchCut);
+        if (!(off <= most && len(x - b.p[v]) <= room)) {
+            x = b.p[v];
+            off = settle(on, x);
+        }
         if (off <= most && len(x - b.p[v]) <= room) {
             b.x[v] = x;
             continue;

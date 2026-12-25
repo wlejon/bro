@@ -97,4 +97,43 @@ std::shared_ptr<const render::DecodedImage> DrawTraversal::elementPaintImage(dom
     return currentFrame(std::move(img), elem);
 }
 
+bool DrawTraversal::drawMarkerImage(dom::Element* item, float x, float baseline, bool outside) {
+    const auto& style = item->computedStyle();
+    const auto it = style.find("list-style-image");
+    if (it == style.end() || it->second.empty() || it->second == "none") return false;
+    const std::string& image = it->second;
+    float em = 16.0f;
+    if (const auto fs = style.find("font-size"); fs != style.end())
+        if (const float v = parseLengthPx(fs->second); v > 0) em = v;
+
+    // As large as it is; one of no size of its own is 1em square.
+    float w = em, h = em;
+    if (image.compare(0, 4, "url(") == 0) {
+        const size_t end = image.rfind(')');
+        if (end == std::string::npos) return false;
+        std::string url = image.substr(4, end - 4);
+        if (url.size() > 1 && (url.front() == '"' || url.front() == '\'')) url = url.substr(1, url.size() - 2);
+        const auto pic = paintImage(url, styleImageOriented(style), item);
+        if (!pic || (pic->isSvg ? pic->svgMarkup.empty() : pic->rgba.empty())) return false;
+        if (pic->width > 0 && pic->height > 0) {
+            w = static_cast<float>(pic->width);
+            h = static_cast<float>(pic->height);
+        }
+    }
+    // An inside one stands in the space of a bullet.
+    if (!outside && (w > em || h > em)) {
+        const float fit = em / std::max(w, h);
+        w *= fit;
+        h *= fit;
+    }
+    htmlayout::css::ComputedStyle layer;
+    layer["background-image"] = withCurrentColor(image, style);
+    layer["background-size"] = "100% 100%";
+    layer["background-origin"] = "border-box";
+    layer["background-repeat"] = "no-repeat";
+    constexpr float kGap = 7.0f;   // as bullets have it
+    drawBackground(PaintBox{layer, item->layoutBox(), nullptr, item}, outside ? x - kGap - w : x, baseline - h, w, h);
+    return true;
+}
+
 }  // namespace bro::layout

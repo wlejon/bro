@@ -4,6 +4,7 @@
 // pointer capture, inline event handlers, and class registration.
 
 #include "bronze_host/bronze_host.h"
+#include "bronze_host/eval_jit.h"
 #include "bronze_host/host_element_video.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_class.h"
@@ -28,6 +29,7 @@
 #include "bronze_host/host_trusted_types.h"
 #include "bronze_host/host_window_open.h"
 
+#include "dom/control_state.h"
 #include "dom/custom_registry.h"
 #include "dom/document.h"
 #include "dom/document_fragment.h"
@@ -164,12 +166,19 @@ HostNodeState* nodeStateOf(Value v) {
 }
 
 // The name of an event's handler, as an attribute and a property. SVG
-// animation's are not `on` and the type.
+// animation's are not `on` and the type; an event of the type their names
+// would be of has none.
 std::string handlerName(const std::string& type) {
+    if (type == "begin" || type == "end" || type == "repeat") return {};
     if (type == "beginEvent") return "onbegin";
     if (type == "endEvent") return "onend";
     if (type == "repeatEvent") return "onrepeat";
     return "on" + type;
+}
+
+// Whether a handler of `type` on this element is its window's.
+bool handlerIsWindows(const dom::Element* el, const std::string& type) {
+    return (el->tagName() == "BODY" || el->tagName() == "FRAMESET") && windowReflects(type);
 }
 
 // An event handler content attribute's function (HTML §8.1.8.1, "getting
@@ -179,9 +188,10 @@ std::string handlerName(const std::string& type) {
 // window's, has the five of window.onerror. Compiled on first use and again
 // when the attribute is written; null, with the SyntaxError reported, when it
 // does not compile, and null in a document without a window and in template
-// content, where no script runs. The scope is the global one: the element, its
-// form and the document are not on the handler's scope chain (bronze has no
-// `with`), so a bare `submit()` in the text does not reach the form's.
+// content, where no script runs. A name in the text is looked for in the
+// element, its form owner, the document and then the globals, so a bare
+// `value` is the control's and `submit()` the form's; a <body>'s handler of
+// its window has the globals alone.
 std::shared_ptr<ListenerRef> attributeHandlerFor(HostNodeState* st, Value self_, const std::string& type) {
     if (!st || !st->el) return nullptr;
     const std::string name = handlerName(type);
@@ -200,16 +210,15 @@ std::shared_ptr<ListenerRef> attributeHandlerFor(HostNodeState* st, Value self_,
     // An event's type may be no identifier; its handler goes without a name.
     const bool named = std::all_of(name.begin(), name.end(),
                                    [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '$'; });
-    const std::string body = "return function " + (named ? name : std::string()) + "(" +
-                             (ofWindow ? "event, source, lineno, colno, error" : "event") + ") {\n" + source + "\n}";
-    ev::Persistent ctor(ev::globalValue("Function").value);
-    ev::Persistent argBody(ev::fromUtf8(body));
-    const Value args[1] = {argBody.get()};
-    ev::CallResult made = ev::construct(ctor.get(), std::span<const Value>(args, 1));
-    if (!made.thrown) {
-        const ev::Persistent factory(made.value);
-        made = ev::call(factory.get(), ev::undefined(), {});
+    std::vector<ev::Persistent> scopes;
+    if (!handlerIsWindows(st->el, type)) {
+        if (const Value v = hostDocumentObject(doc); ev::isObject(v)) scopes.emplace_back(v);
+        if (dom::Element* form = dom::formOwner(st->el)) scopes.emplace_back(hostElementValue(form));
+        scopes.emplace_back(hostElementValue(st->el));
     }
+    const ev::CallResult made =
+        bindHandlerFunction(*hostEngine(), named ? name : std::string(),
+                            ofWindow ? "event, source, lineno, colno, error" : "event", source, scopes);
     std::shared_ptr<ListenerRef> ref;
     if (made.thrown) {
         const ev::Persistent error(made.value);
@@ -308,11 +317,6 @@ std::string handlerAttributeType(const std::string& name) {
     std::string type = name.substr(2);
     if (type == "begin" || type == "end" || type == "repeat") type += "Event";
     return type;
-}
-
-// Whether a handler of `type` on this element is its window's.
-bool handlerIsWindows(const dom::Element* el, const std::string& type) {
-    return (el->tagName() == "BODY" || el->tagName() == "FRAMESET") && windowReflects(type);
 }
 
 // The content attribute `name` was written: its handler is compiled anew and

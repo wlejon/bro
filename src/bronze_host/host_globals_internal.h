@@ -38,7 +38,8 @@ struct HostImageBitmap {
 
     ~HostImageBitmap();
     const uint8_t* rgba() const;  // null when closed / empty
-    gfx::ImageRef image() const;  // the pixels to draw (no copy); null likewise
+    // The pixels to draw (no copy); null likewise. `deep`: HostImage::picture's.
+    gfx::ImageRef image(bool deep = false) const;
     // close(), a transfer, transferFromImageBitmap: detached, and everything
     // it held let go now rather than when the wrapper is collected.
     void detach();

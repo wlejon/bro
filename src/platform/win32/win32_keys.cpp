@@ -99,7 +99,7 @@ UINT typingCodeOf(Scancode s) {
 
 // What a scan code types in `layout`, 0 for nothing; a dead key is the
 // accent it stands for. The keyboard's own dead-key state is left alone.
-uint32_t typed(HKL layout, UINT code, KeyMods mods) {
+uint32_t typed(HKL layout, UINT code, KeyMods mods, bool* dead = nullptr) {
     const UINT vk = MapVirtualKeyExW(code, MAPVK_VSC_TO_VK_EX, layout);
     if (!vk) return 0;
     BYTE state[256] = {};
@@ -110,6 +110,7 @@ uint32_t typed(HKL layout, UINT code, KeyMods mods) {
     constexpr UINT kKeepState = 1u << 2;
     const int n = ToUnicodeEx(vk, code, state, out, 8, kKeepState, layout);
     if (n == 0) return 0;
+    if (dead) *dead = n < 0;
     if (n >= 2 && IS_HIGH_SURROGATE(out[0]) && IS_LOW_SURROGATE(out[1]))
         return 0x10000u + ((out[0] - 0xD800u) << 10) + (out[1] - 0xDC00u);
     return out[0];
@@ -170,6 +171,20 @@ public:
         HKL layout = activeLayout();
         return keycodeOfTyped(scancode, mods, typed(layout, code, mods),
                               typed(layout, code, static_cast<KeyMods>(mods | kmod::LShift)));
+    }
+
+    std::optional<TypedKey> typedKey(Scancode scancode, KeyMods mods) override {
+        const UINT code = typingCodeOf(scancode);
+        if (!code) return std::nullopt;
+        // Ctrl and Alt together are AltGr's other spelling.
+        const bool altGr = (mods & kmod::Mode) || ((mods & kmod::Ctrl) && (mods & kmod::Alt));
+        const KeyMods level = mods & (kmod::Shift | kmod::Caps);
+        HKL layout = activeLayout();
+        TypedKey key;
+        if (altGr) key.character = typed(layout, code, static_cast<KeyMods>(level | kmod::Mode), &key.dead);
+        if (key.character < 0x20) key.character = typed(layout, code, level, &key.dead);
+        if (key.character < 0x20 || key.character == 0x7F) return std::nullopt;
+        return key;
     }
 
     Scancode scancodeFromKey(Keycode key, KeyMods* mods) override { return findKeyInLayout(*this, key, mods); }

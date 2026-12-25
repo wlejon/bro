@@ -21,6 +21,7 @@ const std::pair<const char*, const char*> kKeys[] = {
 };
 
 std::mutex g_mu;
+std::string g_overridden;  // overrideLanguage's; the main thread's
 std::shared_ptr<const ViewerLocale> g_locale = std::make_shared<const ViewerLocale>(ViewerLocale{
     "en-US", {"en-US", "en"}, {}, util::lookupLocale("en-US"), true, true});
 
@@ -44,7 +45,7 @@ void defineLocaleDefaults(Settings& settings) {
 
 ViewerLocale readViewerLocale(const Settings& s) {
     ViewerLocale v;
-    const std::string chosen = s.getString("locale.language");
+    const std::string chosen = g_overridden.empty() ? s.getString("locale.language") : g_overridden;
     const std::vector<std::string>& os = osLocales();
     v.tag = !chosen.empty() ? util::canonicalLocaleTag(chosen) : !os.empty() ? os[0] : "en-US";
     // navigator.languages: the tag, its bare language, then the OS's others.
@@ -70,6 +71,8 @@ ViewerLocale readViewerLocale(const Settings& s) {
     v.fahrenheit = temp == "fahrenheit" || (temp != "celsius" && v.data.fahrenheit);
     return v;
 }
+
+void overrideLanguage(const std::string& tag) { g_overridden = tag; }
 
 std::shared_ptr<const ViewerLocale> viewerLocale() {
     std::lock_guard<std::mutex> lock(g_mu);

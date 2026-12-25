@@ -99,6 +99,21 @@
         });
         return n.children.length ? serialize(n) : null;
     };
+    // Elements that name cells by `ref` or `r`: null when one of them went.
+    const namesMoved = (xml, s) => {
+        let gone = false;
+        const out = xml.replace(/(\s(?:ref|r)=")([^"]+)/g, (m, a, ref) => {
+            const at = parseRef(ref), to = at && moved(s, at);
+            gone = gone || (!!at && !to);
+            return to ? a + areaName(to) : m;
+        });
+        return gone ? null : out;
+    };
+    // A list of such, without those whose cells went; null when none are left.
+    const listMoved = (name) => (xml, s) => {
+        const one = new RegExp('<' + name + '\\b(?:[^>]*/>|[^>]*>[\\s\\S]*?</' + name + '>)', 'g'), out = xml.replace(one, (m) => namesMoved(m, s) || '');
+        return new RegExp('<' + name + '[\\s/>]').test(out) ? out : null;
+    };
     const filterMoved = (filter, s) => {
         const area = filter && parseRef(filter.xml ? (/\sref="([^"]*)"/.exec(filter.xml) || [])[1] || '' : filter);
         if (!area) return filter;
@@ -123,7 +138,8 @@
         if (torn(s, t.area)) throw new Error("table '" + t.name + "' would come apart; shift whole rows or columns");
         const area = moved(s, t.area), a = t.area;
         if (!area) return { table: null };
-        const table = { ...t, area }, end = s.at + s.count;
+        const table = { ...t, area }, end = s.at + s.count, sort = t.sorted && t.sorted.ref === areaName(a) ? namesMoved(t.sorted.xml, s) : null;
+        table.sorted = sort ? { ref: areaName(area), xml: sort } : null;
         if (!cuts(s, a)) return { table };
         if (s.rows) {
             if (s.insert) return { table };
@@ -330,6 +346,11 @@
         const to = refMoved(sheet, ref);
         return to ? '<' + tag + before + to + after + rest : '';
     });
+    // The cells a control on a sheet shows and sets.
+    const linked = (book, sheet) => (xml) => xml.replace(/(\sfmla(?:Link|Range|Group)=")([^"]*)/g, (m, a, raw) => {
+        const text = plain(raw), at = parseRef(text), to = at && through(sheet, at);
+        return a + esc(at ? to ? P.absolute(to) : '#REF!' : logged(book, text));
+    });
     // The boxes comments are shown in say their cell and their place by numbers.
     const boxes = (sheet) => (xml) => xml.replace(/<v:shape\b[\s\S]*?<\/v:shape>/g, (shape) => {
         const row = /<x:Row>\s*(\d+)\s*<\/x:Row>/.exec(shape), col = /<x:Column>\s*(\d+)\s*<\/x:Column>/.exec(shape);
@@ -437,7 +458,7 @@
             const filter = filterMoved(this._filter, s), rules = this._rules.map((x) => ruleMoved(x, s, name)).filter((x) => x), validations = this._validations.map((x) => ruleMoved(x, s, name)).filter((x) => x);
             const merges = this._merges.map((m) => moved(s, m)).filter((m) => m && (m.r0 !== m.r1 || m.c0 !== m.c1));
             const kept = new Map(this._kept), ext = this._ext.map((x) => extMoved(x, s, name)).filter((x) => x);
-            for (const [part, f] of [[s.rows ? 'rowBreaks' : 'colBreaks', all ? breaksMoved : null], ['protectedRanges', rangedMoved], ['ignoredErrors', rangedMoved]]) {
+            for (const [part, f] of [[s.rows ? 'rowBreaks' : 'colBreaks', all ? breaksMoved : null], ['protectedRanges', rangedMoved], ['ignoredErrors', rangedMoved], ['sortState', namesMoved], ['scenarios', listMoved('scenario')], ['cellWatches', listMoved('cellWatch')]]) {
                 if (!f || !kept.has(part)) continue;
                 const xml = f(kept.get(part), s);
                 if (xml) kept.set(part, xml);
@@ -457,7 +478,13 @@
             ask(false);
             others();
             Object.assign(this, { _filter: filter, _rules: rules, _validations: validations, _ext: ext, _merges: merges, _kept: kept, _anchors: anchors, _tables: tables.map((t) => t.table).filter((t) => t) });
-            this._links = new Map([...this._links].map(([ref, to]) => [moved(s, needRef(ref)), to]).filter(([a]) => a).map(([a, to]) => [refName(a.r0, a.c0), to]));
+            const tips = new Map();
+            this._links = new Map([...this._links].map(([ref, to]) => {
+                const tip = this._tips.get(ref), a = moved(s, tip ? tip.area : needRef(ref)), name = a && refName(a.r0, a.c0);
+                if (a && tip) tips.set(name, { ...tip, area: a });
+                return [name, to];
+            }).filter(([name]) => name));
+            this._tips = tips;
             this._charts = this._charts.map((o) => placeMoved(s, o));
             this._images = this._images.map((o) => placeMoved(s, o));
             this._pivots = pivots.filter((p) => this._pivots.includes(p) && moved(s, p.drawn));
@@ -563,7 +590,7 @@
 
     // ---- a workbook's states ------------------------------------------------------------------------
 
-    const LISTS = ['_merges', '_tables', '_charts', '_images', '_rules', '_validations', '_ext'], MAPS = ['_cols', '_links', '_kept'], PLAIN = ['_name', '_frozen', '_filter', '_anchors', '_shifts', 'state'];
+    const LISTS = ['_merges', '_tables', '_charts', '_images', '_rules', '_validations', '_ext'], MAPS = ['_cols', '_links', '_tips', '_kept'], PLAIN = ['_name', '_frozen', '_filter', '_anchors', '_shifts', 'state'];
     const stateOf = (s) => {
         const out = { _view: { ...s._view }, _pivots: (s._pivots || []).map((p) => [p, { ...p }]) };
         for (const k of LISTS) out[k] = s[k].slice();
@@ -627,7 +654,9 @@
                 }));
             }
             this.sheets.forEach((s, i) => {
-                if (!s._part || !(s._shifts || []).length) return;
+                if (!s._part) return;
+                for (const r of file.rels(s._part)) if (r.type === 'ctrlProp') editPart(pkg, r.target, linked(this, s));
+                if (!(s._shifts || []).length) return;
                 for (const r of file.rels(s._part)) {
                     if (r.external || !file.has(r.target)) continue;
                     if (r.type === 'comments') editPart(pkg, r.target, noted(s, 'comment'));

@@ -5,6 +5,7 @@
 
 #include "gfx/font.h"
 
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -24,10 +25,12 @@ struct FaceChanges {
     std::string features;
     /// What its colour glyphs are drawn in.
     Palette palette;
+    /// What it counts as, whatever its file says.
+    std::optional<FontStyle> style;
 
     bool none() const {
         return characters.empty() && !as && size == 1 && ascent < 0 && descent < 0 && lineGap < 0 && features.empty() &&
-               palette.plain();
+               palette.plain() && !style;
     }
 };
 

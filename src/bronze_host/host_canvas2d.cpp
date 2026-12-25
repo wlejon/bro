@@ -8,6 +8,7 @@
 #include "bronze_host/host_canvas_gradient.h"
 #include "bronze_host/host_canvas_pattern.h"
 #include "bronze_host/host_canvas_source.h"
+#include "bronze_host/host_canvas_wide.h"
 #include "bronze_host/host_canvas_path2d.h"
 #include "bronze_host/host_canvas2d_paths.h"
 #include "bronze_host/host_builder.h"
@@ -73,6 +74,23 @@ bool parseStyleColor(dom::Element* el, const std::string& str, uint8_t& r, uint8
     return canvas::parseCSSColor(str, r, g, b, a);
 }
 
+// A colour for a style of `cs`: rounded to bytes and brought into sRGB where
+// that is what the canvas holds, else as it was written.
+bool parseStyleColorFor(const canvas::CanvasScene& cs, dom::Element* el, const std::string& str, gfx::Color& c) {
+    if (!cs.format().plain() && util::toLower(util::trim(str)) != "currentcolor")
+        return canvas::parseCSSColorUnclipped(str, c);
+    uint8_t r, g, b, a;
+    if (!parseStyleColor(el, str, r, g, b, a)) return false;
+    c = gfx::Color::rgba8(r, g, b, a);
+    return true;
+}
+
+// A gradient made by a context of `cs`.
+Value gradientFor(const canvas::CanvasScene* cs, Value gradient) {
+    if (auto* g = hostCanvasGradientOf(gradient)) g->unclipped = cs && !cs->format().plain();
+    return gradient;
+}
+
 canvas::FilterColor filterCurrentColor(dom::Element* el, const std::string& value) {
     if (util::toLower(value).find("drop-shadow") == std::string::npos) return {};
     return canvasCurrentColor(el);
@@ -132,8 +150,9 @@ Value setCanvasStyle(HostCanvas2DCell* cell, bool fill, std::span<const Value> a
     ev::Persistent& custom = fill ? cell->styles->fill : cell->styles->stroke;
     if (ev::isObject(a[0])) {
         if (auto* grad = hostCanvasGradientOf(a[0])) {
-            if (fill) cs->setFillShader(grad->buildShader());
-            else cs->setStrokeShader(grad->buildShader());
+            const bool plain = cs->format().plain();
+            if (fill) cs->setFillShader(grad->buildShader(plain));
+            else cs->setStrokeShader(grad->buildShader(plain));
             custom.set(a[0]);
         } else if (auto* pat = hostCanvasPatternOf(a[0])) {
             if (fill) cs->setFillPattern(pat->data);
@@ -143,11 +162,10 @@ Value setCanvasStyle(HostCanvas2DCell* cell, bool fill, std::span<const Value> a
         return ev::undefined();
     }
     std::string str = ev::toUtf8(a[0]);
-    uint8_t r, g, b, a_col;
-    if (parseStyleColor(cell->el, str, r, g, b, a_col)) {
+    if (gfx::Color c; parseStyleColorFor(*cs, cell->el, str, c)) {
         custom.set(ev::undefined());
-        if (fill) cs->setFillColor(r, g, b, a_col);
-        else cs->setStrokeColor(r, g, b, a_col);
+        if (fill) cs->setFillColor(c);
+        else cs->setStrokeColor(c);
     }
     return ev::undefined();
 }
@@ -513,10 +531,7 @@ void installCanvas2DContextClass() {
             if (!cell) return ev::throwTypeError("Illegal invocation");
             if (auto* cs = cell->scene(); cs && !a.empty()) {
                 std::string s = ev::toUtf8(a[0]);
-                uint8_t r, g, b, a_col;
-                if (parseStyleColor(cell->el, s, r, g, b, a_col)) {
-                    cs->setShadowColor(r, g, b, a_col);
-                }
+                if (gfx::Color c; parseStyleColorFor(*cs, cell->el, s, c)) cs->setShadowColor(c);
             }
             return ev::undefined();
         });
@@ -666,17 +681,19 @@ void installCanvas2DContextClass() {
     installCanvas2DTransformMethods(cls);
 
     cls.rawMethod("createLinearGradient", 4, [](Value self, std::span<const Value> a) -> Value {
-        if (!unwrapCanvas2D(self)) return ev::throwTypeError("Illegal invocation");
+        auto* cell = unwrapCanvas2D(self);
+        if (!cell) return ev::throwTypeError("Illegal invocation");
         if (a.size() < 4) return ev::undefined();
         float x0 = static_cast<float>(ev::toDouble(a[0]));
         float y0 = static_cast<float>(ev::toDouble(a[1]));
         float x1 = static_cast<float>(ev::toDouble(a[2]));
         float y1 = static_cast<float>(ev::toDouble(a[3]));
-        return makeLinearGradientValue(x0, y0, x1, y1);
+        return gradientFor(cell->scene(), makeLinearGradientValue(x0, y0, x1, y1));
     });
 
     cls.rawMethod("createRadialGradient", 6, [](Value self, std::span<const Value> a) -> Value {
-        if (!unwrapCanvas2D(self)) return ev::throwTypeError("Illegal invocation");
+        auto* cell = unwrapCanvas2D(self);
+        if (!cell) return ev::throwTypeError("Illegal invocation");
         if (a.size() < 6) return ev::undefined();
         float x0 = static_cast<float>(ev::toDouble(a[0]));
         float y0 = static_cast<float>(ev::toDouble(a[1]));
@@ -684,23 +701,26 @@ void installCanvas2DContextClass() {
         float x1 = static_cast<float>(ev::toDouble(a[3]));
         float y1 = static_cast<float>(ev::toDouble(a[4]));
         float r1 = static_cast<float>(ev::toDouble(a[5]));
-        return makeRadialGradientValue(x0, y0, r0, x1, y1, r1);
+        return gradientFor(cell->scene(), makeRadialGradientValue(x0, y0, r0, x1, y1, r1));
     });
 
     cls.rawMethod("createConicGradient", 3, [](Value self, std::span<const Value> a) -> Value {
-        if (!unwrapCanvas2D(self)) return ev::throwTypeError("Illegal invocation");
+        auto* cell = unwrapCanvas2D(self);
+        if (!cell) return ev::throwTypeError("Illegal invocation");
         if (a.size() < 3) return ev::throwTypeError("createConicGradient: 3 arguments required");
         const double angle = ev::toDouble(a[0]), x = ev::toDouble(a[1]), y = ev::toDouble(a[2]);
         if (!std::isfinite(angle) || !std::isfinite(x) || !std::isfinite(y))
             return ev::throwTypeError("createConicGradient: the arguments must be finite");
         // (Whole turns come off while there is still a double's precision.)
-        return makeConicGradientValue(static_cast<float>(std::remainder(angle, 6.283185307179586)),
-                                      static_cast<float>(x), static_cast<float>(y));
+        return gradientFor(cell->scene(), makeConicGradientValue(static_cast<float>(std::remainder(angle, 6.283185307179586)),
+                                                                 static_cast<float>(x), static_cast<float>(y)));
     });
 
     cls.rawMethod("createPattern", 2, [](Value self, std::span<const Value> a) -> Value {
-        if (!unwrapCanvas2D(self)) return ev::throwTypeError("Illegal invocation");
-        return createCanvasPatternValue(a);
+        auto* cell = unwrapCanvas2D(self);
+        if (!cell) return ev::throwTypeError("Illegal invocation");
+        const auto* cs = cell->scene();
+        return createCanvasPatternValue(a, cs && !cs->format().plain());
     });
 
     cls.rawMethod("drawImage", 9, [](Value self, std::span<const Value> a) -> Value {
@@ -712,20 +732,21 @@ void installCanvas2DContextClass() {
 
         gfx::ImageRef img;
         gfx::PreloadRef upload;
-        int turned = 0;   // clockwise, for a video to be seen upright
+        const bool deep = !cs->format().plain();
+        int turned = 0;  // clockwise, for a video to be seen upright
         int shownW = 0, shownH = 0;   // the size a VideoFrame says it has, else 0: its picture's
         if (auto* bmp = hostImageBitmapOfMut(src)) {
             if (bmp->closed)
                 return ev::throwValue(hostMakeDomError("InvalidStateError", "drawImage: the ImageBitmap is closed or transferred"));
-            img = bmp->image();
-            upload = bmp->upload;
+            img = bmp->image(deep);
+            if (!deep) upload = bmp->upload;
         } else if (const HostVideoFrame* frame = hostVideoFrameOf(src)) {
             if (!frame->picture) return ev::throwValue(hostMakeDomError("InvalidStateError", "drawImage: the VideoFrame is closed"));
             img = frame->image();
             shownW = frame->displayWidth;
             shownH = frame->displayHeight;
         } else if (const HostImage* el = hostImageOf(src)) {
-            if (el->ok && (img = el->picture()) && int64_t(img->width()) * img->height() >= gfx::kWorthPreloading) {
+            if (el->ok && (img = el->picture(deep)) && !deep && int64_t(img->width()) * img->height() >= gfx::kWorthPreloading) {
                 upload = gfx::Gpu::preload(img);
             }
         } else if (canvas::CanvasScene* off = offscreenSceneOf(src)) {
@@ -739,7 +760,7 @@ void installCanvas2DContextClass() {
                 img = vc->picture();
                 turned = vc->videoRotation();
             } else if (const auto& req = srcEl->imageRequest(); req && srcEl->tagName() == "image") {   // SVG's
-                if (req->ready()) img = render::pictureOf(req->image());
+                if (req->ready()) img = deep ? render::deepPictureOf(req->image()) : render::pictureOf(req->image());
             }
         }
         if (!img) return ev::undefined();
@@ -858,8 +879,10 @@ Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el, std::shared_pt
     cell->tracker = std::move(tracker);
     cell->styles = std::move(styles);
     cell->settings = settings;
-    if (!settings.alpha)
-        if (auto* cs = cell->scene()) cs->setOpaque();
+    if (auto* cs = cell->scene()) {
+        cs->setFormat(formatOf(settings), settings.extendedRange);
+        if (!settings.alpha) cs->setOpaque();
+    }
 
     ObjectBuilder b(g_canvas2DContextClass.make(cell, canvas2dCellDtor, ev::Finalize::Deferred));
     b.set("canvas", canvasRoot.get());

@@ -672,6 +672,7 @@ void installRealmHostGlobals(engine::Engine& engine, Compartment& c) {
     // ClipboardItem + navigator.clipboard.write/read (js/clipboard.js): over
     // the navigator above and brokit's Blob.
     installClipboardModule();
+    installKeyboardModule();
     // The File System web APIs and navigator.storage (js/file_system.js): over
     // the navigator above and brokit's File, WritableStream and structuredClone.
     installFileSystemModule(/*worker=*/false);

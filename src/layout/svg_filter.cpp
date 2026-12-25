@@ -3,6 +3,7 @@
 // (render/filter_chain.h, BuildSvgFilterGraph).
 
 #include "layout/svg_paint_internal.h"
+#include "layout/draw_traversal_internal.h"   // parseCSSFilter
 #include "layout/svg_common.h"
 #include "layout/svg_image.h"
 #include "dom/element.h"
@@ -12,6 +13,7 @@
 
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -27,12 +29,13 @@ using Kind = render::SvgFilterPrimitive::Kind;
 
 namespace {
 
-// An attribute, then the computed style (filter properties such as
-// flood-color are presentation attributes the cascade may carry).
+// A filter property (flood-color and so on) by the cascade, which knows its
+// presentation attribute; by the attribute where nothing was cascaded.
 std::string propOf(const dom::Element* el, const char* name, const char* fallback) {
+    const std::string styled = styleOr(el, name, "");
+    if (!styled.empty()) return styled;
     const std::string& a = attrOf(el, name);
-    if (!a.empty()) return a;
-    return styleOr(el, name, fallback);
+    return a.empty() ? fallback : a;
 }
 
 float numAttr(const dom::Element* el, const char* name, float def) {
@@ -89,27 +92,40 @@ bromath::Color colorProp(const dom::Element* el, const char* colorName, const ch
     return c;
 }
 
+constexpr int kMaxSide = 1024;   // of the pixels an <feImage> becomes
+
 bool packRgbaToFloats(const uint8_t* rgba, int w, int h,
                       SvgFilterPrimitive& p, std::vector<float>& data,
                       float dstX, float dstY, float dstW, float dstH) {
     if (!rgba || w <= 0 || h <= 0 || dstW <= 0 || dstH <= 0) return false;
-    constexpr int kMaxDim = 512;
     int outW = w, outH = h;
     std::vector<uint8_t> resampled;
     const uint8_t* src = rgba;
-    if (w > kMaxDim || h > kMaxDim) {
-        const float s = std::min(static_cast<float>(kMaxDim) / static_cast<float>(w),
-                                 static_cast<float>(kMaxDim) / static_cast<float>(h));
+    if (w > kMaxSide || h > kMaxSide) {
+        const float s = std::min(static_cast<float>(kMaxSide) / static_cast<float>(w),
+                                 static_cast<float>(kMaxSide) / static_cast<float>(h));
         outW = std::max(1, static_cast<int>(std::lround(w * s)));
         outH = std::max(1, static_cast<int>(std::lround(h * s)));
         resampled.resize(static_cast<size_t>(outW) * static_cast<size_t>(outH) * 4);
+        // Each pixel is the mean of those it stands for.
         for (int y = 0; y < outH; ++y) {
-            const int sy = std::clamp(static_cast<int>(y * h / outH), 0, h - 1);
+            const int y0 = static_cast<int>(int64_t(y) * h / outH);
+            const int y1 = std::max(y0 + 1, static_cast<int>(int64_t(y + 1) * h / outH));
             for (int x = 0; x < outW; ++x) {
-                const int sx = std::clamp(static_cast<int>(x * w / outW), 0, w - 1);
-                const uint8_t* sp = rgba + (static_cast<size_t>(sy) * w + sx) * 4;
+                const int x0 = static_cast<int>(int64_t(x) * w / outW);
+                const int x1 = std::max(x0 + 1, static_cast<int>(int64_t(x + 1) * w / outW));
+                uint64_t sum[4] = {0, 0, 0, 0};
+                for (int v = y0; v < y1; ++v) {
+                    const uint8_t* sp = rgba + (static_cast<size_t>(v) * w + x0) * 4;
+                    for (int u = x0; u < x1; ++u, sp += 4) {
+                        for (int k = 0; k < 3; ++k) sum[k] += uint64_t(sp[k]) * sp[3];
+                        sum[3] += sp[3];
+                    }
+                }
                 uint8_t* dp = resampled.data() + (static_cast<size_t>(y) * outW + x) * 4;
-                dp[0] = sp[0]; dp[1] = sp[1]; dp[2] = sp[2]; dp[3] = sp[3];
+                const uint64_t count = uint64_t(x1 - x0) * uint64_t(y1 - y0);
+                for (int k = 0; k < 3; ++k) dp[k] = sum[3] ? static_cast<uint8_t>((sum[k] + sum[3] / 2) / sum[3]) : 0;
+                dp[3] = static_cast<uint8_t>((sum[3] + count / 2) / count);
             }
         }
         src = resampled.data();
@@ -148,13 +164,9 @@ static bool buildReferenced(const SvgPaintCtx& ctx, const std::string& id, const
     // or user-space lengths.
     const bool obb = attrOf(filter, "filterUnits") != "userSpaceOnUse";
     auto regionLen = [&](const char* n, const char* def, float bbStart, float bbSize, float vp) {
-        std::string v = attrOf(filter, n);
-        if (v.empty()) v = def;
-        char* end = nullptr;
-        float f = std::strtof(v.c_str(), &end);
-        const bool pct = end && *end == '%';
-        if (obb) return bbStart + (pct ? f / 100.0f : f) * bbSize;
-        return pct ? f / 100.0f * vp : f;
+        const float ref = obb ? 1.0f : vp;
+        const float f = lengthOf(attrOf(filter, n), filter, ref, lengthOf(def, filter, ref));
+        return obb ? bbStart + f * bbSize : f;
     };
     const float rx = regionLen("x", "-10%", bbox.left, bbox.width(), ctx.vpW);
     const float ry = regionLen("y", "-10%", bbox.top, bbox.height(), ctx.vpH);
@@ -200,21 +212,16 @@ static bool buildReferenced(const SvgPaintCtx& ctx, const std::string& id, const
         SvgFilterPrimitive p;
         p.in = inputOf(fe, "in");
         p.in2 = inputOf(fe, "in2");
-        std::string space = attrOf(fe, "color-interpolation-filters");
-        if (space.empty() || space == "auto" || space == "inherit") space = filterSpace;
-        p.linearRGB = lower(space) != "srgb";
+        p.linearRGB = lower(propOf(fe, "color-interpolation-filters", filterSpace.c_str())) != "srgb";
 
         // Subregion: the filter region, narrowed by any x/y/width/height.
         float sx = region.left, sy = region.top, sw = region.width(), sh = region.height();
         auto sub = [&](const char* n, float& out, float bbStart, float bbSize, float vp, bool isSize) {
             const std::string& v = attrOf(fe, n);
             if (v.empty()) return;
-            char* end = nullptr;
-            float f = std::strtof(v.c_str(), &end);
-            if (end == v.c_str() || !std::isfinite(f)) return;
-            const bool pct = *end == '%';
-            if (primObb) out = (isSize ? 0.0f : bbStart) + (pct ? f / 100.0f : f) * bbSize;
-            else out = pct ? f / 100.0f * vp : f;
+            const float f = lengthOf(v, fe, primObb ? 1.0f : vp, std::nanf(""));
+            if (std::isnan(f)) return;
+            out = primObb ? (isSize ? 0.0f : bbStart) + f * bbSize : f;
         };
         sub("x", sx, bbox.left, bbox.width(), ctx.vpW, false);
         sub("y", sy, bbox.top, bbox.height(), ctx.vpH, false);
@@ -256,6 +263,10 @@ static bool buildReferenced(const SvgPaintCtx& ctx, const std::string& id, const
                                         : SvgFilterPrimitive::Over;
             p.p[0] = numAttr(fe, "k1", 0); p.p[1] = numAttr(fe, "k2", 0);
             p.p[2] = numAttr(fe, "k3", 0); p.p[3] = numAttr(fe, "k4", 0);
+            if (op == "lighter") {   // the two added
+                p.mode = SvgFilterPrimitive::Arithmetic;
+                p.p[0] = 0; p.p[1] = 1; p.p[2] = 1; p.p[3] = 0;
+            }
         } else if (tag == "feflood") {
             p.kind = Kind::Flood;
             p.color = colorProp(fe, "flood-color", "flood-opacity", "black");
@@ -303,6 +314,7 @@ static bool buildReferenced(const SvgPaintCtx& ctx, const std::string& id, const
             p.mode = attrOf(fe, "operator") == "dilate" ? 1 : 0;
             float a, b;
             numPair(fe, "radius", 0, a, b);
+            if (a < 0 || b < 0) a = b = 0;   // no effect
             p.p[0] = plx(a); p.p[1] = ply(b);
         } else if (tag == "feturbulence") {
             p.kind = Kind::Turbulence;
@@ -351,6 +363,7 @@ static bool buildReferenced(const SvgPaintCtx& ctx, const std::string& id, const
             p.p[1] = numAttr(fe, spec ? "specularConstant" : "diffuseConstant", 1);
             p.p[2] = numAttr(fe, "specularExponent", 1);
             p.color = colorProp(fe, "lighting-color", nullptr, "white");
+            bool lit = false;
             for (const dom::Element* l : fe->children()) {
                 const std::string lt = lower(l->tagName());
                 if (lt == "fedistantlight") {
@@ -359,16 +372,26 @@ static bool buildReferenced(const SvgPaintCtx& ctx, const std::string& id, const
                     p.light[1] = numAttr(l, "elevation", 0);
                 } else if (lt == "fepointlight" || lt == "fespotlight") {
                     p.lightKind = lt == "fepointlight" ? 1 : 2;
-                    p.light[0] = numAttr(l, "x", 0); p.light[1] = numAttr(l, "y", 0);
-                    p.light[2] = numAttr(l, "z", 0);
-                    p.light[3] = numAttr(l, "pointsAtX", 0); p.light[4] = numAttr(l, "pointsAtY", 0);
-                    p.light[5] = numAttr(l, "pointsAtZ", 0);
+                    const char* names[6] = {"x", "y", "z", "pointsAtX", "pointsAtY", "pointsAtZ"};
+                    const float deep = std::hypot(bbox.width(), bbox.height()) * 0.70710678f;
+                    for (int k = 0; k < 6; ++k) {
+                        const float v = numAttr(l, names[k], 0);
+                        p.light[k] = !primObb     ? v
+                                     : k % 3 == 0 ? bbox.left + v * bbox.width()
+                                     : k % 3 == 1 ? bbox.top + v * bbox.height()
+                                                  : v * deep;
+                    }
                     p.light[6] = numAttr(l, "specularExponent", 1);
                     p.light[7] = numAttr(l, "limitingConeAngle", 0);
                 } else {
                     continue;
                 }
+                lit = true;
                 break;
+            }
+            if (!lit) {   // without a light, transparent black
+                p.kind = Kind::Flood;
+                p.color = bromath::Color{0, 0, 0, 0};
             }
         } else if (tag == "feimage") {
             p.kind = Kind::Flood;
@@ -376,51 +399,56 @@ static bool buildReferenced(const SvgPaintCtx& ctx, const std::string& id, const
             const dom::Element* target = hrefTarget(fe, ctx.root);
             const bool validBox = std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.w) &&
                                   std::isfinite(p.h) && p.w > 0 && p.h > 0;
-            if (target && ctx.depth < SvgPaintCtx::kMaxDepth && ctx.visited < SvgPaintCtx::kMaxVisits && validBox) {
-                const int rw = static_cast<int>(std::clamp(std::ceil(p.w), 1.0f, 512.0f));
-                const int rh = static_cast<int>(std::clamp(std::ceil(p.h), 1.0f, 512.0f));
+            // The part of the subregion that shows, as pixels: `draw` has its
+            // origin at the subregion's corner.
+            auto drawn = [&](auto&& draw) {
+                const gfx::Rect seen = gfx::Rect::xywh(p.x, p.y, p.w, p.h).intersect(region);
+                if (seen.empty()) return;
+                const auto side = [](float length, float scale) {
+                    return static_cast<int>(std::clamp(std::ceil(length * scale * 2.0f - 0.01f), 1.0f, static_cast<float>(kMaxSide)));
+                };
+                const int pw = side(seen.width(), std::hypot(ctx.ctm.a, ctx.ctm.b));
+                const int ph = side(seen.height(), std::hypot(ctx.ctm.c, ctx.ctm.d));
                 render::RasterRenderer rr;
-                rr.beginFrame(rw, rh);
+                if (ctx.r) rr.setFontFaces(ctx.r->fontFaces());
+                rr.beginFrame(pw, ph);
                 rr.clear(bromath::Color{0, 0, 0, 0});
-                rr.scale(static_cast<float>(rw) / p.w, static_cast<float>(rh) / p.h);
-                if (attrOf(fe, "x").empty() && attrOf(fe, "y").empty())
-                    rr.translate(-p.x, -p.y);
-                if (primObb)
-                    rr.scale(bbox.width(), bbox.height());
-                SvgPaintCtx subCtx = ctx;
-                subCtx.r = &rr;
-                subCtx.depth = ctx.depth + 1;
-                const std::string ttag = lower(target->tagName());
-                if (ttag == "symbol") {
-                    const std::string& vb = attrOf(target, "viewBox");
-                    if (!vb.empty()) {
-                        gfx::Matrix vm = viewportMatrix(p.w, p.h, vb, attrOf(target, "preserveAspectRatio"));
-                        rr.concat(vm.a, vm.b, vm.c,
-                                  vm.d, vm.e, vm.f);
-                    }
-                    for (const dom::Element* c : target->children()) svgPaintNode(subCtx, c);
-                } else {
-                    svgPaintNode(subCtx, target);
-                }
+                rr.scale(static_cast<float>(pw) / seen.width(), static_cast<float>(ph) / seen.height());
+                rr.translate(p.x - seen.left, p.y - seen.top);
+                draw(rr);
                 rr.endFrame();
                 std::vector<uint8_t> px = rr.capturePixels();
+                if (px.size() != size_t(pw) * size_t(ph) * 4) return;
                 gfx::unpremultiply(px.data(), px.data(), px.size() / 4);
-                if (!px.empty()) packRgbaToFloats(px.data(), rw, rh, p, data, p.x, p.y, p.w, p.h);
+                packRgbaToFloats(px.data(), pw, ph, p, data, seen.left, seen.top, seen.width(), seen.height());
+            };
+            if (target && ctx.depth < SvgPaintCtx::kMaxDepth && ctx.visited < SvgPaintCtx::kMaxVisits && validBox) {
+                // As a <use> of it at the subregion's corner.
+                drawn([&](render::RasterRenderer& rr) {
+                    if (primObb) rr.scale(bbox.width(), bbox.height());
+                    SvgPaintCtx subCtx = ctx;
+                    subCtx.r = &rr;
+                    subCtx.depth = ctx.depth + 1;
+                    if (lower(target->tagName()) == "symbol") {
+                        const std::string& vb = attrOf(target, "viewBox");
+                        if (!vb.empty()) {
+                            const gfx::Matrix vm = viewportMatrix(p.w, p.h, vb, attrOf(target, "preserveAspectRatio"));
+                            rr.concat(vm.a, vm.b, vm.c, vm.d, vm.e, vm.f);
+                        }
+                        for (const dom::Element* c : target->children()) svgPaintNode(subCtx, c);
+                    } else {
+                        svgPaintNode(subCtx, target);
+                    }
+                });
             } else if (!target && ctx.images && *ctx.images && validBox) {
                 const std::string& href = hrefOf(fe);
                 std::shared_ptr<const render::DecodedImage> img = href.empty() ? nullptr : (*ctx.images)(href);
                 if (img) {
-                    if (img->isSvg && img->rgba.empty()) {
-                        const int rw = static_cast<int>(std::clamp(std::ceil(p.w), 1.0f, 512.0f));
-                        const int rh = static_cast<int>(std::clamp(std::ceil(p.h), 1.0f, 512.0f));
-                        render::RasterRenderer rr;
-                        rr.beginFrame(rw, rh);
-                        rr.clear(bromath::Color{0, 0, 0, 0});
-                        paintSvgImage(&rr, *img, 0, 0, static_cast<float>(rw), static_cast<float>(rh));
-                        rr.endFrame();
-                        std::vector<uint8_t> px = rr.capturePixels();
-                        gfx::unpremultiply(px.data(), px.data(), px.size() / 4);
-                        if (!px.empty()) packRgbaToFloats(px.data(), rw, rh, p, data, p.x, p.y, p.w, p.h);
+                    if (img->isSvg) {
+                        drawn([&](render::RasterRenderer& rr) {
+                            if (paintSvgImageFitted(&rr, *img, 0, 0, p.w, p.h, attrOf(fe, "preserveAspectRatio")))
+                                noteReadOutside();   // it moves
+                        });
                     } else if (!img->rgba.empty() && img->width > 0 && img->height > 0) {
                         char vb[96];
                         std::snprintf(vb, sizeof vb, "0 0 %d %d", img->width, img->height);
@@ -443,10 +471,104 @@ static bool buildReferenced(const SvgPaintCtx& ctx, const std::string& id, const
     return true;
 }
 
-bool buildSvgFilter(const SvgPaintCtx& ctx, const dom::Element* el, const gfx::Rect& bbox,
-                    std::vector<SvgFilterPrimitive>& prims, std::vector<float>& data,
-                    gfx::Rect& region) {
-    return buildReferenced(ctx, urlRef(styleOr(el, "filter", "none")), bbox, prims, data, region);
+namespace {
+
+// The parts of a `filter` value: each function with its arguments, whatever
+// parentheses and quotes are in them.
+std::vector<std::string> filterParts(const std::string& v) {
+    std::vector<std::string> out;
+    size_t start = std::string::npos;
+    int depth = 0;
+    char quote = 0;
+    for (size_t i = 0; i < v.size(); ++i) {
+        const char c = v[i];
+        if (quote) {
+            if (c == '\\') ++i;
+            else if (c == quote) quote = 0;
+            continue;
+        }
+        if (start == std::string::npos) {
+            if (std::isspace(static_cast<unsigned char>(c))) continue;
+            start = i;
+        }
+        if (c == '"' || c == '\'') quote = c;
+        else if (c == '(') ++depth;
+        else if (c == ')' && --depth <= 0) {
+            out.push_back(v.substr(start, i + 1 - start));
+            start = std::string::npos;
+            depth = 0;
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+int pushFilterLayers(const SvgPaintCtx& ctx, const std::string& filter, const gfx::Rect& box, const gfx::Rect& painted,
+                     const bromath::Color& currentColor, const CssLengthContext& lengths) {
+    struct Step {
+        std::vector<render::CssFilterParams> functions;   // or
+        std::vector<SvgFilterPrimitive> prims;
+        std::vector<float> data;
+        gfx::Rect area;
+        bool graph = false;
+    };
+    std::vector<Step> steps;
+    gfx::Rect covered = painted;   // by what goes into the next step
+    std::string run;
+    auto endRun = [&] {
+        if (run.empty()) return;
+        Step s;
+        s.functions = parseCSSFilter(run, currentColor, lengths);
+        s.area = covered;
+        run.clear();
+        if (!s.functions.empty()) steps.push_back(std::move(s));
+    };
+    for (const std::string& part : filterParts(filter)) {
+        if (lower(std::string_view(part).substr(0, 4)) != "url(") {
+            run += part;
+            run += ' ';
+            continue;
+        }
+        Step s;
+        s.graph = true;
+        if (!buildReferenced(ctx, urlRef("url(" + part.substr(4)), box, s.prims, s.data, s.area)) continue;
+        endRun();
+        covered = s.area;
+        steps.push_back(std::move(s));
+    }
+    endRun();
+
+    for (auto s = steps.rbegin(); s != steps.rend(); ++s) {
+        const gfx::Rect& a = s->area;
+        if (!s->graph) ctx.r->saveLayerWithFilter(s->functions, a.left, a.top, a.width(), a.height());
+        else if (a.empty()) ctx.r->saveLayerAlpha(0);   // no region: nothing is left
+        else ctx.r->saveLayerWithSvgFilter(s->prims, s->data, a.left, a.top, a.width(), a.height());
+    }
+    return static_cast<int>(steps.size());
+}
+
+int pushFilterLayers(render::Renderer* r, const dom::Element* el, const std::string& filter, const gfx::Rect& box,
+                     const bromath::Color& currentColor, const CssLengthContext& lengths,
+                     const SvgImageResolver& images) {
+    SvgPaintCtx ctx;
+    ctx.r = r;
+    ctx.root = el;
+    ctx.images = &images;
+    ctx.vpW = lengths.viewportW;
+    ctx.vpH = lengths.viewportH;
+    // (functions reach past the box, as what overflows it does)
+    constexpr float kSpill = 50.0f;
+    r->save();
+    r->translate(box.left, box.top);
+    const gfx::Rect own = gfx::Rect::xywh(0, 0, box.width(), box.height());
+    const int layers = pushFilterLayers(ctx, filter, own, own.outset(kSpill, kSpill), currentColor, lengths);
+    if (layers == 0) {
+        r->restore();
+        return 0;
+    }
+    r->translate(-box.left, -box.top);
+    return layers + 1;
 }
 
 gfx::FilterRef svgFilterById(const dom::Element* from, const std::string& id, float width, float height,

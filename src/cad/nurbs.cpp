@@ -197,9 +197,9 @@ NurbsCurve NurbsCurve::through(const std::vector<V3>& pts, const std::vector<dou
     return c;
 }
 
-V3 NurbsSurface::at(double u, double v, V3* su, V3* sv) const {
-    u = std::clamp(u, u0(), u1());
-    v = std::clamp(v, v0(), v1());
+V3 NurbsSurface::at(double u, double v, V3* su, V3* sv) const { return beyond(std::clamp(u, u0(), u1()), std::clamp(v, v0(), v1()), su, sv); }
+
+V3 NurbsSurface::beyond(double u, double v, V3* su, V3* sv) const {
     double nu_[kMaxDegree + 1], dn[kMaxDegree + 1], nv_[kMaxDegree + 1], dm[kMaxDegree + 1];
     const size_t s = spanOf(ku, du, nu, u), t = spanOf(kv, dv, nv, v);
     basis(ku, du, s, u, nu_, dn);
@@ -243,52 +243,123 @@ void NurbsSurface::prepare() {
     }
     roundU_ = closedU();
     roundV_ = closedV();
+    reach_.assign(sv_ + 1, 0);
+    for (size_t j = 0; j <= sv_; ++j) {
+        const V3* row = &seeds_[j * (su_ + 1)];
+        double across = 0, along = 0;
+        for (size_t i = 0; i <= su_; ++i) {
+            if (i < su_) across = std::max(across, len(row[i + 1] - row[i]));
+            if (j > 0) along = std::max(along, len(row[i] - row[i - (su_ + 1)]));
+            if (j < sv_) along = std::max(along, len(row[i + (su_ + 1)] - row[i]));
+        }
+        reach_[j] = 0.55 * (across + along);
+    }
 }
 
-V2 NurbsSurface::nearest(V3 p) const {
-    double best = kInf, u = u0(), v = v0();
-    const auto look = [&](size_t j) {
-        const V3* row = &seeds_[j * (su_ + 1)];
-        for (size_t i = 0; i <= su_; ++i) {
-            const double d = len(row[i] - p);
-            if (d >= best) continue;
-            best = d;
-            u = u0() + (u1() - u0()) * static_cast<double>(i) / static_cast<double>(su_);
-            v = v0() + (v1() - v0()) * static_cast<double>(j) / static_cast<double>(sv_);
-        }
+V2 NurbsSurface::nearest(V3 p) const { return nearest(p, nullptr); }
+
+V2 NurbsSurface::nearest(V3 p, const V3* way) const {
+    struct Start {
+        double d;
+        size_t i, j;
     };
-    // Row by row, those left out whose ball is further away than what is found.
+    std::array<Start, 8> starts{};
+    size_t n = 0;
+    double best = kInf;
+    std::array<double, 65> buffer[3];
+    // How far the seeds of a row are, or nothing for a row that is out of the question.
+    const auto look = [&](size_t j, std::array<double, 65>& to) -> const double* {
+        if (len(balls_[j].o - p) - balls_[j].r > best + reach_[j]) return nullptr;
+        const V3* row = &seeds_[j * (su_ + 1)];
+        for (size_t i = 0; i <= su_; ++i) best = std::min(best, to[i] = len(row[i] - p));
+        return to.data();
+    };
     size_t first = 0;
     double least = kInf;
     for (size_t j = 0; j <= sv_; ++j) {
         const double d = std::abs(len(balls_[j].o - p) - balls_[j].r);
         if (d < least) least = d, first = j;
     }
-    look(first);
-    for (size_t j = 0; j <= sv_; ++j)
-        if (j != first && len(balls_[j].o - p) - balls_[j].r < best) look(j);
-    return nearest(p, {u, v});
+    look(first, buffer[0]);
+    // The seeds that are nearer than those beside them. Where a surface passes by
+    // several times each pass has one, and the nearest seed need not be on the
+    // nearest pass.
+    const double *before = nullptr, *now = look(0, buffer[0]);
+    for (size_t j = 0; j <= sv_; ++j) {
+        const double* next = j < sv_ ? look(j + 1, buffer[(j + 1) % 3]) : nullptr;
+        for (size_t i = 0; now && i <= su_; ++i) {
+            const double d = now[i];
+            if (d > best + reach_[j] || (i > 0 && now[i - 1] <= d) || (i < su_ && now[i + 1] < d) || (before && before[i] <= d) || (next && next[i] < d)) continue;
+            if (n < starts.size()) {
+                starts[n++] = {d, i, j};
+                continue;
+            }
+            Start& worst = *std::max_element(starts.begin(), starts.end(), [](const Start& a, const Start& b) { return a.d < b.d; });
+            if (d < worst.d) worst = {d, i, j};
+        }
+        before = now;
+        now = next;
+    }
+    if (n == 0) return nearest(p, V2{u0(), v0()});
+    std::sort(starts.begin(), starts.begin() + static_cast<std::ptrdiff_t>(n), [](const Start& a, const Start& b) { return a.d < b.d; });
+    const auto from = [&](const Start& s) {
+        return V2{u0() + (u1() - u0()) * static_cast<double>(s.i) / static_cast<double>(su_), v0() + (v1() - v0()) * static_cast<double>(s.j) / static_cast<double>(sv_)};
+    };
+    if (n == 1) return nearest(p, from(starts[0]));
+    V2 any{}, facing{};
+    double toAny = kInf, toFacing = kInf;
+    for (size_t k = 0; k < n; ++k) {
+        if (starts[k].d - reach_[starts[k].j] > (way ? toFacing : toAny)) continue;
+        const V2 q = nearest(p, from(starts[k]));
+        V3 a, b;
+        const double d = len(at(q.x, q.y, &a, &b) - p);
+        if (d < toAny - 1e-13) toAny = d, any = q;
+        if (way && d < toFacing - 1e-13 && dot(cross(a, b), *way) > 0) toFacing = d, facing = q;
+    }
+    return toFacing < kInf ? facing : any;
 }
 
 V2 NurbsSurface::nearest(V3 p, V2 from) const {
     double u = from.x, v = from.y;
     const bool cu = roundU_, cv = roundV_;
-    for (int k = 0; k < 40; ++k) {
+    const auto put = [](double t, double lo, double hi, bool round) {
+        if (!round) return std::clamp(t, lo, hi);
+        if (t < lo) return std::max(lo, t + hi - lo);
+        return t > hi ? std::min(hi, t - hi + lo) : t;
+    };
+    const auto leaves = [](double t, double by, double lo, double hi, bool round) { return !round && ((t <= lo && by < 0) || (t >= hi && by > 0)); };
+    double x = 0, y = 0, ub = u, vb = v, last = kInf, share = 1;
+    for (int k = 0; k < 60; ++k) {
         V3 a, b;
         const V3 e = at(u, v, &a, &b) - p;
+        const double dd = dot(e, e);
+        // A step that led further away is taken back, and half of it tried.
+        if (dd > last * (1 + 1e-12) + 1e-26) {
+            share *= 0.5;
+            if (share < 1e-3) {
+                u = ub, v = vb;
+                break;
+            }
+            u = put(ub + x * share, u0(), u1(), cu);
+            v = put(vb + y * share, v0(), v1(), cv);
+            continue;
+        }
+        last = dd, ub = u, vb = v, share = 1;
         const double aa = dot(a, a), ab = dot(a, b), bb = dot(b, b), ea = dot(e, a), eb = dot(e, b);
         const double det = aa * bb - ab * ab;
-        double x = 0, y = 0;
+        x = 0, y = 0;
         if (det > 1e-14 * (aa * bb + 1e-300)) x = -(ea * bb - eb * ab) / det, y = -(eb * aa - ea * ab) / det;
         else if (aa > bb) x = aa > 0 ? -ea / aa : 0;
         else y = bb > 0 ? -eb / bb : 0;
-        double un = u + x, vn = v + y;
-        const auto wrap = [](double t, double lo, double hi) {
-            if (t < lo) return std::max(lo, t + hi - lo);
-            return t > hi ? std::min(hi, t - hi + lo) : t;
-        };
-        un = cu ? wrap(un, u0(), u1()) : std::clamp(un, u0(), u1());
-        vn = cv ? wrap(vn, v0(), v1()) : std::clamp(vn, v0(), v1());
+        // At a border that the step would cross, only along it.
+        if (leaves(v, y, v0(), v1(), cv)) {
+            y = 0, x = aa > 0 ? -ea / aa : 0;
+            if (leaves(u, x, u0(), u1(), cu)) x = 0;
+        } else if (leaves(u, x, u0(), u1(), cu)) {
+            x = 0, y = bb > 0 ? -eb / bb : 0;
+            if (leaves(v, y, v0(), v1(), cv)) y = 0;
+        }
+        const double un = put(u + x, u0(), u1(), cu), vn = put(v + y, v0(), v1(), cv);
         const double moved = std::abs(un - u) / (u1() - u0()) + std::abs(vn - v) / (v1() - v0());
         u = un;
         v = vn;
@@ -317,6 +388,81 @@ void NurbsSurface::reverseU() {
     const double s = ku.front() + ku.back();
     std::reverse(ku.begin(), ku.end());
     for (double& k : ku) k = s - k;
+}
+
+NurbsSurface NurbsSurface::offset(double by, double good) const {
+    // What lies beside it moves as well, and may meet it past its border.
+    try {
+        return laid(by, good, true);
+    } catch (const std::runtime_error&) {
+        return laid(by, good, false);
+    }
+}
+
+NurbsSurface NurbsSurface::laid(double by, double good, bool longer) const {
+    // How far each parameter goes on past its ends: three times the distance.
+    double pu[2] = {0, 0}, pv[2] = {0, 0};
+    for (int end = 0; longer && end < 2; ++end) {
+        double fu = kInf, fv = kInf;
+        for (int i = 0; i <= 8; ++i) {
+            V3 a, b;
+            at(end ? u1() : u0(), v0() + (v1() - v0()) * i / 8, &a, nullptr);
+            at(u0() + (u1() - u0()) * i / 8, end ? v1() : v0(), nullptr, &b);
+            fu = std::min(fu, len(a));
+            fv = std::min(fv, len(b));
+        }
+        if (!closedU() && fu > 0) pu[end] = std::min(3 * std::abs(by) / fu, 0.3 * (u1() - u0()));
+        if (!closedV() && fv > 0) pv[end] = std::min(3 * std::abs(by) / fv, 0.3 * (v1() - v0()));
+    }
+    // Each stretch between two knots in as many parts, and six or more in all.
+    const auto places = [](const std::vector<double>& k, double from, double to, const double* past, size_t parts) {
+        const double lo = from - past[0], hi = to + past[1];
+        std::vector<double> ends{lo};
+        for (const double t : k)
+            if (t > ends.back() + 1e-9 * (hi - lo) && t < hi - 1e-9 * (hi - lo)) ends.push_back(t);
+        ends.push_back(hi);
+        const size_t spans = ends.size() - 1, each = parts * std::max<size_t>(1, (6 + spans - 1) / spans);
+        std::vector<double> r;
+        for (size_t i = 0; i < spans; ++i)
+            for (size_t j = 0; j < each; ++j) r.push_back(ends[i] + (ends[i + 1] - ends[i]) * static_cast<double>(j) / static_cast<double>(each));
+        r.push_back(hi);
+        return r;
+    };
+    const auto normalAt = [&](double u, double v, V3& p) {
+        V3 a, b;
+        p = beyond(u, v, &a, &b);
+        const V3 n = cross(a, b);
+        if (!(len(n) > 1e-12 * (dot(a, a) + dot(b, b)))) fail("a spline face that is drawn together in a point has no offset");
+        return norm(n);
+    };
+    NurbsSurface s;
+    for (size_t parts = 1;; parts *= 2) {
+        const std::vector<double> us = places(ku, u0(), u1(), pu, parts), vs = places(kv, v0(), v1(), pv, parts);
+        if (us.size() > 700 || vs.size() > 700) break;
+        std::vector<V3> grid;
+        V3 p;
+        for (const double u : us)
+            for (const double v : vs) {
+                const V3 n = normalAt(u, v, p);
+                grid.push_back(p + n * by);
+            }
+        s = through(grid, us.size(), vs.size(), us, vs);
+        s.off = 0;
+        for (size_t i = 0; i + 1 < us.size(); ++i)
+            for (size_t j = 0; j + 1 < vs.size(); ++j) {
+                const double u = (us[i] + us[i + 1]) / 2, v = (vs[j] + vs[j + 1]) / 2;
+                const V3 n = normalAt(u, v, p);
+                V3 a, b;
+                const V3 q = s.at(u, v, &a, &b);
+                if (dot(cross(a, b), n) <= 0) fail("the offset is as much as a spline face is bent");
+                s.off = std::max(s.off, len(q - p - n * by));
+            }
+        if (s.off <= good) {
+            s.off += off;
+            return s;
+        }
+    }
+    fail("a spline face has no smooth offset; shell or offset the part before that face is made");
 }
 
 NurbsSurface NurbsSurface::extruded(const NurbsCurve& c, V3 by) {

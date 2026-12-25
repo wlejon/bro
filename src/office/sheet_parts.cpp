@@ -98,15 +98,18 @@ bool edgeSpace(std::string_view s) {
 }
 
 // The text of an <si> or <is> whose Start was just read: its runs together,
-// without the reading aids (rPh) East Asian text carries.
-bool readItem(XmlReader& x, std::string& out) {
+// without the reading aids (rPh) East Asian text carries. `rich`: it has more than
+// one plain text.
+bool readItem(XmlReader& x, std::string& out, bool& rich) {
     out.clear();
+    rich = false;
     const size_t level = x.depth();
     size_t phonetic = 0;
     bool inText = false;
     for (;;) {
         switch (x.next()) {
             case Event::Start:
+                rich = rich || x.local() != "t";
                 if (x.local() == "rPh" && !phonetic) phonetic = x.depth();
                 inText = x.local() == "t" && !phonetic;
                 break;
@@ -126,6 +129,37 @@ bool readItem(XmlReader& x, std::string& out) {
     }
 }
 
+// Whether XML means the same in another part: no prefix in it but `xml`.
+bool standsAlone(std::string_view s) {
+    bool tag = false;
+    char quote = 0;
+    for (size_t i = 0; i < s.size(); ++i) {
+        const char c = s[i];
+        if (quote) {
+            if (c == quote) quote = 0;
+        } else if (!tag) {
+            tag = c == '<';
+        } else if (c == '"' || c == '\'') {
+            quote = c;
+        } else if (c == '>') {
+            tag = false;
+        } else if (c == '!' || (c == ':' && !(i >= 4 && s[i - 4] == ' ' && s.substr(i - 3, 3) == "xml"))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The book's text for the <si> or <is> of `xml` whose Start was just read.
+bool readText(Book& book, XmlReader& x, std::string_view xml, std::string& text, uint32_t& id) {
+    const size_t from = x.to();
+    bool rich = false;
+    if (!readItem(x, text, rich)) return false;
+    const std::string_view inner = rich ? xml.substr(from, x.from() - from) : std::string_view();
+    id = rich && standsAlone(inner) ? book.internRich(text, inner) : book.intern(text);
+    return true;
+}
+
 struct SharedFormula {
     std::string text;
     uint32_t row = 0, col = 0;
@@ -134,7 +168,7 @@ struct SharedFormula {
 class SheetPart {
 public:
     SheetPart(Book& book, uint32_t s, std::string_view xml, const std::vector<uint32_t>& ids)
-        : book_(book), sheet_(*book.sheets[s]), index_(s), ids_(ids), x_(xml) {}
+        : book_(book), sheet_(*book.sheets[s]), index_(s), ids_(ids), xml_(xml), x_(xml) {}
 
     // Up to the end of <sheetData>. `from` and `to` are around its contents.
     bool read(size_t& from, size_t& to, std::string& err) {
@@ -219,8 +253,9 @@ private:
             return false;
         }
         nextCol = c + 1;
-        uint32_t style = 0;
+        uint32_t style = 0, text = 0, stands = 0;
         readUint(x_.attr("s"), style);
+        readUint(x_.attr("vm"), stands);  // a picture or a record, for a reader that knows it
         const std::string_view type = x_.attr("t");
         const bool dynamic = !x_.attr("cm").empty();  // its formula spills
         value_.clear();
@@ -240,7 +275,7 @@ private:
                         fShared = x_.attr("si");
                         fRef = std::string(x_.attr("ref"));
                     } else if (name == "is") {
-                        if (!readItem(x_, value_)) {
+                        if (!readText(book_, x_, xml_, value_, text)) {
                             err = x_.error();
                             return false;
                         }
@@ -263,11 +298,12 @@ private:
         out.style = style;
         if (inlined) {
             out.kind = CellKind::String;
-            out.str = book_.intern(value_);
+            out.str = text;
         } else if (hasValue && !setValue(out, type)) {
             err = "cell " + cellName(r, c) + " holds '" + value_.substr(0, 40) + "', which is not a value of its type";
             return false;
         }
+        if (out.kind == CellKind::Error) out.str = stands;
         if (formula) setFormula(r, c, std::move(fText), fType, fShared, fRef, dynamic);
         return true;
     }
@@ -348,6 +384,7 @@ private:
     Sheet& sheet_;
     uint32_t index_;
     const std::vector<uint32_t>& ids_;
+    std::string_view xml_;
     XmlReader x_;
     std::string value_;
     uint32_t nextRow_ = 0;
@@ -359,11 +396,12 @@ private:
 bool readSharedStrings(Book& book, std::string_view xml, std::vector<uint32_t>& ids, std::string& err) {
     XmlReader x(xml);
     std::string text;
+    uint32_t id = 0;
     for (;;) {
         const Event e = x.next();
         if (e == Event::Eof) return true;
-        if (e == Event::Start && x.depth() == 2 && x.local() == "si" && readItem(x, text)) {
-            ids.push_back(book.intern(text));
+        if (e == Event::Start && x.depth() == 2 && x.local() == "si" && readText(book, x, xml, text, id)) {
+            ids.push_back(id);
             continue;
         }
         if (e == Event::Error || !x.error().empty()) {
@@ -424,7 +462,10 @@ void SheetWriter::sheetData(uint32_t s, std::string& out) {
             switch (c.kind) {
                 case CellKind::String: out += anchor ? " t=\"str\"" : " t=\"s\""; break;
                 case CellKind::Bool: out += " t=\"b\""; break;
-                case CellKind::Error: out += " t=\"e\""; break;
+                case CellKind::Error:
+                    out += " t=\"e\"";
+                    if (c.str) out += " vm=\"" + std::to_string(c.str) + "\"";
+                    break;
                 default: break;
             }
             out += '>';
@@ -481,6 +522,10 @@ std::string SheetWriter::sharedStrings() const {
         "<sst xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" count=\"" +
         std::to_string(uses_) + "\" uniqueCount=\"" + std::to_string(order_.size()) + "\">";
     for (const uint32_t id : order_) {
+        if (const std::string* inner = book_.rich(id)) {
+            out += "<si>" + *inner + "</si>";
+            continue;
+        }
         const std::string& text = book_.text(id);
         out += edgeSpace(text) ? "<si><t xml:space=\"preserve\">" : "<si><t>";
         appendSheetText(out, text);

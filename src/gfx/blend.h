@@ -53,7 +53,7 @@ inline float separable(Blend mode, float s, float d, float sa, float da) {
         case Blend::Difference: return s + d - 2 * std::min(s * da, d * sa);
         case Blend::Exclusion: return s + d - 2 * s * d;
         case Blend::ColorDodge: {
-            if (d == 0) return s * (1 - da);
+            if (d <= 0) return s * (1 - da);
             const float k = sa - s;
             if (k <= 0) return s + d * (1 - sa);
             return sa * std::min(da, d * sa / k) + s * (1 - da) + d * (1 - sa);
@@ -111,6 +111,19 @@ inline Px blendOf(Blend mode, const Px& s, const Px& d) {
             return {separable(mode, s.r, d.r, s.a, d.a), separable(mode, s.g, d.g, s.a, d.a),
                     separable(mode, s.b, d.b, s.a, d.a), s.a + d.a - s.a * d.a};
     }
+}
+
+/// The same where colours may be outside 0..1 (`wide`): a sum of two is as
+/// bright as it is.
+template <bool wide> inline Px blendIn(Blend mode, const Px& s, const Px& d) {
+    if constexpr (wide) {
+        if (mode == Blend::Plus) {
+            Px p = s + d;
+            p.a = std::min(p.a, 1.0f);
+            return p;
+        }
+    }
+    return blendOf(mode, s, d);
 }
 
 } // namespace bro::gfx

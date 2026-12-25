@@ -63,8 +63,9 @@ struct HostImage {
     bool complete = false;  // the load settled, either way
     bool ok = false;        // ... and it settled as a success
     const uint8_t* rgba() const;  // null without pixels
-    // The pixels to draw (no copy); null without.
-    gfx::ImageRef picture() const;
+    // The pixels to draw (no copy); null without. `deep`: with all the colours
+    // the file has, for a canvas that is not 8 bits of sRGB.
+    gfx::ImageRef picture(bool deep = false) const;
 };
 const HostImage* hostImageOf(Value v);
 

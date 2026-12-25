@@ -302,37 +302,10 @@ bool overflowBelongsToViewport(dom::Element* elem) {
 }
 
 // Parse one corner radius value: "12px" -> (12, 12) or "30% 50%" -> (30%w, 50%h).
-// Also handles a full slashed shorthand like "30% / 50%" which the htmlayout
-// expansion stores verbatim on each corner property (see properties.cpp).
 static void parseCornerRadius(const std::string& val, float boxW, float boxH,
                               float& outX, float& outY) {
     outX = outY = 0;
     if (val.empty()) return;
-    // Split on '/' (slash form: horizontal / vertical lists)
-    auto slash = val.find('/');
-    if (slash != std::string::npos) {
-        // Take first token from each side. The shorthand can have up to 4
-        // values per side; for a single corner we want the first value of
-        // each side. (Per CSS, htmlayout writes the whole shorthand string
-        // onto each corner — picking the first token approximates the
-        // top-left, which is good enough for the common 1/1 case. The
-        // full per-corner mapping is handled by the per-side fallback in
-        // parseRadii below, which calls this function with already-split
-        // single values.)
-        std::string h = val.substr(0, slash);
-        std::string v = val.substr(slash + 1);
-        // Trim leading whitespace + take first whitespace-separated token
-        auto firstToken = [](const std::string& s) {
-            size_t a = 0;
-            while (a < s.size() && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
-            size_t b = a;
-            while (b < s.size() && !std::isspace(static_cast<unsigned char>(s[b]))) ++b;
-            return s.substr(a, b - a);
-        };
-        outX = parseLengthPx(firstToken(h), boxW);
-        outY = parseLengthPx(firstToken(v), boxH);
-        return;
-    }
     // Either "12px" or "h v" (two values, h then v), each perhaps a calc().
     size_t cut = 0;
     for (int depth = 0; cut < val.size(); ++cut) {
@@ -359,67 +332,10 @@ render::Radii getRadii(const htmlayout::css::ComputedStyle& style,
         "border-bottom-right-radius",
         "border-bottom-left-radius",
     };
-    // First, check for the slashed border-radius shorthand stored verbatim on
-    // each corner — htmlayout writes the full "h-list / v-list" string onto
-    // every corner property when the slash form is used. Detect that and
-    // expand into per-corner h and v values.
-    bool slashShorthand = false;
-    std::string slashVal;
-    auto tlIt = style.find("border-top-left-radius");
-    if (tlIt != style.end() && tlIt->second.find('/') != std::string::npos) {
-        // Confirm all four corners share the same value (i.e. slash form, not
-        // user-set individual longhand).
-        slashShorthand = true;
-        slashVal = tlIt->second;
-        for (int i = 1; i < 4; ++i) {
-            auto it = style.find(props[i]);
-            if (it == style.end() || it->second != slashVal) {
-                slashShorthand = false;
-                break;
-            }
-        }
-    }
-
-    auto parseList = [](const std::string& s, std::vector<std::string>& out) {
-        out.clear();
-        size_t i = 0;
-        while (i < s.size()) {
-            while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) ++i;
-            size_t j = i;
-            while (j < s.size() && !std::isspace(static_cast<unsigned char>(s[j]))) ++j;
-            if (j > i) out.push_back(s.substr(i, j - i));
-            i = j;
-        }
-    };
-    auto fillBoxValues = [](std::vector<std::string>& v) {
-        // CSS box shorthand: 1->all, 2->v/h, 3->t,h,b, 4->t,r,b,l. For
-        // border-radius corners (TL,TR,BR,BL): 1->all, 2->TL/BR, TR/BL,
-        // 3->TL, TR/BL, BR, 4->TL,TR,BR,BL.
-        if (v.empty()) v.push_back("0");
-        std::string a = v.size() >= 1 ? v[0] : v[0];
-        std::string b = v.size() >= 2 ? v[1] : a;
-        std::string c = v.size() >= 3 ? v[2] : a;
-        std::string d = v.size() >= 4 ? v[3] : b;
-        v = {a, b, c, d};
-    };
-
-    if (slashShorthand) {
-        auto slashPos = slashVal.find('/');
-        std::vector<std::string> hList, vList;
-        parseList(slashVal.substr(0, slashPos), hList);
-        parseList(slashVal.substr(slashPos + 1), vList);
-        fillBoxValues(hList);
-        fillBoxValues(vList);
-        for (int i = 0; i < 4; ++i) {
-            r.x[i] = parseLengthPx(hList[i], boxW);
-            r.y[i] = parseLengthPx(vList[i], boxH);
-        }
-    } else {
-        for (int i = 0; i < 4; ++i) {
-            auto it = style.find(props[i]);
-            if (it == style.end() || it->second.empty()) continue;
-            parseCornerRadius(it->second, boxW, boxH, r.x[i], r.y[i]);
-        }
+    for (int i = 0; i < 4; ++i) {
+        auto it = style.find(props[i]);
+        if (it == style.end() || it->second.empty()) continue;
+        parseCornerRadius(it->second, boxW, boxH, r.x[i], r.y[i]);
     }
 
     // CSS spec: if sum of two adjacent corners exceeds the side, scale all

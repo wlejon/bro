@@ -36,8 +36,9 @@ template <typename Fn> void eachRow(const IRect& r, int work, Fn&& fn) {
 }
 
 /// `source` through `f`, whose lengths are of the space `space` maps to pixels.
-/// What would draw everywhere draws in `all`.
-Picture runFilter(const Filter& f, const Picture& source, const Matrix& space, const IRect& all);
+/// What would draw everywhere draws in `all`. `format` is the layer's: in a wide
+/// one nothing is rounded to 8 bits, or brought within 0..1 but alpha.
+Picture runFilter(const Filter& f, const Picture& source, const Matrix& space, const IRect& all, PixelFormat format = {});
 
 /// Perlin's noise as SVG's feTurbulence has it.
 class Noise {

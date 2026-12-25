@@ -44,9 +44,9 @@ constexpr std::chrono::microseconds kNextCall{1000}, kWindowHold{4000};
 const std::set<std::string>& emptyDomains() {
     static const std::set<std::string> names = {
         "Animation",       "Audits",     "Autofill",       "BackgroundService", "BluetoothEmulation",
-        "CacheStorage",    "Cast",       "DOMDebugger",    "DOMSnapshot",       "DOMStorage",
+        "Cast",            "DOMDebugger", "DOMSnapshot",
         "Database",        "DeviceAccess", "DeviceOrientation", "EventBreakpoints", "Extensions",
-        "FedCm",           "FileSystem", "HeadlessExperimental", "IndexedDB",   "LayerTree",
+        "FedCm",           "FileSystem", "HeadlessExperimental", "LayerTree",
         "Media",           "Memory",     "PWA",            "PerformanceTimeline", "Preload",
         "Schema",          "Tethering",  "WebAudio",       "WebAuthn",          "WebMCP"};
     return names;
@@ -233,6 +233,7 @@ void Host::registerAll() {
     registerProfileMethods(*this);
     registerAgentMethods(*this);
     registerNetworkMethods(*this);
+    registerStorageMethods(*this);
     registerDialogMethods(*this);
     registerTracingMethods(*this);
     registerPrintMethods(*this);

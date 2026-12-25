@@ -52,8 +52,9 @@ const uint8_t* HostImage::rgba() const {
     return (pixels && !pixels->rgba.empty()) ? pixels->rgba.data() : nullptr;
 }
 
-gfx::ImageRef HostImage::picture() const {
-    return rgba() ? render::pictureOf(pixels) : nullptr;
+gfx::ImageRef HostImage::picture(bool deep) const {
+    if (!rgba()) return nullptr;
+    return deep ? render::deepPictureOf(pixels) : render::pictureOf(pixels);
 }
 
 // The image behind a value, refreshed from its element's load. There is one

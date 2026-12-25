@@ -20,6 +20,7 @@
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_canvas2d.h"
 #include "bronze_host/host_canvas_path2d.h"
+#include "bronze_host/host_canvas_wide.h"
 #include "bronze_host/host_image.h"
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_globals_internal.h"
@@ -31,6 +32,7 @@
 #include "dom/node_handle.h"
 #include "engine/engine.h"
 #include "gfx/paint.h"
+#include "render/image_store.h"
 #include "webgpu/gpu/canvas_context.h"
 #include "util/log.h"
 #include "util/main_loop_wake.h"
@@ -202,10 +204,20 @@ void decorate(ObjectBuilder& b) {
         }
         // What it held is the bitmap's; the state of its context stays.
         canvas::CanvasScene& s = *oc->scene;
+        const gfx::ImageRef deep = deepSnapshot(&s);
         s.save();
         s.resetTransform();
         s.clearRect(0.0f, 0.0f, static_cast<float>(oc->width), static_cast<float>(oc->height));
         s.restore();
+        if (deep) {
+            auto all = std::make_shared<render::DecodedImage>();
+            all->id = gfx::Image::newId();
+            all->width = oc->width;
+            all->height = oc->height;
+            all->rgba = std::move(px);
+            all->deep = std::make_shared<render::DeepPicture>(deep);
+            return wrapHostImageBitmap(std::move(all));
+        }
         return wrapHostImageBitmap(px.data(), oc->width, oc->height);
     });
     b.def("convertToBlob", 0, [](Value self, std::span<const Value> a) -> Value {
@@ -221,7 +233,14 @@ void decorate(ObjectBuilder& b) {
         }
         std::vector<uint8_t> px, bytes;
         std::string made;
-        if (!oc || oc->detached || !pixelsOf(oc, px) || !encodeCanvasPixels(px, oc->width, oc->height, type, quality, bytes, made)) {
+        const auto encoded = [&] {
+            if (oc->has2d && oc->width > 0 && oc->height > 0 && wantsCanvasPng(oc->scene.get(), type)) {
+                made = "image/png";
+                return encodeCanvasPng(*oc->scene, bytes);
+            }
+            return pixelsOf(oc, px) && encodeCanvasPixels(px, oc->width, oc->height, type, quality, bytes, made);
+        };
+        if (!oc || oc->detached || !encoded()) {
             ev::Persistent err(hostMakeDomError(oc && !oc->detached ? "IndexSizeError" : "InvalidStateError",
                                                 "OffscreenCanvas.convertToBlob: it has no pixels"));
             ev::rejectPromise(promise.get(), err.get());

@@ -180,6 +180,7 @@ void Engine::Impl::recheckHover() {
     if (document_) input_.hoverScrollGen = document_->scrollGeneration();
 
     for (auto& hp : windowHosts_->all()) {
+        if (!input_.pointerCaptures.empty()) break;
         if (!hp || hp->pendingClose || !hp->document || !hp->pointerIn || hp->pressedButtons != 0 ||
             hp->controlDragElement.get())
             continue;

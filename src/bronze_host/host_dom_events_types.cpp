@@ -50,8 +50,8 @@ Value makeClipboardFile(const dom::ClipboardItem& it) {
     return r.value;
 }
 
-// The PointerEvent of one report behind the move `m`.
-Value makeCoalescedEvent(const dom::MouseEvent& m, const dom::PointerPoint& p) {
+// The PointerEvent of one report behind the move `m`, or of a point ahead.
+Value makeReportEvent(const dom::MouseEvent& m, const dom::PointerPoint& p) {
     const double dx = p.clientX - m.clientX(), dy = p.clientY - m.clientY();
     const double pressure = p.pressure >= 0.0 ? p.pressure : m.buttons() != 0 ? 0.5 : 0.0;
     ObjectBuilder init;
@@ -86,9 +86,10 @@ Value makeCoalescedEvent(const dom::MouseEvent& m, const dom::PointerPoint& p) {
     return made;
 }
 
-// getCoalescedEvents() of a move that stands for several reports; the class's
-// own answers the event alone.
-void installCoalesced(ObjectBuilder& b, const dom::MouseEvent& m) {
+// getCoalescedEvents() of a move that stands for several reports, and
+// getPredictedEvents() of one whose way on can be told. The class's own answer
+// the event alone, and nothing.
+void installPointerLists(ObjectBuilder& b, const dom::MouseEvent& m) {
     auto copy = std::make_shared<dom::MouseEvent>(m.type());
     copy->setClientX(m.clientX()); copy->setClientY(m.clientY());
     copy->setPageX(m.pageX());     copy->setPageY(m.pageY());
@@ -100,11 +101,20 @@ void installCoalesced(ObjectBuilder& b, const dom::MouseEvent& m) {
     copy->setPointerId(m.pointerId());
     copy->setPointerType(m.pointerType());
     copy->setIsPrimaryPointer(m.isPrimaryPointer());
-    copy->setCoalescedPoints(m.coalescedPoints());
-    b.def("getCoalescedEvents", 0, [copy](Value, std::span<const Value>) -> Value {
-        const std::vector<dom::PointerPoint>& points = copy->coalescedPoints();
-        return hostArrayOf(points.size(), [&](size_t i) { return makeCoalescedEvent(*copy, points[i]); });
-    });
+    // The events are made when first asked for, and are the same ones after; the
+    // array is the caller's own.
+    const auto list = [&](const char* name, const std::vector<dom::PointerPoint>& points) {
+        if (points.empty()) return;
+        auto made = std::make_shared<ev::Persistent>(ev::undefined());
+        b.def(name, 0, [copy, points, made](Value, std::span<const Value>) -> Value {
+            if (!ev::isObject(made->get()))
+                made->set(hostArrayOf(points.size(), [&](size_t i) { return makeReportEvent(*copy, points[i]); }));
+            return hostArrayOf(points.size(),
+                               [&](size_t i) { return ev::getElement(made->get(), static_cast<uint32_t>(i)); });
+        });
+    };
+    list("getCoalescedEvents", m.coalescedPoints());
+    list("getPredictedEvents", m.predictedPoints());
 }
 
 // The MIME type a DataTransfer format names: in lower case, with the legacy
@@ -207,6 +217,10 @@ int legacyKeyCodeFor(const std::string& code, const std::string& key) {
     if (key == "MediaPlayPause") return 179;
     if (key == "NumLock") return 144;
     if (key == "ScrollLock") return 145;
+    // A Latin letter wherever the layout has it (AZERTY's A is KeyQ), else the
+    // key's place.
+    if (key.size() == 1 && std::isalpha(static_cast<unsigned char>(key[0])))
+        return std::toupper(static_cast<unsigned char>(key[0]));
     if (code.size() == 4 && code.rfind("Key", 0) == 0) {
         char c = code[3];
         if (c >= 'A' && c <= 'Z') return c;
@@ -269,7 +283,7 @@ void populateMouseEvent(ObjectBuilder& b, dom::Event& e) {
             b.set("tiltX", ev::fromDouble(m->tiltX()));
             b.set("tiltY", ev::fromDouble(m->tiltY()));
             b.set("twist", ev::fromDouble(m->twist()));
-            if (!m->coalescedPoints().empty()) installCoalesced(b, *m);
+            if (!m->coalescedPoints().empty() || !m->predictedPoints().empty()) installPointerLists(b, *m);
         }
         if (auto* w = dynamic_cast<dom::WheelEvent*>(&e)) {
             b.set("deltaX", ev::fromDouble(w->deltaX()));
@@ -295,6 +309,9 @@ void populateKeyboardEvent(ObjectBuilder& b, dom::Event& e) {
         b.set("keyCode", ev::fromDouble(kc));
         b.set("which", ev::fromDouble(kc));
         b.set("charCode", ev::fromDouble(0.0));
+        // What js/events.js getModifierState() reads.
+        if (k->otherModifiers())
+            b.define("_otherModifiers", ev::fromDouble(k->otherModifiers()), {.writable = false, .enumerable = false});
     }
 }
 

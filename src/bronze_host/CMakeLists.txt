@@ -57,6 +57,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_canvas2d_pixels.cpp
     host_canvas2d_element.cpp
     host_canvas2d_settings.cpp
+    host_canvas_wide.cpp
     host_canvas2d_matrix.cpp
     host_canvas_gradient.cpp
     host_canvas_pattern.cpp
@@ -364,6 +365,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_table_tensor.cpp
     host_table_ecs.cpp
     host_ocr.cpp
+    host_image_encode.cpp
     host_pdf_article.cpp
     host_pdf_edit.cpp
     host_pdf_read.cpp
@@ -478,10 +480,12 @@ set(BRO_BRONZE_HOST_SOURCES
     host_voxeldag.cpp
     host_voxeldag_archetypes.cpp
     ${bro_SOURCE_DIR}/src/cdp/agent_css_js.cpp
+    ${bro_SOURCE_DIR}/src/cdp/agent_css_sheets_js.cpp
     ${bro_SOURCE_DIR}/src/cdp/agent_dom_js.cpp
     ${bro_SOURCE_DIR}/src/cdp/agent_geolocation_js.cpp
     ${bro_SOURCE_DIR}/src/cdp/agent_network_js.cpp
     ${bro_SOURCE_DIR}/src/cdp/agent_runtime_js.cpp
+    ${bro_SOURCE_DIR}/src/cdp/agent_storage_js.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_agent.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_contexts.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_debugger.cpp
@@ -501,7 +505,9 @@ set(BRO_BRONZE_HOST_SOURCES
     ${bro_SOURCE_DIR}/src/cdp/cdp_screencast.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_screenshot.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_server.cpp
+    ${bro_SOURCE_DIR}/src/cdp/cdp_storage.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_target.cpp
+    ${bro_SOURCE_DIR}/src/cdp/cdp_text.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_tracing.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_windows.cpp
 )
@@ -749,6 +755,7 @@ else()
     bro_compile_js(common_events bro_common_events_main)
     bro_compile_js(worker_scope bro_worker_scope_main)
     bro_compile_js(clipboard  bro_clipboard_main)
+    bro_compile_js(keyboard   bro_keyboard_main)
     bro_compile_js(file_system bro_file_system_main)
     bro_compile_js(notification bro_notification_main)
     bro_compile_js(web_locks  bro_web_locks_main)

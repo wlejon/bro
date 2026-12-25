@@ -21,6 +21,7 @@
 #include "engine/system_panels.h"
 #include "engine/window_host.h"
 #include "layout/draw_traversal.h"
+#include "platform/pointer_sample.h"
 #include "platform/screen_grab.h"
 #include "platform/system_info.h"
 #include "platform/window.h"
@@ -116,6 +117,11 @@ public:
     void handleMouseUp(float x, float y, int button);
     void handleMouseMove(float x, float y, float xrel, float yrel);
     void handleMouseMove(float x, float y) { handleMouseMove(x, y, 0.0f, 0.0f); }
+    /// What the mouse or pen reported, ahead of the mouse event it makes: that
+    /// event's pressure and tilt, getCoalescedEvents() and getPredictedEvents().
+    /// pointerSamplesTold() follows the event.
+    void notePointerSamples(const std::vector<platform::PointerSample>& samples);
+    void pointerSamplesTold();
     void handleKeyDown(int keycode, int scancode, int mod, bool repeat);
     void handleKeyUp(int keycode, int scancode, int mod, bool repeat);
     void handleTextInput(const std::string& text);
@@ -245,6 +251,10 @@ public:
         hostDropFile(hostId, std::vector<std::string>{ path }, x, y);
     }
     void hostDropText(uint64_t hostId, const std::string& text, float x, float y);
+    // Touch on that window's document; null when there is no such window.
+    TouchInput* hostTouch(uint64_t hostId);
+    dom::Element* hostHitTest(WindowHost& h, float x, float y);
+    void hostTapAsMouse(WindowHost& h, float x, float y);  // as dispatchTapAsMouse
     const std::string& resolvedCursor(uint64_t hostId) const;
     std::vector<uint8_t> captureWindowHost(uint64_t id, int& outW, int& outH);
     /// What was last put on screen (RGBA8, device px): the main window's

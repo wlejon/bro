@@ -1,5 +1,6 @@
-// Emulation: the viewport, and what media queries are told. Overlay: a box
-// drawn over an element, the inspector's own.
+// Emulation: the viewport, what media queries are told, and the language.
+// Overlay: a box drawn over an element, the inspector's own, and the lines of
+// grids and flex containers.
 
 #include "cdp/cdp_host.h"
 
@@ -9,9 +10,12 @@
 #include "engine/engine.h"
 #include "engine/iframe.h"
 #include "engine/inspector.h"
+#include "engine/locale_prefs.h"
 #include "engine/window_host.h"
 #include "platform/window.h"
 
+#include <algorithm>
+#include <cstddef>
 #include <functional>
 #include <map>
 #include <utility>
@@ -93,6 +97,7 @@ struct Media {
     std::map<std::string, std::string> features;  // prefers-*, forced-colors
 };
 std::map<std::string, Media> g_media;
+bool g_locale = false;  // a client chose the language
 
 void applyTo(Host& h, dom::Document& doc) {
     const bronze_host::Compartment* c = bronze_host::compartmentForDocument(&doc);
@@ -187,6 +192,44 @@ void highlight(Host& h, const CallPtr& c) {
     h.reply(c);
 }
 
+// The containers of `kind` ("grid", "flex") a panel's badges are on for: a
+// list of { nodeId } in `list`.
+void showLayouts(Host& h, const CallPtr& c, const std::string& kind, const char* list) {
+    std::vector<dom::Element*> containers;
+    for (const JsonValue& v : c->param(list).array) {
+        if (!v.get("nodeId").isNumber()) return h.fail(c, kInvalidParams, "Invalid parameters: nodeId is a number");
+        auto one = std::make_shared<Call>();
+        one->conn = c->conn;
+        one->session = c->session;
+        one->text = "{\"params\":{\"nodeId\":" + number(v.get("nodeId").number) + "}}";
+        std::string error;
+        JsonValue message;
+        if (util::parseJson(one->text, message, &error)) one->params = message.get("params");
+        dom::Element* el = h.elementOf(one);
+        if (!el) return h.fail(c, kServerError, "Could not find node with given id");
+        containers.push_back(el);
+    }
+    h.engine().inspector().setLayoutOverlays(kind, containers);
+    h.engine().requestPresent();
+    h.reply(c);
+}
+
+// The language of everything bro formats: one for the whole process, so for
+// every page of it.
+void setLocale(Host& h, const CallPtr& c) {
+    std::string tag = c->str("locale");
+    std::replace(tag.begin(), tag.end(), '_', '-');  // ICU's way of writing one
+    const auto letter = [](char ch) { return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'); };
+    const size_t first = std::min(tag.find('-'), tag.size());
+    bool valid = tag.empty() || (first >= 2 && first <= 3 && std::all_of(tag.begin(), tag.begin() + static_cast<std::ptrdiff_t>(first), letter));
+    for (const char ch : tag) valid = valid && (letter(ch) || ch == '-' || (ch >= '0' && ch <= '9'));
+    if (!valid) return h.fail(c, kServerError, "Invalid locale name");
+    engine::overrideLanguage(tag);
+    h.engine().applyLocale(/*announce=*/true);
+    g_locale = !tag.empty();
+    h.reply(c);
+}
+
 void hideHighlight(Host& h, const CallPtr& c) {
     h.engine().inspector().setHighlight(nullptr);
     h.engine().requestPresent();
@@ -214,6 +257,12 @@ void resetEmulation(Host& h) {
     clearMetrics(h);
     for (WindowPage& w : h.windows()) clearWindowMetrics(h, w);
     h.engine().inspector().setHighlight(nullptr);
+    for (const char* kind : {"grid", "flex"}) h.engine().inspector().setLayoutOverlays(kind, {});
+    if (g_locale) {
+        g_locale = false;
+        engine::overrideLanguage({});
+        h.engine().applyLocale(/*announce=*/true);
+    }
     if (g_media.empty()) return;
     g_media.clear();
     h.engine().applyColorScheme();
@@ -245,7 +294,7 @@ void registerEmulationMethods(Host& h) {
                [](const JsonValue& v) { return v.isString() && v.string == "none"; },
                "bro does not emulate vision deficiencies");
     acceptOnly(h, "Emulation.setTimezoneOverride", "timezoneId", empty, "bro does not override the time zone");
-    acceptOnly(h, "Emulation.setLocaleOverride", "locale", empty, "bro does not override the locale");
+    h.on("Emulation.setLocaleOverride", setLocale);
     // Touch goes in whether or not the page was told of it, focus is what the
     // window has, and there is no other thread to hold a page's scripts on.
     h.accept({"Emulation.setTouchEmulationEnabled", "Emulation.setFocusEmulationEnabled",
@@ -254,6 +303,10 @@ void registerEmulationMethods(Host& h) {
 
     for (const char* name : {"Overlay.enable", "Overlay.disable"}) h.accept({name});
     h.accept({"Overlay.setInspectMode", "Overlay.setShowViewportSizeOnResize", "Overlay.setPausedInDebuggerMessage"});
+    h.on("Overlay.setShowGridOverlays",
+         [](Host& h, const CallPtr& c) { showLayouts(h, c, "grid", "gridNodeHighlightConfigs"); });
+    h.on("Overlay.setShowFlexOverlays",
+         [](Host& h, const CallPtr& c) { showLayouts(h, c, "flex", "flexNodeHighlightConfigs"); });
     h.on("Overlay.highlightNode", highlight);
     h.on("DOM.highlightNode", highlight);
     h.on("Overlay.hideHighlight", hideHighlight);
