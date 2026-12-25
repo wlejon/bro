@@ -15,6 +15,12 @@ const listener = (e) => seen.push('listener:' + e.type + ':' + ctx.state);
 ctx.addEventListener('statechange', listener);
 ctx.onstatechange = (e) => seen.push('handler:' + e.type);
 
+assert(ctx.state === 'suspended', 'a new context is not running yet');
+advanceTime(20);
+assert(ctx.state === 'running' && seen.join() === 'handler:statechange,listener:statechange:running',
+       'it is on the next tick, and says so, got ' + seen.join());
+seen.length = 0;
+
 ctx.suspend();
 assert(ctx.state === 'suspended', 'suspend() suspends');
 assert(seen.length === 0, 'statechange is queued, not fired inside suspend()');
