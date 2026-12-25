@@ -363,8 +363,8 @@
             return edits;
         }
         cellEdits(v, tc) {
-            const was = readCell(tc), edits = [], body = kid(tc, 'a:txBody'), look = [...RUN, ...PARAGRAPH].some((k) => has(v[k]));
-            if ((v.colspan || 1) !== (was.colspan || 1) || (v.rowspan || 1) !== (was.rowspan || 1) || has(v.valign) || !body) return null;
+            const was = readCell(tc), edits = [], body = kid(tc, 'a:txBody'), look = [...RUN, ...PARAGRAPH].some((k) => has(v[k]) && v[k] !== was[k]);
+            if ((v.colspan || 1) !== (was.colspan || 1) || (v.rowspan || 1) !== (was.rowspan || 1) || (has(v.valign) && v.valign !== (was.valign || 'top')) || !body) return null;
             const text = typeof v.text === 'number' ? String(v.text) : v.text;
             if (v.runs || look || (has(text) && typeof text === 'object') || (has(text) ? text : '') !== was.text) edits.push(this.setBody(body, v.runs ? { runs: v.runs } : text, v));
             if (sig(v.fill || undefined) !== sig(was.fill)) {

@@ -383,7 +383,13 @@
     // A row's cells, without those another one spreads over.
     const cellsOf = (tr) => kids(tr, 'a:tc').filter((tc) => !flagged(tc, 'hMerge') && !flagged(tc, 'vMerge'));
     const readCell = (tc) => {
-        const cell = { text: plain(readParagraphs(kid(tc, 'a:txBody'), new Map(), null)) }, fill = rgb(kid(tc, 'a:tcPr'));
+        const list = readParagraphs(kid(tc, 'a:txBody'), new Map(), null), props = kid(tc, 'a:tcPr'), cell = { text: plain(list) }, fill = rgb(props);
+        // The look all of its text has.
+        const same = (of, k) => { if (of.length && of[0][k] !== undefined && of.every((x) => x[k] === of[0][k])) cell[k] = of[0][k]; };
+        const runs = list.flatMap((p) => p.runs).filter((r) => r.text.trim()), anchor = props && { ctr: 'middle', b: 'bottom' }[props.attrs.anchor];
+        for (const k of ['bold', 'italic', 'color', 'size', 'font']) same(runs, k);
+        same(list, 'align');
+        if (anchor) cell.valign = anchor;
         if (Number(tc.attrs.gridSpan) > 1) cell.colspan = Number(tc.attrs.gridSpan);
         if (Number(tc.attrs.rowSpan) > 1) cell.rowspan = Number(tc.attrs.rowSpan);
         if (fill) cell.fill = fill;
@@ -432,16 +438,20 @@
         // What each child of the slide's tree became: { node, items, more }, `more`
         // when it also holds what no item says; and the title's and the text's shapes.
         // `owners`: by the ids of shapes and groups, what the builds name them by.
-        const tops = [], places = {}, owners = new Map();
+        const tops = [], places = {}, frames = {}, owners = new Map();
+        Object.defineProperty(out, 'frames', { value: frames });
         let top = null;
         const aboutOf = (node) => (kid(kids(node)[0], 'p:cNvPr') || { attrs: {} }).attrs;
         const saying = (paragraphs) => Array.isArray(paragraphs) ? paragraphs.map((p) => p.runs.length > 0) : undefined;
-        const place = (key, node, value, body) => {
+        const place = (key, node, value, body, map) => {
             if (places[key]) places[key].top.more = true;
             owners.set(aboutOf(node).id, { item: key, paragraphs: saying(body) });
             places[key] = { node, top, sig: sig(value) };
             top.place = key;
-            if (value !== undefined) out[key] = value;
+            if (value !== undefined) {
+                out[key] = value;
+                frames[key] = { text: body, ...spot(path(node, 'p:spPr', 'a:xfrm'), map) };
+            }
         };
         const layout = reader.related(part, 'slideLayout');
         if (root.attrs.show === '0' || root.attrs.show === 'false') out.hidden = true;
@@ -488,11 +498,11 @@
                     if (type === 'dt' || type === 'ftr' || type === 'sldNum') {
                         top.more = true;
                     } else if ((type === 'title' || type === 'ctrTitle') && out.title === undefined) {
-                        place('title', c, text || undefined, body);
+                        place('title', c, text || undefined, body, map);
                     } else if (type === 'subTitle' && out.subtitle === undefined) {
-                        place('subtitle', c, text || undefined, body);
+                        place('subtitle', c, text || undefined, body, map);
                     } else if ((type === 'body' || type === 'obj') && out.content === undefined && out.subtitle === undefined) {
-                        place('content', c, text ? body : undefined, body);
+                        place('content', c, text ? body : undefined, body, map);
                     } else {
                         const kind = kid(props, 'a:prstGeom'), fill = rgb(props), item = spot(kid(props, 'a:xfrm'), map), edge = rgb(kid(props, 'a:ln'));
                         const box = flagged(path(c, 'p:nvSpPr', 'p:cNvSpPr'), 'txBox');

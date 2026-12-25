@@ -38,6 +38,18 @@ for (const deck of [bro.slides.read(bytes), bro.slides.read(bro.slides.toBytes(b
     eq([table.table[0].map((x) => x.text), table.table[1][0].colspan, table.table[2][1].text], [['Item', 'Count'], 2, '4'], 'table');
 }
 
+// How a title and a table's cells look, and that neither is lost when words are changed.
+{
+    const look = (t) => ['color', 'size', 'bold', 'align', 'valign'].map((k) => t[k]);
+    const own = bro.slides.read(bro.slides.toBytes([{ title: { text: 'Small', size: 24, x: 1, y: 0.5, w: 8, h: 0.5 }, items: [{ table: [['h', 'i'], [{ text: 'wide', colspan: 2, color: '#112233', size: 20, bold: true, align: 'right', valign: 'bottom' }]], x: 1, y: 2, w: 4 }] }]));
+    const [s] = own.slides, { title } = s.frames, cells = s.items[0].table;
+    eq([s.title, title.text[0].runs[0].size, title.x, title.w, Object.keys(s).includes('frames')], ['Small', 24, 1, 8, false], 'the title as a shape');
+    eq([look(cells[1][0]), look(cells[0][0])], [['#112233', 20, true, 'right', 'bottom'], ['#FFFFFF', 14, true, undefined, 'middle']], 'the look of cells');
+    cells[1][0].text = 'other';
+    const [t] = bro.slides.read(bro.slides.toBytes(own)).slides;
+    eq([t.items[0].table[1][0].text, look(t.items[0].table[1][0]), t.frames.title.text[0].runs[0].size], ['other', look(cells[1][0]), 24], 'after a change');
+}
+
 // A file with things the slides do not say keeps them when it is written again.
 const patched = bro.zip.create();
 for (const n of z.names()) {
