@@ -66,6 +66,13 @@ for (let t = 0; t < p.duration; t += 0.1) {
 }
 assert(e.sounding(p, p.notes[0].time + 0.05).length >= 3, 'three voices sound at the start');
 
+// A tempo's note begins after its words: in Georgia's bold these are 9.67 times their size long.
+{
+    const [, x, size, note] = /<text x="([\d.]+)"[^>]*font-size="([\d.]+)"[^>]*>Andante con moto <\/text>\s*<path d="([^"]*)"/.exec(bro.score.parse('@time 6/8\n@tempo 3/8=58 Andante con moto\n@part Piano\nD5:2.').engrave().svg(0));
+    const left = Math.min(...note.match(/[\d.]+ [\d.]+/g).map((q) => Number(q.split(' ')[0]))), ends = Number(x) + 9.67 * size;
+    assert(left > ends && left < ends + 1.5 * size, `the words end at ${ends}, the note begins at ${left}`);
+}
+
 // Pages of a height.
 const pages = s.engrave({ width: 500, height: 420, space: 6 });
 assert(pages.pages.length > 1 && pages.pages.every((q) => q.height === 420), 'pages: ' + pages.pages.length);
