@@ -53,6 +53,11 @@ std::vector<Voice> voices();
 /// set from another thread, ends it early.
 bool render(const Request& request, Rendered& out, const std::atomic<bool>& cancelled);
 
+/// For the page's thread, often, while a render() goes on elsewhere: macOS hands
+/// samples over on the main thread's run loop, which only a window's event loop
+/// runs by itself. True where it is needed.
+bool pump();
+
 /// The system speaks by itself, and render() is of no use.
 bool speaksItself();
 /// Starts speaking, one utterance at a time. False when there is no speaker.

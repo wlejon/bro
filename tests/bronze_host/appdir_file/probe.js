@@ -249,17 +249,16 @@ r6.abort();
 say('reader.abortedState', r6.readyState);
 say('reader.abortedResultNull', r6.result === null);
 
-// A second read started before the first delivered wins, for the same reason:
-// one terminal event per read, and the first read is no longer the current one.
+// A second read while one goes on is refused, and the first is delivered.
 const r7 = new FileReader();
-r7.onload = function () { deliveries++; record('read.lastWins', r7.result); };
+r7.onload = function () { deliveries++; record('read.firstStays', r7.result); };
 r7.readAsText(new Blob(['first']));
-r7.readAsText(new Blob(['second']));
+try { r7.readAsText(new Blob(['second'])); } catch (e) { say('reader.second', e.name); }
 
-// Reading something that is not a Blob is an error event, not a throw.
+// Reading something that is not a Blob is a throw, not an error event.
 const r8 = new FileReader();
-r8.onerror = function () { deliveries++; record('read.notABlob', r8.error.name); };
-r8.readAsText('just a string');
+r8.onerror = function () { deliveries++; };
+try { r8.readAsText('just a string'); } catch (e) { say('reader.notABlob', e.name); }
 
 syncDone = true;
 
@@ -277,7 +276,7 @@ const REPORT = [
     'data.status', 'data.text',
     'promise.text', 'promise.abLen', 'promise.u8Len', 'promise.u8First',
     'read.text', 'read.bufLen', 'read.doneState', 'read.dataURL',
-    'read.binary', 'read.order', 'read.lastWins', 'read.notABlob',
+    'read.binary', 'read.order', 'read.firstStays',
     'read.abortedDelivered',
 ];
 

@@ -56,6 +56,10 @@ const Voice* chooseVoice(const std::vector<Voice>& all, const Request& request) 
     return best;
 }
 
+#ifndef __APPLE__
+bool pump() { return false; }
+#endif
+
 #if defined(_WIN32) || defined(__APPLE__)
 bool speaksItself() { return false; }
 bool speak(uint64_t, const Request&) { return false; }

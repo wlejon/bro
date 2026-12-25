@@ -124,9 +124,12 @@ say('cd.delete', cd.data);
 cd.replaceData(0, 3, 'XYZ');
 say('cd.replace', cd.data);
 say('cd.substring', cd.substringData(1, 3));
-// Out of range clamps rather than throwing: there is no DOMException here.
+// A count past the end is cut off there; an offset past it is refused, and a
+// negative one is, as an unsigned long, far past it.
 say('cd.substringPastEnd', cd.substringData(4, 999));
-say('cd.substringNegative', cd.substringData(-5, 2));
+let negative = 'none';
+try { cd.substringData(-5, 2); } catch (e) { negative = e.name; }
+say('cd.substringNegative', negative);
 
 // One two-byte character and one four-byte one. In UTF-16 'é' is one unit and
 // '🎉' is two, so this string is 5 units long and 9 bytes long — the two

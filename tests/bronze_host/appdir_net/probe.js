@@ -72,7 +72,7 @@ say('ws.instance_closing', ws.CLOSING === 2);
 say('ws.instance_closed', ws.CLOSED === 3);
 say('ws.readyState_initial', ws.readyState === 0);
 say('ws.url', ws.url);
-say('ws.protocol', ws.protocol);
+say('ws.protocol', ws.protocol === '');   // until the server has chosen one
 say('ws.binaryType_default', ws.binaryType);
 say('ws.bufferedAmount', ws.bufferedAmount);
 

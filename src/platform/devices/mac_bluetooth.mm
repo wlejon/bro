@@ -253,7 +253,7 @@ public:
             NSData* bytes = [NSData dataWithBytes:r.bytes.data() length:r.bytes.size()];
             Reply reply;
             switch (r.op) {
-                case Op::ReadValue:
+                case Op::ReadValue: {
                     if (c) {
                         const std::lock_guard lock(central_->shared->mu);
                         central_->shared->reading = c;
@@ -264,6 +264,7 @@ public:
                     });
                     if (!reply.failure) reply.bytes = bytesOf(c ? c.value : d.value);
                     return reply;
+                }
                 case Op::WriteValue: {
                     if (!c) {
                         reply.failure = central_->step(^{ [p writeValue:bytes forDescriptor:d]; });
