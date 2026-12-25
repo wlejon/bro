@@ -74,7 +74,9 @@ Value activity(Value, std::span<const Value>) {
 
 }  // namespace
 
-bool canTellUserIdle() { return headless() || platform::systemInfo().userActivity().has_value(); }
+// Whether the window system says when the user last did something. (Headless
+// has a user the test says.)
+static bool canTellUserIdle() { return headless() || platform::systemInfo().userActivity().has_value(); }
 
 void setPretendUser(PretendUser user) { g_pretend = user; }
 
@@ -94,12 +96,13 @@ void installPresenceModule() {
     });
     native.def("holdAwake", 1, holdAwake);
     native.def("activity", 0, activity);
-    native.set("tellsIdle", ev::fromBool(canTellUserIdle()));
+    native.def("tellsIdle", 0, [](Value, std::span<const Value>) { return ev::fromBool(canTellUserIdle()); });
     ev::setProperty(global.get(), "__bro_presence", native.get());
     ev::runEntry(bro_presence_main);
     ev::deleteProperty(global.get(), "__bro_presence");
-    for (const char* name : {"WakeLock", "WakeLockSentinel"}) adoptGlobalProperty(name);
-    if (canTellUserIdle()) adoptGlobalProperty("IdleDetector");
+    // On every window system: an ahead-of-time module is compiled against the
+    // names a page has, in a process with another window system or none.
+    for (const char* name : {"WakeLock", "WakeLockSentinel", "IdleDetector"}) adoptGlobalProperty(name);
 }
 
 void installScreenOrientationModule() {

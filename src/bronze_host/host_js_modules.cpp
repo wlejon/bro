@@ -465,8 +465,7 @@ void deferWebWorkerModules(bool worker) {
     }
     {
         ModuleGroup& g = newGroup("presence", &installPresenceModule);
-        for (const char* name : {"WakeLock", "WakeLockSentinel"}) deferGlobal(g, name);
-        if (canTellUserIdle()) deferGlobal(g, "IdleDetector");
+        for (const char* name : {"WakeLock", "WakeLockSentinel", "IdleDetector"}) deferGlobal(g, name);
         deferMember(g, navigator.get(), "wakeLock");
     }
     {

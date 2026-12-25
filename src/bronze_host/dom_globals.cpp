@@ -822,8 +822,7 @@ void resetGlobalExpandos() {
         const auto& baseList = hostContext().baselineGlobalProps;
         std::unordered_set<std::string> baseline(baseList.begin(), baseList.end());
         for (const auto& key : names) {
-            // The debugger's is bronze's, made once for the realm.
-            if (key == bronze::kDebuggerGlobal) continue;
+            if (key.starts_with('%')) continue;  // the engine's own (the debugger's), which no script can name
             if (baseline.find(key) == baseline.end()) clearGlobalProp(key);
         }
     }
