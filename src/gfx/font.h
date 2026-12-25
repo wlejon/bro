@@ -87,6 +87,13 @@ public:
     /// contrast or gamma.
     virtual bool mask(uint16_t glyph, float size, const Matrix& m, Point origin, Hint hint, GlyphMask& out) const = 0;
 
+    /// The same with its outline drawn `wider` (at `size`), where the system
+    /// draws text heavier than its outline and bolder() would not show. False
+    /// where it does not.
+    virtual bool widerMask(uint16_t, float /*size*/, float /*wider*/, const Matrix&, Point /*origin*/, Hint, GlyphMask&) const {
+        return false;
+    }
+
     /// Whether mask() gives this glyph in its own colours, and not its coverage.
     virtual bool drawsColor(uint16_t) const { return false; }
 
