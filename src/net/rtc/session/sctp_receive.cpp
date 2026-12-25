@@ -202,7 +202,7 @@ void SctpAssociation::prepareReset(double now) {
         resetWanted_.erase(id);
         out_[id].reset = Reset::Requested;
     }
-    resetRequest_.emplace();
+    resetRequest_ = ResetRequest{};
     resetRequest_->lastTsn = ackedTsn_ + outstanding_.size();
     resetRequest_->streams = std::move(streams);
     if (!peerReconfig_) {
