@@ -83,6 +83,7 @@ struct State {
     std::vector<std::shared_ptr<Job>> dropped;  // cancelled, still winding up
     uint64_t lastId = 0;
     bool listed = false;
+    bool pumping = false;  // a render waits on speech::pump
     engine::Engine* pumped = nullptr;
 };
 // The page's thread only.
@@ -246,6 +247,7 @@ void pump() {
         for (const uint64_t id : realms) tell(id, "voices", 0);
     }
     if (s.talks.empty()) return;
+    s.pumping = std::any_of(s.talks.begin(), s.talks.end(), [](const auto& t) { return t->job != nullptr; }) && speech::pump();
     if (speech::speaksItself()) takeReports();
     // By index: a handler may start another.
     for (size_t i = 0; i < s.talks.size(); ++i) {
@@ -351,7 +353,7 @@ Value pauseCall(Value, std::span<const Value> a) {
 }  // namespace
 
 double speechDueInMs() {
-    double due = std::numeric_limits<double>::infinity();
+    double due = state().pumping ? 10.0 : std::numeric_limits<double>::infinity();
     for (const auto& t : state().talks) {
         // A thread or the speaker wakes the loop itself.
         if (t->over || t->paused || t->job || t->aloud || t->playback < 0) continue;

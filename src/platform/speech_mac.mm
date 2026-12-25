@@ -1,11 +1,13 @@
 // speech.h on macOS: AVSpeechSynthesizer, writing its buffers to memory.
 #include "platform/speech.h"
+#include "platform/window_system.h"
 
 #import <AVFoundation/AVFoundation.h>
 #import <Foundation/Foundation.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <memory>
 #include <mutex>
 
@@ -19,14 +21,14 @@ struct Take {
     std::mutex mutex;
     std::vector<float> samples;
     int sampleRate = 0;
-    double bytesPerSecond = 0;
-    struct Mark {
-        double bytes = 0;
-        Boundary at;
-    };
-    std::vector<Mark> marks;
+    std::vector<Boundary> boundaries;
     bool finished = false;
 };
+
+/// The samples so far, in seconds.
+double soFar(const Take& take) {
+    return take.sampleRate > 0 ? static_cast<double>(take.samples.size()) / take.sampleRate : 0;
+}
 
 void append(Take& take, AVAudioPCMBuffer* buffer) {
     const std::lock_guard<std::mutex> lock(take.mutex);
@@ -37,7 +39,6 @@ void append(Take& take, AVAudioPCMBuffer* buffer) {
     }
     const AudioStreamBasicDescription* format = buffer.format.streamDescription;
     take.sampleRate = static_cast<int>(format->mSampleRate);
-    take.bytesPerSecond = format->mSampleRate * std::max<UInt32>(1, format->mBytesPerFrame);
     const size_t at = take.samples.size(), step = buffer.stride;
     take.samples.resize(at + frames);
     for (AVAudioFrameCount i = 0; i < frames; ++i) {
@@ -50,6 +51,39 @@ void append(Take& take, AVAudioPCMBuffer* buffer) {
 }
 
 }  // namespace
+
+}  // namespace bro::platform::speech
+
+// Told of each word as the samples reach it. (The markers that
+// writeUtterance:toBufferCallback:toMarkerCallback: is to give never come.)
+@interface BroSpeechWords : NSObject <AVSpeechSynthesizerDelegate> {
+@public
+    std::shared_ptr<bro::platform::speech::Take> take;
+}
+@end
+
+@implementation BroSpeechWords
+- (void)speechSynthesizer:(AVSpeechSynthesizer*)synthesizer
+    willSpeakRangeOfSpeechString:(NSRange)range
+                       utterance:(AVSpeechUtterance*)utterance {
+    const std::lock_guard<std::mutex> lock(take->mutex);
+    bro::platform::speech::Boundary b;
+    b.seconds = bro::platform::speech::soFar(*take);
+    b.index = static_cast<uint32_t>(range.location);
+    b.length = static_cast<uint32_t>(range.length);
+    take->boundaries.push_back(b);
+}
+@end
+
+namespace bro::platform::speech {
+
+bool pump() {
+    // A window's event loop is the main thread's run loop, and needs no help.
+    if (![NSThread isMainThread] || std::strcmp(windowSystem().name(), "offscreen") != 0) return false;
+    for (int i = 0; i < 64; ++i)
+        if (CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, true) != kCFRunLoopRunHandledSource) break;
+    return true;
+}
 
 std::vector<Voice> voices() {
     std::vector<Voice> all;
@@ -90,26 +124,10 @@ bool render(const Request& request, Rendered& out, const std::atomic<bool>& canc
         void (^onBuffer)(AVAudioBuffer*) = ^(AVAudioBuffer* buffer) {
           if ([buffer isKindOfClass:[AVAudioPCMBuffer class]]) append(*take, (AVAudioPCMBuffer*)buffer);
         };
-        if (@available(macOS 13.0, *)) {
-            [synthesizer writeUtterance:utterance
-                       toBufferCallback:onBuffer
-                       toMarkerCallback:^(NSArray<AVSpeechSynthesisMarker*>* markers) {
-                         const std::lock_guard<std::mutex> lock(take->mutex);
-                         for (AVSpeechSynthesisMarker* m in markers) {
-                             if (m.mark != AVSpeechSynthesisMarkerMarkWord &&
-                                 m.mark != AVSpeechSynthesisMarkerMarkSentence)
-                                 continue;
-                             Take::Mark mark;
-                             mark.bytes = static_cast<double>(m.byteSampleOffset);
-                             mark.at.index = static_cast<uint32_t>(m.textRange.location);
-                             mark.at.length = static_cast<uint32_t>(m.textRange.length);
-                             mark.at.sentence = m.mark == AVSpeechSynthesisMarkerMarkSentence;
-                             take->marks.push_back(mark);
-                         }
-                       }];
-        } else {
-            [synthesizer writeUtterance:utterance toBufferCallback:onBuffer];
-        }
+        BroSpeechWords* words = [[BroSpeechWords alloc] init];
+        words->take = take;
+        synthesizer.delegate = words;
+        [synthesizer writeUtterance:utterance toBufferCallback:onBuffer];
 
         // An utterance that gives nothing for ten seconds has failed.
         size_t had = 0;
@@ -131,13 +149,7 @@ bool render(const Request& request, Rendered& out, const std::atomic<bool>& canc
         const std::lock_guard<std::mutex> lock(take->mutex);
         out.samples = std::move(take->samples);
         out.sampleRate = take->sampleRate;
-        for (const Take::Mark& m : take->marks) {
-            Boundary b = m.at;
-            b.seconds = take->bytesPerSecond > 0 ? m.bytes / take->bytesPerSecond : 0;
-            out.boundaries.push_back(b);
-        }
-        std::stable_sort(out.boundaries.begin(), out.boundaries.end(),
-                         [](const Boundary& a, const Boundary& b) { return a.seconds < b.seconds; });
+        out.boundaries = std::move(take->boundaries);
         return out.sampleRate > 0;
     }
 }

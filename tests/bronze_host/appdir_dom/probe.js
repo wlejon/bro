@@ -252,8 +252,8 @@ say('cs.getPropertyValue', cs.getPropertyValue('height'));
 say('cs.color.before', cs.color);
 panel.style.color = 'rgb(10, 20, 30)';
 say('cs.color.after', cs.color);
-say('cs.writesIgnored', (function () {
-    cs.setProperty('color', 'rgb(9, 9, 9)');
+say('cs.writeRefused', (function () {
+    try { cs.setProperty('color', 'rgb(9, 9, 9)'); } catch (e) { return e.name + ' ' + cs.color; }
     return cs.color;
 })());
 

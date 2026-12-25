@@ -56,8 +56,9 @@ say('computed.curated', cs.display === 'block');
 say('computed.uncurated', typeof cs.gridAutoFlow === 'string');
 say('computed.getPropertyValue', cs.getPropertyValue('display') === 'block');
 
-cs.display = 'inline';
-say('computed.readonly', cs.display === 'block');
+let refusal = '';
+try { cs.display = 'inline'; } catch (e) { refusal = e.name; }
+say('computed.readonly', refusal === 'NoModificationAllowedError' && cs.display === 'block');
 
 // ---------------------------------------------------------------------------
 // 3. dataset — the surface that did not exist

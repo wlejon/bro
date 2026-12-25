@@ -105,19 +105,17 @@ say('adopt.deep', document.getElementById('inner') === card.firstElementChild);
 say('adopt.identity', document.getElementById('card') === card);
 
 // ---------------------------------------------------------------------------
-// A refusal
+// Not a string: its text is what is parsed, and a type there is none of is refused
 // ---------------------------------------------------------------------------
 
-// Not a string. Left to itself this would parse the text "[object Object]"
-// into an empty document and hand back something the app finds mysteriously
-// blank much later.
+say('object.text', parser.parseFromString({}, 'text/html').body.textContent);
 let refused = 'none';
 try {
-    parser.parseFromString({}, 'text/html');
+    parser.parseFromString('', 'text/none');
 } catch (e) {
     refused = e.name;
 }
-say('refuse.object', refused);
+say('refuse.type', refused);
 
 // ---------------------------------------------------------------------------
 // Claim 4: an observer in each document

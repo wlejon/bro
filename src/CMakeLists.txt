@@ -25,6 +25,12 @@ if(BRO_WARNINGS)
     endif()
 endif()
 
+# Homebrew keeps every package's headers in the one directory Vulkan's are found
+# in, so vcpkg's go first: a header and its library then come from the same place.
+if(APPLE AND VCPKG_INSTALLED_DIR AND VCPKG_TARGET_TRIPLET)
+    include_directories(BEFORE SYSTEM "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include")
+endif()
+
 add_subdirectory(util)
 add_subdirectory(tile)
 add_subdirectory(tilecache)
