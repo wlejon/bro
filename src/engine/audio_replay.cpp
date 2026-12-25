@@ -41,54 +41,76 @@ float sampleCubicDelay(const std::vector<float>& buf, double idx) {
     return static_cast<float>(((a0 * t + a1) * t + a2) * t + a3);
 }
 
-// Deterministic 4-delay Hadamard FDN late reverb tail parameterized by Eyring/Sabine RT60 + HF damping.
+// Deterministic 8-line true-stereo Hadamard FDN late reverb parameterized by
+// Eyring/Sabine RT60, HF damping, and mean-free-path pre-delay.
 void applyOfflineLateReverb(std::vector<float>& mix, int ch, int sr,
-                            float reverbSend, float rt60Sec, float hfDamping) {
+                            float reverbSend, float rt60Sec, float hfDamping,
+                            float meanFreePathM, float speedOfSound) {
     if (reverbSend <= 0.02f || mix.empty()) return;
     const size_t totalFrames = mix.size() / static_cast<size_t>(ch);
     const float srScale = static_cast<float>(sr) / 48000.0f;
-    const size_t dLens[4] = {
-        std::max<size_t>(64, static_cast<size_t>(std::llround(1423.0f * srScale))),
-        std::max<size_t>(64, static_cast<size_t>(std::llround(1913.0f * srScale))),
-        std::max<size_t>(64, static_cast<size_t>(std::llround(2389.0f * srScale))),
-        std::max<size_t>(64, static_cast<size_t>(std::llround(2903.0f * srScale))),
-    };
-    std::vector<float> lines[4];
-    float lp[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    float fb[4];
-    size_t idx[4] = {0, 0, 0, 0};
+    static constexpr float kBase48k[8] = {941.0f, 1153.0f, 1399.0f, 1667.0f, 1949.0f, 2237.0f, 2503.0f, 2777.0f};
+    static constexpr float kHadamardNorm = 0.35355339f;
+    size_t dLens[8];
+    std::vector<float> lines[8];
+    float lp[8] = {};
+    float fb[8] = {};
+    size_t idx[8] = {};
     const float safeRt = std::clamp(rt60Sec, 0.12f, 4.5f);
-    const float damp = std::clamp(hfDamping, 0.05f, 0.90f);
-    for (int k = 0; k < 4; ++k) {
+    const float damp = std::clamp(hfDamping, 0.05f, 0.92f);
+    for (int k = 0; k < 8; ++k) {
+        dLens[k] = std::max<size_t>(64, static_cast<size_t>(std::llround(kBase48k[k] * srScale)) | 1u);
         lines[k].assign(dLens[k], 0.0f);
         const float delaySec = static_cast<float>(dLens[k]) / static_cast<float>(sr);
-        fb[k] = std::clamp(std::pow(10.0f, -3.0f * delaySec / safeRt), 0.15f, 0.96f);
+        fb[k] = std::clamp(std::pow(10.0f, -3.0f * delaySec / safeRt), 0.12f, 0.975f);
     }
 
-    const float wet = std::clamp(reverbSend * 0.45f, 0.0f, 0.65f);
+    const size_t preDelay = std::clamp<size_t>(
+        static_cast<size_t>(std::llround(( std::max(0.0f, meanFreePathM) * 0.5f / std::max(50.0f, speedOfSound) ) * sr)),
+        1, static_cast<size_t>(0.045f * sr));
+    std::vector<float> preL(preDelay, 0.0f), preR(preDelay, 0.0f);
+    size_t prePos = 0;
+
+    const float wet = std::clamp(reverbSend * 0.32f, 0.0f, 0.55f);
     for (size_t i = 0; i < totalFrames; ++i) {
-        const float inMono = (ch == 2) ? 0.5f * (mix[i * 2] + mix[i * 2 + 1]) : mix[i];
-        float r[4];
-        for (int k = 0; k < 4; ++k) {
+        const float rawL = (ch == 2) ? mix[i * 2] : mix[i];
+        const float rawR = (ch == 2) ? mix[i * 2 + 1] : mix[i];
+        const float inL = preL[prePos];
+        const float inR = preR[prePos];
+        preL[prePos] = rawL;
+        preR[prePos] = rawR;
+        if (++prePos >= preDelay) prePos = 0;
+
+        float r[8];
+        for (int k = 0; k < 8; ++k) {
             const float raw = lines[k][idx[k]];
             lp[k] = lp[k] * damp + raw * (1.0f - damp);
             r[k] = lp[k] * fb[k];
         }
-        // 4x4 orthogonal Hadamard mixing matrix (1/2 factor preserves energy)
-        const float h0 = 0.5f * (r[0] + r[1] + r[2] + r[3]);
-        const float h1 = 0.5f * (r[0] - r[1] + r[2] - r[3]);
-        const float h2 = 0.5f * (r[0] + r[1] - r[2] - r[3]);
-        const float h3 = 0.5f * (r[0] - r[1] - r[2] + r[3]);
-        const float next[4] = {h0 + inMono * 0.5f, h1 + inMono * 0.5f, h2 + inMono * 0.5f, h3 + inMono * 0.5f};
-        for (int k = 0; k < 4; ++k) {
-            lines[k][idx[k]] = next[k];
+        const float a0 = r[0] + r[1], a1 = r[0] - r[1];
+        const float a2 = r[2] + r[3], a3 = r[2] - r[3];
+        const float a4 = r[4] + r[5], a5 = r[4] - r[5];
+        const float a6 = r[6] + r[7], a7 = r[6] - r[7];
+        const float b0 = a0 + a2, b1 = a1 + a3, b2 = a0 - a2, b3 = a1 - a3;
+        const float b4 = a4 + a6, b5 = a5 + a7, b6 = a4 - a6, b7 = a5 - a7;
+        const float h[8] = {
+            (b0 + b4) * kHadamardNorm, (b1 + b5) * kHadamardNorm,
+            (b2 + b6) * kHadamardNorm, (b3 + b7) * kHadamardNorm,
+            (b0 - b4) * kHadamardNorm, (b1 - b5) * kHadamardNorm,
+            (b2 - b6) * kHadamardNorm, (b3 - b7) * kHadamardNorm,
+        };
+        const float xL = (inL + 0.18f * inR) * 0.25f;
+        const float xR = (inR + 0.18f * inL) * 0.25f;
+        const float inj[8] = {xL, xR, xL, -xR, -xL, xR, xL, xR};
+        for (int k = 0; k < 8; ++k) {
+            lines[k][idx[k]] = h[k] + inj[k];
             idx[k] = (idx[k] + 1) % dLens[k];
         }
         if (ch == 2) {
-            mix[i * 2]     += wet * (r[0] + r[2]) * 0.5f;
-            mix[i * 2 + 1] += wet * (r[1] + r[3]) * 0.5f;
+            mix[i * 2]     += wet * (r[0] + r[2] - r[4] + r[6] + 0.25f * (r[1] - r[5]));
+            mix[i * 2 + 1] += wet * (r[1] - r[3] + r[5] + r[7] + 0.25f * (r[0] + r[4]));
         } else {
-            mix[i] += wet * (r[0] + r[1] + r[2] + r[3]) * 0.25f;
+            mix[i] += wet * (b0 + b4) * 0.25f;
         }
     }
 }
@@ -136,8 +158,15 @@ std::vector<float> renderExcitationReplay(const AudioMaterialLibrary& materials,
     listener.upZ.store(opts.listenerUp[2], std::memory_order_relaxed);
     broaudio::HeadModel headModel;
 
-    // Group events by emitterId in deterministic sorted emitterId order so
-    // multiple knocks on one emitter superpose on a single SynthVoice.
+    // If all captured events carry explicit 0-based timestamps earlier than
+    // capture.startSimTime (e.g. `{ simTime: 0.05 }` after the session clock moved),
+    // interpret timestamps relative to 0.0 rather than collapsing them onto sample 0.
+    double timeOrigin = capture.startSimTime;
+    if (timeOrigin > 0.0 && !capture.events.empty()) {
+        double maxEvTime = -1.0;
+        for (const RecordedExcitation& e : capture.events) maxEvTime = std::max(maxEvTime, e.simTime);
+        if (maxEvTime >= 0.0 && maxEvTime < timeOrigin) timeOrigin = 0.0;
+    }
     struct EmitterGroup {
         uint32_t emitterId = 0;
         uint16_t materialId = 0;
@@ -209,7 +238,7 @@ std::vector<float> renderExcitationReplay(const AudioMaterialLibrary& materials,
         ro.excitations.reserve(grp.evs.size());
         for (const RecordedExcitation* e : grp.evs) {
             broaudio::SynthOfflineExcitation oe;
-            oe.time = std::max(0.0, (e->simTime - capture.startSimTime) + propDelaySec);
+            oe.time = std::max(0.0, (e->simTime - timeOrigin) + propDelaySec);
             if (oe.time >= dur) continue;
             const uint8_t ech = e->kind == AudioExciteKind::Blast
                                     ? 0u
@@ -288,22 +317,40 @@ std::vector<float> renderExcitationReplay(const AudioMaterialLibrary& materials,
             }
         }
 
-        // Mix bounce-to-listener validated early reflection taps when acoustics is enabled.
+        // Mix bounce-to-listener validated early reflection taps with Woodworth binaural ITD & head shadow.
         if (useFullAcoustics && ptAc.tapCount > 0) {
+            const double maxHalfItd = 0.00033 * static_cast<double>(sr);
             for (int ti = 0; ti < ptAc.tapCount; ++ti) {
                 const auto& tap = ptAc.taps[static_cast<size_t>(ti)];
-                const size_t delay = static_cast<size_t>(std::max(0.0f, tap.delayFrames));
-                const float lpC = std::clamp(tap.lpCoeff, 0.05f, 0.92f);
-                const float lpA = 1.0f - lpC;
-                float z = 0.0f;
-                for (size_t i = 0; i < n && (i + delay) < totalFrames; ++i) {
-                    z = z * lpC + (voicePcm[i] * matGain) * lpA;
-                    const size_t dst = i + delay;
-                    if (ch == 2) {
-                        mix[dst * 2]     += z * tap.gainL;
-                        mix[dst * 2 + 1] += z * tap.gainR;
-                    } else {
-                        mix[dst] += z * 0.5f * (tap.gainL + tap.gainR);
+                const double baseDelay = std::max(0.0, static_cast<double>(tap.delayFrames));
+                const float baseLp = std::clamp(tap.lpCoeff, 0.05f, 0.94f);
+                if (ch == 2) {
+                    const float eL = tap.gainL * tap.gainL, eR = tap.gainR * tap.gainR;
+                    const float lat = (eL + eR > 1e-12f) ? std::clamp((eR - eL) / (eL + eR), -1.0f, 1.0f) : 0.0f;
+                    const float absLat = std::fabs(lat);
+                    const double halfItd = (lat >= 0.0f ? 1.0 : -1.0) * maxHalfItd *
+                                           static_cast<double>((std::asin(absLat) + absLat) * 0.3889845f);
+                    const double dL = std::max(0.0, baseDelay + halfItd);
+                    const double dR = std::max(0.0, baseDelay - halfItd);
+                    const float lpL = lat > 0.0f ? std::clamp(baseLp + 0.28f * lat * (0.96f - baseLp), 0.05f, 0.96f) : baseLp;
+                    const float lpR = lat < 0.0f ? std::clamp(baseLp - 0.28f * lat * (0.96f - baseLp), 0.05f, 0.96f) : baseLp;
+                    float zL = 0.0f, zR = 0.0f;
+                    for (size_t i = 0; i < totalFrames; ++i) {
+                        const double fi = static_cast<double>(i);
+                        const float xL = sampleCubicDelay(voicePcm, fi - dL) * matGain;
+                        const float xR = sampleCubicDelay(voicePcm, fi - dR) * matGain;
+                        zL = zL * lpL + xL * (1.0f - lpL);
+                        zR = zR * lpR + xR * (1.0f - lpR);
+                        mix[i * 2]     += zL * tap.gainL;
+                        mix[i * 2 + 1] += zR * tap.gainR;
+                    }
+                } else {
+                    const size_t delay = static_cast<size_t>(baseDelay);
+                    const float lpA = 1.0f - baseLp;
+                    float z = 0.0f;
+                    for (size_t i = 0; i < n && (i + delay) < totalFrames; ++i) {
+                        z = z * baseLp + (voicePcm[i] * matGain) * lpA;
+                        mix[i + delay] += z * 0.5f * (tap.gainL + tap.gainR);
                     }
                 }
             }
@@ -311,7 +358,8 @@ std::vector<float> renderExcitationReplay(const AudioMaterialLibrary& materials,
     }
 
     if (useFullAcoustics) {
-        applyOfflineLateReverb(mix, ch, sr, envProbe.reverbSend, envProbe.rt60Sec, envProbe.hfDamping);
+        applyOfflineLateReverb(mix, ch, sr, envProbe.reverbSend, envProbe.rt60Sec,
+                               envProbe.hfDamping, envProbe.meanFreePathM, c);
     }
 
     // Soft-limit safety ceiling on offline mix to avoid hard digital clipping.
