@@ -357,8 +357,10 @@ static void pumpDocumentVideos(dom::Document* doc, bool& anyPlaying,
             }
         }
         // One that is paused may still be waiting for its first picture, or for
-        // the one it was sent to. Redrawn as a playing one is.
-        if (v->takeFirstPicture() || landing) anyPlaying = true;
+        // the one it was sent to. Redrawn as a playing one is. One that plays is
+        // redrawn whatever its events do: the picture just taken may be its last,
+        // which ends and pauses it.
+        if (v->takeFirstPicture() || landing || v->isPlaying()) anyPlaying = true;
         v->pumpEvents(advanceClock);
         if (v->isPlaying()) anyPlaying = true;
     }

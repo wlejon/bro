@@ -74,4 +74,30 @@ advanceTime(50);
 assert(R.includes('external ran'), 'the external script ran on a later task, got ' + R.join());
 assert(ev.join() === 'load false,error true', 'load after it ran, error for the missing one, got ' + ev.join());
 
+// What a script declares with `let`, `const` and `class` at its top level, the
+// next one, an inline handler, `new Function` and an indirect eval find by name.
+const run = (text) => {
+    const s = document.createElement('script');
+    s.textContent = text;
+    document.body.appendChild(s);
+};
+run("let shownCount = 1; const Settings = { step: 5 }; class Shape { sides() { return 3; } } function readCount() { return shownCount; }");
+run("shownCount += Settings.step; window.fromNext = [shownCount, readCount(), new Shape().sides(), 'shownCount' in window].join();");
+assert(window.fromNext === '6,6,3,false', 'the next script reads and writes them, got ' + window.fromNext);
+const button = document.createElement('button');
+button.setAttribute('onclick', 'window.clicked = [++shownCount, Settings.step].join()');
+document.body.appendChild(button);
+button.click();
+assert(window.clicked === '7,5', 'so does an inline handler, got ' + window.clicked);
+assert(new Function('return shownCount + Settings.step')() === 12, 'and new Function');
+assert((0, eval)('readCount()') === 7, 'and an indirect eval');
+const refusals = [];
+window.onerror = (msg) => { refusals.push(String(msg)); return true; };
+run("window.ranAnyway = true; let shownCount = 0;");
+run("Settings = 0;");
+window.onerror = null;
+assert(refusals.length === 2 && refusals[0].includes("'shownCount' has already been declared") && refusals[1].includes('constant'),
+       'a second declaration and a write to a constant are refused, got ' + refusals.join(' | '));
+assert(window.ranAnyway === undefined, 'a script refused so runs nothing');
+
 console.log('test_inserted_scripts: OK');

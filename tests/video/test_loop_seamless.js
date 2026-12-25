@@ -122,6 +122,16 @@ video.loop = false;
     assert(seen.every((s) => s === N - 1), `the last picture stays: ${seen}`);
     assert(ended === 1 && video.paused, `and the film has ended once: ${ended}, paused ${video.paused}`);
 }
+// So does one whose page stood still as it ended: the last picture and the end
+// come in one step.
+video.currentTime = 0;
+video.play();
+playTo(0.7);
+wallSleep(500);
+assert(waitUntil(() => { runFrames(1); return ended === 2; }), 'the film ends behind a page that stood still');
+runFrames(3);
+assert(shown() === N - 1, `it stands on its last picture: ${shown()}`);
+sent++;
 assert(seeking === sent, `only the script's own seeks are said: ${seeking}, not ${sent}`);
 
 // The film lets go of its file first: Windows deletes none that is open.
