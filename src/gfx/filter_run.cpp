@@ -106,10 +106,10 @@ struct Runner {
     }
 
     template <typename Fn> static void each(Picture& p, Fn&& fn) {
-        for (int y = p.at.top; y < p.at.bottom; ++y) {
+        eachRow(p.at, 2, [&](int y) {
             Px* row = p.row(y);
             for (int x = p.at.left; x < p.at.right; ++x) fn(x, y, row[x - p.at.left]);
-        }
+        });
     }
     // The colours without their alpha, changed, and with it again.
     template <typename Fn> static void eachStraight(Picture& p, Fn&& fn) {
@@ -151,21 +151,25 @@ struct Runner {
         };
         const std::vector<float> kx = kernel(dx, rx), ky = kernel(dy, ry);
         Picture mid(IRect{to.left, in.at.top, to.right, in.at.bottom}), out(to);
-        each(mid, [&](int x, int y, Px& c) {
+        // Each pass adds whole rows, a weight at a time: along, the row itself
+        // moved by a pixel each time; down, the rows above and below.
+        const auto add = [](Px* o, const Px* from, float w, int n) {
+            for (int x = 0; x < n; ++x) o[x] = o[x] + from[x] * w;
+        };
+        const int n = to.width();
+        eachRow(mid.at, 2 * rx + 1, [&](int y) {
             const Px* row = in.row(y);
-            for (int k = -rx; k <= rx; ++k) {
-                if (const int u = place(x + k, in.at.left, in.at.right); u != INT32_MIN) c = c + row[u - in.at.left] * kx[size_t(k + rx)];
+            std::vector<Px> wide(size_t(n + 2 * rx));
+            for (int x = 0; x < n + 2 * rx; ++x) {
+                if (const int u = place(to.left - rx + x, in.at.left, in.at.right); u != INT32_MIN) wide[size_t(x)] = row[u - in.at.left];
+            }
+            for (int k = 0; k <= 2 * rx; ++k) add(mid.row(y), wide.data() + k, kx[size_t(k)], n);
+        });
+        eachRow(to, 2 * ry + 1, [&](int y) {
+            for (int k = -ry; k <= ry; ++k) {
+                if (const int v = place(y + k, in.at.top, in.at.bottom); v != INT32_MIN) add(out.row(y), mid.row(v), ky[size_t(k + ry)], n);
             }
         });
-        for (int y = to.top; y < to.bottom; ++y) {
-            Px* o = out.row(y);
-            for (int k = -ry; k <= ry; ++k) {
-                const int v = place(y + k, in.at.top, in.at.bottom);
-                if (v == INT32_MIN) continue;
-                const Px* m = mid.row(v);
-                for (int x = 0; x < to.width(); ++x) o[x] = o[x] + m[x] * ky[size_t(k + ry)];
-            }
-        }
         return out;
     }
 
@@ -330,7 +334,7 @@ struct Runner {
                 if (!f.shader) return out;
                 const Fill fill{{0, 0, 0, 1}, f.shader, (space * f.shader->local).inverse()};
                 const Shading s(fill);
-                for (int y = out.at.top; y < out.at.bottom; ++y) s.row(out.at.left, y, out.at.width(), out.row(y));
+                eachRow(out.at, 4, [&](int y) { s.row(out.at.left, y, out.at.width(), out.row(y)); });
                 return out;
             }
             case K::Merge: {

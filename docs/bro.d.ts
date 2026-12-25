@@ -1409,6 +1409,7 @@ declare class AudioContext {
   createOscillator(...args: any[]): any;
   createPanner(...args: any[]): any;
   createPeriodicWave(...args: any[]): any;
+  createScriptProcessor(...args: any[]): any;
   createSequence(...args: any[]): any;
   createStereoPanner(...args: any[]): any;
   createStream(...args: any[]): any;
@@ -1483,6 +1484,7 @@ declare class AudioContext {
   getModMatrix(...args: any[]): any;
   getOutputLatencyOffsetSeconds(...args: any[]): any;
   getOutputLatencySeconds(...args: any[]): any;
+  getOutputTimestamp(...args: any[]): any;
   getPlaybackDopplerRatio(...args: any[]): any;
   getPlaybackPosition(...args: any[]): any;
   getPlaybackPositionSeconds(...args: any[]): any;
@@ -1746,6 +1748,10 @@ declare class AudioParam {
   setTargetAtTime(...args: any[]): any;
   setValueAtTime(...args: any[]): any;
   setValueCurveAtTime(...args: any[]): any;
+  [key: string]: any;
+}
+declare class AudioProcessingEvent {
+  constructor(...args: any[]);
   [key: string]: any;
 }
 declare class AudioWorklet {
@@ -3741,6 +3747,10 @@ declare class Scheduler {
 declare class Scheduling {
   constructor(...args: any[]);
   isInputPending(...args: any[]): any;
+  [key: string]: any;
+}
+declare class ScriptProcessorNode {
+  constructor(...args: any[]);
   [key: string]: any;
 }
 declare class Segmenter {

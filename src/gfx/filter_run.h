@@ -3,6 +3,7 @@
 // A filter worked out on the CPU.
 
 #include "gfx/shade.h"
+#include "util/parallel.h"
 
 namespace bro::gfx {
 
@@ -18,6 +19,21 @@ struct Picture {
         return x >= at.left && x < at.right && y >= at.top && y < at.bottom ? row(y)[x - at.left] : Px{};
     }
 };
+
+/// fn(y) for every row of `r`, some at a time on each core. `work` is how many
+/// pixels' worth of copying one pixel costs.
+template <typename Fn> void eachRow(const IRect& r, int work, Fn&& fn) {
+    if (r.empty()) return;
+    const int rows = std::max(1, (1 << 15) / std::max(1, r.width() * work));
+    if (r.height() < 2 * rows) {
+        for (int y = r.top; y < r.bottom; ++y) fn(y);
+        return;
+    }
+    util::parallelFor(size_t((r.height() + rows - 1) / rows), 1, [&](size_t k) {
+        const int top = r.top + int(k) * rows;
+        for (int y = top; y < std::min(r.bottom, top + rows); ++y) fn(y);
+    });
+}
 
 /// `source` through `f`, whose lengths are of the space `space` maps to pixels.
 /// What would draw everywhere draws in `all`.

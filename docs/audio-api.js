@@ -17,8 +17,8 @@
  *
  * - ONE ENGINE. The graphs of every context, and the engine's own voices and
  *   clips, are mixed by one process-wide engine. `currentTime` never restarts,
- *   `suspend()` on one context pauses all of them, and constructing a context
- *   un-pauses the engine.
+ *   `suspend()` stops one context's graph and clock; when no context is running
+ *   the engine rests too, with every clip, voice and schedule on it.
  * - CONNECTING DOES NOT CLICK. A connection made or cut while it carries sound
  *   is faded over one quantum (2.7 ms at 48 kHz). A source's own start and stop
  *   are at the exact frame, as Web Audio has them: a tone stopped in the middle
@@ -33,10 +33,8 @@
  *   `onended` and listeners) and an AudioContext's `statechange` are delivered
  *   by bro's frame pump, once per frame, including while `bro.time` is paused,
  *   and at the end of each `ctx.renderBlock()`: on the first frame after the
- *   source ended, not at the exact sample. Nodes and contexts carry
- *   addEventListener / removeEventListener / dispatchEvent of their own; their
- *   prototypes do not chain to EventTarget.prototype. There is no
- *   ScriptProcessorNode; see AudioWorkletNode below.
+ *   source ended, not at the exact sample. Nodes and contexts are EventTargets.
+ *   What a handler throws is reported and stops nothing.
  * - A PLAYING SOURCE IS KEPT, with the nodes after it, until it has ended: a
  *   sound can be started and forgotten. What nothing reaches any more, a cycle
  *   of nodes included, is collected.
@@ -124,11 +122,12 @@
 /**
  * The fields `decodeAudioFile` returns, and that `decodeAudioData` also sets
  * on the AudioBuffer it resolves with (and on the returned promise itself).
- * Audio is always resampled to the engine rate.
+ * The audio is resampled: by `decodeAudioFile` to the engine rate, by
+ * `decodeAudioData` to the context's.
  * @typedef {Object} AudioDecodedBuffer
  * @property {Float32Array} samples -  Interleaved samples, `numFrames * channels` long.
  * @property {number} channels -  Channel count of the file.
- * @property {number} sampleRate -  The ENGINE sample rate (not the file's).
+ * @property {number} sampleRate -  The rate it was resampled to (not the file's).
  * @property {number} numFrames -  Frames after resampling.
  */
 
@@ -149,8 +148,8 @@
  *   TypeError when missing). numberOfChannels x length over 2^28 samples is a
  *   RangeError.
  * @property {number} [numberOfChannels=1] -  1..32, NotSupportedError otherwise.
- * @property {number} [sampleRate] -  Default: the context (engine) rate. The
- *   rate the frames are at; see AudioBuffer.
+ * @property {number} sampleRate -  The rate the frames are at; see AudioBuffer.
+ *   TypeError when missing.
  */
 
 /**
@@ -409,11 +408,9 @@ class GainNode extends AudioNode {
  * A periodic wave of Fourier coefficients (cosine terms in `real`, sine terms
  * in `imag`, index 0 = DC), band-limited when it plays.
  *
- * Each half is a Float32Array or a plain array of numbers; a missing,
- * undefined or null half is empty, and anything else (another typed array, a
- * detached one, an ArrayBuffer) is a TypeError. Unlike Web Audio, the halves
- * may differ in length: the shorter is zero-padded. Neither half given is a
- * sine. No properties or methods.
+ * Each half is an array or typed array of finite numbers (TypeError otherwise), 2
+ * or more and as many in both (IndexSizeError). One half not given is zeros,
+ * neither given is a sine. No properties or methods.
  */
 class PeriodicWave {
 
@@ -523,12 +520,10 @@ class AnalyserNode extends AudioNode {
  * `sampleRate` is the rate the frames are at, and it is honoured: an
  * AudioBufferSourceNode plays the buffer at its own rate, resampled to the
  * context rate on the fly, and `createClip(buffer)` resamples it to the
- * engine rate. `createBuffer` and `new AudioBuffer` default it to the
- * context rate; decodeAudioData's buffers are already at that rate.
+ * engine rate. decodeAudioData's buffers are already at the context's rate.
  *
- * Differs from Web Audio: `copyFromChannel` / `copyToChannel` silently
- * ignore a bad channel or start index instead of throwing. Their array must
- * be a Float32Array (TypeError otherwise, including for a detached one).
+ * `copyFromChannel` / `copyToChannel` take a Float32Array (TypeError
+ * otherwise, for a detached one and for a view of a SharedArrayBuffer too).
  */
 class AudioBuffer {
 
@@ -912,26 +907,47 @@ class AudioListener {
 }
 
 /**
- * Entry point. Takes no
- * options (any argument is ignored). See the file header for how contexts
- * share the one engine. The engine methods (clips, playbacks, streams,
+ * Entry point. See the file header for how contexts share the one engine. The engine methods (clips, playbacks, streams,
  * voices, wavetables, buses, master bus, head model, offline rendering,
  * presets) are in `audio-engine-api.js`.
  */
 class AudioContext {
 
-  constructor() {}
+  /**
+   * A context made with a `sampleRate` runs its whole graph at it, worklets,
+   * decodeAudioData and what comes in (the microphone, streams, elements)
+   * included; the sound is converted to the engine's rate on its way out.
+   * `latencyHint` is checked, and changes nothing.
+   * @param {Object} [options]
+   * @param {'interactive'|'balanced'|'playback'|number} [options.latencyHint]
+   * @param {number} [options.sampleRate] 3000..768000, NotSupportedError
+   *        otherwise; the engine's when left out. Kept to a whole number.
+   */
+  constructor(options) {}
 
   // ── Properties ──────────────────────────────────────────────────────────
 
-  /** Engine time in seconds; shared by every context. @readonly @type {number} */
+  /**
+   * Seconds on the engine's clock, less what this context has been suspended
+   * while another ran. The engine's own methods (clips, voices, sequences) are
+   * scheduled on the engine's.
+   * @readonly @type {number}
+   */
   currentTime;
 
-  /** The engine sample rate. @readonly @type {number} */
+  /** The rate its graph runs at. @readonly @type {number} */
   sampleRate;
 
-  /** 'running' | 'suspended' | 'closed'. @readonly @type {string} */
+  /**
+   * 'running' | 'suspended' | 'closed'. A new context is 'suspended' and turns to
+   * 'running' on the next frame tick; `statechange` follows each change a tick
+   * later, after the handlers of the promise it settles.
+   * @readonly @type {string}
+   */
   state;
+
+  /** Frames in a render quantum: 128. @readonly @type {number} */
+  renderQuantumSize;
 
   /**
    * Output latency in seconds as the device layer measures it now (0 headless).
@@ -978,18 +994,26 @@ class AudioContext {
   // ── Lifecycle ───────────────────────────────────────────────────────────
 
   /**
-   * Pauses the engine clock: every voice, clip, schedule and `currentTime`
-   * freezes (all contexts). No-op once closed.
-   * @returns {Promise<void>}  already resolved
+   * Stops this context's graph and `currentTime` where they are. When no other
+   * context runs the engine stops with it: every voice, clip and schedule.
+   * Rejects with InvalidStateError once closed.
+   * @returns {Promise<void>}  Resolves on the next frame tick, when `state` changes.
    */
   suspend() {}
 
-  /** Unpauses the engine. No-op once closed. @returns {Promise<void>} */
+  /** Goes on from there. Resolves and rejects as suspend(). @returns {Promise<void>} */
   resume() {}
 
   /**
+   * The context time that is heard now, and what `performance.now()` was then.
+   * @returns {{contextTime: number, performanceTime: number}}
+   */
+  getOutputTimestamp() {}
+
+  /**
    * Takes this context's graph out of the mix. With the last open context it
-   * also stops mic capture and recording and pauses the engine.
+   * also stops mic capture and recording and pauses the engine. Rejects with
+   * InvalidStateError when it is closed already.
    * @returns {Promise<void>}
    */
   close() {}
@@ -1003,15 +1027,20 @@ class AudioContext {
   createOscillator() {}
 
   /**
-   * Each half is a Float32Array or a plain array of numbers; anything else
-   * (another typed array, a detached one, an ArrayBuffer) throws TypeError.
-   * Unlike Web Audio the lengths may differ: the shorter half is
-   * zero-padded to the longer. `options.disableNormalization` is read only
-   * when it is a boolean.
-   * @param {Float32Array|Array<number>} real
-   * @param {Float32Array|Array<number>} imag
+   * See ScriptProcessorNode.
+   * @param {number} [bufferSize=0] 256..16384, a power of 2; 0 leaves it to the engine (2048).
+   * @param {number} [numberOfInputChannels=2] 0..32
+   * @param {number} [numberOfOutputChannels=2] 0..32
+   * @returns {ScriptProcessorNode}
+   */
+  createScriptProcessor(bufferSize, numberOfInputChannels, numberOfOutputChannels) {}
+
+  /**
+   * Both halves, as PeriodicWave has them; TypeError with fewer than two.
+   * @param {ArrayLike<number>} real
+   * @param {ArrayLike<number>} imag
    * @param {PeriodicWaveOptions} [options]
-   * @returns {PeriodicWave|null} null with fewer than two arguments
+   * @returns {PeriodicWave}
    */
   createPeriodicWave(real, imag, options) {}
 
@@ -1121,14 +1150,13 @@ class AudioContext {
    * The AudioBuffer (and the promise object itself, so
    * `ctx.decodeAudioData(bytes).samples` works without awaiting) also carry
    * the AudioDecodedBuffer fields. `successCallback` / `errorCallback` are
-   * called before the promise settles. Failure rejects with an Error named
-   * 'EncodingError' - except that bad or undecodable input with NO callbacks
-   * returns null instead of a promise. No argument rejects with an Error
-   * named 'TypeError'.
+   * called before the promise settles. Failure rejects with a DOMException
+   * 'EncodingError', a detached buffer with 'DataCloneError', no argument with a
+   * TypeError.
    * @param {ArrayBuffer|ArrayBufferView} audioData
    * @param {function(AudioBuffer): void} [successCallback]
    * @param {function(Error): void} [errorCallback]
-   * @returns {Promise<AudioBuffer>|null}
+   * @returns {Promise<AudioBuffer>}
    */
   decodeAudioData(audioData, successCallback, errorCallback) {}
 
@@ -1249,6 +1277,37 @@ class OfflineAudioCompletionEvent {
   /** @readonly @type {AudioBuffer} */ renderedBuffer;
 }
 
+// ── ScriptProcessorNode ─────────────────────────────────────────────────────
+
+/**
+ * Audio made or changed by a handler of the page, a block at a time; from
+ * `createScriptProcessor`. What the handler writes is heard two blocks after what
+ * it was given, and live the handler runs on the frame tick: with a block
+ * shorter than a frame (800 frames at 60 Hz) there are gaps. Use an
+ * AudioWorkletNode for anything new.
+ *
+ * @example
+ *   const node = ctx.createScriptProcessor(1024, 1, 1);
+ *   node.onaudioprocess = (e) => {
+ *     const x = e.inputBuffer.getChannelData(0), y = e.outputBuffer.getChannelData(0);
+ *     for (let i = 0; i < x.length; i++) y[i] = Math.tanh(4 * x[i]);
+ *   };
+ */
+class ScriptProcessorNode extends AudioNode {
+  /** Frames in a block. @readonly @type {number} */
+  bufferSize;
+
+  /** Also as listeners. @type {?function(AudioProcessingEvent): void} */
+  onaudioprocess;
+}
+
+/** An `audioprocess` event. */
+class AudioProcessingEvent {
+  /** The context time at which outputBuffer is heard. @readonly @type {number} */ playbackTime;
+  /** @readonly @type {AudioBuffer} */ inputBuffer;
+  /** Zeroed; the handler's to fill. @readonly @type {AudioBuffer} */ outputBuffer;
+}
+
 // ── AudioWorklet ────────────────────────────────────────────────────────────
 
 /**
@@ -1293,7 +1352,11 @@ class AudioWorklet {
    */
   addModule(moduleURL) {}
 
-  /** To the global scope's `port`; there from the first addModule(). @readonly @type {MessagePort} */
+  /**
+   * To the global scope's `port`. As any MessagePort, it and the ones below keep
+   * what comes until `onmessage` is set or start() is called.
+   * @readonly @type {MessagePort}
+   */
   port;
 }
 
@@ -1333,9 +1396,10 @@ class AudioWorkletNode extends AudioNode {
   port;
 
   /**
-   * The processor's constructor or process() threw: `{type: 'processorerror',
-   * message, error}`. The node is silent from then on. Also as listeners.
-   * @type {?function(Object): void}
+   * The processor's constructor or process() threw: an ErrorEvent, whose
+   * filename, lineno and colno say where when it was an Error. The node is silent
+   * from then on. Also as listeners.
+   * @type {?function(ErrorEvent): void}
    */
   onprocessorerror;
 }
@@ -1351,7 +1415,8 @@ class AudioWorkletProcessor {
   port;
 
   /**
-   * Makes one quantum of 128 frames. The arrays are reused from call to call.
+   * Makes one quantum of 128 frames. The arrays are frozen, and reused from call
+   * to call.
    * @param {Float32Array[][]} inputs [input][channel]; no channels when nothing is connected
    * @param {Float32Array[][]} outputs [output][channel], zeroed
    * @param {Object<string, Float32Array>} parameters 128 values, or 1 when the
@@ -1363,8 +1428,8 @@ class AudioWorkletProcessor {
 
 /**
  * In a module's global scope only. NotSupportedError for an empty name or one
- * already registered. The class may have a static `parameterDescriptors`:
- * `[{name, defaultValue = 0, minValue, maxValue, automationRate = 'a-rate'}]`.
+ * already registered. The class may have a static `parameterDescriptors`,
+ * any iterable of them: `[{name, defaultValue = 0, minValue, maxValue, automationRate = 'a-rate'}]`.
  * @param {string} name
  * @param {function(new:AudioWorkletProcessor, Object)} processorCtor
  */

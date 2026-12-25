@@ -207,10 +207,9 @@ fs.writeFileSync(stereoPath, b64bytes(STEREO_OGG));
     fs.writeFileSync(badPath, b64bytes(MONO_OGG).slice(0, 120));  // truncated
     const clipId = ctx.createClipFromFile(badPath);
     assert(clipId === -1, 'truncated Vorbis file fails cleanly, got ' + clipId);
-    let refused = null;
-    ctx.decodeAudioData(b64bytes(MONO_OGG).slice(0, 120)).then(() => { refused = false; }, (e) => { refused = e; });
-    assert(waitUntil(() => refused !== null), 'decodeAudioData settles');
-    assert(refused && refused.name === 'EncodingError', 'decodeAudioData rejects truncated Vorbis');
+    let refused = '';
+    ctx.decodeAudioData(b64bytes(MONO_OGG).slice(0, 120)).catch((e) => { refused = e.name; });
+    assert(waitUntil(() => refused === 'EncodingError'), 'decodeAudioData rejects truncated Vorbis, got ' + refused);
     fs.unlinkSync(badPath);
 }
 
