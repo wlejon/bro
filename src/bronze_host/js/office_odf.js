@@ -261,7 +261,7 @@
                 if (this.special(c, props, out)) continue;
                 const a = c.attrs;
                 switch (c.name) {
-                    case 'text:s': text(' '.repeat(Math.min(10000, Number(a['text:c'] || 1)))); break;
+                    case 'text:s': text(' '.repeat(Math.min(10000, Math.max(0, Number(a['text:c'] || 1) || 0)))); break;
                     case 'text:tab': text('\t'); break;
                     case 'text:line-break': text('\n'); break;
                     case 'text:span': {

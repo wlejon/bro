@@ -415,6 +415,7 @@
         story(from, to) {
             const blocks = [], rows = [], fields = [], end = /[\r\u0007\u000c]/g;
             let cells = [], cell = [], broke = false;
+            to = Math.min(to, this.text.length);  // whatever the file says of its lengths
             const endTable = () => {
                 if (cells.length) rows.push(this.rowOf({}, cells.splice(0)));
                 if (rows.length) blocks.push(office.tableOf(rows.splice(0)));

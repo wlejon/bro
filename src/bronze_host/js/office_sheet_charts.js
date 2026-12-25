@@ -18,7 +18,7 @@
         const texts = !cache || cache.name === 'c:strCache' || cache.name === 'c:strLit' || !!multi;
         const count = Number(((cache && kid(cache, 'c:ptCount')) || { attrs: { val: 0 } }).attrs.val), format = textOf(kid(cache, 'c:formatCode'));
         if (multi && cache) cache = kid(cache, 'c:lvl');
-        const data = new Array(Math.min(count, P.MAX_ROW)).fill(null);
+        const data = new Array(Math.min(Math.max(0, Math.floor(count) || 0), P.MAX_ROW)).fill(null);
         for (const pt of kids(cache, 'c:pt')) {
             const i = Number(pt.attrs.idx), v = textOf(kid(pt, 'c:v'));
             if (i < data.length) data[i] = texts ? v : Number.isFinite(Number(v)) && v !== '' ? Number(v) : null;
@@ -27,7 +27,7 @@
     };
     const colorOf = (ser, line) => {
         const sp = kid(ser, 'c:spPr'), c = path(sp, 'a:solidFill', 'a:srgbClr') || (line && path(sp, 'a:ln', 'a:solidFill', 'a:srgbClr'));
-        return c ? '#' + c.attrs.val.toUpperCase() : undefined;
+        return c && c.attrs.val ? '#' + c.attrs.val.toUpperCase() : undefined;
     };
     const titleOf = (n) => {
         const t = kid(n, 'c:title');

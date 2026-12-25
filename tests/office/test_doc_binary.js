@@ -81,6 +81,12 @@ eq(d.blocks[1].runs, [{ text: 'Plain \u201cq\u201d ' }, { text: 'bold', bold: tr
 eq([d.blocks[2].widths, d.blocks[2].border, d.blocks[2].rows], [[72, 144], false, [{ cells: [{ blocks: [para('a')] }, { blocks: [para('b')] }] }]], 'a table');
 eq([d.blocks[3].runs, d.styles.Normal], [[{ text: '\u0416end' }], { size: 11, font: 'Georgia' }], 'the rest');
 assert(bro.doc.read(bro.doc.toBytes(d)).text() === d.text(), 'and it is written as .docx');
+{
+    // A length of two thousand million characters: what is there is read.
+    const long = file.slice();
+    new DataView(long.buffer).setUint32(0x4C, 0x7FFFFFF0, true);
+    assert(bro.doc.read(compound({ WordDocument: long, '1Table': pack(table) })).text().includes('Title'), 'a length beyond the file');
+}
 
 // ---- .msg
 const time = (Date.UTC(2024, 1, 29, 12) + 11644473600000) * 10000, high = Math.floor(time / 4294967296);

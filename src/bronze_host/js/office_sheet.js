@@ -501,7 +501,8 @@
                 } else if (n.name === 'tableParts') {
                     for (const t of kids(n, 'tablePart')) {
                         const r = rels.get(t.attrs['r:id']);
-                        if (r && reader.has(r.target)) this._tables.push(P.readTable(reader.xml(r.target)));
+                        const table = r && reader.has(r.target) && P.readTable(reader.xml(r.target));
+                        if (table) this._tables.push(table);
                     }
                 }
             }

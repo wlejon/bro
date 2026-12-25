@@ -290,7 +290,9 @@
 
     const TOTALS = { sum: 109, average: 101, count: 103, countNums: 102, max: 104, min: 105, stdDev: 107, var: 110 };
 
+    // Null for one that does not say where it is.
     const readTable = (root) => {
+        if (!root.attrs.ref || !parseRef(root.attrs.ref)) return null;
         const a = root.attrs, info = kid(root, 'tableStyleInfo');
         return {
             // A table's slicers know it and its columns by these numbers.
