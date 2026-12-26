@@ -346,6 +346,23 @@ if [[ "$BRO_TEST_VK_VALIDATION" != "0" && -n "$VK_DEVICE" ]]; then
     fi
 fi
 
+# macOS holds back the timers of a process in its background class, which is
+# inherited and cannot be left from inside: there a wait of 2 ms takes 100, and
+# a test against the clock on the wall (@realtime) finds the machine late, not
+# bro. Measured, not asked: what a service starts may or may not be so.
+CLOCK_HELD=""
+if [[ "$(uname -s)" == "Darwin" ]]; then
+    NAP_PROBE=$("$BRO" "$TEST_APP" -e "const a = Date.now(); for (let i = 0; i < 40; i++) wallSleep(2); console.log('NAP=' + Math.round((Date.now() - a) / 40))" 2>&1)
+    if [[ "$NAP_PROBE" =~ NAP=([0-9]+) ]]; then
+        if (( BASH_REMATCH[1] > 20 )); then
+            CLOCK_HELD="${BASH_REMATCH[1]}"
+            echo "  Timers: held back by macOS (background class): waiting 2 ms takes ${CLOCK_HELD} ms, so tests marked @realtime are skipped"
+        else
+            echo "  Timers: waiting 2 ms takes ${BASH_REMATCH[1]} ms"
+        fi
+    fi
+fi
+
 # The JS tests run by default. BRO_TEST_JS=0 skips them (a bronze_host-only
 # run); a filter that names a .js file or a test_* stem overrides that, because
 # such a filter can match nothing else.
@@ -523,6 +540,11 @@ run_one_test() {
                 echo "$OUTPUT" | tail -15 | sed 's/^/        /'
                 return 1 ;;
         esac
+    fi
+
+    if [[ -n "$CLOCK_HELD" && -f "$1" ]] && head -n 8 "$1" | grep -q '^// @realtime'; then
+        echo "  SKIP  $REL  (macOS holds back this process's timers: waiting 2 ms takes $CLOCK_HELD ms)"
+        return 3
     fi
 
     local TEST_APP_FOR_RUN="$TEST_APP"
