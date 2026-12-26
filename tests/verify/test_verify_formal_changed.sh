@@ -38,8 +38,9 @@ done
 mkdir -p "$TMP_ROOT/bro/scripts"
 cp "$BRO_DIR/scripts/verify-formal.sh" "$TMP_ROOT/bro/scripts/verify-formal.sh"
 cp "$BRO_DIR/scripts/verify_formal_changed.sh" "$TMP_ROOT/bro/scripts/verify_formal_changed.sh"
+cp "$BRO_DIR/scripts/verify_formal_steps.sh" "$TMP_ROOT/bro/scripts/verify_formal_steps.sh"
 chmod +x "$TMP_ROOT/bro/scripts/verify-formal.sh"
-git -C "$TMP_ROOT/bro" add scripts/verify-formal.sh scripts/verify_formal_changed.sh
+git -C "$TMP_ROOT/bro" add scripts/verify-formal.sh scripts/verify_formal_changed.sh scripts/verify_formal_steps.sh
 git -C "$TMP_ROOT/bro" commit -q -m "add verify-formal"
 
 VF="$TMP_ROOT/bro/scripts/verify-formal.sh"

@@ -30,7 +30,7 @@ Modular capability build: core subsystems (HTML/CSS/JS, 3D scene graph, Box3D dy
 
 ## Formal Verification Gates (Agent Inner Loop)
 
-Run `scripts/verify-formal.sh` (~20 s warm across all 6 repos; <0.5 s for `bro`/`htmlayout`/`broaudio`, enforces `BRASS_VERIFY_SAT_PROOFS=1`) whenever modifying core runtime state machines, security boundaries, Vulkan frame graphs, incremental layout, lock-free audio, or compiler siblings:
+Run `scripts/verify-formal.sh` (its steps run side by side, `--step-jobs`; warm on a 32-thread Windows machine: `brass` 4 min, `bro`, `bronze` and `brokernel` about 1 min each, `htmlayout` and `broaudio` under 10 s; enforces `BRASS_VERIFY_SAT_PROOFS=1`) whenever modifying core runtime state machines, security boundaries, Vulkan frame graphs, incremental layout, lock-free audio, or compiler siblings:
 
 | If you touched... | Run immediately |
 |---|---|

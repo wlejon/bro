@@ -2,8 +2,8 @@
 # Ecosystem-wide fast formal verification gate for coding agents across:
 #   brass, bronze, bro, brokernel, htmlayout, and broaudio.
 # Always runs with BRASS_VERIFY_SAT_PROOFS=1 so every SAT/UNSAT certificate is
-# independently re-checked. Default mode runs warm binaries (~20 s across all
-# 6 repos; <0.5 s per runtime repo) and builds any missing formal target.
+# independently re-checked. Default mode runs warm binaries, side by side
+# (verify_formal_steps.sh), and builds any missing formal target.
 
 set -euo pipefail
 
@@ -23,6 +23,7 @@ BASE_REF=""
 JSON_OUT=0
 DRY_RUN=0
 JOBS="${BRO_COMPILE_JOBS:-4}"
+STEP_JOBS="${BRO_VERIFY_JOBS:-}"
 BRASS_BUILD=""
 BRONZE_BUILD=""
 BRO_BUILD=""
@@ -30,20 +31,19 @@ BROKERNEL_BUILD=""
 HTMLAYOUT_BUILD=""
 BROAUDIO_BUILD=""
 CURRENT_TMP=""
-CURRENT_TMPDIR=""
 ON_WINDOWS=0
 case "${OSTYPE:-}" in msys*|cygwin*) ON_WINDOWS=1 ;; esac
 
 # shellcheck source=scripts/verify_formal_changed.sh
 source "$SCRIPT_DIR/verify_formal_changed.sh"
+# shellcheck source=scripts/verify_formal_steps.sh
+source "$SCRIPT_DIR/verify_formal_steps.sh"
 
 cleanup_tmp() {
     if [[ -n "$CURRENT_TMP" && -f "$CURRENT_TMP" ]]; then
         rm -f "$CURRENT_TMP"
     fi
-    if [[ -n "$CURRENT_TMPDIR" && -d "$CURRENT_TMPDIR" ]]; then
-        rm -rf "$CURRENT_TMPDIR"
-    fi
+    cleanup_steps
     if [[ -n "${VK_LAYER_DIR:-}" && -d "$VK_LAYER_DIR" ]]; then
         rm -rf "$VK_LAYER_DIR"
     fi
@@ -67,6 +67,7 @@ Options:
   --json                                            Emit machine-readable JSON report to stdout (logs to stderr)
   --build                                           Rebuild formal test targets before running
   --jobs <N>                                        Build parallelism (default: $BRO_COMPILE_JOBS or 4)
+  --step-jobs <N>                                   Steps run at once (default: $BRO_VERIFY_JOBS or half the processors, at most 16)
   --brass-build <dir>                               Override brass build directory
   --bronze-build <dir>                              Override bronze build directory
   --bro-build <dir>                                 Override bro build directory
@@ -96,6 +97,7 @@ while [[ $# -gt 0 ]]; do
         --json)            JSON_OUT=1; shift ;;
         --build)           FORCE_BUILD=1; shift ;;
         --jobs)            require_arg "$1" "$#"; JOBS="$2"; shift 2 ;;
+        --step-jobs)       require_arg "$1" "$#"; STEP_JOBS="$2"; shift 2 ;;
         --brass-build)     require_arg "$1" "$#"; BRASS_BUILD="$2"; shift 2 ;;
         --bronze-build)    require_arg "$1" "$#"; BRONZE_BUILD="$2"; shift 2 ;;
         --bro-build)       require_arg "$1" "$#"; BRO_BUILD="$2"; shift 2 ;;
@@ -112,6 +114,11 @@ case "$REPO" in
     *) echo "verify-formal.sh: invalid --repo '$REPO' (expected brass|bronze|bro|brokernel|htmlayout|broaudio|all)" >&2; exit 2 ;;
 esac
 
+STEP_JOBS="${STEP_JOBS:-$(default_step_jobs)}"
+if ! [[ "$STEP_JOBS" =~ ^[1-9][0-9]*$ ]]; then
+    echo "verify-formal.sh: invalid --step-jobs '$STEP_JOBS' (expected positive integer)" >&2
+    exit 2
+fi
 if ! [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
     echo "verify-formal.sh: invalid --jobs '$JOBS' (expected positive integer)" >&2
     exit 2
@@ -176,39 +183,6 @@ now_ms() {
     echo $(( $(date +%s) * 1000 ))
 }
 
-run_step() {
-    local label="$1"; shift
-    local t0 t1 dt err_excerpt
-    t0="$(now_ms)"
-    CURRENT_TMP="$(mktemp)"
-    if "$@" >"$CURRENT_TMP" 2>&1; then
-        t1="$(now_ms)"
-        dt=$((t1 - t0))
-        log_info "$(printf "  [PASS] %-50s (%d ms)" "$label" "$dt")"
-        TOTAL_PASSED=$((TOTAL_PASSED + 1))
-        RESULT_NAMES+=("$label")
-        RESULT_STATUSES+=("pass")
-        RESULT_DURATIONS+=("$dt")
-        RESULT_ERRORS+=("")
-        RESULT_COUNTEREXAMPLES+=("")
-    else
-        t1="$(now_ms)"
-        dt=$((t1 - t0))
-        log_info "$(printf "  [FAIL] %-50s (%d ms)" "$label" "$dt")"
-        sed 's/^/         /' "$CURRENT_TMP" >&2
-        err_excerpt="$(head -c 4000 "$CURRENT_TMP" || true)"
-        TOTAL_FAILED=$((TOTAL_FAILED + 1))
-        FAILED_NAMES+=("$label")
-        RESULT_NAMES+=("$label")
-        RESULT_STATUSES+=("fail")
-        RESULT_DURATIONS+=("$dt")
-        RESULT_ERRORS+=("$err_excerpt")
-        RESULT_COUNTEREXAMPLES+=("$(counterexamples_of "$label" "$CURRENT_TMP")")
-    fi
-    rm -f "$CURRENT_TMP"
-    CURRENT_TMP=""
-}
-
 ensure_targets() {
     local label="$1"; shift
     local build_dir="$1"; shift
@@ -226,6 +200,7 @@ ensure_targets() {
         fi
     done
     if [[ "$need_build" -eq 1 ]]; then
+        finish_steps   # (A program that runs cannot be written over on Windows.)
         local t0 t1 dt err_excerpt
         t0="$(now_ms)"
         if [[ ! -f "$build_dir/CMakeCache.txt" ]]; then
@@ -272,47 +247,44 @@ ensure_targets() {
     return 0
 }
 
+# A module whose optimized code is proved the same through every stage, and its
+# certificates read again by the C11 checker: one of `multi`, `loop`, `slp`.
 verify_brass_proof_bundle() {
-    local base_dir="$1"
-    local multi_dir="$base_dir/multi_8tier"
-    local loop_dir="$base_dir/loop_inductive"
-    local slp_dir="$base_dir/slp_8tier"
-
-    # 1) Multi-function 8-tier + GC stack-map proof bundle
-    local multi_mir
-    multi_mir=$'module @verify_formal_multi\nfunc @arith_fold(%a: i64, %b: i64) -> i64 {\nbb0:\n  %c0 = iconst.i64 0\n  %x0 = add.i64 %a, %c0\n  %x1 = sub.i64 %x0, %b\n  %x2 = add.i64 %x1, %b\n  ret %x2\n}\nfunc @branch_opt(%a: i64, %b: i64) -> i64 {\nbb0:\n  %c0 = iconst.i64 0\n  %x0 = add.i64 %a, %c0\n  %x1 = add.i64 %a, %b\n  %x2 = add.i64 %x0, %b\n  %lt = slt.i64 %x1, %x2\n  br_if %lt, bb1, bb2\nbb1:\n  %d = sub.i64 %x1, %b\n  br bb3(%d)\nbb2:\n  %e = xor.i64 %x2, %a\n  br bb3(%e)\nbb3(%v: i64):\n  ret %v\n}\nfunc @mem_rle(%p: ptr, %v: i64) -> i64 {\nbb0:\n  store.i64 %p, 0, %v\n  %r1 = load.i64 %p, 0\n  %r2 = add.i64 %r1, %v\n  ret %r2\n}\n'
-    printf "%s" "$multi_mir" | "$(exe_in "$BRASS_BUILD" "tools/brass-opt")" - \
-        --gvn --sccp --cfg-simplify --verify-passes --verify-isel --tv --tv-strict \
-        --emit-full-proof-bundle="$multi_dir" -o /dev/null || return 1
-    "$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")" --bundle --require-lrat "$multi_dir" || return 1
-    local stage
-    for stage in mir_end_to_end x64_isel x64_regalloc x64_emit arm64_isel arm64_regalloc arm64_emit bytecode_emit; do
-        if ! grep -Fq "\"stage\": \"$stage\"" "$multi_dir/manifest.json"; then
-            echo "missing expected stage '$stage' in $multi_dir/manifest.json" >&2
-            return 1
-        fi
-    done
-
-    # 2) Inductive loop optimization proof bundle
-    local loop_mir
-    loop_mir=$'module @verify_formal_loop\nfunc @sum_loop(%n: i64) -> i64 {\nentry:\n  %z = iconst.i64 0\n  br header(%z, %z)\nheader(%i: i64, %acc: i64):\n  %cond = slt.i64 %i, %n\n  br_if %cond, body, exit\nbody:\n  %c0 = iconst.i64 0\n  %i0 = add.i64 %i, %c0\n  %acc2 = add.i64 %acc, %i0\n  %one = iconst.i64 1\n  %i2 = add.i64 %i, %one\n  br header(%i2, %acc2)\nexit:\n  ret %acc\n}\n'
-    printf "%s" "$loop_mir" | "$(exe_in "$BRASS_BUILD" "tools/brass-opt")" - \
-        --gvn --sccp --cfg-simplify --tv --tv-strict \
-        --emit-proof-bundle="$loop_dir" -o /dev/null || return 1
-    "$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")" --bundle --require-lrat "$loop_dir" || return 1
-
-    # 3) SLP SIMD full 8-tier (MIR + x64/ARM64 ISel/RA/MC + Bytecode + GC stack-maps) proof bundle
-    local slp_mir
-    slp_mir=$'module @verify_formal_slp\nfunc @slp_fadd4(%a: ptr, %b: ptr, %out: ptr) -> i32 {\nentry:\n  %a0 = load.f32 %a, 0\n  %a1 = load.f32 %a, 4\n  %a2 = load.f32 %a, 8\n  %a3 = load.f32 %a, 12\n  %b0 = load.f32 %b, 0\n  %b1 = load.f32 %b, 4\n  %b2 = load.f32 %b, 8\n  %b3 = load.f32 %b, 12\n  %s0 = add.f32 %a0, %b0\n  %s1 = add.f32 %a1, %b1\n  %s2 = add.f32 %a2, %b2\n  %s3 = add.f32 %a3, %b3\n  store.f32 %out, 0, %s0\n  store.f32 %out, 4, %s1\n  store.f32 %out, 8, %s2\n  store.f32 %out, 12, %s3\n  %z = iconst.i32 0\n  ret %z\n}\n'
-    printf "%s" "$slp_mir" | "$(exe_in "$BRASS_BUILD" "tools/brass-opt")" - \
-        --slp --gvn --emit-full-proof-bundle="$slp_dir" -o /dev/null || return 1
-    "$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")" --bundle --require-lrat "$slp_dir" || return 1
-    for stage in mir_end_to_end x64_isel x64_regalloc x64_emit arm64_isel arm64_regalloc arm64_emit bytecode_emit; do
-        if ! grep -Fq "\"stage\": \"$stage\"" "$slp_dir/manifest.json"; then
-            echo "missing expected stage '$stage' in $slp_dir/manifest.json" >&2
-            return 1
-        fi
-    done
+    local kind="$1" out="$2" mir stage
+    case "$kind" in
+    multi)   # Several functions, all 8 stages and the GC stack maps
+        mir=$'module @verify_formal_multi\nfunc @arith_fold(%a: i64, %b: i64) -> i64 {\nbb0:\n  %c0 = iconst.i64 0\n  %x0 = add.i64 %a, %c0\n  %x1 = sub.i64 %x0, %b\n  %x2 = add.i64 %x1, %b\n  ret %x2\n}\nfunc @branch_opt(%a: i64, %b: i64) -> i64 {\nbb0:\n  %c0 = iconst.i64 0\n  %x0 = add.i64 %a, %c0\n  %x1 = add.i64 %a, %b\n  %x2 = add.i64 %x0, %b\n  %lt = slt.i64 %x1, %x2\n  br_if %lt, bb1, bb2\nbb1:\n  %d = sub.i64 %x1, %b\n  br bb3(%d)\nbb2:\n  %e = xor.i64 %x2, %a\n  br bb3(%e)\nbb3(%v: i64):\n  ret %v\n}\nfunc @mem_rle(%p: ptr, %v: i64) -> i64 {\nbb0:\n  store.i64 %p, 0, %v\n  %r1 = load.i64 %p, 0\n  %r2 = add.i64 %r1, %v\n  ret %r2\n}\n'
+        printf "%s" "$mir" | "$(exe_in "$BRASS_BUILD" "tools/brass-opt")" - \
+            --gvn --sccp --cfg-simplify --verify-passes --verify-isel --tv --tv-strict \
+            --emit-full-proof-bundle="$out" -o /dev/null || return 1
+        "$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")" --bundle --require-lrat "$out" || return 1
+        for stage in mir_end_to_end x64_isel x64_regalloc x64_emit arm64_isel arm64_regalloc arm64_emit bytecode_emit; do
+            if ! grep -Fq "\"stage\": \"$stage\"" "$out/manifest.json"; then
+                echo "missing expected stage '$stage' in $out/manifest.json" >&2
+                return 1
+            fi
+        done
+        ;;
+    loop)    # A loop, by induction
+        mir=$'module @verify_formal_loop\nfunc @sum_loop(%n: i64) -> i64 {\nentry:\n  %z = iconst.i64 0\n  br header(%z, %z)\nheader(%i: i64, %acc: i64):\n  %cond = slt.i64 %i, %n\n  br_if %cond, body, exit\nbody:\n  %c0 = iconst.i64 0\n  %i0 = add.i64 %i, %c0\n  %acc2 = add.i64 %acc, %i0\n  %one = iconst.i64 1\n  %i2 = add.i64 %i, %one\n  br header(%i2, %acc2)\nexit:\n  ret %acc\n}\n'
+        printf "%s" "$mir" | "$(exe_in "$BRASS_BUILD" "tools/brass-opt")" - \
+            --gvn --sccp --cfg-simplify --tv --tv-strict \
+            --emit-proof-bundle="$out" -o /dev/null || return 1
+        "$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")" --bundle --require-lrat "$out" || return 1
+        ;;
+    slp)     # Vectorized code, all 8 stages and the GC stack maps
+        mir=$'module @verify_formal_slp\nfunc @slp_fadd4(%a: ptr, %b: ptr, %out: ptr) -> i32 {\nentry:\n  %a0 = load.f32 %a, 0\n  %a1 = load.f32 %a, 4\n  %a2 = load.f32 %a, 8\n  %a3 = load.f32 %a, 12\n  %b0 = load.f32 %b, 0\n  %b1 = load.f32 %b, 4\n  %b2 = load.f32 %b, 8\n  %b3 = load.f32 %b, 12\n  %s0 = add.f32 %a0, %b0\n  %s1 = add.f32 %a1, %b1\n  %s2 = add.f32 %a2, %b2\n  %s3 = add.f32 %a3, %b3\n  store.f32 %out, 0, %s0\n  store.f32 %out, 4, %s1\n  store.f32 %out, 8, %s2\n  store.f32 %out, 12, %s3\n  %z = iconst.i32 0\n  ret %z\n}\n'
+        printf "%s" "$mir" | "$(exe_in "$BRASS_BUILD" "tools/brass-opt")" - \
+            --slp --gvn --emit-full-proof-bundle="$out" -o /dev/null || return 1
+        "$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")" --bundle --require-lrat "$out" || return 1
+        for stage in mir_end_to_end x64_isel x64_regalloc x64_emit arm64_isel arm64_regalloc arm64_emit bytecode_emit; do
+            if ! grep -Fq "\"stage\": \"$stage\"" "$out/manifest.json"; then
+                echo "missing expected stage '$stage' in $out/manifest.json" >&2
+                return 1
+            fi
+        done
+        ;;
+    esac
 }
 
 run_brass() {
@@ -324,36 +296,40 @@ run_brass() {
         test_formal_mir_and_bitblast
         test_formal_backend_and_lrat_text
         test_formal_lowering_soundness
-        test_formal_pipeline_tv
         test_formal_regalloc_stackmap_deopt
         test_formal_deopt_and_stackmap_certs
-        test_formal_simd_and_slp_tv
         test_formal_regalloc_and_arm64_tv
-        test_formal_mc_and_bytecode_tv
         test_formal_tcb_and_encoder_conformance
         test_gc_protocol_model
+    )
+    local by_case=(   # Too long to run whole
+        test_formal_simd_and_slp_tv
+        test_formal_pipeline_tv
+        test_formal_mc_and_bytecode_tv
     )
     local specs=(
         "brass-opt:$(exe_in "$BRASS_BUILD" "tools/brass-opt")"
         "brass-lrat-check:$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")"
     )
-    for t in "${tests[@]}"; do
+    for t in "${tests[@]}" "${by_case[@]}"; do
         specs+=("$t:$(exe_in "$BRASS_BUILD" "tests/$t")")
     done
     ensure_targets "brass/build" "$BRASS_BUILD" \
         "configure brass with: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release" \
         "${specs[@]}" || return 0
 
+    local tmp_dir; tmp_dir="$(mktemp -d "$STEP_DIR/out.XXXXXX")"
+    # The longest first: the rest runs beside them.
+    for t in slp multi loop; do
+        run_step "brass/brass-opt --emit-full-proof-bundle + C11 TCB ($t)" \
+            verify_brass_proof_bundle "$t" "$tmp_dir/$t"
+    done
+    for t in "${by_case[@]}"; do
+        run_cases "brass/$t" "$(exe_in "$BRASS_BUILD" "tests/$t")"
+    done
     for t in "${tests[@]}"; do
         run_step "brass/$t" "$(exe_in "$BRASS_BUILD" "tests/$t")"
     done
-
-    CURRENT_TMPDIR="$(mktemp -d)"
-    local bundle_dir="$CURRENT_TMPDIR/proof_bundle"
-    run_step "brass/brass-opt --emit-full-proof-bundle + C11 TCB" \
-        verify_brass_proof_bundle "$bundle_dir"
-    rm -rf "$CURRENT_TMPDIR"
-    CURRENT_TMPDIR=""
 }
 
 verify_bronze_lowering_bundle() {
@@ -434,11 +410,9 @@ run_bronze() {
     run_step "bronze/bronze_check_tests" "$chk_bin"
     run_step "bronze/bronze_il_mir_tv_tests" "$tv_bin"
 
-    CURRENT_TMPDIR="$(mktemp -d)"
+    local tmp_dir; tmp_dir="$(mktemp -d "$STEP_DIR/out.XXXXXX")"
     run_step "bronze/verify-lowering + C11 bundle check" \
-        verify_bronze_lowering_bundle "$CURRENT_TMPDIR/bundle" "$CURRENT_TMPDIR/smoke.js"
-    rm -rf "$CURRENT_TMPDIR"
-    CURRENT_TMPDIR=""
+        verify_bronze_lowering_bundle "$tmp_dir/bundle" "$tmp_dir/smoke.js"
 }
 
 run_bro() {
@@ -465,16 +439,17 @@ run_bro() {
     run_step "bro/proveLayout <-> htmlayout differential oracle" \
         "$hl_bin" --no-gpu "$BRO_DIR/tests/test_app" "$BRO_DIR/tests/layout/test_verify_layout_differential.js"
 
-    CURRENT_TMPDIR="$(mktemp -d)"
+    local tmp_dir; tmp_dir="$(mktemp -d "$STEP_DIR/out.XXXXXX")"
     run_step "bro/bro.verify formal APIs (lowering+bundle+fg)" \
         "$hl_bin" --no-gpu --grant files "$BRO_DIR/tests/test_app" \
-        "$BRO_DIR/tests/verify/test_verify_formal_apis.js" -- "$CURRENT_TMPDIR"
+        "$BRO_DIR/tests/verify/test_verify_formal_apis.js" -- "$tmp_dir"
+    wait_step "bro/bro.verify formal APIs (lowering+bundle+fg)"   # It writes the bundle.
     run_step "bro/TypedArray 3-stage bundle C11 TCB check" \
         bash -c 'grep -Fq "\"cert_kind\": \"LratSatProof\"" "$1/manifest.json" && "$2" --bundle "$1"' _ \
-        "$CURRENT_TMPDIR/m46_typed_array_bundle" "$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")"
+        "$tmp_dir/m46_typed_array_bundle" "$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")"
     run_step "bro/bro.verify sandbox EACCES gate" \
         "$hl_bin" --no-gpu "$BRO_DIR/tests/test_app" \
-        "$BRO_DIR/tests/verify/test_verify_formal_apis.js" -- "$CURRENT_TMPDIR" --sandbox-check
+        "$BRO_DIR/tests/verify/test_verify_formal_apis.js" -- "$tmp_dir" --sandbox-check
     run_step "bro/HostCompartment real isolation & teardown" \
         "$hl_bin" --no-gpu --grant files --grant spawn "$BRO_DIR/tests/test_app" \
         "$BRO_DIR/tests/verify/test_compartment_conformance.js"
@@ -483,8 +458,6 @@ run_bro() {
         "$BRO_DIR/tests/verify/test_event_loop_gc_conformance.js"
     run_step "bro/verify-formal --changed & --json self-test" \
         env BRONZE="$(exe_in "$BRO_BUILD" "bronze")" bash "$BRO_DIR/tests/verify/test_verify_formal_changed.sh"
-    rm -rf "$CURRENT_TMPDIR"
-    CURRENT_TMPDIR=""
 }
 
 verify_brokernel_spirv_bundle() {
@@ -662,20 +635,18 @@ run_brokernel() {
 
     run_step "brokernel/test_formal_spirv_proof_bundle" "$spv_bin"
 
-    CURRENT_TMPDIR="$(mktemp -d)"
+    local tmp_dir; tmp_dir="$(mktemp -d "$STEP_DIR/out.XXXXXX")"
     run_step "brokernel/.bk -> MIR -> SPIR-V bundle + C11 & bro TCB" \
-        verify_brokernel_spirv_bundle "$CURRENT_TMPDIR/bundle" "$CURRENT_TMPDIR/smoke.bk"
+        verify_brokernel_spirv_bundle "$tmp_dir/bundle" "$tmp_dir/smoke.bk"
     run_step "brokernel/bro production render shaders (5 kernels) + C11 & bro TCB" \
-        verify_bro_production_render_shaders "$CURRENT_TMPDIR/prod_bundle"
+        verify_bro_production_render_shaders "$tmp_dir/prod_bundle"
     run_step "brokernel/bro production 3D scene shaders (17 kernels) + C11 & bro TCB" \
-        verify_bro_production_scene_shaders "$CURRENT_TMPDIR/scene_bundle"
+        verify_bro_production_scene_shaders "$tmp_dir/scene_bundle"
     run_step "brokernel/bro production graphics shaders (23 vert/frag) + C11 & bro TCB" \
-        verify_bro_production_graphics_shaders "$CURRENT_TMPDIR/gfx_bundle"
-    mkdir -p "$CURRENT_TMPDIR/gfx_2d"
+        verify_bro_production_graphics_shaders "$tmp_dir/gfx_bundle"
+    mkdir -p "$tmp_dir/gfx_2d"
     run_step "brokernel/bro production 2D gfx shaders (5 .bk)" \
-        verify_bro_production_gfx_shaders "$CURRENT_TMPDIR/gfx_2d"
-    rm -rf "$CURRENT_TMPDIR"
-    CURRENT_TMPDIR=""
+        verify_bro_production_gfx_shaders "$tmp_dir/gfx_2d"
 }
 
 run_htmlayout() {
@@ -741,6 +712,7 @@ elif [[ "$JSON_OUT" -eq 0 ]]; then
     fi
     log_info "  repos: brass=$SEL_BRASS bronze=$SEL_BRONZE bro=$SEL_BRO brokernel=$SEL_BROKERNEL htmlayout=$SEL_HTMLAYOUT broaudio=$SEL_BROAUDIO docs=$SEL_DOCS_CHECK extra_bk=${#EXTRA_BK_SHADERS[@]}"
 fi
+finish_steps
 END_MS="$(now_ms)"
 TOTAL_MS=$((END_MS - START_MS))
 
