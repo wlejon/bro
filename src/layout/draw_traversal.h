@@ -727,9 +727,10 @@ private:
     // clip-path polygons are not tracked (scissor can't express them).
     // `depth`: how many CSS transforms were open when it was pushed (its rect
     // is in that transformed space; 0 is the pass's own).
-    struct ClipBox { float x, y, w, h; int depth = 0; };
+    // `round` is the clip as pushed, where its corners are rounded.
+    struct ClipBox { float x, y, w, h; int depth = 0; render::RoundedClip round; };
     std::vector<ClipBox> clipRectStack_;
-    void pushClipRect(float x, float y, float w, float h);
+    void pushClipRect(float x, float y, float w, float h, const render::Radii& radii = {});
     void popClipRect() { if (!clipRectStack_.empty()) clipRectStack_.pop_back(); }
     // Effective clip for the current point. Returns false when unclipped.
     bool currentClipRect(float& x, float& y, float& w, float& h) const;
@@ -738,8 +739,14 @@ private:
     // transforms: the same space, so under a transform the clips pushed in it
     // are its clipping ancestors' boxes projected likewise.
     bool quadClipRect(const dom::Element* elem, float& x, float& y, float& w, float& h) const;
-    // That quad: `elem`'s content box, its clip and the opacity it is under.
+    // That quad: `elem`'s content box, its clip, the rounded corners that cut
+    // it and the opacity it is under.
     render::LayerQuad quadOf(const dom::Element* elem) const;
+    void addRounds(const dom::Element* elem, render::LayerQuad& quad) const;
+    // The layer break of `elem`, its content at `content` under the
+    // renderer's own transform: cut there to its rounded corners too, for
+    // callers that draw it inline.
+    void breakLayer(dom::Element* elem, const htmlayout::layout::Rect& content, const render::LayerSource& source);
 };
 
 } // namespace bro::layout

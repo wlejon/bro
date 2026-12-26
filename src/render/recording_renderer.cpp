@@ -495,15 +495,18 @@ void RecordingRenderer::endFrame() {
 
 void RecordingRenderer::recordLayerBreak(const LayerSource& source, const LayerQuad& quad) {
     buffer_->append(Cmd_LayerBreak{source, quad});
+    buffer_->noteBreak();
 }
 
 void RecordingRenderer::recordSurfaceBreak() {
     buffer_->append(Cmd_SurfaceBreak{});
+    buffer_->noteBreak();
 }
 
 void RecordingRenderer::recordSpan(std::shared_ptr<const CommandBuffer> span) {
     if (!span || span->commandCount() == 0) return;
     if (span->hasBackdrop()) buffer_->noteBackdrop();
+    if (span->hasBreak()) buffer_->noteBreak();
     if (span->hasLayer()) buffer_->noteLayer();
     buffer_->append(Cmd_ReplaySpan{buffer_->pushSpanBuffer(std::move(span))});
 }

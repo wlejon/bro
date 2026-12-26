@@ -17,13 +17,21 @@
 struct PresentPush {
     transfer: i32,   // 0: as it is; 1: sRGB layer onto a PQ target; 2: PQ layer onto an sRGB target
     alpha: f32,      // the layer's opacity (a placed promoted element's)
-    pad1: i32,
-    pad2: i32,
+    round_count: i32,  // of the two rounded rectangles below, how many cut it
+    pad: i32,
     // The part of the layer's UV square the viewport covers (offset xy, size
     // zw): the viewport is the layer's destination cut to what is drawn, since
     // a destination past the device's viewport limit (a 23000 px wide canvas
     // box) is invalid.
     uv_rect: vec4<f32>,
+    // Rounded rectangles (x, y, width, height in target pixels), and their
+    // corners' radii across and down, from the top left one clockwise.
+    round0: vec4<f32>,
+    round0_rx: vec4<f32>,
+    round0_ry: vec4<f32>,
+    round1: vec4<f32>,
+    round1_rx: vec4<f32>,
+    round1_ry: vec4<f32>,
 }
 
 // present_picture_frag's (vulkan_presenter_picture.cpp, PictureAdjust).
@@ -97,6 +105,29 @@ fn bt2020_to_bt709(c: vec3<f32>) -> vec3<f32> {
                      -0.0181508 * c.x - 0.1005789 * c.y + 1.1187297 * c.z);
 }
 
+// How much of the pixel at `p` one corner leaves: `d` is how far the pixel is
+// from the centre of the corner's curve, outwards positive.
+fn corner_coverage(d: vec2<f32>, rx: f32, ry: f32) -> f32 {
+    if (rx <= 0.0 || ry <= 0.0 || d.x <= 0.0 || d.y <= 0.0) {
+        return 1.0;
+    }
+    // The ellipse's implicit function over its gradient: near the edge, the
+    // distance to it.
+    let q = vec2<f32>(d.x / rx, d.y / ry);
+    let g = length(vec2<f32>(q.x / rx, q.y / ry));
+    let f = (dot(q, q) - 1.0) * 0.5 / max(g, 1e-6);
+    return clamp(0.5 - f, 0.0, 1.0);
+}
+
+fn round_coverage(p: vec2<f32>, rect: vec4<f32>, rx: vec4<f32>, ry: vec4<f32>) -> f32 {
+    let l = p - rect.xy;               // from the left and top edges
+    let r = rect.xy + rect.zw - p;     // from the right and bottom ones
+    return corner_coverage(vec2<f32>(rx.x - l.x, ry.x - l.y), rx.x, ry.x) *
+           corner_coverage(vec2<f32>(rx.y - r.x, ry.y - l.y), rx.y, ry.y) *
+           corner_coverage(vec2<f32>(rx.z - r.x, ry.z - r.y), rx.z, ry.z) *
+           corner_coverage(vec2<f32>(rx.w - l.x, ry.w - r.y), rx.w, ry.w);
+}
+
 @vertex fn present_quad_vert() {
     let vid = vertex_index();
     let uv = vec2<f32>(((vid << 1) & 2) as f32, (vid & 2) as f32);
@@ -106,7 +137,15 @@ fn bt2020_to_bt709(c: vec3<f32>) -> vec3<f32> {
 
 @fragment fn present_overlay_frag(@location(0) uv: vec2<f32>, u: PresentPush) {
     // Premultiplied: the whole sample scales with the opacity.
-    let s = overlay.sample(u.uv_rect.xy + uv * u.uv_rect.zw) * u.alpha;
+    var cover: f32 = u.alpha;
+    if (u.round_count > 0) {
+        let p = frag_coord().xy;
+        cover = cover * round_coverage(p, u.round0, u.round0_rx, u.round0_ry);
+        if (u.round_count > 1) {
+            cover = cover * round_coverage(p, u.round1, u.round1_rx, u.round1_ry);
+        }
+    }
+    let s = overlay.sample(u.uv_rect.xy + uv * u.uv_rect.zw) * cover;
     if (u.transfer == 0 || s.w <= 0.0) {
         set_frag_output(0, s);
         return;

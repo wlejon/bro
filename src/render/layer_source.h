@@ -101,6 +101,14 @@ using LayerSource = std::variant<CanvasLayerSource, WebGLLayerSource, SceneLayer
                                  RemoteViewLayerSource, ScrollLayerSource, KernelCanvasLayerSource,
                                  WebGPULayerSource>;
 
+/// A rectangle with its corners rounded: their radii across and down, from the
+/// top left one clockwise.
+struct RoundedClip {
+    float x = 0, y = 0, w = 0, h = 0;
+    float rx[4] = {}, ry[4] = {};
+    bool operator==(const RoundedClip&) const = default;
+};
+
 /// Where a layer lands, in the surface space of the HTML painted around it
 /// (CSS px; content space for the app document), and the overflow/scroll
 /// clip and opacity active where it was reached. The layer is composited
@@ -109,6 +117,11 @@ struct LayerQuad {
     float x = 0, y = 0, w = 0, h = 0;
     float clipX = 0, clipY = 0, clipW = -1, clipH = -1;  // clipW < 0: unclipped
     float alpha = 1.0f;
+    /// The rounded corners that cut it: its own box's, and those of what clips
+    /// it, the nearest first (of more than kRounds, the rest cut squarely).
+    static constexpr int kRounds = 2;
+    RoundedClip rounds[kRounds];
+    int roundCount = 0;
 
     bool clipped() const { return clipW >= 0.0f && clipH >= 0.0f; }
 };

@@ -62,11 +62,26 @@ struct LayerPlacement {
         out = gfx::Rect::xywh(q.clipX * sx, (q.clipY + oy) * sy, q.clipW * sx, q.clipH * sy);
         return true;
     }
+    // The rounded corners that cut it, in device px.
+    render::RoundedClip round(render::RoundedClip r) const {
+        r.x *= sx, r.y = (r.y + oy) * sy, r.w *= sx, r.h *= sy;
+        for (float& v : r.rx) v *= sx;
+        for (float& v : r.ry) v *= sy;
+        return r;
+    }
+    void clipRounds(gfx::Canvas* canvas, const render::LayerQuad& q) const {
+        for (int i = 0; i < q.roundCount; ++i) {
+            const render::RoundedClip r = round(q.rounds[i]);
+            canvas->clipRRect(gfx::RRect::make(gfx::Rect::xywh(r.x, r.y, r.w, r.h), {{r.rx[0], r.ry[0]}, {r.rx[1], r.ry[1]},
+                                                                                   {r.rx[2], r.ry[2]}, {r.rx[3], r.ry[3]}}));
+        }
+    }
     void draw(gfx::Canvas* canvas, const gfx::ImageRef& img, const render::LayerQuad& q) const {
         if (!img) return;
         canvas->save();
         gfx::Rect c;
         if (clip(q, c)) canvas->clipRect(c, true);
+        clipRounds(canvas, q);
         gfx::Paint paint;
         paint.color.a = q.alpha;
         canvas->drawImage(img, gfx::Rect::xywh(0, 0, float(img->width()), float(img->height())), dst(q),
@@ -150,7 +165,13 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
     auto place = [&](VkImage image, VkImageLayout layout, uint32_t w, uint32_t h, const gfx::Rect& dst,
                      const render::LayerQuad* quad, bool nearestClip = false) -> render::PresentImage& {
         gfx::IRect r;
-        return fc.place(image, layout, w, h, dst, quad && clipOf(*quad, nearestClip, r) ? &r : nullptr);
+        render::PresentImage& out =
+            fc.place(image, layout, w, h, dst, quad && clipOf(*quad, nearestClip, r) ? &r : nullptr);
+        if (quad) {
+            for (int i = 0; i < quad->roundCount; ++i) out.rounds[i] = at.round(quad->rounds[i]);
+            out.roundCount = quad->roundCount;
+        }
+        return out;
     };
     // A 3D scene's or WebGL canvas's image, sampled where it is. One never
     // drawn into (UNDEFINED) has nothing to show.
@@ -174,6 +195,7 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
             if (!canvas) return;
             canvas->save();
             if (gfx::IRect r; quad && clipOf(*quad, nearestClip, r)) canvas->clipRect(gfx::Rect::of(r), false);
+            if (quad) at.clipRounds(canvas, *quad);
             gfx::Paint paint;
             paint.color.a = alpha;
             canvas->drawImage(gfx::Image::wrap(s.bitmap->data(), s.width(), s.height(), true, s.bitmap),
@@ -196,6 +218,12 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
     for (const auto& layer : layers) {
         const render::LayerQuad& quad = layer.quad;
         if (quad.alpha < 1.0f) fc.addKey(std::bit_cast<uint32_t>(quad.alpha));
+        for (int i = 0; i < quad.roundCount; ++i) {
+            const render::RoundedClip& r = quad.rounds[i];
+            for (float f : {r.x, r.y, r.w, r.h}) fc.addKey(std::bit_cast<uint32_t>(f));
+            for (float f : r.rx) fc.addKey(std::bit_cast<uint32_t>(f));
+            for (float f : r.ry) fc.addKey(std::bit_cast<uint32_t>(f));
+        }
         std::visit(Overloaded{
             [&](const HtmlLayer& html) {
                 // Content space, 1:1 in device px, below the inset; a placed

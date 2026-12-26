@@ -648,9 +648,8 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
             renderer_->setClip(cx, cy, cw, ch);
         }
         // Track the rect so a canvas/WebGL layer break in this subtree can
-        // report the clip the compositor must scissor to (rounded corners are
-        // approximated by their bounding box).
-        pushClipRect(cx, cy, cw, ch);
+        // report the clip the compositor must cut it to.
+        pushClipRect(cx, cy, cw, ch, clipRadii);
     }
 
     // SVG elements render their own children via the SVG pipeline — skip DOM traversal
@@ -679,21 +678,13 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
     // transforms (the math getBoundingClientRect() uses, so a zoomed/panned
     // ancestor positions it), plus the pass's root offset (document scroll;
     // the compositor shifts HTML and quads together by the engine inset), and
-    // carries the active overflow/scroll clip and the opacity of the layers
+    // carries the active overflow/scroll clip, the rounded corners and the opacity of the layers
     // open here for the compositor to re-apply.
     if ((elem->sceneGraph() || elem->canvasScene() || elem->webglContext() || elem->kernelCanvas() ||
          elem->webgpuContext() || elem->iframeDoc()) &&
         visible) {
         noteVolatile(SpanMiss::LayerBreak);
-        LayerBreak lb;
-        lb.element = elem;
-        lb.localX = x, lb.localY = y, lb.localW = w, lb.localH = h;
-        lb.quad = quadOf(elem);
-        auto emit = [&](render::LayerSource source) {
-            if (!layerBreakCb_) return;
-            lb.source = source;
-            layerBreakCb_(lb);
-        };
+        auto emit = [&](const render::LayerSource& source) { breakLayer(elem, {x, y, w, h}, source); };
         // A scene element also has a canvasScene (its 2D ShapeNode/SpriteNode
         // content), composited over the 3D image.
         if (elem->sceneGraph()) {

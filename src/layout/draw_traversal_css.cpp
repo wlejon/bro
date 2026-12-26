@@ -363,4 +363,17 @@ render::Radii getRadii(const htmlayout::css::ComputedStyle& style,
     return r;
 }
 
+render::Radii contentRadii(const htmlayout::css::ComputedStyle& style, const htmlayout::layout::LayoutBox& box) {
+    render::Radii r = getRadii(style, box.fullWidth(), box.fullHeight());
+    if (r.isZero()) return r;
+    const float left = box.border.left + box.padding.left, right = box.border.right + box.padding.right;
+    const float top = box.border.top + box.padding.top, bottom = box.border.bottom + box.padding.bottom;
+    for (int i = 0; i < 4; ++i) {
+        r.x[i] -= i == 0 || i == 3 ? left : right;
+        r.y[i] -= i < 2 ? top : bottom;
+        if (r.x[i] <= 0.0f || r.y[i] <= 0.0f) r.x[i] = r.y[i] = 0.0f;
+    }
+    return r;
+}
+
 } // namespace bro::layout

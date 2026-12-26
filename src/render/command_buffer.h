@@ -33,6 +33,7 @@ public:
         spans_.clear();
         ownerId_ = 0;
         hasBackdrop_ = false;
+        hasBreak_ = false;
         layers_ = 0;
         boundsState_ = 0;
     }
@@ -47,6 +48,10 @@ public:
     // bound a change (render/damage.h).
     void noteBackdrop() { hasBackdrop_ = true; }
     bool hasBackdrop() const { return hasBackdrop_; }
+    // Whether the surfaces split in it (a layer or surface break), in it or in
+    // a span of it: put in or taken out, it changes more than what it paints.
+    void noteBreak() { hasBreak_ = true; }
+    bool hasBreak() const { return hasBreak_; }
     // A layer was recorded here or in a span it holds (its device is the
     // clip it opens under, and what it holds rasters against that device).
     void noteLayer() { ++layers_; }
@@ -280,6 +285,7 @@ private:
     std::vector<std::shared_ptr<const CommandBuffer>> spans_;
     uint64_t ownerId_ = 0;
     bool hasBackdrop_ = false;
+    bool hasBreak_ = false;
     int layers_ = 0;
 };
 
