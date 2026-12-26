@@ -265,6 +265,8 @@ struct Engine::Impl {
     void updateCursorFromHover(dom::Element* target);
     scene::SceneGraph* findSceneGraphAt(float x, float y,
                                         float& outLocalX, float& outLocalY) const;
+    // Whether the handles belong in `g`: its canvas has a box on the page.
+    bool gizmoShownIn(const scene::SceneGraph* g) const;
     bool gizmoHandleMouseDown(float x, float y, int button);
     bool gizmoHandleMouseMove(float x, float y);
     bool gizmoHandleMouseUp(float x, float y, int button);

@@ -9,6 +9,10 @@
  * pivot each frame, translate/rotate/scale receive the per-frame delta to
  * apply to whatever the app considers "selected".
  *
+ * The handles show in every scene whose canvas is on the page, and in none
+ * whose canvas has no box (display: none), so a picture taken there with
+ * captureFrame is without them.
+ *
  * Handles:
  *   - translate: 3 axis arrows + 3 plane quads (XY / YZ / XZ)
  *   - rotate:    3 axis rings + an outer screen-facing ring

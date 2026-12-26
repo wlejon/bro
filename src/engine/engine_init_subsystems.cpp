@@ -131,7 +131,9 @@ scene::SceneGraph* Engine::createSceneContext(dom::Element* canvas) {
     graph->setDeviceScale(impl_->deviceScale_.render);
     auto* graphPtr = graph.get();
     graphPtr->setGizmoProvider([this](scene::SceneGraph* g) {
-        return impl_->gizmo_ ? impl_->gizmo_->meshesForRender(g)
+        // Not in a scene whose canvas has no box (a picture taken off the page): the handles
+        // are not of it, and its camera is not the one they are picked and dragged with.
+        return impl_->gizmo_ && impl_->gizmoShownIn(g) ? impl_->gizmo_->meshesForRender(g)
                       : std::vector<scene::MeshNode*>{};
     });
     // The one path that binds a graph to a canvas — at creation below, and
