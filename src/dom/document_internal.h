@@ -192,6 +192,13 @@ inline StyleChange classifyStyleChange(const htmlayout::css::ComputedStyle& a,
     // means an ancestor's tokens changed, and every var() below may resolve
     // differently — an inherited change, exactly like a changed `color`.
     if (a.inheritedVars != b.inheritedVars) c.inherited = true;
+    // Children compute another `display` as the items of a flex or grid
+    // container than they do elsewhere (blockification).
+    const auto holdsItems = [](const htmlayout::css::ComputedStyle& style) {
+        const auto it = style.find("display");
+        return it != style.end() && (it->second.ends_with("flex") || it->second.ends_with("grid"));
+    };
+    if (holdsItems(a) != holdsItems(b)) c.inherited = true;
 
     // New or changed: every key in b, compared against a.
     for (const auto& [k, v] : b) {
