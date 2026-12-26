@@ -526,6 +526,7 @@ struct Engine::Impl {
     bool startShellDrag(const platform::DragSource& drag);
     bool routeShellDragPointer(const platform::DrmInputEvent& ev);  // engine_drm_input.cpp
     void finishShellDrags();
+    void endShellDrag(const std::string& action);
     bool drawClientCursorIntoFrame();
     void releaseClientWindowFrames();
     bool createGpu();

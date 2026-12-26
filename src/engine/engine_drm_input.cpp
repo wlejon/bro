@@ -382,7 +382,8 @@ bool Engine::Impl::routeDrmPointer(const platform::DrmInputEvent& ev) {
 // motion / leave); over the shell it is the page's own (dragenter / dragover
 // there), as for a drag that left a window and came back. The left button's
 // release drops it where it is: on a client through the compositor, which
-// reports the end (finishShellDrags); on the shell as the page's drop.
+// reports the end (finishShellDrags); on the shell as the page's drop, which
+// ends it at once.
 bool Engine::Impl::routeShellDragPointer(const platform::DrmInputEvent& ev) {
 #if BRO_HAVE_WAYLAND_SERVER
     auto& ctx = *drmCtx_;
@@ -411,7 +412,12 @@ bool Engine::Impl::routeShellDragPointer(const platform::DrmInputEvent& ev) {
             ctx.pressToShell = ctx.pressToClient = false;
             const bool onClient = ctx.shellDragOverClient;
             comp->injectPointerButton(BTN_LEFT, false);
-            if (!onClient) engine_.handleOwnDragDrop(ev.x, ev.y);
+            if (!onClient) {
+                // Over here and now: the next press is the shell's, however
+                // long the compositor takes to report the end.
+                engine_.handleOwnDragDrop(ev.x, ev.y);
+                endShellDrag("none");
+            }
             return true;
         }
         case EvType::MouseDown:

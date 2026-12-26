@@ -117,19 +117,24 @@ bool Engine::Impl::startShellDrag(const platform::DragSource& drag) {
 }
 
 // A shell drag the compositor reports over: dropped on a client, the page
-// hears dragend with what that client did; released over the shell, the
-// page's drop already ran (routeShellDragPointer).
+// hears dragend with what that client did; one released over the shell is
+// over already (routeShellDragPointer).
 void Engine::Impl::finishShellDrags() {
     if (!drmCtx_ || !drmCtx_->compositor) return;
     auto& ctx = *drmCtx_;
     for (const auto& end : ctx.compositor->takeHostDragEnds()) {
         if (end.drag != ctx.shellDrag) continue;
-        ctx.shellDrag = 0;
-        ctx.shellDragOverClient = false;
-        ctx.shellDragIcon.clear();
-        uiDirty_ = true;  // the label goes
-        engine_.handleOwnDragEnd(end.action == 2 ? "move" : end.action == 1 ? "copy" : "none");
+        endShellDrag(end.action == 2 ? "move" : end.action == 1 ? "copy" : "none");
     }
+}
+
+void Engine::Impl::endShellDrag(const std::string& action) {
+    auto& ctx = *drmCtx_;
+    ctx.shellDrag = 0;
+    ctx.shellDragOverClient = false;
+    ctx.shellDragIcon.clear();
+    uiDirty_ = true;  // the label goes
+    engine_.handleOwnDragEnd(action);
 }
 
 void Engine::Impl::syncShellWindowFrames() {
