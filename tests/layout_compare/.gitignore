@@ -1,3 +1,0 @@
-output/*.json
-output/_*.js
-node_modules/
