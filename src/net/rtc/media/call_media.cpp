@@ -20,7 +20,7 @@ constexpr Micros kMostQueued = 900'000;        // then a frame is not worth send
 constexpr Micros kShareEvery = 100'000;
 constexpr Micros kSyncEvery = 250'000;
 constexpr int kSoundKbps = 32, kLittleSoundKbps = 16, kSoundHeaders = 16;  // for 50 packets a second
-constexpr double kRedLoss = 0.03, kMuchLoss = 0.15;
+constexpr double kRedLoss = 0.01, kMuchLoss = 0.15;
 constexpr uint32_t kRedReach = 1u << 14;       // ticks a block may be older
 constexpr int kMostAtOnce = 256;
 
@@ -49,7 +49,8 @@ CallMedia::CallMedia(CallMediaConfig config, Callbacks callbacks)
         ++e->keyAsked;
         // Asked before the last one can have arrived there: that one is the answer.
         if (e->keyAt != 0 && callbacks_.now() - e->keyAt < roundTrip()) return;
-        if (s->media.advice) s->media.advice->keyFrames.fetch_or(1u << (e - s->out.encodings.data()));
+        const auto which = static_cast<uint8_t>(e - s->out.encodings.data());
+        if (s->media.advice) s->media.advice->keyFrames.fetch_or(1u << which);
     };
     c.goodbye = [this](uint32_t ssrc) {
         bySource_.erase(ssrc);
@@ -269,6 +270,7 @@ void CallMedia::queuePictures(Stream& s, const RtpCodec& codec, Encoding& e, con
                               Micros now) {
     const VideoPayload kind = videoPayloadOf(codec);
     const PictureNumbers numbers{frame.picture, frame.base};
+    if (frame.key) e.keyKbps = e.kbps;
     std::vector<ByteBuffer> pieces = packetizeFrame(kind, frame.bytes, frame.key, frame.layers, numbers, kMostPayload);
     const std::vector<EncodingSettings> settings = s.media.advice ? s.media.advice->encodings() : std::vector<EncodingSettings>(1);
     for (size_t i = 0; i < pieces.size(); ++i) {
@@ -281,6 +283,7 @@ void CallMedia::queuePictures(Stream& s, const RtpCodec& codec, Encoding& e, con
         p.timestamp = timestamp;
         p.marker = p.last = i + 1 == pieces.size() && frame.layers.last;
         p.priority = settings[std::min<size_t>(frame.encoding, settings.size() - 1)].priority;
+        p.key = frame.key;
         p.payload = std::move(pieces[i]);
         p.bytes = p.payload.size() + kHeaders;
         pacer_.push(std::move(p), now);
@@ -353,6 +356,9 @@ void CallMedia::queueRepeat(uint32_t ssrc, uint16_t sequence, Micros now) {
     Stream* const s = streamBySsrc(ssrc, &e);
     if (!s || !connected_) return;
     ++e->nacked;
+    // Where a key picture is on its way, those before it are not needed.
+    if (s->media.kind == MediaKind::Video &&
+        (e->needKey || (e->keyFrom && ((sequence - *e->keyFrom) & 0x8000) != 0))) return;
     const Micros rtt = roundTrip();
     const ByteBuffer* const packet = sent_.again(ssrc, sequence, std::max<Micros>(rtt * 3 / 4, 10'000), now);
     if (!packet) return;
@@ -411,9 +417,25 @@ void CallMedia::pace(Micros now) {
             break;
         }
     }
+    if (pacer_.queueTime() > kMostQueued) dropStale();
     const bool behind = pacer_.queueTime() > kBehind;
     for (auto& [id, s] : streams_)
         if (s.media.advice && s.media.kind == MediaKind::Video) s.media.advice->behind = behind;
+}
+
+// The path got narrow, and what waits for it would arrive long after its time:
+// a new picture is sooner there than the rest of the old ones.
+void CallMedia::dropStale() {
+    for (auto& [id, s] : streams_) {
+        if (!s.media.advice || s.media.kind != MediaKind::Video) continue;
+        for (size_t i = 0; i < s.out.encodings.size(); ++i) {
+            Encoding& e = s.out.encodings[i];
+            // (A key picture made for a wide path is too large itself.)
+            if (e.kbps <= 0 || !pacer_.dropPictures(id, static_cast<uint8_t>(i), e.keyKbps > 1.5 * e.kbps)) continue;
+            e.needKey = true;
+            s.media.advice->keyFrames.fetch_or(1u << i);
+        }
+    }
 }
 
 void CallMedia::send(const PacedPacket& p, int probe, Micros now) {
@@ -427,12 +449,18 @@ void CallMedia::send(const PacedPacket& p, int probe, Micros now) {
         ++e.repeats;
         e.repeatBytes += p.bytes;
         wireSent_ += p.bytes;
+        besideRate_.add(p.bytes, now);
         return;
     }
     const bool repeat = p.kind == PaceClass::Again;
     // (Reports tell by it when a timestamp was; that it had to wait here is not part of it.)
     const Micros of = repeat ? now : p.queuedAt;
     if (!sendOn(s, e, p.ssrc, p.payloadType, p.timestamp, p.marker, p.payload, repeat, probe, of, now)) return;
+    besideRate_.add(p.kind == PaceClass::Picture ? kHeaders : p.payload.size() + kHeaders, now);
+    if (p.key && p.kind == PaceClass::Picture && e.keyTimestamp != p.timestamp) {
+        e.keyTimestamp = p.timestamp;
+        e.keyFrom = wire::get16(went_.data() + 2);
+    }
     if (repeat) {
         ++e.repeats;
         e.repeatBytes += p.payload.size();
@@ -531,9 +559,13 @@ void CallMedia::useRate(Micros now) {
     bandwidth_.setMost(std::max(300.0, mostOf(needs) * beside + sound));
     const double total = bandwidth_.kbps();
     bandwidth_.setUsed(sentRate_.kbps(now).value_or(0) > 0.7 * total);
-    pacer_.setRate(total);
+    pacer_.setRate(total, bandwidth_.full());
 
-    const std::vector<std::vector<double>> shares = shareOut((total - std::min(sound, total / 3)) / beside, needs);
+    // Sound, repairs, repeats and headers: as planned, or as they turned out,
+    // which is far more where pictures are small. Half is for the pictures still.
+    const double planned = total - (total - std::min(sound, total / 3)) / beside;
+    const double others = std::min(std::max(planned, besideRate_.kbps(now).value_or(0)), std::max(planned, total / 2));
+    const std::vector<std::vector<double>> shares = shareOut(total - others, needs);
     for (size_t k = 0; k < pictures.size(); ++k) {
         SendAdvice& advice = *pictures[k]->media.advice;
         for (size_t place = 0; place < shares[k].size(); ++place) {

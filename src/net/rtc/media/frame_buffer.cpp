@@ -162,7 +162,7 @@ void FrameBuffer::measure(int64_t timestamp, Micros now) {
     while (enough + 1 < kBins && (below += lateness_[enough]) < all * kOnTime) ++enough;
     // Up at once, down slowly: a wait that swings is seen.
     const Micros wanted = std::min(static_cast<Micros>(enough + 1) * kBin + kMargin, kMostWait);
-    target_ = wanted >= target_ ? wanted : std::max(wanted, target_ - 1'000);
+    target_ = wanted >= target_ ? wanted : std::max(wanted, target_ - 1'000 - (target_ - wanted) / 100);
     stats_.target = target_ + extra_;
 }
 

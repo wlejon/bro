@@ -127,6 +127,8 @@ public:
     Micros rtt() const { return rtt_; }
     std::optional<double> received(Micros now) const { return acked_.kbps(now + shift_); }
     DelayTrend::State state() const { return trend_.state(); }
+    /// The queue on the way is full, or fills.
+    bool full() const;
     bool heard() const { return heard_; }
 
     /// Bursts to send, when there is padding to make them of.

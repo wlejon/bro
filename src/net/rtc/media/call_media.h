@@ -78,6 +78,9 @@ private:
         std::string rid;  // empty but for simulcast
         PictureNumbers numbers;
         bool needKey = true;
+        std::optional<uint16_t> keyFrom;   // the packet the last key picture that went out begins with
+        std::optional<uint32_t> keyTimestamp;
+        double keyKbps = 0;                // what there was for it when it was made
         double kbps = 0;
         std::optional<int64_t> pictureAt;  // the time of the last one
         // With a FrameTap those two are of what goes into it, and these of
@@ -134,6 +137,7 @@ private:
     void queueRepeat(uint32_t ssrc, uint16_t sequence, Micros now);
     void queueRepairs(Stream& s, Encoding& e, uint8_t index, uint32_t timestamp, Micros now);
     void pace(Micros now);
+    void dropStale();
     void send(const PacedPacket& p, int probe, Micros now);
     /// `of`: when what it carries was there to be sent.
     bool sendOn(const Stream& s, const Encoding& e, uint32_t ssrc, uint8_t payloadType, uint32_t timestamp, bool marker,
@@ -176,6 +180,7 @@ private:
     ByteBuffer went_;              // the last that was sent
     Micros sharedAt_ = 0, syncAt_ = 0;
     RateWindow sentRate_{1'000'000};
+    RateWindow besideRate_{1'000'000};  // of it, all but the pictures' own bytes
     uint64_t wireSent_ = 0;
     Micros reportedAt_ = 0;
     uint64_t reportedBytes_ = 0;

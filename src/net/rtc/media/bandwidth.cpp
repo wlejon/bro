@@ -291,7 +291,9 @@ void Bandwidth::byLoss(Micros now) {
     const double excess = loss_.excess();
     if (excess > kMuchLoss) {
         before_ = std::max(before_, kbps_);
-        lossKbps_ = kbps_ * (1 - 0.5 * std::min(excess, 1.0));
+        // What still arrives is carried, however much is lost beside it: of a
+        // queue that is full, that is what the path takes.
+        lossKbps_ = std::min(kbps_, std::max(kbps_ * (1 - 0.5 * std::min(excess, 1.0)), kLowered * received(now).value_or(0)));
         loweredAt_ = now;
         unsureSince_ = 0;
         searching_ = false;
@@ -324,6 +326,8 @@ void Bandwidth::report(double lost, Micros rtt, double sentKbps) {
     else if (lost < kLittleLoss && sentKbps > delayKbps_ * 0.6) delayKbps_ = delayKbps_ * 1.12 + 10;
     settle();
 }
+
+bool Bandwidth::full() const { return trend_.state() == DelayTrend::State::Overusing || loss_.excess() > kMuchLoss; }
 
 void Bandwidth::tick(Micros oldest, Micros now) {
     if (!heard_) return;
@@ -396,8 +400,8 @@ void Bandwidth::probed(const PacketResult& r, Micros now) {
     if (found > delayKbps_) {
         delayKbps_ = found;
         if (capacity_ > 0 && found > capacity_ * 1.15) capacity_ = 0;
-        if (loss_.excess() <= kLittleLoss) lossKbps_ = std::max(lossKbps_, found);
     }
+    if (loss_.excess() <= kLittleLoss) lossKbps_ = std::max(lossKbps_, found);
     const bool more = std::any_of(probes_.begin(), probes_.end(), [&](const Probe& o) { return !o.done && o.kbps > p.kbps; });
     if (found < 0.7 * p.kbps) {
         searching_ = false;

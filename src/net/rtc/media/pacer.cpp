@@ -10,7 +10,6 @@ namespace {
 
 constexpr Micros kNever = std::numeric_limits<Micros>::max();
 constexpr Micros kBehind = 5'000;             // made up for when the thread comes late
-constexpr double kLongestQueue = 1.0;         // seconds; more, and it goes out faster
 constexpr double kLeast = 100;                // kbit/s
 constexpr size_t kPadding = 1000;             // bytes of one packet of it
 
@@ -20,10 +19,7 @@ bool Pacer::empty() const {
     return std::all_of(queues_.begin(), queues_.end(), [](const auto& q) { return q.empty(); });
 }
 
-double Pacer::rate() const {
-    const double drain = static_cast<double>(bytes_) * 8 / 1000 / kLongestQueue;
-    return std::max({kbps_ * kFaster, drain, kLeast});
-}
+double Pacer::rate() const { return full_ ? kbps_ : std::max(kbps_ * kFaster, kLeast); }
 
 Micros Pacer::queueTime() const { return static_cast<Micros>(static_cast<double>(bytes_) * 8000.0 / rate()); }
 
@@ -100,16 +96,29 @@ Micros Pacer::wake() const {
     return empty() && (probes_.empty() || starved_) ? kNever : at_;
 }
 
-void Pacer::clear(uint32_t transceiver) {
+template <typename Which>
+void Pacer::remove(const Which& which) {
     for (auto& q : queues_)
-        for (auto it = q.begin(); it != q.end();) {
-            if (it->transceiver != transceiver) {
-                ++it;
-                continue;
-            }
-            bytes_ -= it->bytes;
-            it = q.erase(it);
-        }
+        std::erase_if(q, [&](const PacedPacket& p) {
+            if (!which(p)) return false;
+            bytes_ -= p.bytes;
+            return true;
+        });
+}
+
+void Pacer::clear(uint32_t transceiver) {
+    remove([&](const PacedPacket& p) { return p.transceiver == transceiver; });
+}
+
+bool Pacer::dropPictures(uint32_t transceiver, uint8_t encoding, bool keyToo) {
+    const auto of = [&](const PacedPacket& p) {
+        return p.kind != PaceClass::Sound && p.transceiver == transceiver && p.encoding == encoding;
+    };
+    Micros key = kNever;
+    for (const PacedPacket& p : queueOf(PaceClass::Picture))
+        if (!keyToo && of(p) && p.key) key = p.queuedAt;
+    remove([&](const PacedPacket& p) { return of(p) && p.queuedAt < key; });
+    return key == kNever;
 }
 
 }  // namespace bro::net::rtc
