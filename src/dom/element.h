@@ -548,10 +548,6 @@ public:
     // paint (Document::ScrollAbsorber): the writer then marks nothing dirty.
     bool scrollAbsorbed() const { return scrollAbsorbed_; }
 
-    // Auto-scroll flag: scroll to bottom after next layout
-    bool needsScrollToBottom() const { return scrollToBottom_; }
-    void setScrollToBottom(bool v);
-
     // For a <style> element: whether its CSS has been added to the document
     // cascade yet. Lets the document add a dynamically-inserted <style>'s rules
     // exactly once. The flag lives on the element so it can't outlive it (no
@@ -983,7 +979,6 @@ private:
     bool scrollAbsorbed_ = false;
     bool stackScanFoundAny_ = false;
     bool stackSelfClear_ = false;
-    bool scrollToBottom_ = false;
     bool styleSheetAdded_ = false;
     bool scriptStarted_ = false;
     bool scriptForceAsync_ = true;

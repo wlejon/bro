@@ -812,6 +812,7 @@ void installControlCommands(engine::Engine& engine) {
     registerVerifyControlCommand(engine);
     registerControlLoopCommands(engine);
     registerProfileControlCommand(engine);
+    registerHeapControlCommand(engine);
 
     // Headless tests: drive the same commands without a socket.
     ev::registerGlobal("controlCommand", ev::makeFunction(

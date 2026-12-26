@@ -68,21 +68,6 @@ void Engine::Impl::renderAndPresentFrame(double frameStart, double now, double w
             layoutPassMs = trace_.frameTrace->current().layoutWaitMs;
             updateDocumentHeight();
 
-            if (document_ && !document_->scrollToBottomElements().empty()) {
-                auto pending = document_->scrollToBottomElements();
-                for (auto* elem : pending) {
-                    if (!document_->ownsNode(elem)) {
-                        document_->removeScrollToBottomElement(elem);
-                        continue;
-                    }
-                    std::string ov = getOverflowY(elem->computedStyle());
-                    if (overflowClips(ov)) {
-                        elem->setScrollTopValue(dom::maxScrollTopOf(elem));
-                    }
-                    elem->setScrollToBottom(false);
-                }
-            }
-
             if (document_ && document_->documentElement()) {
                 std::vector<dom::Element*> reclamped;
                 if (clampScrollOffsets(document_->documentElement(), &reclamped)) {

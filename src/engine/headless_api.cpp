@@ -115,27 +115,6 @@ void Engine::flush() {
         impl_->document_->markPaintDirty();
         impl_->document_->noteLayoutCurrent();
 
-        // Deferred scroll-to-bottom, now that layout is fresh — the same pass
-        // the windowed loop runs after every layout drain
-        // (engine_frame_render.cpp). Script that appended into a log and then
-        // wrote `el.scrollTop = el.scrollHeight` in the same turn registered
-        // the element here, because the append had not been laid out yet and
-        // the clamp would have landed short; this is where it snaps to the
-        // true bottom. Without it a headless test of a transcript view sees
-        // the container frozen at the top.
-        if (!impl_->document_->scrollToBottomElements().empty()) {
-            auto pending = impl_->document_->scrollToBottomElements();
-            for (auto* elem : pending) {
-                if (!impl_->document_->ownsNode(elem)) {
-                    impl_->document_->removeScrollToBottomElement(elem);
-                    continue;
-                }
-                if (overflowClips(getOverflowY(elem->computedStyle())))
-                    elem->setScrollTopValue(dom::maxScrollTopOf(elem));
-                elem->setScrollToBottom(false);
-            }
-        }
-
         if (impl_->document_->documentElement()) {
             std::vector<dom::Element*> reclamped;
             if (clampScrollOffsets(impl_->document_->documentElement(), &reclamped)) {

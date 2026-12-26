@@ -98,8 +98,9 @@ void readStream(Host& h, const CallPtr& c) {
 // ---- the heap ---------------------------------------------------------------
 
 // V8's snapshot format: every node and edge a few numbers in one flat list,
-// the names in a table. bronze's references carry no names, so an edge says
-// only what kind it is.
+// the names in a table. What an object holds in storage of its own (its
+// overflow slots, an array's elements, a Map's entries) hangs from a node of
+// that storage, which an internal edge named "storage" leads to.
 std::string snapshotJson(const bronze::embed::HeapSnapshot& heap) {
     std::vector<std::string> strings;
     std::unordered_map<std::string, size_t> known;
@@ -111,7 +112,8 @@ std::string snapshotJson(const bronze::embed::HeapSnapshot& heap) {
     enum NodeType { Hidden = 0, Array = 1, String = 2, Object = 3, Closure = 5, Native = 8, Synthetic = 9 };
     static const NodeType types[] = {Synthetic, Object, Closure, Array, Native, String, Hidden};
     constexpr size_t kNodeFields = 6;
-    constexpr int kInternalEdge = 3;
+    enum EdgeType { Context = 0, Element = 1, Property = 2, Internal = 3 };
+    using Via = bronze::embed::HeapVia;
 
     // Node 0 is the one all others hang from; bronze's own follow in order.
     std::unordered_map<uint32_t, size_t> place;
@@ -125,26 +127,45 @@ std::string snapshotJson(const bronze::embed::HeapSnapshot& heap) {
         ++edgeCount;
     }
 
-    static const char* const edgeNames[] = {"reference", "root", "closure"};
     std::string nodes, edges;
-    const auto addEdge = [&](const char* what, size_t to) {
-        edges += (edges.empty() ? "" : ",") + std::to_string(kInternalEdge) + "," + std::to_string(name(what)) + "," +
+    const auto addEdge = [&](EdgeType type, size_t nameOrIndex, size_t to) {
+        edges += (edges.empty() ? "" : ",") + std::to_string(type) + "," + std::to_string(nameOrIndex) + "," +
                  std::to_string(to * kNodeFields);
     };
-    for (size_t i = 0; i < heap.nodes.size(); ++i) {
-        if (heap.nodes[i].kind != 0) continue;
-        addEdge("root", i + 1);
-        ++rootCount;
+    const auto addReference = [&](const bronze::embed::HeapSnapshotEdge& e) {
+        const size_t to = place[e.dst];
+        switch (e.via) {
+        case Via::Property: return addEdge(Property, name(heap.names[e.at]), to);
+        case Via::Symbol: return addEdge(Property, name("[symbol]"), to);
+        case Via::Prototype: return addEdge(Property, name("__proto__"), to);
+        case Via::Element: return addEdge(Element, e.at, to);
+        case Via::Captured: return addEdge(Context, name("captured"), to);
+        case Via::MapValue:
+            return addEdge(Internal, name(bronze::embed::heapReferenceText(heap, e).substr(1)), to);
+        case Via::MapKey: return addEdge(Internal, name("key"), to);
+        case Via::Member: return addEdge(Internal, name("member"), to);
+        case Via::Storage: return addEdge(Internal, name("storage"), to);
+        case Via::Unknown: break;
+        }
+        addEdge(Internal, name(e.kind == 1 ? "root" : "reference"), to);
+    };
+    if (!heap.nodes.empty()) {  // the first is the root the other roots hang from
+        addEdge(Internal, name("root"), 1);
+        rootCount = 1;
     }
+    // An object keeps its id from one snapshot to the next: a full collection
+    // leaves it where it is from then on, and DevTools wants 32 bits.
+    const auto idOf = [](const bronze::embed::HeapSnapshotNode& n) {
+        return (n.addr ? (n.addr >> 3) & 0x7fffffff : uint64_t{n.id} + 1) * 2 + 1;
+    };
     nodes = std::to_string(Synthetic) + "," + std::to_string(name("")) + ",1,0," + std::to_string(rootCount) + ",0";
     for (size_t i = 0; i < heap.nodes.size(); ++i) {
         const auto& n = heap.nodes[i];
         const std::string& label = n.label.empty() ? n.kindName : n.label;
         nodes += "," + std::to_string(n.kind < std::size(types) ? types[n.kind] : Hidden) + "," +
-                 std::to_string(name(label)) + "," + std::to_string(uint64_t{n.id} * 2 + 3) + "," +
+                 std::to_string(name(label)) + "," + std::to_string(idOf(n)) + "," +
                  std::to_string(n.selfBytes + n.externalBytes) + "," + std::to_string(from[i + 1].size()) + ",0";
-        for (const auto* e : from[i + 1])
-            addEdge(edgeNames[e->kind < std::size(edgeNames) ? e->kind : 0], place[e->dst]);
+        for (const auto* e : from[i + 1]) addReference(*e);
     }
 
     std::string out =

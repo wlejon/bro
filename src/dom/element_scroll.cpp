@@ -95,38 +95,18 @@ bool elementClipsOverflowX(const Element* el) {
 
 void setElementScrollTop(Element* el, double v) {
     if (!el) return;
-    const float maxScroll = maxScrollTopOf(el);
-    const float requested = static_cast<float>(v);
-    const float clamped = std::clamp(requested, 0.0f, maxScroll);
+    const float clamped = std::clamp(static_cast<float>(v), 0.0f, maxScrollTopOf(el));
     const float prev = el->scrollTopValue();
     el->setScrollTopValue(clamped);
     if (auto* ctrl = el->replacedControl()) ctrl->setScrollY(clamped);
+    if (clamped == prev) return;
 
-    if (Document* doc = el->document()) {
-        // Layout is async: when script appends content and then writes the
-        // classic `el.scrollTop = el.scrollHeight` in the SAME turn, the
-        // just-appended nodes are not laid out yet, so both scrollHeight and
-        // maxScroll above are STALE and the clamp lands short of the real
-        // bottom — the container never follows the new content until a second
-        // scroll (a log or transcript that "stops updating").
-        //
-        // A positive request at or beyond the current (stale) max means "the
-        // end", so it defers to the post-layout scroll-to-bottom pass instead.
-        // scrollTop = 0 is excluded deliberately: it is "scroll to top", and it
-        // would otherwise read as the end on an element that is not scrollable
-        // yet (max == 0). A definite mid-position cancels any pending jump.
-        const bool wantsEnd = requested > 0.0f && requested >= maxScroll;
-        el->setScrollToBottom(wantsEnd && doc->isDirty());
-        // A scroll offset is read live by paint, hit testing and the rects
-        // (none of it is baked into a layout box), so moving it only repaints,
-        // as a wheel scroll does. It used to mark the whole document for
-        // layout: a list resetting `scrollTop = 0` on a view switch laid out
-        // every node in the window, even when it was at 0 already. One the
-        // compositor took (a scroll layer's picture moved) not even that.
-        if (clamped != prev && !el->scrollAbsorbed()) doc->markPaintDirty();
-    }
-
-    if (requested != prev) dispatchScroll(el, "scroll");
+    // A scroll offset is read live by paint, hit testing and the rects (none
+    // of it is baked into a layout box), so moving it only repaints, as a
+    // wheel scroll does. One the compositor took (a scroll layer's picture
+    // moved) not even that.
+    if (Document* doc = el->document(); doc && !el->scrollAbsorbed()) doc->markPaintDirty();
+    dispatchScroll(el, "scroll");
 }
 
 void setElementScrollLeft(Element* el, double v) {

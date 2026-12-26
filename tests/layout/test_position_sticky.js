@@ -47,4 +47,23 @@ window.scrollTo(0, 500);
 flush();
 assert(pageHeader.getBoundingClientRect().top === 10, `the page scrolled, it sticks at top: 10px (${pageHeader.getBoundingClientRect().top})`);
 assert(is(px(320, 15), [0, 255, 0]), `and paints there (${px(320, 15)})`);
+
+// A header cell is held by its table, not by its row; so is a whole thead.
+for (const what of ['th', 'thead']) {
+    const box = document.createElement('div');
+    box.style.cssText = 'position: fixed; left: 0; top: 200px; width: 200px; height: 100px; overflow: auto; background: rgb(0, 0, 255)';
+    box.innerHTML = `<style>#t ${what} { position: sticky; top: 0; background: rgb(255, 0, 0) }</style>` +
+        '<table id="t" style="width: 100%; border-collapse: collapse"><thead><tr><th style="height: 20px"></th></tr></thead><tbody>' +
+        '<tr><td style="height: 30px"></td></tr>'.repeat(10) + '</tbody></table><div style="height: 300px"></div>';
+    document.body.appendChild(box);
+    box.scrollTop = 150;
+    flush();
+    const top = box.querySelector(what).getBoundingClientRect().top;
+    assert(top === 200, `${what}: at the top of the scroller (${top})`);
+    assert(is(px(100, 205), [255, 0, 0]), `${what}: painted there (${px(100, 205)})`);
+    box.scrollTop = 400;
+    flush();
+    assert(box.querySelector(what).getBoundingClientRect().top < 180, `${what}: gone with the table`);
+    box.remove();
+}
 console.log('test_position_sticky: OK');

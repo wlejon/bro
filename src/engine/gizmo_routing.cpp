@@ -70,6 +70,15 @@ SceneGraph* Engine::Impl::findSceneGraphAt(float x, float y,
     return nullptr;
 }
 
+bool Engine::Impl::gizmoShownIn(const SceneGraph* g) const {
+    for (auto& entry : sceneGraphs_) {
+        if (entry.graph.get() != g) continue;
+        float x, y, w, h;
+        return entry.element && elementAbsoluteBox(entry.element, x, y, w, h);
+    }
+    return false;
+}
+
 bool Engine::Impl::gizmoHandleMouseDown(float x, float y, int /*button*/) {
     if (!gizmo_) return false;
 
