@@ -480,9 +480,12 @@ if(BRO_BUILD_EXECUTABLES)
 endif()
 
 if(BRO_BUILD_TESTS)
-    # Two Engines on one thread, each with an app of its own. Built over the
+    # Engines one after another on one thread, without a GPU and with one. Built over the
     # engine's static libraries, as an embedder's own program is.
     add_executable(bro_two_engines_test ${bro_SOURCE_DIR}/tests/unit/test_two_engines.cpp)
-    target_link_libraries(bro_two_engines_test PRIVATE bro_runtime_usage bronze::runtime_shared)
-    target_compile_features(bro_two_engines_test PRIVATE cxx_std_20)
+    add_executable(bro_engines_with_gpu_test ${bro_SOURCE_DIR}/tests/unit/test_engines_with_gpu.cpp)
+    foreach(test bro_two_engines_test bro_engines_with_gpu_test)
+        target_link_libraries(${test} PRIVATE bro_runtime_usage bronze::runtime_shared)
+        target_compile_features(${test} PRIVATE cxx_std_20)
+    endforeach()
 endif()
