@@ -50,9 +50,9 @@ private:
     std::unique_ptr<video::CallSound> sound_ = video::CallSound::create();
 };
 
-constexpr Micros kStepUs = 10'000;
+constexpr Micros kStepUs = 5'000;
 constexpr Micros kStoodStill = 500'000;
-constexpr int kSilentSteps = 200;   // given after the last sound: a pause is no new beginning to who plays it
+constexpr int kSilentSteps = 400;   // given after the last sound: a pause is no new beginning to who plays it
 
 }  // namespace
 

@@ -17,11 +17,11 @@
 
     // How far behind it is played: what is taken once a frame needs more than
     // what a thread puts in as it comes.
-    const TAKEN_LEAD = 0.05, FED_LEAD = 0.03;
+    const TAKEN_LEAD = 0.05, FED_LEAD = 0.015, FED_LEAST = 0.004;
 
     function feed(track, element) {
         const { source } = ownTrack(track);
-        const sound = M.playSound(element, source.attach ? FED_LEAD : TAKEN_LEAD);
+        const sound = source.attach ? M.playSound(element, FED_LEAD, FED_LEAST) : M.playSound(element, TAKEN_LEAD, TAKEN_LEAD);
         if (!sound) return null;
         let stop;
         if (source.attach) {

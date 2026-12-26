@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -16,7 +17,8 @@ namespace bro::layout {
 
 /// Sound that comes as it is made (a MediaStream's track), played a few
 /// hundredths of a second behind. It runs a few thousandths faster or slower so
-/// that this stays so, whatever the clocks of the machines: no more than the
+/// that this stays so, whatever the clocks of the machines, and no longer than
+/// what comes is uneven: no more than the
 /// resampler is told to, and without a step. Where the sound stops coming it is
 /// faded out, and in again where it goes on.
 ///
@@ -24,7 +26,8 @@ namespace bro::layout {
 /// is for the page's. The callback itself only reads the engine's ring.
 class LiveSound {
 public:
-    LiveSound(broaudio::Engine& engine, double leadSeconds);
+    /// `leadSeconds` to begin with, and never less than `leastSeconds`.
+    LiveSound(broaudio::Engine& engine, double leadSeconds, double leastSeconds);
     ~LiveSound();
     LiveSound(const LiveSound&) = delete;
     LiveSound& operator=(const LiveSound&) = delete;
@@ -53,6 +56,7 @@ public:
 private:
     void count(uint64_t underrun, double there, double seconds);
 
+    void learn(double there, double seconds);
     void begin();
     void push(const float* stereo, size_t frames);
     void rest();
@@ -62,6 +66,10 @@ private:
     int id_ = -1;
     int engineRate_ = 48000;
     double lead_;        // frames there should be when more come
+    const double least_;
+    const size_t edge_;  // frames held back
+    double low_ = 0, lowWas_ = 0, window_ = 0;   // the fewest there were, of late and before; seconds
+    std::chrono::steady_clock::time_point came_{};
     double fill_ = 0;    // that there are, over the last half second
     bool running_ = false;
     Played played_;

@@ -13,7 +13,11 @@ namespace bro::video {
 
 namespace {
 
-constexpr int kRate = 48000, kPacket = kRate / 50;
+constexpr int kRate = 48000;
+// A packet is 10 ms, for the wait; 20 where its headers would be too much, or
+// much is lost.
+constexpr int kShort = kRate / 100, kLong = kRate / 50;
+constexpr int kShortKbps = 24, kShortLoss = 10;
 constexpr int64_t kGap = 200'000;   // µs: sound that was stopped meanwhile
 constexpr size_t kNothing = 2;      // bytes of a packet that says "as before"
 
@@ -92,15 +96,16 @@ private:
     }
 
     bool encode(std::string& error) {
-        const size_t each = size_t{kPacket} * channels_;
+        const int packet = out_.kbps() >= kShortKbps && out_.lossPercent() < kShortLoss ? kShort : kLong;
+        const size_t each = static_cast<size_t>(packet) * channels_;
         const bool wanted = out_.ready() && out_.kbps() > 0;
         size_t at = 0;
-        for (; at + each <= held_.size(); at += each, given_ += kPacket) {
+        for (; at + each <= held_.size(); at += each, given_ += packet) {
             if (!wanted) continue;
             advise();
             EncodedPacket e;
             e.bytes.resize(4000);
-            const int n = opus_encode_float(enc_, held_.data() + at, kPacket, e.bytes.data(), static_cast<opus_int32>(e.bytes.size()));
+            const int n = opus_encode_float(enc_, held_.data() + at, packet, e.bytes.data(), static_cast<opus_int32>(e.bytes.size()));
             if (n < 0) {
                 error = std::string("Opus: ") + opus_strerror(n);
                 return false;
@@ -108,7 +113,7 @@ private:
             if (static_cast<size_t>(n) <= kNothing) continue;
             e.bytes.resize(static_cast<size_t>(n));
             e.timestampUs = origin_ + given_ * 1'000'000 / kRate;
-            e.durationUs = 20'000;
+            e.durationUs = int64_t{packet} * 1'000'000 / kRate;
             e.key = true;
             out_.packet(std::move(e));
         }

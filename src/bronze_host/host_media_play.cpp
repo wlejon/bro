@@ -7,7 +7,7 @@
 //                                           pictures now, and has none left
 //   playShow(element, frame)                a VideoFrame; null for no picture
 //   pictureCounts(element) -> [shown, dropped]   of any media element
-//   playSound(element, lead)               a sound that is made as it comes (layout/live_sound.h), at the
+//   playSound(element, lead, least)          a sound that is made as it comes (layout/live_sound.h), at the
 //                                           element's volume, or for a graph (null); null without audio.
 //                                           It has put(samples, channels, rate), enable(on), follow(output)
 //                                           and close()
@@ -152,12 +152,12 @@ void addPlayHooks(ObjectBuilder& b) {
         out.push(ev::fromDouble(static_cast<double>(counts.second)));
         return out.get();
     });
-    b.def("playSound", 2,[](Value, std::span<const Value> a) {
+    b.def("playSound", 3, [](Value, std::span<const Value> a) {
         engine::Engine* eng = hostEngine();
         broaudio::Engine* audio = eng ? eng->audioEngine() : nullptr;
         if (!audio) return ev::null();
         auto* live = liveOf(argAt(a, 0));
-        auto sound = std::make_shared<LiveSound>(*audio, std::clamp(numAt(a, 1), 0.01, 0.5));
+        auto sound = std::make_shared<LiveSound>(*audio, std::clamp(numAt(a, 1), 0.01, 0.5), std::clamp(numAt(a, 2), 0.004, 0.5));
         auto& all = liveSounds();
         std::erase_if(all, [](const std::weak_ptr<LiveSound>& w) { return w.expired(); });
         all.push_back(sound);

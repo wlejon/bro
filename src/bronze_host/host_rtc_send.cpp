@@ -3,10 +3,16 @@
 
 #include "bronze_host/host_rtc_codecs.h"
 
+#include "bronze_host/host_media_devices.h"
+#include "bronze_host/host_runtime.h"
+#include "bronze_host/host_values.h"
+#include "bronze_host/host_video_frame.h"
+
 #include "video/call_sound_encoder.h"
 #include "video/layered_encoder.h"
 
 #include <algorithm>
+#include <chrono>
 #include <utility>
 
 namespace bro::bronze_host {
@@ -76,6 +82,38 @@ video::CallSoundOut soundOut(const std::shared_ptr<MediaSender>& out) {
 
 }  // namespace
 
+namespace {
+int64_t steadyUs() {
+    return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+}  // namespace
+
+void RtcHearing::begin(int64_t nowUs) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    ahead_ = nowUs - steadyUs();
+}
+
+void RtcHearing::end() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    to_ = nullptr;
+}
+
+void RtcHearing::put(const float* samples, int frames, int channels, int rate) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (!to_ || frames <= 0 || channels < 1 || rate < 1) return;
+    to_->take();
+    if (to_->busy()) return;
+    video::CodecJob job;
+    job.kind = video::CodecJob::Kind::Sound;
+    const size_t all = static_cast<size_t>(frames) * static_cast<size_t>(channels);
+    if (enabled_.load(std::memory_order_relaxed)) job.samples.assign(samples, samples + all);
+    else job.samples.assign(all, 0.0f);
+    job.timestampUs = steadyUs() + ahead_ - int64_t{frames} * 1'000'000 / rate;
+    job.rate = static_cast<uint32_t>(rate);
+    job.channels = static_cast<uint32_t>(channels);
+    to_->post(std::move(job));
+}
+
 RtcSending::RtcSending(std::shared_ptr<MediaSender> out, const std::string& codec, std::vector<EncodingSettings> encodings)
     : out_(std::move(out)) {
     const bool speech = encodings.empty() || encodings.front().mostKbps < kMusicKbps;
@@ -83,9 +121,10 @@ RtcSending::RtcSending(std::shared_ptr<MediaSender> out, const std::string& code
     out_->advice->keyFrames = ~0u;
     encoder_ = std::make_unique<video::CodecSession>(codec == "opus" ? video::callOpusWork(speech, soundOut(out_))
                                                                      : video::callLayersWork(encoderOf(codec), picturesOut(out_, codec)));
+    hearing_ = std::make_shared<RtcHearing>(*encoder_);
 }
 
-RtcSending::~RtcSending() = default;
+RtcSending::~RtcSending() { hearing_->end(); }
 
 void RtcSending::change(std::vector<EncodingSettings> encodings) { out_->advice->setEncodings(std::move(encodings)); }
 
@@ -120,5 +159,66 @@ void RtcSending::tick(int64_t nowUs) {
     const int64_t since = nowUs - at_;
     if (since > 1'000'000 || (since > 200'000 && out_->advice->keyFrames != 0)) picture(last_, nowUs);
 }
+
+namespace {
+
+HostClass g_sendingClass;
+
+RtcSending* sendingOf(Value v) {
+    auto* ref = static_cast<RtcSendingRef*>(g_sendingClass.unwrap(v));
+    return ref ? (*ref)->get() : nullptr;
+}
+
+void decorateSending(ObjectBuilder& b) {
+    // hear(input, now): the sound of an input of `__bro_media`, from its own
+    // thread, by what the page's clock says now -> a token for its detachInput, or 0
+    b.def("hear", 2, [](Value t, std::span<const Value> a) {
+        RtcSending* s = sendingOf(t);
+        if (!s) return ev::fromDouble(0);
+        s->hearing()->begin(satCast<int64_t>(numAt(a, 1)));
+        return ev::fromDouble(static_cast<double>(hearInput(satCast<int>(numAt(a, 0)),
+            [hearing = s->hearing()](const float* samples, int frames, int channels, int rate) {
+                hearing->put(samples, frames, channels, rate);
+            })));
+    });
+    // enable(on): whether that is heard, or silence
+    b.def("enable", 1, [](Value t, std::span<const Value> a) {
+        if (RtcSending* s = sendingOf(t)) s->hearing()->enable(boolAt(a, 0));
+        return ev::undefined();
+    });
+    b.def("picture", 2, [](Value t, std::span<const Value> a) {
+        const HostVideoFrame* f = hostVideoFrameOf(argAt(a, 0));
+        RtcSending* s = sendingOf(t);
+        if (s && f && f->picture) s->picture(f->upright(), satCast<int64_t>(numAt(a, 1)));
+        return ev::undefined();
+    });
+    b.def("sound", 4, [](Value t, std::span<const Value> a) {
+        std::vector<float> samples;
+        RtcSending* s = sendingOf(t);
+        if (s && readFloatVector(argAt(a, 0), samples))
+            s->sound(std::move(samples), satCast<int64_t>(numAt(a, 1)), u32At(a, 2), u32At(a, 3));
+        return ev::undefined();
+    });
+    // change(encodings): as many of them, while it goes on
+    b.def("change", 1, [](Value t, std::span<const Value> a) {
+        std::vector<EncodingSettings> encodings = encodingsOf(argAt(a, 0));
+        if (RtcSending* s = sendingOf(t)) s->change(std::move(encodings));
+        return ev::undefined();
+    });
+    b.def("tick", 1, [](Value t, std::span<const Value> a) {
+        if (RtcSending* s = sendingOf(t)) s->tick(satCast<int64_t>(numAt(a, 0)));
+        return ev::undefined();
+    });
+    b.def("close", 0, [](Value t, std::span<const Value>) {
+        if (auto* ref = static_cast<RtcSendingRef*>(g_sendingClass.unwrap(t))) (*ref)->reset();
+        return ev::undefined();
+    });
+}
+
+}  // namespace
+
+void installRtcSendingClass() { g_sendingClass.install("RtcSending", 0, nullptr, decorateSending, /*global=*/false); }
+
+Value makeRtcSending(RtcSendingRef sending) { return g_sendingClass.createInstance(std::make_unique<RtcSendingRef>(std::move(sending))); }
 
 }  // namespace bro::bronze_host

@@ -167,6 +167,11 @@ std::shared_ptr<broaudio::BusOutput> outputOn(const std::string& device, std::st
 
 }  // namespace
 
+uint64_t hearInput(int id, std::function<void(const float* samples, int frames, int channels, int rate)> sink) {
+    const auto it = opened().inputs.find(id);
+    return it == opened().inputs.end() ? 0 : it->second.capture->addSink(std::move(sink));
+}
+
 void closeInputs() {
     Open& all = opened();
     all.inputs.clear();
@@ -317,6 +322,7 @@ Value setTestAudioDevices(Value list) {
         n.hears = text("hears");
         n.hearsGain = static_cast<float>(number("hearsGain", 0.0));
         n.hearsDelaySeconds = number("hearsDelay", 0.02);
+        n.chirpEverySeconds = number("chirpEvery", 0.0);
         devices.push_back(std::move(n));
     }
     broaudio::setNullDevices(std::move(devices));
@@ -324,5 +330,13 @@ Value setTestAudioDevices(Value list) {
 }
 
 double testAudioDevicePeak(const std::string& id) { return broaudio::nullOutputPeak(id); }
+
+double testAudioDeviceClock() { return broaudio::nullClock(); }
+
+std::vector<float> testAudioDeviceSound(const std::string& id, double from, double seconds) {
+    std::vector<float> s(static_cast<size_t>(std::clamp(seconds, 0.0, 1.0) * 48000.0));
+    broaudio::nullOutputSound(id, from, 48000, s.data(), static_cast<int>(s.size()));
+    return s;
+}
 
 }  // namespace bro::bronze_host

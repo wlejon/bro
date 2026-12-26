@@ -3,6 +3,7 @@
 // What a peer connection encodes and decodes, between the network's thread and
 // the codecs': host_rtc_receive.cpp and host_rtc_send.cpp.
 
+#include "embed/embed.h"
 #include "net/rtc/connection.h"
 #include "net/rtc/media/frame_buffer.h"
 #include "net/rtc/media/frame_tap.h"
@@ -142,6 +143,25 @@ private:
 };
 
 /// What one sender encodes with, on a thread of its own.
+/// Sound on its way to an encoder from the thread it is made on.
+class RtcHearing {
+public:
+    explicit RtcHearing(video::CodecSession& to) : to_(&to) {}
+    /// Interleaved, up to now.
+    void put(const float* samples, int frames, int channels, int rate);
+    void enable(bool on) { enabled_.store(on, std::memory_order_relaxed); }
+    /// What the sender's clock says now, in microseconds.
+    void begin(int64_t nowUs);
+    /// There is no encoder after it.
+    void end();
+
+private:
+    std::mutex mutex_;
+    video::CodecSession* to_;
+    std::atomic<bool> enabled_{true};
+    int64_t ahead_ = 0;   // that clock less this machine's
+};
+
 class RtcSending {
 public:
     /// `codec` as the other end takes it.
@@ -152,6 +172,8 @@ public:
     void change(std::vector<net::rtc::EncodingSettings> encodings);
     void picture(video::PictureRef picture, int64_t timestampUs);
     void sound(std::vector<float> samples, int64_t timestampUs, uint32_t rate, uint32_t channels);
+    /// The way in for who makes the sound on a thread of its own.
+    const std::shared_ptr<RtcHearing>& hearing() const { return hearing_; }
     /// Once a frame. A picture that stays the same is sent again now and then:
     /// one who has just come has to see it, and it gets better.
     void tick(int64_t nowUs);
@@ -159,9 +181,16 @@ public:
 private:
     std::shared_ptr<net::rtc::MediaSender> out_;
     std::unique_ptr<video::CodecSession> encoder_;
+    std::shared_ptr<RtcHearing> hearing_;
     video::PictureRef last_;
     int64_t at_ = 0;
     size_t ahead_ = 0;   // pictures the encoder has not done
 };
+
+/// Given up by whoever closes first, the page or the connection.
+using RtcSendingRef = std::shared_ptr<std::unique_ptr<RtcSending>>;
+void installRtcSendingClass();
+bronze::Value makeRtcSending(RtcSendingRef sending);
+std::vector<net::rtc::EncodingSettings> encodingsOf(bronze::Value list);
 
 }  // namespace bro::bronze_host

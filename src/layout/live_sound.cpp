@@ -8,14 +8,21 @@
 namespace bro::layout {
 
 namespace {
-constexpr size_t kEdge = 240;            // frames of a fade
+constexpr size_t kEdge = 240;            // frames of a fade in, and out
+constexpr size_t kLittleEdge = 48;       // out, of what waits as little as it can
+constexpr double kSpare = 0.003;         // seconds there should be at the worst
+constexpr double kWindowSeconds = 4.0;
+constexpr auto kStopped = std::chrono::milliseconds(30);
 constexpr double kMostLeadSeconds = 0.12;
 constexpr double kMostTrim = 0.004;
 }  // namespace
 
-LiveSound::LiveSound(broaudio::Engine& engine, double leadSeconds) : engine_(engine) {
-    engineRate_ = std::max(engine.sampleRate(), 8000);
-    lead_ = leadSeconds * engineRate_;
+LiveSound::LiveSound(broaudio::Engine& engine, double leadSeconds, double leastSeconds)
+    : engine_(engine)
+    , engineRate_(std::max(engine.sampleRate(), 8000))
+    , lead_(leadSeconds * engineRate_)
+    , least_(std::min(leastSeconds, leadSeconds) * engineRate_)
+    , edge_(leastSeconds < leadSeconds ? kLittleEdge : kEdge) {
     id_ = engine.createStream(2, engineRate_);
 }
 
@@ -40,7 +47,8 @@ void LiveSound::push(const float* stereo, size_t frames) {
 void LiveSound::begin() {
     const std::vector<float> silence(static_cast<size_t>(lead_) * 2, 0.0f);
     push(silence.data(), silence.size() / 2);
-    fill_ = lead_;
+    fill_ = low_ = lowWas_ = lead_;
+    window_ = 0;
     fadeIn_ = static_cast<int>(kEdge);
     running_ = true;
 }
@@ -77,6 +85,21 @@ void LiveSound::count(uint64_t underrun, double there, double seconds) {
     played_.waited += seconds * (there / engineRate_ + engine_.outputLatencySeconds());
 }
 
+// The lead is what the unevenness of what comes, and of what the device takes,
+// asks for: more at once, less after it was too much for a while.
+void LiveSound::learn(double there, double seconds) {
+    fill_ += (there - fill_) * 0.05;
+    low_ = std::min(low_, there);
+    window_ += seconds;
+    const double spare = kSpare * engineRate_, needed = fill_ - std::min(low_, lowWas_) + spare;
+    if (fill_ - there + spare > lead_) lead_ = std::min(fill_ - there + spare, kMostLeadSeconds * engineRate_);
+    if (window_ < kWindowSeconds) return;
+    if (needed < lead_) lead_ = std::max(needed, least_);
+    lowWas_ = low_;
+    low_ = there;
+    window_ = 0;
+}
+
 void LiveSound::put(const float* samples, size_t frames, int channels, int rate) {
     const std::lock_guard<std::mutex> lock(mutex_);
     if (id_ < 0 || !samples || !frames || channels < 1 || rate < 1000) return;
@@ -94,8 +117,9 @@ void LiveSound::put(const float* samples, size_t frames, int channels, int rate)
         lead_ = std::min(lead_ * 1.3, kMostLeadSeconds * engineRate_);
     }
     if (!running_) begin();
-    else fill_ += (there - fill_) * 0.05;
-    count(stats.underrunFrames, there > 0 ? there : lead_,static_cast<double>(frames) / rate);
+    else learn(there, static_cast<double>(frames) / rate);
+    came_ = std::chrono::steady_clock::now();
+    count(stats.underrunFrames, there > 0 ? there : lead_, static_cast<double>(frames) / rate);
     const double off = (fill_ - lead_) / lead_;
     // Far behind (the page or the machine stood still) it catches up audibly, but soon.
     resampler_->setTrim(off > 4.0 ? 1.03 : 1.0 + std::clamp(off * kMostTrim, -kMostTrim, kMostTrim));
@@ -119,14 +143,14 @@ void LiveSound::put(const float* samples, size_t frames, int channels, int rate)
         out_[i * 2] *= g;
         out_[i * 2 + 1] *= g;
     }
-    const size_t total = out_.size() / 2, keep = std::min(total, kEdge);
+    const size_t total = out_.size() / 2, keep = std::min(total, edge_);
     push(out_.data(), total - keep);
     tail_.assign(out_.end() - static_cast<std::ptrdiff_t>(keep * 2), out_.end());
 }
 
 void LiveSound::tick() {
     const std::lock_guard<std::mutex> lock(mutex_);
-    if (id_ < 0 || !running_) return;
+    if (id_ < 0 || !running_ || std::chrono::steady_clock::now() - came_ < kStopped) return;
     if (static_cast<double>(engine_.getStreamStats(id_).bufferedFrames) < lead_ * 0.7) rest();
 }
 

@@ -4,8 +4,8 @@
 //
 // A microphone is a Source of media_capture.js with a device of its own: open
 // while one of its tracks is live, taken from or not, and let go with the last.
-// It feeds what plays it from its own thread (attach); who takes samples has
-// them once a frame.
+// It feeds what plays it (attach) and what sends it (send) from its own thread;
+// who takes samples has them once a frame.
 (function () {
     'use strict';
 
@@ -150,6 +150,7 @@
             this.wanted = wanted;
             this.id = 0;
             this.fresh = false;
+            this.sent = new Map();      // encoders it goes to -> the track each sends
         }
 
         open() {
@@ -191,6 +192,20 @@
             const token = M.attachInput(id, sound);
             return () => { if (this.id === id) M.detachInput(id, token); };
         }
+
+        // To the encoder of a peer connection, silent while the track is disabled.
+        send(track, native) {
+            const { id } = this;
+            const token = id ? native.hear(id, g.performance.now() * 1000) : 0;
+            if (!token) return null;
+            this.sent.set(native, track);
+            this.refresh();
+            return () => {
+                this.sent.delete(native);
+                if (this.id === id) M.detachInput(id, token);
+            };
+        }
+        refresh() { for (const [native, track] of this.sent) native.enable(track.enabled); }
 
         settings() {
             const s = this.id ? M.inputState(this.id) : null;

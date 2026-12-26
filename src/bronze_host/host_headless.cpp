@@ -539,6 +539,19 @@ void installHeadlessGlobals(engine::Engine& engine) {
         [](Value, std::span<const Value> a) -> Value {
             return ev::fromDouble(testAudioDevicePeak(a.empty() ? std::string() : ev::toUtf8(a[0])));
         }, 1, "audioDevicePeak"));
+    // audioDeviceClock() / audioDeviceSound(id, from, seconds): what one was
+    // given and when, to time the way of a chirp (audioDevices' chirpEvery).
+    regBoth("audioDeviceClock", ev::makeFunction(
+        [](Value, std::span<const Value>) -> Value { return ev::fromDouble(testAudioDeviceClock()); }, 0, "audioDeviceClock"));
+    regBoth("audioDeviceSound", ev::makeFunction(
+        [](Value, std::span<const Value> a) -> Value {
+            const auto number = [&](size_t i) { return a.size() > i && ev::isNumber(a[i]) ? ev::toDouble(a[i]) : 0.0; };
+            const std::vector<float> sound = testAudioDeviceSound(a.empty() ? std::string() : ev::toUtf8(a[0]), number(1), number(2));
+            const Value out = ev::createTypedArray(ev::elements::Float32, static_cast<uint32_t>(sound.size()));
+            if (!sound.empty())
+                ev::fillTypedArray(out, std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(sound.data()), sound.size() * sizeof(float)));
+            return out;
+        }, 3, "audioDeviceSound"));
     // notificationResponse(appDir, args, action?, close?): a click (or with
     // close, a dismissal) the desktop delivered to this process for a
     // notification the app at appDir posted, `args` its activation text, as

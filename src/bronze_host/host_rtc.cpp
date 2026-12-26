@@ -61,11 +61,10 @@ struct Held {
     }
 };
 using HeldRef = std::shared_ptr<Held>;
-using SendingRef = std::shared_ptr<std::unique_ptr<RtcSending>>;
 using ReceiverRef = std::shared_ptr<RtcReceiver>;
 using CertificateRef = std::shared_ptr<const Certificate>;
 
-HostClass g_connectionClass, g_sendingClass, g_receiverClass, g_certificateClass;
+HostClass g_connectionClass, g_receiverClass, g_certificateClass;
 
 std::vector<std::weak_ptr<Held>>& connections() {
     static auto* all = new std::vector<std::weak_ptr<Held>>();   // closed by closeRtcConnections
@@ -185,6 +184,8 @@ std::vector<ServerUrl> serversOf(Value list) {
     return out;
 }
 
+}  // namespace
+
 /// [{rid, active, maxBitrate, scaleResolutionDownBy, maxFramerate, weight, temporal, spatial}]
 std::vector<EncodingSettings> encodingsOf(Value list) {
     std::vector<EncodingSettings> out;
@@ -208,6 +209,8 @@ std::vector<EncodingSettings> encodingsOf(Value list) {
     });
     return out;
 }
+
+namespace {
 
 // --- Descriptions ---
 
@@ -566,7 +569,7 @@ void decorateTransceivers(ObjectBuilder& b) {
             h->connection->sender(u32At(a, 0)), textAt(a, 1), encodingsOf(argAt(a, 2))));
         std::erase_if(h->sendings, [](const auto& w) { return w.expired(); });
         h->sendings.push_back(sending);
-        return g_sendingClass.createInstance(std::make_unique<SendingRef>(std::move(sending)));
+        return makeRtcSending(std::move(sending));
     });
 }
 
@@ -767,41 +770,6 @@ void decorateConnection(ObjectBuilder& b) {
     });
 }
 
-RtcSending* sendingOf(Value v) {
-    auto* ref = static_cast<SendingRef*>(g_sendingClass.unwrap(v));
-    return ref ? (*ref)->get() : nullptr;
-}
-
-void decorateSending(ObjectBuilder& b) {
-    b.def("picture", 2, [](Value t, std::span<const Value> a) {
-        const HostVideoFrame* f = hostVideoFrameOf(argAt(a, 0));
-        RtcSending* s = sendingOf(t);
-        if (s && f && f->picture) s->picture(f->upright(), satCast<int64_t>(numAt(a, 1)));
-        return ev::undefined();
-    });
-    b.def("sound", 4, [](Value t, std::span<const Value> a) {
-        std::vector<float> samples;
-        RtcSending* s = sendingOf(t);
-        if (s && readFloatVector(argAt(a, 0), samples))
-            s->sound(std::move(samples), satCast<int64_t>(numAt(a, 1)), u32At(a, 2), u32At(a, 3));
-        return ev::undefined();
-    });
-    // change(encodings): as many of them, while it goes on
-    b.def("change", 1, [](Value t, std::span<const Value> a) {
-        std::vector<EncodingSettings> encodings = encodingsOf(argAt(a, 0));
-        if (RtcSending* s = sendingOf(t)) s->change(std::move(encodings));
-        return ev::undefined();
-    });
-    b.def("tick", 1, [](Value t, std::span<const Value> a) {
-        if (RtcSending* s = sendingOf(t)) s->tick(satCast<int64_t>(numAt(a, 0)));
-        return ev::undefined();
-    });
-    b.def("close", 0, [](Value t, std::span<const Value>) {
-        if (auto* ref = static_cast<SendingRef*>(g_sendingClass.unwrap(t))) (*ref)->reset();
-        return ev::undefined();
-    });
-}
-
 template <typename T>
 T* receiverOf(Value v) {
     auto* ref = static_cast<ReceiverRef*>(g_receiverClass.unwrap(v));
@@ -920,7 +888,7 @@ void installRtcModule() {
 
     learnWhatIsSent();
     g_connectionClass.install("RtcConnection", 0, nullptr, decorateConnection, /*global=*/false);
-    g_sendingClass.install("RtcSending", 0, nullptr, decorateSending, /*global=*/false);
+    installRtcSendingClass();
     g_receiverClass.install("RtcReceiver", 0, nullptr, decorateReceiver, /*global=*/false);
     g_certificateClass.install("RtcCertificate", 0, nullptr, [](ObjectBuilder& b) {
         b.def("print", 0, [](Value t, std::span<const Value>) {

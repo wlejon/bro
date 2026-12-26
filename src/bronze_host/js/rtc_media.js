@@ -186,8 +186,9 @@
 
     function stopFeeding(s) {
         if (!s.feeding) return;
-        const { track, taker, native } = s.feeding;
+        const { track, taker, native, stop } = s.feeding;
         s.feeding = null;
+        if (stop) stop();
         leave(track, taker);
         native.close();
     }
@@ -231,16 +232,19 @@
             return;
         }
         const native = p.native.sending(t.id, codec, encodings);
+        // A microphone's sound does not wait for the page's next frame.
+        const { source } = ownTrack(track);
+        const stop = t.kind === 'audio' && source.send ? source.send(track, native) : null;
         const taker = t.kind === 'audio'
             ? (what) => {
                 measure(track, what);
-                native.sound(what.samples, what.timestamp, what.rate, what.channels);
+                if (!stop) native.sound(what.samples, what.timestamp, what.rate, what.channels);
             }
             : (what) => {
                 measure(track, what);
                 native.picture(what.frame, what.timestamp);
             };
-        s.feeding = { key, told, track, taker, native };
+        s.feeding = { key, told, track, taker, native, stop };
         take(track, taker);
     }
 
