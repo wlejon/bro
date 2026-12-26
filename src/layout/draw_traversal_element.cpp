@@ -366,17 +366,14 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
     const TransformScope transformScope(transformDepth_, hasTransform);
 
     // Opacity: wrap entire element in a layer
-    bool hasOpacity = false;
+    float opacity = 1.0f;
     if (!skipWrap) {
         auto opIt = style.find("opacity");
-        if (opIt != style.end()) {
-            float opacity = std::clamp(std::strtof(opIt->second.c_str(), nullptr), 0.0f, 1.0f);
-            if (opacity < 1.0f) {
-                hasOpacity = true;
-                renderer_->saveLayerAlpha(static_cast<uint8_t>(opacity * 255));
-            }
-        }
+        if (opIt != style.end()) opacity = std::clamp(std::strtof(opIt->second.c_str(), nullptr), 0.0f, 1.0f);
     }
+    const bool hasOpacity = opacity < 1.0f;
+    if (hasOpacity) renderer_->saveLayerAlpha(static_cast<uint8_t>(opacity * 255));
+    const AlphaScope alphaScope(layerAlpha_, opacity);
 
     // CSS filter: wrap element drawing in a filter layer
     int filterLayers = 0;
@@ -679,7 +676,8 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
     // transforms (the math getBoundingClientRect() uses, so a zoomed/panned
     // ancestor positions it), plus the pass's root offset (document scroll;
     // the compositor shifts HTML and quads together by the engine inset), and
-    // carries the active overflow/scroll clip for the compositor to re-apply.
+    // carries the active overflow/scroll clip and the opacity of the layers
+    // open here for the compositor to re-apply.
     if ((elem->sceneGraph() || elem->canvasScene() || elem->webglContext() || elem->kernelCanvas() ||
          elem->webgpuContext() || elem->iframeDoc()) &&
         visible) {
@@ -687,13 +685,7 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
         LayerBreak lb;
         lb.element = elem;
         lb.localX = x, lb.localY = y, lb.localW = w, lb.localH = h;
-        const auto box = dom::absoluteContentBox(elem);
-        lb.quad.x = box.x + rootOffsetX_;
-        lb.quad.y = box.y + rootOffsetY_;
-        lb.quad.w = box.width;
-        lb.quad.h = box.height;
-        if (!quadClipRect(elem, lb.quad.clipX, lb.quad.clipY, lb.quad.clipW, lb.quad.clipH))
-            lb.quad.clipW = lb.quad.clipH = -1.0f;
+        lb.quad = quadOf(elem);
         auto emit = [&](render::LayerSource source) {
             if (!layerBreakCb_) return;
             lb.source = source;

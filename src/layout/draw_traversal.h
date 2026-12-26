@@ -405,6 +405,17 @@ private:
         TransformScope(const TransformScope&) = delete;
         TransformScope& operator=(const TransformScope&) = delete;
     };
+    // The opacity of the layers open here, multiplied: what a layer break's
+    // quad is composited at (quadOf).
+    float layerAlpha_ = 1.0f;
+    struct AlphaScope {
+        float& alpha;
+        float before;
+        AlphaScope(float& a, float by) : alpha(a), before(a) { alpha *= by; }
+        ~AlphaScope() { alpha = before; }
+        AlphaScope(const AlphaScope&) = delete;
+        AlphaScope& operator=(const AlphaScope&) = delete;
+    };
     // An overflow clip rect on whole device pixels (when snapping is on); a
     // span recording one notes it (spanSnapped_).
     void snapClip(float& x, float& y, float& w, float& h) const;
@@ -727,6 +738,8 @@ private:
     // transforms: the same space, so under a transform the clips pushed in it
     // are its clipping ancestors' boxes projected likewise.
     bool quadClipRect(const dom::Element* elem, float& x, float& y, float& w, float& h) const;
+    // That quad: `elem`'s content box, its clip and the opacity it is under.
+    render::LayerQuad quadOf(const dom::Element* elem) const;
 };
 
 } // namespace bro::layout

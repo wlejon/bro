@@ -94,6 +94,18 @@ bool DrawTraversal::quadClipRect(const dom::Element* elem, float& x, float& y, f
     return clipped;
 }
 
+render::LayerQuad DrawTraversal::quadOf(const dom::Element* elem) const {
+    const auto box = dom::absoluteContentBox(elem);
+    render::LayerQuad q;
+    q.x = box.x + rootOffsetX_;
+    q.y = box.y + rootOffsetY_;
+    q.w = box.width;
+    q.h = box.height;
+    if (!quadClipRect(elem, q.clipX, q.clipY, q.clipW, q.clipH)) q.clipW = q.clipH = -1.0f;
+    q.alpha = layerAlpha_;
+    return q;
+}
+
 void DrawTraversal::draw(dom::Element* root, float scrollX, float scrollY,
                          int viewportW, int viewportH, int viewportTop) {
     if (!root || !renderer_) return;
@@ -309,7 +321,7 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     // it down last.
     bool wrappedBlend = false;
     bool wrappedTransform = false;
-    bool wrappedOpacity = false;
+    float rootAlpha = 1.0f;
     int filterLayers = 0;
     bool wrappedMask = false;
     bool wrappedClip = false;
@@ -401,14 +413,8 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     }
     {
         auto opIt = rootStyle.find("opacity");
-        if (opIt != rootStyle.end()) {
-            float opacity = std::clamp(std::strtof(opIt->second.c_str(), nullptr),
-                                       0.0f, 1.0f);
-            if (opacity < 1.0f) {
-                wrappedOpacity = true;
-                renderer_->saveLayerAlpha(static_cast<uint8_t>(opacity * 255));
-            }
-        }
+        if (opIt != rootStyle.end()) rootAlpha = std::clamp(std::strtof(opIt->second.c_str(), nullptr), 0.0f, 1.0f);
+        if (rootAlpha < 1.0f) renderer_->saveLayerAlpha(static_cast<uint8_t>(rootAlpha * 255));
     }
     // mask-image: the group its image masks on teardown (filter, then the
     // mask, then opacity: the mask inside the opacity's layer, outside the filter's).
@@ -432,6 +438,8 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     } // if (!suppressSelf)
     // No clip under its transform is snapped to device pixels (snapClip).
     const TransformScope transformScope(transformDepth_, wrappedTransform);
+    const AlphaScope alphaScope(layerAlpha_, rootAlpha);
+    const bool wrappedOpacity = rootAlpha < 1.0f;
     bool didWrap = wrappedBlend || wrappedTransform || wrappedOpacity || filterLayers > 0 || wrappedMask || wrappedClip || placed || captured || inDepth;
     if (didWrap) scRootSkipWrap_.insert(sc->root);
     if (wrappedClip) scRootClipped_.insert(sc->root);

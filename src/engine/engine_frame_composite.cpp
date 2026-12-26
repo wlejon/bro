@@ -67,8 +67,10 @@ struct LayerPlacement {
         canvas->save();
         gfx::Rect c;
         if (clip(q, c)) canvas->clipRect(c, true);
+        gfx::Paint paint;
+        paint.color.a = q.alpha;
         canvas->drawImage(img, gfx::Rect::xywh(0, 0, float(img->width()), float(img->height())), dst(q),
-                          {gfx::Sampling::Filter::Linear, false});
+                          {gfx::Sampling::Filter::Linear, false}, paint);
         canvas->restore();
     }
 };
@@ -157,6 +159,7 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
         render::PresentImage& out = place(img.image, img.layout, img.width, img.height, at.dst(q), &q);
         out.view = img.view;
         out.pq = img.pq;
+        out.alpha = q.alpha;
         fc.addKey(img.pq);
     };
     // A surface: a texture is sampled where it is and kept alive until the
@@ -164,6 +167,7 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
     auto placeSurface = [&](const render::LayerSurface& s, const gfx::Rect& dst, const render::LayerQuad* quad,
                             bool nearestClip = false, float alpha = 1.0f) {
         if (!s) return;
+        if (quad) alpha *= quad->alpha;
         if (s.bitmap) {
             fc.markVolatile();
             gfx::Canvas* canvas = fc.segmentCanvas();
@@ -191,6 +195,7 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
 
     for (const auto& layer : layers) {
         const render::LayerQuad& quad = layer.quad;
+        if (quad.alpha < 1.0f) fc.addKey(std::bit_cast<uint32_t>(quad.alpha));
         std::visit(Overloaded{
             [&](const HtmlLayer& html) {
                 // Content space, 1:1 in device px, below the inset; a placed
