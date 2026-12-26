@@ -50,7 +50,10 @@ float maxScrollTopOf(const Element* el) {
     if (auto* ctrl = el->replacedControl()) {
         contentH = std::max(contentH, ctrl->contentScrollHeight());
     }
-    return scrollRange(contentH - box.contentRect.height);
+    const float overflow = scrollRange(contentH - box.contentRect.height);
+    // (Only a scroll container scrolls, as below.)
+    if (overflow <= 0.0f || (!el->replacedControl() && spills(usedOverflow(el->computedStyle(), false)))) return 0.0f;
+    return overflow;
 }
 
 float maxScrollLeftOf(const Element* el) {

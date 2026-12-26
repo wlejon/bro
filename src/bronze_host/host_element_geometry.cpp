@@ -557,6 +557,9 @@ void decorateElementGeometry(ObjectBuilder& b) {
             }
             double scrollH = contentH + box.padding.top + box.padding.bottom;
             double h = std::max(scrollH, clientH);
+            // The root's is the page's, no less than the viewport.
+            if (scrollsViewport(st->el))
+                h = std::max<double>(h, hostEngine()->viewportMaxScrollY() + hostEngine()->contentHeight());
             if (h > 0) return fromCssPixels(h, zoomOf(st->el)).rawBits();
             return fromCssPixels(borderBoxOf(st->el).height, zoomOf(st->el)).rawBits();
         });
