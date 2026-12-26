@@ -37,7 +37,7 @@ namespace {
 // its own line's, else that of the first block in it that has one.
 std::optional<float> firstLineBaseline(dom::Element* block) {
     const auto& box = block->layoutBox();
-    if (box.firstBaselineOffset >= 0) return box.firstBaselineOffset;
+    if (htmlayout::layout::hasBaseline(box.firstBaselineOffset)) return box.firstBaselineOffset;
     for (dom::Element* child : block->children()) {
         const auto& style = child->computedStyle();
         const auto is = [&](const char* prop, const char* value) {
