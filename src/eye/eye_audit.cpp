@@ -11,6 +11,7 @@
 #include "engine/overflow.h"
 #include "layout/selection_geometry.h"
 #include "layout/shaped_text_metrics.h"
+#include "css/depth.h"
 
 #include <algorithm>
 #include <cctype>
@@ -331,18 +332,12 @@ bool paintsOver(const dom::Element* el, const dom::Element* stop) {
     return solid && opacity >= 0.9;
 }
 
-// Whether the pointer's hit test cannot say what is painted at `el`'s text:
-// it passes the text by, or finds it where a transform has put it.
-bool hitTestCannotTell(const dom::Element* el, float scrollY) {
-    if (styleProp(el, "pointer-events") == "none") return true;
-    for (const dom::Element* cur = el; cur; cur = cur->parentElement()) {
-        for (const char* prop : {"transform", "translate", "rotate", "scale"}) {
-            const std::string v = styleProp(cur, prop);
-            if (!v.empty() && v != "none") return true;
-        }
-        const std::string pos = styleProp(cur, "position");
-        if ((pos == "fixed" || pos == "sticky") && scrollY != 0.0f) return true;
-    }
+// Whether the back of a plane that hides it is what faces the viewer.
+bool turnedAway(const dom::Element* el) {
+    for (const dom::Element* cur = el; cur; cur = cur->parentElement())
+        if (htmlayout::css::hidesBackface(cur->computedStyle()) &&
+            htmlayout::css::facesAway(dom::computeAbsoluteFrame(cur).transform))
+            return true;
     return false;
 }
 
@@ -355,15 +350,23 @@ bool madeToFloat(const dom::Element* el, const dom::Element* stop) {
     return false;
 }
 
-// Text a box is painted over: along each line of it, what the page's own hit
-// test finds there instead. The box found on most of the points is reported.
+// Text a box is painted over: along each line of it, where it is seen, the
+// topmost box that hides it. The one found on most of the points is reported.
 void findCoveredText(engine::Engine& engine, const std::vector<WalkItem>& items, std::vector<EyeIssue>& issues) {
     dom::Document* doc = engine.document();
     auto* metrics = engine.textMetrics();
     if (!doc || !metrics) return;
     const float scrollY = engine.viewportScrollY();
     for (const WalkItem& item : items) {
-        if (item.directText.empty() || item.clipped || hitTestCannotTell(item.el, scrollY)) continue;
+        if (item.directText.empty() || item.clipped || turnedAway(item.el)) continue;
+        const auto commonWith = [&item](const dom::Element* el) {
+            const dom::Element* common = item.el;
+            while (common && common != el && !isAncestor(common, el)) common = common->parentElement();
+            return common;
+        };
+        const auto stops = [&](const dom::Element* el) {
+            return el == item.el || isAncestor(el, item.el) || paintsOver(el, commonWith(el));
+        };
         int points = 0;
         std::vector<std::pair<dom::Element*, int>> over;
         EyeRect hidden{0, 0, 0, 0};
@@ -371,28 +374,35 @@ void findCoveredText(engine::Engine& engine, const std::vector<WalkItem>& items,
             if (child->nodeType() != dom::NodeType::Text) continue;
             auto* text = static_cast<dom::TextNode*>(child);
             if (trimCopy(text->data()).empty()) continue;
-            for (const auto& line : layout::getSelectionRects(doc, text, 0, text, static_cast<int>(text->data().size()),
-                                                              *metrics)) {
-                const EyeRect seen = intersectRect({line.x, line.y - scrollY, line.width, line.height}, item.clipRect);
-                if (seen.w < 2.0 || seen.h < 2.0) continue;
-                const int n = std::clamp(static_cast<int>(seen.w / 8.0), 3, 32);
+            for (const auto& line : layout::selectionBlockRects(doc, text, 0, text, static_cast<int>(text->data().size()),
+                                                                *metrics)) {
+                if (line.width < 2.0f || line.height < 2.0f) continue;
+                const dom::AbsoluteFrame frame = dom::computeAbsoluteFrame(line.block);
+                const float left = frame.ox - dom::clampedScrollLeftOf(line.block) + line.x, top = frame.oy - dom::clampedScrollTopOf(line.block) + line.y;
+                const int n = std::clamp(static_cast<int>(line.width / 8.0f), 3, 32);
+                const float step = line.width / static_cast<float>(n);
                 for (int i = 0; i < n; ++i) {
+                    const dom::AbsoluteRect at = dom::projectRectThroughAncestors(
+                        line.block, left + step * (static_cast<float>(i) + 0.5f), top + line.height * 0.5f, 0.0f, 0.0f);
+                    const double x = at.x, y = at.y - scrollY;
+                    const EyeRect& clip = item.clipRect;
+                    if (x < clip.x || x >= clip.x + clip.w || y < clip.y || y >= clip.y + clip.h) continue;
                     ++points;
-                    const double x = seen.x + seen.w * (i + 0.5) / n, y = seen.y + seen.h * 0.5;
-                    dom::Element* hit = engine.hitTest(static_cast<float>(x), static_cast<float>(y) + scrollY);
+                    dom::Element* hit = engine.topmostAt(at.x, at.y, stops);
                     if (!hit || hit == item.el || isAncestor(hit, item.el)) continue;
-                    const dom::Element* common = item.el;
-                    while (common && common != hit && !isAncestor(common, hit)) common = common->parentElement();
+                    const dom::Element* common = commonWith(hit);
                     if (madeToFloat(hit, common) || !paintsOver(hit, common)) continue;
-                    const auto at = std::find_if(over.begin(), over.end(), [hit](const auto& o) { return o.first == hit; });
-                    if (at == over.end()) over.emplace_back(hit, 1);
-                    else ++at->second;
-                    const double left = x - seen.w * 0.5 / n, right = x + seen.w * 0.5 / n;
-                    if (hidden.w <= 0) hidden = {left, seen.y, right - left, seen.h};
+                    const auto same = std::find_if(over.begin(), over.end(), [hit](const auto& o) { return o.first == hit; });
+                    if (same == over.end()) over.emplace_back(hit, 1);
+                    else ++same->second;
+                    const dom::AbsoluteRect seen = dom::projectRectThroughAncestors(
+                        line.block, left + step * static_cast<float>(i), top, step, line.height);
+                    const EyeRect part = intersectRect({seen.x, seen.y - scrollY, seen.width, seen.height}, clip);
+                    if (hidden.w <= 0) hidden = part;
                     else {
-                        const double x1 = std::max(hidden.x + hidden.w, right), y1 = std::max(hidden.y + hidden.h, seen.y + seen.h);
-                        hidden.x = std::min(hidden.x, left);
-                        hidden.y = std::min(hidden.y, seen.y);
+                        const double x1 = std::max(hidden.x + hidden.w, part.x + part.w), y1 = std::max(hidden.y + hidden.h, part.y + part.h);
+                        hidden.x = std::min(hidden.x, part.x);
+                        hidden.y = std::min(hidden.y, part.y);
                         hidden.w = x1 - hidden.x;
                         hidden.h = y1 - hidden.y;
                     }

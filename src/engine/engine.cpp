@@ -131,6 +131,20 @@ dom::Element* Engine::hitTest(float x, float y) {
     return hit;
 }
 
+dom::Element* Engine::topmostAt(float x, float y, const std::function<bool(const dom::Element*)>& accept) {
+    auto* root = impl_->document_ ? impl_->document_->layoutRoot() : nullptr;
+    if (!root) return nullptr;
+    if (auto top = layout::hitTestTopLayer(impl_->document_.get(), root, x, y, impl_->scrollY_, impl_->renderer_.get()); top.handled)
+        return top.element;
+    const auto elementOf = [](const htmlayout::layout::LayoutNode* n) {
+        return n ? static_cast<const layout::LayoutNodeAdapter*>(n)->element() : nullptr;
+    };
+    return elementOf(htmlayout::layout::hitTest(root, x, y, 0.0f, impl_->scrollY_, [&](const htmlayout::layout::LayoutNode* n) {
+        const dom::Element* el = elementOf(n);
+        return el && accept(el);
+    }));
+}
+
 // ---------------------------------------------------------------------------
 // Event dispatch
 // ---------------------------------------------------------------------------
