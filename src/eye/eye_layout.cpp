@@ -135,7 +135,7 @@ EyeLayoutAnalysis analyzeLayout(engine::Engine& engine, const EyeComposeOptions&
             tag == "LINK" || tag == "TITLE" || tag == "NOSCRIPT") {
             return;
         }
-        if (styleProp(el, "display") == "none") return;
+        if (styleProp(el, "display") == "none" || styleProp(el, "-x-flow-collapse") == "collapse") return;
         const std::string vis = styleProp(el, "visibility");
         const dom::AbsoluteRect ab = dom::absoluteBorderBox(el);
         const EyeRect r{ab.x, ab.y - scrollY, ab.width, ab.height};

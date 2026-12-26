@@ -494,7 +494,8 @@ EyeAuditResult auditDocument(engine::Engine& engine, const EyeAuditOptions& opts
             if (isIgnoredTag(tag)) return;
 
             const std::string display = styleProp(el, "display");
-            if (display == "none") return;
+            // (What a closed <details> holds has a place, and is not shown there.)
+            if (display == "none" || styleProp(el, "-x-flow-collapse") == "collapse") return;
 
             const std::string visibility = styleProp(el, "visibility");
             const double opacity = parentOpacity * parseOpacity(styleProp(el, "opacity"));

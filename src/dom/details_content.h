@@ -6,9 +6,10 @@
 //     <slot></slot>                 the first <summary>
 //     <div><slot></slot></div>      ::details-content, and all the rest
 //
-// made for a <details> once a style sheet names the pseudo-element. Without
-// one, a closed <details>' children are collapsed one by one by the user agent
-// style sheet.
+// made for a <details> once a style sheet names the pseudo-element, or the
+// <details> is a flex or grid container, whose one item it is besides the
+// summary. Without one, a closed <details>' children are collapsed one by one
+// by the user agent style sheet, which only block layout heeds.
 
 #include "css/computed_style.h"
 
@@ -25,6 +26,9 @@ Element* detailsContentOf(const Element* details);
 
 /// The <details> `el` is the ::details-content box of, or null.
 Element* detailsOfContent(const Element* el);
+
+/// Whether `details`' computed display is flex or grid.
+bool laysOutItems(const Element* details);
 
 /// Gives `details` its box when it is a <details> without one, and marks what
 /// moves into it for restyle and layout.

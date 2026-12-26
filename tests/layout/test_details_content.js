@@ -65,3 +65,24 @@ eq(part('content-visibility'), 'hidden', 'hidden at the end');
 
 d.remove();
 sheet.remove();
+
+// A flex or grid one has it with no rule for it: the content is one item, which
+// takes no room while closed, and is in nobody's way in an audit.
+for (const display of ['flex', 'grid']) {
+  const f = document.createElement('details');
+  f.style.cssText = `display: ${display}; flex-direction: column; width: 200px`;
+  f.innerHTML = '<summary style="height: 20px">s</summary><div style="display: flex; height: 30px">one line of it</div><button style="display: block; height: 40px; width: 90px">two</button>';
+  const below = document.createElement('button');
+  below.style.cssText = 'display: block; width: 90px; height: 40px';
+  below.textContent = 'below';
+  document.body.prepend(f, below);
+  eq(f.getBoundingClientRect().height, 20, `${display}, closed`);
+  flush();
+  eq(bro.eye.audit().issues.filter((i) => i.kind === 'overlap').length, 0, `${display}: nothing overlaps`);
+  f.open = true;
+  eq(f.getBoundingClientRect().height, 90, `${display}, open`);
+  f.open = false;
+  eq(f.getBoundingClientRect().height, 20, `${display}, closed again`);
+  f.remove();
+  below.remove();
+}

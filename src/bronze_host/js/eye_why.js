@@ -95,6 +95,8 @@
             const whose = e === el ? 'its' : nameOf(e) + "'s";
             if (style.display === 'none') because('hidden', whose + ' display is none', e);
             if (parseFloat(style.opacity) === 0) because('transparent', whose + ' opacity is 0', e);
+            const up = e.parentElement;
+            if (up && up.tagName === 'DETAILS' && !up.open && e !== up.querySelector(':scope > summary')) because('hidden', nameOf(up) + ' is closed', up);
         }
         const own = g.getComputedStyle(el);
         if (own.visibility !== 'visible') {
