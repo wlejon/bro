@@ -48,7 +48,7 @@ assert(asked.app === 'AppView Child', `the request names the app (${asked.app})`
 assert(typeof r.files === 'string' && r.files.startsWith('refused'), `the page's denial held (${r.files})`);
 const perms = av.permissions;
 assert(perms && perms.declared.includes('files'), 'its declared capabilities are its manifest\'s');
-assert(perms.denied.includes('files'), `the denial is recorded (${JSON.stringify(perms)})`);
+assert(perms.undecided.includes('files'), `a no is for that try: it may ask again (${JSON.stringify(perms)})`);
 assert(require('fs').existsSync(bro.appDir + '/index.html'), "the page's own files grant is untouched");
 
 // A message the other way, answered.
