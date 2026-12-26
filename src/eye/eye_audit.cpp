@@ -9,6 +9,8 @@
 #include "dom/text_node.h"
 #include "engine/engine.h"
 #include "engine/overflow.h"
+#include "layout/selection_geometry.h"
+#include "layout/shaped_text_metrics.h"
 
 #include <algorithm>
 #include <cctype>
@@ -309,6 +311,122 @@ bool isFloatingHudOverCanvas(const WalkItem* a, const WalkItem* b) {
                hasFloatingLayerOutside(hud->el, canvas->el);
     };
     return check(a, b) || check(b, a);
+}
+
+// Whether what `el` paints hides what is under it: a background or picture,
+// on it or on a box around it up to `stop`, which holds what is under too.
+bool paintsOver(const dom::Element* el, const dom::Element* stop) {
+    double opacity = 1.0;
+    bool solid = false;
+    for (const dom::Element* cur = el; cur && cur != stop; cur = cur->parentElement()) {
+        const std::string& tag = cur->tagName();
+        const std::string image = styleProp(cur, "background-image");
+        color::RGB rgb{};
+        double alpha = 0.0;
+        if (tag == "IMG" || tag == "CANVAS" || tag == "VIDEO" || tag == "IFRAME") solid = true;
+        else if (parseCssColor(styleProp(cur, "background-color"), rgb, alpha) && alpha >= 0.9) solid = true;
+        else if (image.find("url(") != std::string::npos) solid = true;
+        opacity *= parseOpacity(styleProp(cur, "opacity"));
+    }
+    return solid && opacity >= 0.9;
+}
+
+// Whether the pointer's hit test cannot say what is painted at `el`'s text:
+// it passes the text by, or finds it where a transform has put it.
+bool hitTestCannotTell(const dom::Element* el, float scrollY) {
+    if (styleProp(el, "pointer-events") == "none") return true;
+    for (const dom::Element* cur = el; cur; cur = cur->parentElement()) {
+        for (const char* prop : {"transform", "translate", "rotate", "scale"}) {
+            const std::string v = styleProp(cur, prop);
+            if (!v.empty() && v != "none") return true;
+        }
+        const std::string pos = styleProp(cur, "position");
+        if ((pos == "fixed" || pos == "sticky") && scrollY != 0.0f) return true;
+    }
+    return false;
+}
+
+// What is made to lie over a page: a dialog, a menu, a bar that stays.
+bool madeToFloat(const dom::Element* el, const dom::Element* stop) {
+    for (const dom::Element* cur = el; cur && cur != stop; cur = cur->parentElement()) {
+        const std::string pos = styleProp(cur, "position");
+        if (pos == "fixed" || pos == "sticky") return true;
+    }
+    return false;
+}
+
+// Text a box is painted over: along each line of it, what the page's own hit
+// test finds there instead. The box found on most of the points is reported.
+void findCoveredText(engine::Engine& engine, const std::vector<WalkItem>& items, std::vector<EyeIssue>& issues) {
+    dom::Document* doc = engine.document();
+    auto* metrics = engine.textMetrics();
+    if (!doc || !metrics) return;
+    const float scrollY = engine.viewportScrollY();
+    for (const WalkItem& item : items) {
+        if (item.directText.empty() || item.clipped || hitTestCannotTell(item.el, scrollY)) continue;
+        int points = 0;
+        std::vector<std::pair<dom::Element*, int>> over;
+        EyeRect hidden{0, 0, 0, 0};
+        for (auto* child : item.el->childNodes()) {
+            if (child->nodeType() != dom::NodeType::Text) continue;
+            auto* text = static_cast<dom::TextNode*>(child);
+            if (trimCopy(text->data()).empty()) continue;
+            for (const auto& line : layout::getSelectionRects(doc, text, 0, text, static_cast<int>(text->data().size()),
+                                                              *metrics)) {
+                const EyeRect seen = intersectRect({line.x, line.y - scrollY, line.width, line.height}, item.clipRect);
+                if (seen.w < 2.0 || seen.h < 2.0) continue;
+                const int n = std::clamp(static_cast<int>(seen.w / 8.0), 3, 32);
+                for (int i = 0; i < n; ++i) {
+                    ++points;
+                    const double x = seen.x + seen.w * (i + 0.5) / n, y = seen.y + seen.h * 0.5;
+                    dom::Element* hit = engine.hitTest(static_cast<float>(x), static_cast<float>(y) + scrollY);
+                    if (!hit || hit == item.el || isAncestor(hit, item.el)) continue;
+                    const dom::Element* common = item.el;
+                    while (common && common != hit && !isAncestor(common, hit)) common = common->parentElement();
+                    if (madeToFloat(hit, common) || !paintsOver(hit, common)) continue;
+                    const auto at = std::find_if(over.begin(), over.end(), [hit](const auto& o) { return o.first == hit; });
+                    if (at == over.end()) over.emplace_back(hit, 1);
+                    else ++at->second;
+                    const double left = x - seen.w * 0.5 / n, right = x + seen.w * 0.5 / n;
+                    if (hidden.w <= 0) hidden = {left, seen.y, right - left, seen.h};
+                    else {
+                        const double x1 = std::max(hidden.x + hidden.w, right), y1 = std::max(hidden.y + hidden.h, seen.y + seen.h);
+                        hidden.x = std::min(hidden.x, left);
+                        hidden.y = std::min(hidden.y, seen.y);
+                        hidden.w = x1 - hidden.x;
+                        hidden.h = y1 - hidden.y;
+                    }
+                }
+            }
+        }
+        int covered = 0;
+        for (const auto& o : over) covered += o.second;
+        if (points == 0 || covered < std::max(1.0, points * 0.1)) continue;
+        const dom::Element* by = std::max_element(over.begin(), over.end(), [](const auto& a, const auto& b) {
+                                     return a.second < b.second;
+                                 })->first;
+        const std::string sel = buildSelector(item.el), bySel = buildSelector(by);
+        // (Said already, where the box over it has text of its own.)
+        if (std::any_of(issues.begin(), issues.end(), [&](const EyeIssue& i) {
+                return i.kind == "overlap" && ((i.selector == sel && i.otherSelector == bySel) ||
+                                               (i.selector == bySel && i.otherSelector == sel));
+            }))
+            continue;
+        EyeIssue iss;
+        iss.kind = "covered";
+        iss.severity = "error";
+        iss.selector = sel;
+        iss.otherSelector = bySel;
+        iss.rect = hidden;
+        iss.text = item.directText;
+        iss.hasOverlap = true;
+        iss.overlapRatio = static_cast<double>(covered) / points;
+        char buf[220];
+        std::snprintf(buf, sizeof(buf), "Text of %s is hidden under %s (%.0f%% of it)", sel.c_str(), bySel.c_str(),
+                      iss.overlapRatio * 100.0);
+        iss.message = buf;
+        issues.push_back(std::move(iss));
+    }
 }
 
 // Estimate background RGB around text from rendered frame pixels inside `devBox`.
@@ -753,6 +871,7 @@ EyeAuditResult auditDocument(engine::Engine& engine, const EyeAuditOptions& opts
                 issues.push_back(std::move(iss));
             }
         }
+        findCoveredText(engine, items, issues);
     }
 
     // 6. Frame-level optical defects
