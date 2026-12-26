@@ -67,6 +67,15 @@ float offsetOnAxis(const Element* el, bool horizontal, const At* at = nullptr) {
         return display == "inline" || display == "contents";
     };
 
+    // A part of a table is held by the table, not by the row or the group it
+    // is in: a header cell stays in sight along every row.
+    const auto isTablePart = [](const Element* e) {
+        const std::string& display = styleOf(e, "display");
+        return display == "table-cell" || display == "table-row" || display == "table-row-group" ||
+               display == "table-header-group" || display == "table-footer-group";
+    };
+    const bool part = isTablePart(el);
+
     // The containing block is the nearest ancestor that is not an inline box.
     // Positions are in the scroller's content coordinates, the page's for the
     // viewport; a sticky box on the way up stands where its own clamp puts it.
@@ -74,7 +83,7 @@ float offsetOnAxis(const Element* el, bool horizontal, const At* at = nullptr) {
     const Element* scroller = nullptr;
     float origin = 0.0f, blockOrigin = 0.0f;
     for (const Element* p = el->layoutParent(); p; p = p->layoutParent()) {
-        if (!block && !isInlineBox(p)) {
+        if (!block && !isInlineBox(p) && !(part && isTablePart(p) && styleOf(p, "display") != "table-cell")) {
             block = p;
             blockOrigin = origin;
         }
