@@ -22,6 +22,8 @@ using bro::engine::findAncestorProjectRoot;
 #include "util/log.h"
 #include "util/storage_file.h"
 
+#include "api/api.h"
+
 #include <charconv>
 #include <chrono>
 #include <cstdlib>
@@ -75,6 +77,14 @@ std::string& headlessSettingsPath() {
 std::string& headlessSharedSettingsPath() {
     static std::string path;
     return path;
+}
+
+void removeRunSettings() {
+    for (const std::string* s : {&headlessSettingsPath(), &headlessSharedSettingsPath()}) {
+        if (s->empty()) continue;
+        std::error_code ec;
+        std::filesystem::remove(std::filesystem::path(std::u8string(s->begin(), s->end())), ec);
+    }
 }
 
 std::string envText(const char* name) {
@@ -553,6 +563,16 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
         if (!aotBuildDir.empty()) config.showSplash = false;
 
         if (profiling && !hooks.startProfile(profile)) return 1;
+        // process.exit() leaves from inside the script, by the CRT's exit: what
+        // samples this thread has to end first, or it runs on into statics that
+        // are gone.
+        brokit::api::setProcessExitHook([&hooks, profiling](int code) {
+            brokit::api::setProcessExitHook(nullptr);
+            if (profiling) hooks.finishProfile();
+            removeRunSettings();
+            if (hooks.beforeExit) hooks.beforeExit();
+            std::exit(code);
+        });
         if (hooks.beforeEngine) hooks.beforeEngine();
 
         std::unique_ptr<bro::engine::Engine> engine = std::make_unique<bro::engine::Engine>(config);
@@ -698,11 +718,7 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
 
     // _exit skips every destructor: the single-instance socket goes by hand.
     releaseSingleInstance();
-    for (const std::string* s : {&headlessSettingsPath(), &headlessSharedSettingsPath()}) {
-        if (s->empty()) continue;
-        std::error_code ec;
-        std::filesystem::remove(std::filesystem::path(std::u8string(s->begin(), s->end())), ec);
-    }
+    removeRunSettings();
     if (hooks.beforeExit) hooks.beforeExit();
     if (workerLeft) bro::util::leaveProcess(exitCode);
     _exit(exitCode);
