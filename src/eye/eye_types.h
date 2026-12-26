@@ -94,6 +94,9 @@ struct EyeMeasureOptions {
     int gridCols = 3;
     int maxColors = 5;
     bool detectTiling = true;
+    // Only what tells a broken picture: luma and chroma, exposure, banding and
+    // tiling. The rest of the measurement is left at its defaults.
+    bool defectsOnly = false;
 };
 
 struct EyeMeasurement {
@@ -228,6 +231,7 @@ struct EyeAuditOptions {
     bool checkOffscreen = true;
     bool checkHitTargets = true;
     bool checkFrame = true;
+    bool frameDefectsOnly = false;  // measure of the frame only what its checks read (EyeMeasureOptions)
     int maxIssues = 64;
 };
 

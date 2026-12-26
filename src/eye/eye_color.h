@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace bro::eye::color {
 
@@ -52,6 +53,29 @@ inline Oklab srgbToOklab(uint8_t r, uint8_t g, uint8_t b) noexcept {
         0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
     };
 }
+
+/// srgbToOklab for the pixels of a picture. Its cube roots are most of what
+/// measuring one costs, and neighbours are mostly the same few colours: each is
+/// worked out once and kept until another takes its place.
+class OklabMemo {
+public:
+    const Oklab& operator()(uint8_t r, uint8_t g, uint8_t b) {
+        const uint32_t key = (static_cast<uint32_t>(r) << 16) | (static_cast<uint32_t>(g) << 8) | b;
+        Entry& e = entries_[(key * 2654435761u) >> 20];
+        if (e.key != key) {
+            e.key = key;
+            e.lab = srgbToOklab(r, g, b);
+        }
+        return e.lab;
+    }
+
+private:
+    struct Entry {
+        uint32_t key = ~0u;  // no colour
+        Oklab lab;
+    };
+    std::vector<Entry> entries_ = std::vector<Entry>(4096);
+};
 
 inline RGB oklabToSrgb(const Oklab& lab) noexcept {
     const double l_ = lab.L + 0.3963377774 * lab.a + 0.2158037573 * lab.b;

@@ -127,11 +127,12 @@ std::vector<EyeDominantColor> extractDominantColors(EyeImageView img, int maxCol
 
     const int step = (img.width * img.height > 262144) ? 2 : 1;
     int64_t total = 0;
+    color::OklabMemo toOklab;
     for (int y = 0; y < img.height; y += step) {
         const uint8_t* p = rowPtr(img, y);
         for (int x = 0; x < img.width; x += step) {
             const uint8_t* px = p + x * 4;
-            const auto lab = color::srgbToOklab(px[0], px[1], px[2]);
+            const color::Oklab& lab = toOklab(px[0], px[1], px[2]);
             const int bL = std::clamp(static_cast<int>(lab.L * kBinsL), 0, kBinsL - 1);
             const int bA = std::clamp(static_cast<int>((lab.a + 0.4) / 0.8 * kBinsA), 0, kBinsA - 1);
             const int bB = std::clamp(static_cast<int>((lab.b + 0.4) / 0.8 * kBinsB), 0, kBinsB - 1);
@@ -538,9 +539,11 @@ EyeMeasurement measureImage(EyeImageView img, const EyeMeasureOptions& opts) {
     const int rows = std::clamp(opts.gridRows, 1, std::min(16, h));
     const int cols = std::clamp(opts.gridCols, 1, std::min(16, w));
 
-    std::vector<double> Lbuf(totalPx);
-    std::vector<double> Abuf(totalPx);
-    std::vector<double> Bbuf(totalPx);
+    const size_t labPx = opts.defectsOnly ? 0 : static_cast<size_t>(totalPx);
+    std::vector<double> Lbuf(labPx);
+    std::vector<double> Abuf(labPx);
+    std::vector<double> Bbuf(labPx);
+    color::OklabMemo toOklab;
 
     uint64_t lHist[256]{};
     uint64_t cHist[256]{};
@@ -556,12 +559,14 @@ EyeMeasurement measureImage(EyeImageView img, const EyeMeasureOptions& opts) {
         for (int x = 0; x < w; ++x) {
             const uint8_t* px = p + x * 4;
             const uint8_t r = px[0], g = px[1], b = px[2];
-            const auto lab = color::srgbToOklab(r, g, b);
+            const color::Oklab& lab = toOklab(r, g, b);
             const auto lch = color::oklabToOklch(lab);
-            const size_t idx = static_cast<size_t>(y) * w + x;
-            Lbuf[idx] = lab.L;
-            Abuf[idx] = lab.a;
-            Bbuf[idx] = lab.b;
+            if (labPx) {
+                const size_t idx = static_cast<size_t>(y) * w + x;
+                Lbuf[idx] = lab.L;
+                Abuf[idx] = lab.a;
+                Bbuf[idx] = lab.b;
+            }
 
             sumL += lab.L;
             sumL2 += lab.L * lab.L;
@@ -631,6 +636,13 @@ EyeMeasurement measureImage(EyeImageView img, const EyeMeasureOptions& opts) {
     }
 
     m.bandingScore = computeBanding(img);
+    if (opts.detectTiling && w >= 16 && h >= 16) {
+        const int fftN = (std::min(w, h) >= 96) ? 128 : ((std::min(w, h) >= 48) ? 64 : 32);
+        std::vector<float> fftMap;
+        computeFftPowerMap(img, fftN, fftMap, &m.tiling);
+    }
+    if (opts.defectsOnly) return m;
+
     m.dominantColors = extractDominantColors(img, opts.maxColors);
 
     // Sharpness via broimage::sharpness_u8
@@ -677,7 +689,7 @@ EyeMeasurement measureImage(EyeImageView img, const EyeMeasureOptions& opts) {
             if (isCalm) ++calmCount;
 
             const double dMean = std::abs(Lbuf[idx] - m.lumaMean);
-            const double C = std::hypot(Abuf[idx], Bbuf[idx]);
+            const double C = std::sqrt(Abuf[idx] * Abuf[idx] + Bbuf[idx] * Bbuf[idx]);
             const double sal = grad + 0.35 * dMean + 0.5 * C;
             const double nx = (x + 0.5) / w;
             const double ny = (y + 0.5) / h;
@@ -740,13 +752,6 @@ EyeMeasurement measureImage(EyeImageView img, const EyeMeasureOptions& opts) {
 
     m.seam = computeSeam(w, h, Lbuf, Abuf, Bbuf);
     m.detailBands = computeDetailBands(w, h, Lbuf);
-
-    if (opts.detectTiling && w >= 16 && h >= 16) {
-        const int fftN = (std::min(w, h) >= 96) ? 128 : ((std::min(w, h) >= 48) ? 64 : 32);
-        std::vector<float> fftMap;
-        computeFftPowerMap(img, fftN, fftMap, &m.tiling);
-    }
-
     return m;
 }
 
