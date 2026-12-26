@@ -233,14 +233,18 @@ bool Server::openPipe() {
 
 void Server::stop() {
     if (piped_.exchange(false)) pipe_.close();
-    if (!thread_.joinable()) return;
-    stopping_.store(true, std::memory_order_release);
-    wakeThread();
-    thread_.join();
-    running_.store(false, std::memory_order_release);
-    closeSock(static_cast<Sock>(listener_));
-    closeSock(static_cast<Sock>(wake_));
-    listener_ = wake_ = -1;
+    if (thread_.joinable()) {
+        stopping_.store(true, std::memory_order_release);
+        wakeThread();
+        thread_.join();
+        running_.store(false, std::memory_order_release);
+        closeSock(static_cast<Sock>(listener_));
+        closeSock(static_cast<Sock>(wake_));
+        listener_ = wake_ = -1;
+    }
+    std::lock_guard<std::mutex> lk(mu_);
+    in_.clear();
+    out_.clear();
 }
 
 std::string Server::browserUrl() const {

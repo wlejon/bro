@@ -84,6 +84,7 @@ void installPdfCheckApi(Value broRoot);  // bro.pdf.validate (native_pdf_check.c
 void installPdfPagesApi(Value broRoot);  // bro.pdf.pages (native_pdf_pages.cpp)
 void installOcrApi(Value broRoot);       // bro.ocr (host_ocr.cpp)
 void installCameraApi(Value broRoot);
+void shutdownCameraForReload();
 void installBroadcastApi(Value broRoot);
 void installDunderBroApi(Value dunderRoot);
 void installSettingsApi(Value broRoot);

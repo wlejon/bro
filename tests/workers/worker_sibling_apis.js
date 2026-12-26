@@ -101,6 +101,43 @@ self.onmessage = (e) => {
         } catch (err) {
             self.postMessage({ ok: false, error: String(err && err.stack ? err.stack : err) });
         }
+    } else if (data && data.cmd === 'earFitDone') {
+        try {
+            const g = new SynthGraph(self.__synthDesc);
+            bro.ear.fit(g, {
+                params: ['f.cutoff'],
+                measures: { centroidHz: 900 },
+                maxEvaluations: 8,
+                onDone: (res, info) => {
+                    self.postMessage({
+                        ok: true,
+                        done: !info.error && !info.cancelled,
+                        hasParams: !!(res && res.params),
+                    });
+                },
+            });
+        } catch (err) {
+            self.postMessage({ ok: false, error: String(err && err.stack ? err.stack : err) });
+        }
+    } else if (data && data.cmd === 'earFitAndStop') {
+        // Start an async bro.ear.fit job and immediately stop the worker while
+        // the job is active; shutdownWorkerAudio() must join and release its
+        // Persistents before endThreadPrograms() tears down the worker heap.
+        try {
+            const g = new SynthGraph(self.__synthDesc);
+            bro.ear.fit(g, {
+                params: ['f.cutoff'],
+                measures: { centroidHz: 900 },
+                scorer: () => 0.5,
+                maxEvaluations: 5000,
+                onProgress: () => {},
+                onDone: () => {},
+            });
+            self.postMessage({ ok: true, started: true });
+        } catch (err) {
+            self.postMessage({ ok: false, error: String(err && err.stack ? err.stack : err) });
+        }
+        bro.server.stop();
     } else if (data && data.cmd === 'stop') {
         // bro.server.stop() ends this worker's loop like close() does.
         bro.server.stop();

@@ -8,6 +8,7 @@
 #include "util/json_in.h"
 #include "util/json_out.h"
 
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <initializer_list>
@@ -65,7 +66,7 @@ struct Call {
     std::string method;
     JsonValue params;
     std::string text;     // the whole message, for the realm's agent to parse
-    bool done = false;
+    std::atomic<bool> done{false};
 
     const JsonValue& param(const char* name) const { return params.get(name); }
     bool has(const char* name) const { return params.find(name) != nullptr; }
@@ -142,6 +143,9 @@ public:
 
     engine::Engine& engine() { return *engine_; }
     bool hasEngine() const { return engine_ != nullptr; }
+    /// Monotonically incremented on start() and shutdown() so background encode
+    /// threads never reply onto a stopped or restarted server.
+    uint64_t epoch() const { return epoch_.load(std::memory_order_acquire); }
 
     // ---- replies and events -------------------------------------------------
     void reply(const CallPtr& call, std::string_view resultJson = "{}");
@@ -315,6 +319,7 @@ private:
 
     engine::Engine* engine_ = nullptr;
     Server server_;
+    std::atomic<uint64_t> epoch_{0};
     bool pumping_ = false;
     bool inScript_ = false;
     bool pageLeaving_ = false;     // from what asked for a new page to pageStarting
@@ -457,10 +462,13 @@ void sweepContexts(Host& h);
 void contextsDetached(Host& h, uint64_t conn);
 void contextsShutdown();
 
-/// The screencasts (cdp_screencast.cpp): once a pump, and whether any runs.
+/// The screencasts (cdp_screencast.cpp): once a pump, whether any runs, and shutdown drain.
 void registerScreencastMethods(Host& h);
 void tickScreencast(Host& h);
 bool screencasting();
+void shutdownScreencasts();
+/// Wait for all background screenshot encode threads to exit (cdp_screenshot.cpp).
+void waitScreenshotEncodes();
 
 /// What Emulation overrides, put on a new document, and taken off everything
 /// (cdp_emulation.cpp).

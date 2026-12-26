@@ -253,6 +253,7 @@ bool Host::start(engine::Engine& engine, int port) {
         return false;
     }
     engine_ = &engine;
+    epoch_.fetch_add(1, std::memory_order_acq_rel);
     if (methods_.empty()) registerAll();
     browserId_ = newId();
     pageTarget_ = newId();
@@ -277,10 +278,13 @@ bool Host::start(engine::Engine& engine, int port) {
     });
     if (port >= 0 && !server_.start(port, browserId_, version, &why)) {
         LOG_ERROR("DevTools: %s", why.c_str());
+        engine_ = nullptr;
         return false;
     }
     if (g_pipe && !server_.openPipe()) {
         LOG_ERROR("DevTools: the pipe could not be opened");
+        server_.stop();
+        engine_ = nullptr;
         return false;
     }
     publishTargets();
@@ -444,8 +448,7 @@ void Host::dispatch(const CallPtr& call) {
 }
 
 void Host::reply(const CallPtr& call, std::string_view resultJson) {
-    if (call->done) return;
-    call->done = true;
+    if (call->done.exchange(true, std::memory_order_acq_rel)) return;
     std::string text = "{\"id\":" + call->id + ",\"result\":";
     text.append(resultJson);
     if (!call->session.empty()) text += ",\"sessionId\":" + JsonOut::quoted(call->session);
@@ -454,8 +457,7 @@ void Host::reply(const CallPtr& call, std::string_view resultJson) {
 }
 
 void Host::fail(const CallPtr& call, int code, const std::string& message) {
-    if (call->done) return;
-    call->done = true;
+    if (call->done.exchange(true, std::memory_order_acq_rel)) return;
     std::string text = "{\"id\":" + call->id + ",\"error\":{\"code\":" + std::to_string(code) +
                        ",\"message\":" + JsonOut::quoted(message) + "}";
     if (!call->session.empty()) text += ",\"sessionId\":" + JsonOut::quoted(call->session);

@@ -117,6 +117,13 @@ assert(back.vertexCount === replies[0].outVertexCount && back.vertexCount > 0, '
 assert(replies[1].senderNeutered === true, 'worker-side transfer neutered its sender');
 w.onmessage = (e) => { reply = e.data; };
 
+// ---- bro.ear.fit async job settles via tickWorkerAudio() -------------------
+reply = null;
+w.postMessage({ cmd: 'earFitDone' });
+pumpUntil(() => reply !== null);
+assert(reply !== null && reply.ok === true, 'worker ear.fit ran: ' + (reply && reply.error || ''));
+assert(reply.done === true && reply.hasParams === true, 'worker ear.fit onDone settled cleanly');
+
 // ---- bro.server.stop() ends the worker like close() ------------------------
 w.postMessage({ cmd: 'stop' });
 // A stopped worker no longer answers.
@@ -127,7 +134,8 @@ pumpUntil(() => reply !== null, 500);
 assert(reply === null, 'a worker that called bro.server.stop() answers nothing more');
 w.terminate();
 
-// A second worker builds its own classes again on a fresh thread.
+// A second worker builds its own classes again on a fresh thread, and exits
+// cleanly while an async bro.ear.fit job is still running (shutdownWorkerAudio).
 const w2 = new Worker(workerPath);
 let reply2 = null;
 w2.onmessage = (e) => { reply2 = e.data; };
@@ -136,4 +144,8 @@ pumpUntil(() => reply2 !== null);
 assert(reply2 !== null && reply2.ok === true, 'second worker probe ran: ' + (reply2 && reply2.error || ''));
 assert(reply2.result.boxIsMesh && reply2.result.mainTagLeaked === false, 'second worker has its own Mesh');
 assert(reply2.result.synthLength === mainClip.length, 'second worker renders the same graph');
+reply2 = null;
+w2.postMessage({ cmd: 'earFitAndStop' });
+pumpUntil(() => reply2 !== null);
+assert(reply2 !== null && reply2.ok === true && reply2.started === true, 'second worker started ear.fit before stop');
 w2.terminate();

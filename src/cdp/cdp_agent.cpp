@@ -338,7 +338,11 @@ struct AgentNatives {
 Host::Host() = default;
 
 void Host::shutdown() {
+    epoch_.fetch_add(1, std::memory_order_acq_rel);
+    waitScreenshotEncodes();
+    shutdownScreencasts();
     server_.stop();
+    held_.clear();
     sessions_.clear();
     syncInterception(*this);  // nobody is left to answer: what waits goes on
     waiting_.clear();

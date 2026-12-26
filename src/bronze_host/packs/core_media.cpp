@@ -43,14 +43,16 @@ void installA11yJsApi() {
 }
 
 void installCoreMediaApis(engine::Engine& engine, bool installHooks) {
-    broaudio::api::setAudioEngineProvider([]() -> broaudio::Engine* {
-        engine::Engine* eng = activeExtensionEngine();
-        return eng ? eng->audioEngine() : nullptr;
-    });
-    setPathResolverOnce<&broaudio::api::setPathResolver, &brokit::api::resolveAssetPath>();
-    broaudio::api::setMediaElementOutput(&mediaElementOutputOf);
-    broaudio::api::setMediaStreamOutput(&mediaStreamOutputOf);
-    installAudioWorkletHost();
+    if (installHooks) {
+        broaudio::api::setAudioEngineProvider([]() -> broaudio::Engine* {
+            engine::Engine* eng = activeExtensionEngine();
+            return eng ? eng->audioEngine() : nullptr;
+        });
+        setPathResolverOnce<&broaudio::api::setPathResolver, &brokit::api::resolveAssetPath>();
+        broaudio::api::setMediaElementOutput(&mediaElementOutputOf);
+        broaudio::api::setMediaStreamOutput(&mediaStreamOutputOf);
+        installAudioWorkletHost();
+    }
     broaudio::api::installMic();
 
     setPathResolverOnce<&broimage::api::setPathResolver, &brokit::api::resolveAssetPath>();
@@ -89,15 +91,17 @@ void installWorkerCoreMediaApis() {
 }
 
 void tickWorkerCoreMediaApis() {
+    broaudio::api::tickWorkerAudio();
     brosearch::api::tickSearchAsync();
 }
 
 void shutdownWorkerCoreMediaApis() {
+    broaudio::api::shutdownWorkerAudio();
     brosearch::api::shutdownSearchAsync();
 }
 
 void shutdownCoreMediaForReload() {
-    broaudio::api::stopAudioWorklets();
+    broaudio::api::shutdownForReload();
     shutdownMediaHooks();
     brosearch::api::shutdownSearchAsync();
     broa11y::api::shutdownA11yAsync();

@@ -5,6 +5,7 @@
 #include "bronze_host/eval.h"
 #include "bronze_host/eval_jit.h"
 #include "bronze_host/host_anchor_download.h"
+#include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_close_watcher.h"
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_form_submission.h"
@@ -157,6 +158,7 @@ public:
         bro::bronze_host::clearDynamicModules();
         bro::bronze_host::clearMenuHandlers();
         bro::bronze_host::clearAppInstanceListeners();
+        bro::bronze_host::shutdownCameraForReload();
         bro::bronze_host::shutdownPackApisForReload();
     }
     void clearModuleRegistry() override { bronze::embed::clearModuleRegistry(); }

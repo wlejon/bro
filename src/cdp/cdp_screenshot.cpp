@@ -15,7 +15,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
+#include <mutex>
 #include <thread>
 
 namespace bro::cdp {
@@ -24,10 +26,13 @@ namespace {
 
 constexpr int kLongestSide = 16384;
 constexpr int kMostEncodes = 4;
-std::atomic<int> g_encodes{0};
+std::mutex g_encodeMu;
+std::condition_variable g_encodeCv;
+int g_encodesActive = 0;
 
 struct Shot {
     CallPtr call;
+    uint64_t epoch = 0;
     bool jpeg = false;
     int quality = 80;
     double scale = 1;
@@ -43,21 +48,40 @@ using ShotPtr = std::shared_ptr<Shot>;
 
 void encode(const ShotPtr& s) {
     struct Leave {
-        ~Leave() { g_encodes.fetch_sub(1, std::memory_order_relaxed); }
+        ~Leave() {
+            std::lock_guard<std::mutex> lk(g_encodeMu);
+            if (--g_encodesActive == 0) g_encodeCv.notify_all();
+        }
     } leave;
     Host& host = Host::get();
+    if (host.epoch() != s->epoch) return;
     std::vector<uint8_t> file;
-    if (!encodePicture(s->pixels, s->w, s->h, s->scale, s->jpeg, s->quality, file))
-        return host.fail(s->call, kServerError, "Unable to capture screenshot");
+    const bool ok = encodePicture(s->pixels, s->w, s->h, s->scale, s->jpeg, s->quality, file);
+    if (host.epoch() != s->epoch) return;
+    if (!ok) return host.fail(s->call, kServerError, "Unable to capture screenshot");
     host.reply(s->call, "{\"data\":\"" + util::base64Encode(file.data(), file.size()) + "\"}");
 }
 
 void finish(const ShotPtr& s) {
     Host& host = Host::get();
+    if (host.epoch() != s->epoch) return;
     if (s->scrolls && host.hasEngine()) host.engine().scrollViewportTo(s->scrolledFrom);
     if (s->h <= 0) return host.fail(s->call, kServerError, "Unable to capture screenshot");
-    g_encodes.fetch_add(1, std::memory_order_relaxed);
-    std::thread([s] { encode(s); }).detach();
+    {
+        std::lock_guard<std::mutex> lk(g_encodeMu);
+        if (g_encodesActive >= kMostEncodes)
+            return host.fail(s->call, kServerError, "Too many screenshots are being encoded; wait for one");
+        ++g_encodesActive;
+    }
+    try {
+        std::thread([s] { encode(s); }).detach();
+    } catch (...) {
+        {
+            std::lock_guard<std::mutex> lk(g_encodeMu);
+            if (--g_encodesActive == 0) g_encodeCv.notify_all();
+        }
+        host.fail(s->call, kServerError, "Unable to start screenshot encoder");
+    }
 }
 
 // Adds what of the clip is on screen now below what is there already; false
@@ -103,7 +127,7 @@ void step(const ShotPtr& s) {
     if (host.engine().displayMode() == engine::DisplayMode::Headless) host.engine().flush();
     engine::controlWhenGrabbable(host.engine().control(), [s] {
         Host& h = Host::get();
-        if (!h.hasEngine()) return;
+        if (!h.hasEngine() || h.epoch() != s->epoch) return;
         std::string why;
         if (!take(s, &why)) {
             // Past the page's end, or nothing to see at all.
@@ -152,11 +176,15 @@ void captureScreenshot(Host& h, const CallPtr& c) {
     const std::string format = c->str("format", "png");
     if (format != "png" && format != "jpeg")
         return h.fail(c, kInvalidParams, "Screenshots are png or jpeg, not " + format);
-    if (g_encodes.load(std::memory_order_relaxed) >= kMostEncodes)
-        return h.fail(c, kServerError, "Too many screenshots are being encoded; wait for one");
+    {
+        std::lock_guard<std::mutex> lk(g_encodeMu);
+        if (g_encodesActive >= kMostEncodes)
+            return h.fail(c, kServerError, "Too many screenshots are being encoded; wait for one");
+    }
     engine::Engine& e = h.engine();
     auto s = std::make_shared<Shot>();
     s->call = c;
+    s->epoch = h.epoch();
     s->jpeg = format == "jpeg";
     s->quality = std::clamp(c->integer("quality", 80), 1, 100);
     if (const WindowPage* own = h.windowOf(c)) return captureWindow(h, *own, s);
@@ -213,6 +241,11 @@ bool encodePicture(std::vector<uint8_t>& rgba, int w, int h, double scale, bool 
     std::vector<uint8_t> rgb(n * 3);
     for (size_t i = 0; i < n; ++i) std::memcpy(&rgb[i * 3], &rgba[i * 4], 3);
     return broimage::encode_jpeg_memory(file, rgb.data(), w, h, 3, quality);
+}
+
+void waitScreenshotEncodes() {
+    std::unique_lock<std::mutex> lk(g_encodeMu);
+    g_encodeCv.wait(lk, [] { return g_encodesActive == 0; });
 }
 
 void registerScreenshotMethods(Host& h) { h.on("Page.captureScreenshot", captureScreenshot); }

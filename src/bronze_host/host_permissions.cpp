@@ -50,8 +50,10 @@
 #include <atomic>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 namespace bro::bronze_host {
@@ -526,9 +528,12 @@ void installAccessPolicy() {
 }
 
 void installPermissionsPump(engine::Engine& engine) {
-    static bool installed = false;
-    if (installed) return;
-    installed = true;
+    static std::mutex s_installedMu;
+    static std::unordered_set<engine::Engine*> s_installedEngines;
+    {
+        std::lock_guard<std::mutex> lock(s_installedMu);
+        if (!s_installedEngines.insert(&engine).second) return;
+    }
     auto verify = std::make_shared<InstallVerification>();
     // An installed app's content, hashed in full off the main thread: what
     // the launch's stat check cannot see (install_record.h).
@@ -565,7 +570,11 @@ void installPermissionsPump(engine::Engine& engine) {
         checkPermissionStatuses();
         appPermissions().flushUsage();
     });
-    engine.addShutdownHook([verify] {
+    engine.addShutdownHook([verify, eng = &engine] {
+        {
+            std::lock_guard<std::mutex> lock(s_installedMu);
+            s_installedEngines.erase(eng);
+        }
         stopPermissionPrompts();
         if (verify->worker.joinable()) verify->worker.join();
         appPermissions().flushUsage(/*force=*/true);

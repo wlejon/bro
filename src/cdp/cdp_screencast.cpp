@@ -13,8 +13,10 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -44,6 +46,9 @@ struct Cast {
 using CastPtr = std::shared_ptr<Cast>;
 
 std::vector<CastPtr> g_casts;
+std::mutex g_castMu;
+std::condition_variable g_castCv;
+int g_castEncodesActive = 0;
 
 bool running(const CastPtr& c) { return std::find(g_casts.begin(), g_casts.end(), c) != g_casts.end(); }
 
@@ -85,18 +90,39 @@ bool send(const CastPtr& cast) {
         j.key("scrollOffsetX").integer(0).key("scrollOffsetY").raw(cdp::number(e.viewportScrollY()));
         j.key("timestamp").raw(cdp::number(epochSeconds()));
     });
-    std::thread([cast, picture = std::move(picture), w, t, scale, metadata, number]() mutable {
-        std::vector<uint8_t> file;
-        if (encodePicture(picture, w, t, scale, cast->jpeg, cast->quality, file)) {
-            Session to;
-            to.conn = cast->conn;
-            to.id = cast->session;
-            Host::get().eventTo(to, "Page.screencastFrame",
-                                "{\"data\":\"" + util::base64Encode(file.data(), file.size()) + "\",\"metadata\":" +
-                                    metadata + ",\"sessionId\":" + std::to_string(number) + "}");
+    const uint64_t epoch = h.epoch();
+    {
+        std::lock_guard<std::mutex> lk(g_castMu);
+        ++g_castEncodesActive;
+    }
+    try {
+        std::thread([cast, epoch, picture = std::move(picture), w, t, scale, metadata, number]() mutable {
+            struct Leave {
+                CastPtr c;
+                ~Leave() {
+                    c->busy.store(false, std::memory_order_release);
+                    std::lock_guard<std::mutex> lk(g_castMu);
+                    if (--g_castEncodesActive == 0) g_castCv.notify_all();
+                }
+            } leave{cast};
+            if (Host::get().epoch() != epoch) return;
+            std::vector<uint8_t> file;
+            if (encodePicture(picture, w, t, scale, cast->jpeg, cast->quality, file) && Host::get().epoch() == epoch) {
+                Session to;
+                to.conn = cast->conn;
+                to.id = cast->session;
+                Host::get().eventTo(to, "Page.screencastFrame",
+                                    "{\"data\":\"" + util::base64Encode(file.data(), file.size()) + "\",\"metadata\":" +
+                                        metadata + ",\"sessionId\":" + std::to_string(number) + "}");
+            }
+        }).detach();
+    } catch (...) {
+        {
+            std::lock_guard<std::mutex> lk(g_castMu);
+            if (--g_castEncodesActive == 0) g_castCv.notify_all();
         }
-        cast->busy.store(false, std::memory_order_release);
-    }).detach();
+        return false;
+    }
     return true;
 }
 
@@ -122,6 +148,12 @@ void startCast(Host& h, const CallPtr& c) {
 
 bool screencasting() { return !g_casts.empty(); }
 
+void shutdownScreencasts() {
+    g_casts.clear();
+    std::unique_lock<std::mutex> lk(g_castMu);
+    g_castCv.wait(lk, [] { return g_castEncodesActive == 0; });
+}
+
 void tickScreencast(Host& h) {
     if (g_casts.empty()) return;
     std::erase_if(g_casts, [&](const CastPtr& c) { return h.session(c->conn, c->session) == nullptr; });
@@ -132,8 +164,9 @@ void tickScreencast(Host& h) {
         c->last = now;
         c->busy.store(true, std::memory_order_relaxed);
         if (h.engine().displayMode() == engine::DisplayMode::Headless) h.engine().flush();
-        engine::controlWhenGrabbable(h.engine().control(), [c] {
-            if (!send(c)) c->busy.store(false, std::memory_order_release);
+        const uint64_t epoch = h.epoch();
+        engine::controlWhenGrabbable(h.engine().control(), [c, epoch] {
+            if (Host::get().epoch() != epoch || !send(c)) c->busy.store(false, std::memory_order_release);
         });
     }
 }

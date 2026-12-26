@@ -21,6 +21,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -48,12 +49,15 @@ struct Pending {
     std::future<void> work;
     ev::Persistent promise;
     std::function<void(Value promise)> then;
+    std::function<void()> onStale;
+    uint64_t generation = 0;
 };
 
 struct State {
     std::vector<CameraPtr> open;
     std::vector<std::unique_ptr<Pending>> pending;
-    bool installed = false;
+    std::unordered_set<engine::Engine*> installedEngines;
+    uint64_t generation = 0;
 };
 
 State& state() {
@@ -138,8 +142,17 @@ void pump() {
     for (auto& p : s.pending)
         if (p->work.wait_for(std::chrono::seconds(0)) == std::future_status::ready) done.push_back(std::move(p));
     std::erase(s.pending, nullptr);
-    for (auto& p : done)
-        if (p->then) p->then(p->promise.get());
+    bool ranJs = false;
+    for (auto& p : done) {
+        if (p->generation != s.generation) {
+            if (p->onStale) p->onStale();
+            continue;
+        }
+        if (p->then) {
+            p->then(p->promise.get());
+            ranJs = true;
+        }
+    }
 
     // (A callback may open or close cameras.)
     const std::vector<CameraPtr> open = s.open;
@@ -149,32 +162,34 @@ void pump() {
         const std::string trouble = c->feed->camera()->trouble();
         if (!trouble.empty()) failCamera(c, newError("bro.camera: " + c->name + ": " + trouble));
     }
-    if (!done.empty() && ev::microtasksPending()) ev::drainMicrotasks();
+    if (ranJs && ev::microtasksPending()) ev::drainMicrotasks();
 }
 
 void installPump() {
     State& s = state();
     auto* eng = hostEngine();
-    if (s.installed || !eng) return;
-    s.installed = true;
+    if (!eng || !s.installedEngines.insert(eng).second) return;
     eng->addFramePump([] { pump(); });
-    eng->addShutdownHook([] {
+    eng->addShutdownHook([eng] {
         State& st = state();
+        st.installedEngines.erase(eng);
+        ++st.generation;
         while (!st.open.empty()) {
             const CameraPtr last = st.open.back();
             closeCamera(last);
         }
         st.pending.clear();  // waits for each
-        st.installed = false;
     });
 }
 
-Value later(std::function<void()> work, std::function<void(Value)> then) {
+Value later(std::function<void()> work, std::function<void(Value)> then, std::function<void()> onStale = {}) {
     installPump();
     auto p = std::make_unique<Pending>();
     ev::Persistent promise(ev::createPromise());
     p->promise.set(promise.get());
     p->then = std::move(then);
+    p->onStale = std::move(onStale);
+    p->generation = state().generation;
     p->work = std::async(std::launch::async, [work = std::move(work)] {
         work();
         util::wakeMainLoop();
@@ -373,11 +388,22 @@ Value openCamera(Value options) {
         config.controls = controlsOf(opts);
     }
     auto err = std::make_shared<std::string>();
-    return later([c, config, err] { c->feed = CameraFeed::open(config, err.get()); },
-                 [c, err](Value promise) {
-                     if (c->feed) opened(c, promise);
-                     else rejectWith(promise, "bro.camera.open: " + *err);
-                 });
+    auto feedSlot = std::make_shared<std::shared_ptr<CameraFeed>>();
+    return later(
+        [feedSlot, config, err] { *feedSlot = CameraFeed::open(config, err.get()); },
+        [c, feedSlot, err](Value promise) {
+            c->feed = std::move(*feedSlot);
+            if (c->feed) opened(c, promise);
+            else rejectWith(promise, "bro.camera.open: " + *err);
+        },
+        [feedSlot] {
+            if (!*feedSlot) return;
+            auto p = std::make_unique<Pending>();
+            p->generation = state().generation;
+            p->work = std::async(std::launch::async,
+                                 [feed = std::exchange(*feedSlot, nullptr)]() mutable { feed.reset(); });
+            state().pending.push_back(std::move(p));
+        });
 }
 
 template <class T, class ToJs>
@@ -388,6 +414,19 @@ void resolveList(Value promise, const std::vector<T>& items, ToJs toJs) {
 }
 
 }  // namespace
+
+void shutdownCameraForReload() {
+    State& s = state();
+    ++s.generation;
+    while (!s.open.empty()) {
+        const CameraPtr last = s.open.back();
+        closeCamera(last);
+    }
+    for (auto& p : s.pending) {
+        p->promise.set(ev::undefined());
+        p->then = nullptr;
+    }
+}
 
 void installCameraApi(Value broRoot) {
     const ev::Persistent root(broRoot);
