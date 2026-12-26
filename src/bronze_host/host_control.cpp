@@ -346,11 +346,15 @@ void clientFinished(const std::shared_ptr<ControlClientQueue>& q, uint64_t id, b
 }
 
 // The address to send to, or empty for in-process. `endpoint`: "" the
-// session's inbox, "self" this engine's, else a control endpoint's name.
-std::string clientAddress(engine::Engine& engine, const std::string& endpoint) {
+// session's inbox, "self" this engine's, else a control endpoint's name. A
+// named one without an address (a bad name, a socket path longer than the
+// system allows) is not this engine: `why` says what is wrong with it.
+std::string clientAddress(engine::Engine& engine, const std::string& endpoint, std::string& why) {
     if (endpoint == "self") return {};
     const std::string name = endpoint.empty() ? std::string("display") : endpoint;
-    const std::string address = brolink::local_address(platform::control::kApp, name);
+    std::string err;
+    const std::string address = brolink::local_address(platform::control::kApp, name, &err);
+    if (!endpoint.empty() && address.empty()) why = err.empty() ? "no address for '" + name + "'" : err;
     if (endpoint.empty()) {
         // A headless engine is no part of the session (a test beside a live
         // desktop must not reach it): its own inbox, unless one is named.
@@ -456,7 +460,12 @@ Value nativeControlCall(engine::Engine& engine, std::span<const Value> a) {
     // session inbox's own requests that carry no direct file-path arguments.
     // In-process commands ask for the paths they touch, and Spawn on `launch`
     // or `pick` (which seeds persistent file-dialog picks).
-    const std::string address = clientAddress(engine, endpoint);
+    std::string why;
+    const std::string address = clientAddress(engine, endpoint, why);
+    if (!why.empty()) {
+        requireSpawnAccess("control endpoint " + endpoint);
+        return ev::throwError("cannot reach the inbox at '" + endpoint + "': " + why);
+    }
     std::vector<std::string> argvForPaths = argv;
     if (outArg > 0 && outArg < argvForPaths.size()) argvForPaths[static_cast<size_t>(outArg)].clear();
     const auto paths = controlPaths(argvForPaths);
