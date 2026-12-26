@@ -854,6 +854,7 @@ void registerVerifyControlCommand(engine::Engine& engine) {
             if (call->flag("no-scene")) cfg.checkScene = false;
             if (call->flag("no-audio")) cfg.checkEar = false;
             cfg.sheetPath = call->option("sheet");
+            if (cfg.sheetPath == "true") return call->fail("verify: --sheet=<file>");
             const bool wantJson = call->flag("json");
 
             std::vector<VerifyFormalSpec> specs;

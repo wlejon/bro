@@ -477,7 +477,7 @@ bool Server::handleHttp(Conn& c) {
         return answer(httpReply(403, "Forbidden", "Web origins may not use this endpoint.\n", "text/plain"));
 
     if (lower(headers["upgrade"]) == "websocket") {
-        const bool browser = path == "/devtools/browser/" + browserId_ || path == "/devtools/browser";
+        const bool browser = !browserId_.empty() && path == "/devtools/browser/" + browserId_;
         bool page = false;
         {
             std::lock_guard<std::mutex> lk(mu_);

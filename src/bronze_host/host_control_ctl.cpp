@@ -86,10 +86,11 @@ std::string resolveCtlAddress(engine::Engine& engine, const std::string& endpoin
     return addr;
 }
 
-void requireCtlAccess(engine::Engine& engine, std::string_view target) {
-    if (engine.displayMode() == engine::DisplayMode::Headless) return;
-    if (engine::appPermissions().granted("spawn")) return;
-    requireNetAccess("ipc://" + std::string(target));
+void requireCtlAccess(std::string_view target) {
+    // Connecting to another bro process's control socket allows `eval` in that
+    // process (including the desktop shell), so it requires Spawn — never Net,
+    // and never bypassed just because this process is headless.
+    requireSpawnAccess("control endpoint " + std::string(target));
 }
 
 bool sendCtlReq(CtlClient& c, const std::vector<std::string>& argv) {
@@ -432,8 +433,8 @@ void installCtlNamespace(engine::Engine& engine) {
             }
             ev::Persistent factory(res.value);
             ObjectBuilder nat;
-            nat.def("list", 0, [&engine](Value, std::span<const Value>) -> Value {
-                requireCtlAccess(engine, ctlproto::kApp);
+            nat.def("list", 0, [](Value, std::span<const Value>) -> Value {
+                requireCtlAccess(ctlproto::kApp);
                 const auto names = brolink::list_local(ctlproto::kApp);
                 ev::Persistent out(ev::makeArray(static_cast<uint32_t>(names.size())));
                 for (uint32_t i = 0; i < names.size(); ++i) {
@@ -450,7 +451,7 @@ void installCtlNamespace(engine::Engine& engine) {
                 if (a.empty() || !ev::isString(a[0])) return ev::throwTypeError("bro.ctl.connect(endpointOrPath)");
                 const std::string addr = resolveCtlAddress(engine, ev::toUtf8(a[0]));
                 if (addr.empty()) return ev::null();
-                requireCtlAccess(engine, addr);
+                requireCtlAccess(addr);
                 std::string err;
                 auto stream = brolink::connect_local(addr, &err);
                 if (!stream) return ev::null();
@@ -466,9 +467,14 @@ void installCtlNamespace(engine::Engine& engine) {
                 auto argv = toArgv(a[0]);
                 const std::string ep = ev::isString(a[1]) ? ev::toUtf8(a[1]) : std::string();
                 const std::string addr = resolveCtlAddress(engine, ep);
-                if (!addr.empty()) requireCtlAccess(engine, addr);
-                else if (!argv.empty() && argv[0] == "launch")
-                    requireHarnessSpawnAccess(engine, argv.size() > 1 ? argv[1] : std::string());
+                if (!addr.empty()) {
+                    requireCtlAccess(addr);
+                } else {
+                    for (const ControlPath& p : controlPaths(argv)) requirePathAccess(p.path, p.write);
+                    if (!argv.empty() && argv[0] == "launch")
+                        requireSpawnAccess(argv.size() > 1 ? argv[1] : std::string());
+                    if (!argv.empty() && argv[0] == "pick") requireSpawnAccess("pick");
+                }
                 auto& curCtl = ctlState();
                 const uint64_t id = curCtl.ctlNextId++;
                 curCtl.ctlCb[id] = AsyncCb{ev::currentRealm(), new ev::Persistent(a[2])};

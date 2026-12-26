@@ -1,10 +1,22 @@
 #pragma once
 
+#include <string>
+#include <vector>
+
 namespace bro::engine {
 class Engine;
 }
 
 namespace bro::bronze_host {
+
+struct ControlPath {
+    std::string path;
+    bool write = true;
+};
+
+/// File or folder paths a control command writes or reads from its arguments,
+/// parsed with the same positional/option rules as engine::ControlCall.
+std::vector<ControlPath> controlPaths(const std::vector<std::string>& argv);
 
 /// Registers the agent-control commands that need the JS realm (eval, dom,
 /// inspect, style) on the engine's ControlServer, and the headless test

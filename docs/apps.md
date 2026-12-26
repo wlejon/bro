@@ -480,8 +480,8 @@ the siblings' loaders, encoders and savers (mesh, image, audio, the model
 loaders), media and video, screenshots and captures, and the page's subresources from
 disk (`<img>`, CSS `url()`, `@font-face`, `@import`, `<iframe>`, `<video>`,
 `Worker` scripts), which are answered from what is decided and never
-prompt. `bro.net`'s sockets ask `net`, and a control command sent to
-another engine's endpoint is a connection too. The test harness is not the
+prompt. `bro.net`'s sockets ask `net`; reaching another engine's control
+endpoint (and seeding file-dialog picks via `pick`) asks `spawn`. The test harness is not the
 app: under `bro-headless` the driver's own functions (`screenshot`,
 `writeFile`, `controlCommand`'s output files and `launch`,
 `perf.loadShaderSet`) act for the developer running the script and ask

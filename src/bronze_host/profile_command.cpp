@@ -113,6 +113,7 @@ void cmdProfile(engine::Engine& engine, const engine::ControlCallPtr& c) {
     asked->traceFile = c->option("trace");
     if (asked->traceFile == "true") return c->fail("profile: --trace=<file>");
     if (const std::string against = c->option("against"); !against.empty()) {
+        if (against == "true") return c->fail("profile: --against=<file>");
         std::string error;
         ProfileReport before;
         if (!readProfileFile(against, before, &error)) return c->fail("profile: " + error);

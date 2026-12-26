@@ -148,4 +148,74 @@ const remoteProbe =
     }
 }
 
+// ---- bro.ctl: cross-process IPC requires spawn (never net), self writes require files ----
+{
+    const ctlHome = path.join(scratch, 'ctlhome');
+    const ctlTmp = path.join(scratch, 'ctltmp');
+    const ctlDocs = path.join(ctlHome, 'Documents');
+    fs.mkdirSync(ctlDocs, { recursive: true });
+    fs.mkdirSync(ctlTmp, { recursive: true });
+    const ctlProbe =
+        'const path = require("path");\n' +
+        'const D = ' + JSON.stringify(ctlDocs) + ';\n' +
+        'attempt("ctlList", () => bro.ctl.list());\n' +
+        'attempt("ctlConnect", () => bro.ctl.connect("display"));\n' +
+        'attempt("hostConnect", () => __host.connectControl(bro.ctl.resolve("display")));\n' +
+        'settle("ctlRemote", bro.ctl.call(["info"], { endpoint: "display" }));\n' +
+        'settle("ctlSelfShot", bro.ctl.call(["screenshot", path.join(D, "shot.png")], { endpoint: "self" }));\n' +
+        'settle("ctlSelfRecDash", bro.ctl.call(["record", "--", path.join(D, "recdir")], { endpoint: "self" }));\n' +
+        'settle("ctlSelfVerifySheet", bro.ctl.call(["verify", "--sheet=" + path.join(D, "sheet.png")], { endpoint: "self" }));\n' +
+        'settle("ctlSelfBareSheet", bro.ctl.call(["verify", "--steps=1", "--sheet"], { endpoint: "self" }));\n' +
+        'settle("ctlSelfBareAgainst", bro.ctl.call(["profile", "0.1", "--against"], { endpoint: "self" }));\n' +
+        'settle("ctlSelfPick", bro.ctl.call(["pick", ' + JSON.stringify(ctlHome) + '], { endpoint: "self" }));\n' +
+        'settle("ctlSelfLaunch", bro.ctl.call(["launch", "org.bro.none"], { endpoint: "self" }));\n' +
+        'settle("ctlSelfInfo", bro.ctl.call(["info"], { endpoint: "self" }));\n' +
+        'settle("inboxRoundTrip", (async () => {\n' +
+        '    bro.inbox.endpoint = "self";\n' +
+        '    const srv = await bro.inbox.serve("echo", async (req) => ({ text: "hi:" + req.text }));\n' +
+        '    const list = await bro.inbox.agents();\n' +
+        '    if (!list.some((a) => a.name === "echo")) throw new Error("missing echo agent");\n' +
+        '    const asked = await bro.inbox.ask("echo", "ping");\n' +
+        '    const res = await bro.inbox.result(asked.id, { wait: 2 });\n' +
+        '    await srv.close();\n' +
+        '    if (res.state !== "done" || res.text !== "hi:ping") throw new Error("bad inbox reply: " + JSON.stringify(res));\n' +
+        '})());\n' +
+        'pump();\n';
+    const script = path.join(scratch, 'script' + (scriptN++) + '.js');
+    const prelude =
+        'const R = {};\n' +
+        'const attempt = (key, fn) => { try { const v = fn(); R[key] = "ok"; return v; } catch (e) { R[key] = String(e.message); } };\n' +
+        'let pending = 0;\n' +
+        'const settle = (key, p) => { pending++; p.then(() => { R[key] = "ok"; }, (e) => { R[key] = String(e && e.message); })\n' +
+        '    .then(() => { pending--; }); };\n' +
+        'const pump = () => { advanceTime(25); waitUntil(() => pending === 0, { stepMs: 25 }); };\n';
+    fs.writeFileSync(script, prelude + ctlProbe + '\nconsole.log("RESULT:" + JSON.stringify(R));\n');
+    const runCtl = (args) => {
+        const env = { ...process.env, BRO_APP_HOME: path.join(scratch, 'home' + (scriptN++)),
+                      HOME: ctlHome, USERPROFILE: ctlHome, TMP: ctlTmp, TEMP: ctlTmp, TMPDIR: ctlTmp };
+        const res = cp.spawnSync(headless, (args || []).concat([app, script]), { env, cwd: ctlHome, encoding: 'utf8', timeout: 90000 });
+        const out = (res.stdout || '') + (res.stderr || '');
+        const line = out.split(/\r?\n/).find((l) => l.indexOf('RESULT:') >= 0);
+        assert(line, 'ctl probe printed a result, got: ' + out.slice(-2000));
+        return JSON.parse(line.slice(line.indexOf('RESULT:') + 7));
+    };
+    // Even with --grant net, bro.ctl / __host.connectControl cross-process IPC and pick require spawn,
+    // self file writes (including bare --sheet/--against) require files, and in-process bro.inbox works with cwd under HOME.
+    const r = runCtl(['--grant', 'net']);
+    for (const k of ['ctlList', 'ctlConnect', 'hostConnect', 'ctlRemote', 'ctlSelfLaunch'])
+        assert(refused(r[k], 'spawn'), k + ' refused without spawn even with net: ' + r[k]);
+    for (const k of ['ctlSelfShot', 'ctlSelfRecDash', 'ctlSelfVerifySheet', 'ctlSelfBareSheet', 'ctlSelfBareAgainst', 'ctlSelfPick'])
+        assert(refused(r[k], 'files'), k + ' refused without files: ' + r[k]);
+    assert(r.ctlSelfInfo === 'ok', 'in-process bro.ctl info needs no capability: ' + r.ctlSelfInfo);
+    assert(r.inboxRoundTrip === 'ok', 'in-process bro.inbox works without files even with cwd under HOME: ' + r.inboxRoundTrip);
+    assert(!fs.existsSync(path.join(ctlDocs, 'shot.png')) && !fs.existsSync(path.join(ctlDocs, 'sheet.png')),
+           'refused bro.ctl self commands did not write files');
+    // Even with --grant files,net, bro.ctl pick must still require spawn (preventing persistent picked-root laundering).
+    const rf = runCtl(['--grant', 'files,net']);
+    assert(refused(rf.ctlSelfPick, 'spawn'), 'ctlSelfPick refused without spawn even with files: ' + rf.ctlSelfPick);
+    const g = runCtl(['--grant', 'spawn']);
+    assert(!refused(g.ctlList, 'spawn') && !refused(g.ctlConnect, 'spawn') && !refused(g.hostConnect, 'spawn') && !refused(g.ctlRemote, 'spawn'),
+           'bro.ctl IPC allowed with spawn: ' + JSON.stringify(g));
+}
+
 try { fs.rmSync(scratch, { recursive: true, force: true }); } catch (e) { /* best effort */ }

@@ -239,8 +239,8 @@ void installHeadlessTestHooks(engine::Engine& engine) {
 
     host.def("connectControl", 1, [](Value, std::span<const Value> a) -> Value {
         if (a.empty() || !ev::isString(a[0])) return ev::throwTypeError("__host.connectControl(socketPath)");
-        if (auto* eng = hostEngine()) requireHarnessSpawnAccess(*eng, "bro-ctl");
         const std::string sock = ev::toUtf8(a[0]);
+        requireSpawnAccess("control endpoint " + sock);
         std::string err;
         auto stream = brolink::connect_local(sock, &err);
         if (!stream) return ev::null();

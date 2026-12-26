@@ -39,7 +39,10 @@ assert(raw('GET /json/version HTTP/1.1\r\nHost: evil.example') === 403, 'another
 assert(raw('GET /json/version HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://evil.example') === 403, 'a web origin is refused');
 const upgrade = 'GET ' + new URL(served.browser).pathname + ' HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\n' +
     'Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==';
+const upgradeNoId = 'GET /devtools/browser HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\n' +
+    'Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==';
 assert(raw(upgrade + '\r\nOrigin: http://localhost:8080') === 403, 'and may not open the socket');
+assert(raw(upgradeNoId) === 404, 'browser socket without its id is refused');
 assert(raw(upgrade) === 101, 'which a program may');
 
 const c = connect(served.browser);

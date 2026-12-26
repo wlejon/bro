@@ -7,8 +7,8 @@
  * and non-blocking long-poll watches (`view --wait` via `watch()`).
  *
  * Works in both windowed `bro` (helm / desktop agents) and `bro-headless`.
- * Reaching another engine's control socket requires the `spawn` or `net`
- * permission in windowed apps (docs/apps.md, Permissions).
+ * Reaching another engine's control socket requires the `spawn` permission
+ * (docs/apps.md, Permissions).
  *
  * Main realm only. Reading `bro.ctl` the first time compiles it.
  */

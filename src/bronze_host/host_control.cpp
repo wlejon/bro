@@ -428,12 +428,6 @@ std::string filesArgument(Value list) {
     return "--files=" + platform::inbox::encode(out);
 }
 
-struct ControlPath {
-    std::string path;
-    bool write = true;
-};
-std::vector<ControlPath> controlPaths(const std::vector<std::string>& argv);
-
 // __broControl.call(argv, endpoint, outArg, cb): argv's strings, an element
 // {files: [{name, data}]} becoming a --files= bundle; cb(ok, payload, files)
 // with files [{name, data: Uint8Array}] from the reply's bundle.
@@ -456,16 +450,24 @@ Value nativeControlCall(engine::Engine& engine, std::span<const Value> a) {
             argv.push_back(ev::toUtf8(el.get()));
         }
     }
-    // The host's gate first (host_access.h): a command sent to another
-    // engine's control endpoint is a connection (Net, ipc://<address>), save
-    // the session inbox's own requests; one run here writes where it names
-    // and `launch` starts an app (Spawn), as fs and bro.apps would.
+    // The host's gate first (host_access.h): sending arbitrary commands to
+    // another engine's control socket allows eval in that process (including
+    // the desktop shell), so it requires Spawn rather than Net — save the
+    // session inbox's own requests that carry no direct file-path arguments.
+    // In-process commands ask for the paths they touch, and Spawn on `launch`
+    // or `pick` (which seeds persistent file-dialog picks).
     const std::string address = clientAddress(engine, endpoint);
-    const bool inboxRequest = endpoint.empty() && !argv.empty() && argv[0] == "inbox";
-    if (!address.empty() && !inboxRequest) requireNetAccess("ipc://" + address);
+    std::vector<std::string> argvForPaths = argv;
+    if (outArg > 0 && outArg < argvForPaths.size()) argvForPaths[static_cast<size_t>(outArg)].clear();
+    const auto paths = controlPaths(argvForPaths);
+    const bool inboxRequest =
+        endpoint.empty() && !argv.empty() &&
+        (argv[0] == "inbox" || argv[0] == "agents" || argv[0] == "ask") && paths.empty();
+    if (!address.empty() && !inboxRequest) requireSpawnAccess("control endpoint " + address);
     if (address.empty()) {
-        for (const ControlPath& p : controlPaths(argv)) requirePathAccess(p.path, p.write);
+        for (const ControlPath& p : paths) requirePathAccess(p.path, p.write);
         if (!argv.empty() && argv[0] == "launch") requireSpawnAccess(argv.size() > 1 ? argv[1] : std::string());
+        if (!argv.empty() && argv[0] == "pick") requireSpawnAccess("pick");
     }
     auto& st = controlState();
     const uint64_t id = st.clientNext++;
@@ -546,7 +548,9 @@ constexpr const char* kInboxSource = R"JS((function (native) {
     try { if (globalThis.bro && bro.app && bro.app.id) return String(bro.app.id); } catch (e) {}
     return 'app';
   }
-  function filesArg(files) { return files && files.length ? [{ files: files }] : []; }
+  var defineProp = Object.defineProperty;
+  function append(a, x) { defineProp(a, a.length, { value: x, writable: true, enumerable: true, configurable: true }); }
+  function appendFiles(argv, files) { if (files && files.length) append(argv, { files: files }); }
   function pause(ms) { return new Promise(function (res) { setTimeout(res, ms); }); }
   var ns = {
     get endpoint() { return state.endpoint; },
@@ -554,28 +558,28 @@ constexpr const char* kInboxSource = R"JS((function (native) {
     agents: function () { return raw(['agents', '--json']).then(json); },
     ask: function (name, text, o) {
       o = o || {};
-      var argv = ['ask', String(name), 'files.bin', '--text=' + String(text), '--from=' + (o.from || me())]
-        .concat(filesArg(o.files));
-      if (o.wait) argv.push('--wait=' + Number(o.wait));
+      var argv = ['ask', String(name), 'files.bin', '--text=' + String(text), '--from=' + (o.from || me())];
+      appendFiles(argv, o.files);
+      if (o.wait) append(argv, '--wait=' + Number(o.wait));
       return raw(argv, 2).then(withFiles);
     },
     status: function (id, o) {
       o = o || {};
       var argv = ['inbox', 'status', String(id), '--since=' + (o.since || 0)];
-      if (o.wait) argv.push('--wait=' + Number(o.wait));
+      if (o.wait) append(argv, '--wait=' + Number(o.wait));
       return raw(argv).then(json);
     },
     result: function (id, o) {
       o = o || {};
       var argv = ['inbox', 'result', String(id), 'files.bin'];
-      if (o.wait) argv.push('--wait=' + Number(o.wait));
+      if (o.wait) append(argv, '--wait=' + Number(o.wait));
       return raw(argv, 3).then(withFiles);
     },
     cancel: function (id) { return raw(['inbox', 'cancel', String(id), '--from=' + me()]).then(json); },
     log: function (o) {
       o = o || {};
       var argv = ['inbox', 'log', '--limit=' + (o.limit || 50)];
-      if (o.id) argv.push('--id=' + o.id);
+      if (o.id) append(argv, '--id=' + o.id);
       return raw(argv).then(function (r) {
         return r.payload.split('\n').filter(function (l) { return l.length > 0; })
           .map(function (l) { return JSON.parse(l); });
@@ -584,7 +588,7 @@ constexpr const char* kInboxSource = R"JS((function (native) {
     events: function (o) {
       o = o || {};
       var argv = ['inbox', 'events', '--since=' + (o.since || 0)];
-      if (o.wait) argv.push('--wait=' + Number(o.wait));
+      if (o.wait) append(argv, '--wait=' + Number(o.wait));
       return raw(argv).then(json);
     },
     watch: function (fn, o) {
@@ -615,7 +619,7 @@ constexpr const char* kInboxSource = R"JS((function (native) {
       name = String(name);
       function register(replace) {
         var argv = ['inbox', 'register', name, '--about=' + (o.about || '')];
-        if (replace) argv.push('--replace');
+        if (replace) append(argv, '--replace');
         return raw(argv).then(json).then(function (r) { return r.token; });
       }
       var token = await register(!!o.replace);
@@ -635,7 +639,8 @@ constexpr const char* kInboxSource = R"JS((function (native) {
           var out = await handler(req, ctx);
           if (out === undefined || out === null) out = '';
           if (typeof out === 'string') out = { text: out };
-          argv = ['inbox', 'reply', token, req.id, '--text=' + String(out.text || '')].concat(filesArg(out.files));
+          argv = ['inbox', 'reply', token, req.id, '--text=' + String(out.text || '')];
+          appendFiles(argv, out.files);
         } catch (e) {
           argv = ['inbox', 'reply', token, req.id, '--text=' + String((e && e.message) || e), '--failed'];
         }
@@ -748,15 +753,26 @@ void installInboxNamespace(engine::Engine& engine) {
     ev::defineAccessor(bro.get(), "inbox", getter.get(), ev::undefined());
 }
 
+}  // namespace
+
 // The files or folders a control command writes, or reads, where its caller
 // named (screenshot [path], shot [handle] [path], record [seconds] [dir],
-// profile --json= --trace= --against=): read off the arguments the way the
-// commands themselves read them.
+// profile --json= --trace= --against=, verify --sheet=, ask <agent> [out],
+// inbox next|result ... [out]): read off the arguments with the exact same
+// positional/option rules as engine::ControlCall::positional().
 std::vector<ControlPath> controlPaths(const std::vector<std::string>& argv) {
     if (argv.empty()) return {};
     if (argv[0] == "profile") {
         std::vector<ControlPath> out;
         for (size_t i = 1; i < argv.size(); ++i) {
+            if (argv[i] == "--against") {
+                out.push_back({"true", false});
+                continue;
+            }
+            if (argv[i] == "--trace") {
+                out.push_back({"true", true});
+                continue;
+            }
             for (const char* option : {"--json=", "--trace=", "--against="}) {
                 if (argv[i].rfind(option, 0) != 0) continue;
                 const std::string path = argv[i].substr(std::string_view(option).size());
@@ -765,12 +781,28 @@ std::vector<ControlPath> controlPaths(const std::vector<std::string>& argv) {
         }
         return out;
     }
+    if (argv[0] == "verify") {
+        std::vector<ControlPath> out;
+        for (size_t i = 1; i < argv.size(); ++i) {
+            if (argv[i] == "--sheet") {
+                out.push_back({"true", true});
+                continue;
+            }
+            if (argv[i].rfind("--sheet=", 0) != 0) continue;
+            const std::string path = argv[i].substr(8);
+            if (!path.empty()) out.push_back({path, true});
+        }
+        return out;
+    }
     const auto written = [](std::string path) {
         return path.empty() ? std::vector<ControlPath>{} : std::vector<ControlPath>{{std::move(path), true}};
     };
     std::vector<std::string> pos;
-    for (size_t i = 1; i < argv.size(); ++i)
-        if (argv[i].rfind("--", 0) != 0) pos.push_back(argv[i]);
+    for (size_t i = 1; i < argv.size(); ++i) {
+        const std::string& a = argv[i];
+        if (a.size() > 2 && a[0] == '-' && a[1] == '-') continue;
+        pos.push_back(a);
+    }
     auto at = [&](size_t i) { return i < pos.size() ? pos[i] : std::string(); };
     const std::string& cmd = argv[0];
     if (cmd == "screenshot") return written(at(0));
@@ -781,10 +813,19 @@ std::vector<ControlPath> controlPaths(const std::vector<std::string>& argv) {
             return written(target);  // shot <path>: the screen
         return written(at(1));
     }
+    if (cmd == "pick") {
+        std::vector<ControlPath> out;
+        for (const std::string& p : pos)
+            if (!p.empty()) out.push_back({p, true});
+        return out;
+    }
+    if (cmd == "ask") return written(at(1));
+    if (cmd == "inbox") {
+        const std::string sub = at(0);
+        if (sub == "next" || sub == "result") return written(at(2));
+    }
     return {};
 }
-
-}  // namespace
 
 void installControlCommands(engine::Engine& engine) {
     auto& st = controlState();
@@ -825,6 +866,7 @@ void installControlCommands(engine::Engine& engine) {
             for (const ControlPath& p : controlPaths(argv)) requireHarnessPathAccess(engine, p.path, p.write);
             if (!argv.empty() && argv[0] == "launch")
                 requireHarnessSpawnAccess(engine, argv.size() > 1 ? argv[1] : std::string());
+            if (!argv.empty() && argv[0] == "pick") requireHarnessSpawnAccess(engine, "pick");
             auto& st = controlState();
             const uint64_t id = st.localNext++;
             auto res = std::make_shared<LocalResult>();
