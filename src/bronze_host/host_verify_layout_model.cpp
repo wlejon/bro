@@ -87,23 +87,33 @@ bool textOnlyContent(const dom::Element* el, int depth = 0) {
     return true;
 }
 
-bool hasPercent(const dom::Element* el, std::initializer_list<const char*> props, std::string& which) {
-    for (const char* p : props) {
-        const std::string v = compStyle(el, p);
-        if (v.find('%') != std::string::npos || v.find('(') != std::string::npos) {
-            which = std::string(p) + ": " + v;
-            return true;
-        }
+// An element's font size and the root's in px, which em and rem are times: they
+// grow with the font scale as text does.
+struct FontPx {
+    double em = 16.0, rem = 16.0;
+
+    bool unit(const std::string& name, double v, Lin& out) const {
+        if (name == "em") out = Lin{0.0, 0.0, v * em};
+        else if (name == "rem") out = Lin{0.0, 0.0, v * rem};
+        else return false;
+        return true;
     }
-    return false;
+};
+
+FontPx fontPxOf(const dom::Element* el) {
+    FontPx px;
+    px.em = parsePx(compStyle(el, "font-size"), 16.0);
+    const dom::Document* doc = el->document();
+    if (const dom::Element* top = doc ? doc->documentElement() : nullptr) px.rem = parsePx(compStyle(top, "font-size"), 16.0);
+    return px;
 }
 
-// Recursive-descent parser for linear CSS `calc(...)` expressions over px and % of `avail`.
+// Recursive-descent parser for linear CSS `calc(...)` expressions over px, em, rem and % of `avail`.
 // Accepts +, -, unary +/-, nested (...), and * / by finite constants (non-zero divisor).
-// Rejects non-linear terms (% * %, / %), unknown units (vw, vh, em, rem), or functions.
+// Rejects non-linear terms (% * %, / %), unknown units (vw, vh), or functions.
 class CalcParser {
 public:
-    CalcParser(std::string src, Lin avail) : s_(std::move(src)), avail_(avail) {}
+    CalcParser(std::string src, Lin avail, FontPx font) : s_(std::move(src)), avail_(avail), font_(font) {}
 
     bool parse(Lin& out, bool& usedPercent) {
         if (!parseExpr(out, usedPercent)) return false;
@@ -114,6 +124,7 @@ public:
 private:
     std::string s_;
     Lin avail_;
+    FontPx font_;
     size_t pos_ = 0;
 
     void skipWs() {
@@ -209,14 +220,14 @@ private:
             out = constLin(v);
             return true;
         }
-        return false;
+        return font_.unit(unit, v, out);
     }
 };
 
-bool parseLinearLength(const std::string& raw, Lin avail, Lin& out, bool& dependsOnW, bool& rawHasPercent) {
+bool parseLinearLength(const std::string& raw, FontPx font, Lin avail, Lin& out, bool& dependsOnW, bool& rawHasPercent) {
     if (raw.rfind("calc(", 0) == 0 && raw.size() >= 6 && raw.back() == ')') {
         bool calcPct = false;
-        CalcParser p(raw.substr(5, raw.size() - 6), avail);
+        CalcParser p(raw.substr(5, raw.size() - 6), avail, font);
         if (!p.parse(out, calcPct)) return false;
         if (calcPct) rawHasPercent = true;
         if (calcPct && std::abs(out.w) > 1e-12) dependsOnW = true;
@@ -236,20 +247,20 @@ bool parseLinearLength(const std::string& raw, Lin avail, Lin& out, bool& depend
         if (std::abs(out.w) > 1e-12) dependsOnW = true;
         return true;
     }
-    return false;
+    return font.unit(unit, v, out);
 }
 
 enum class LenKind { Auto, Value, Unsupported };
 
 // A width-like value as a border-box Lin: px, a percentage of the content box of the container
 // (avail), linear calc(...), or the intrinsic keywords. `autoWord` is the value's auto ("auto", "none", "normal").
-LenKind parseWidthValue(const std::string& raw, const char* autoWord, bool borderBox, Lin pbXLin,
+LenKind parseWidthValue(const std::string& raw, FontPx font, const char* autoWord, bool borderBox, Lin pbXLin,
                         Lin avail, Lin minC, Lin maxC, Lin& out, bool& dependsOnW, bool& rawHasPercent) {
     if (raw.empty() || raw == autoWord) return LenKind::Auto;
     if (raw == "min-content") { out = minC; return LenKind::Value; }
     if (raw == "max-content") { out = maxC; return LenKind::Value; }
     Lin box;
-    if (!parseLinearLength(raw, avail, box, dependsOnW, rawHasPercent)) return LenKind::Unsupported;
+    if (!parseLinearLength(raw, font, avail, box, dependsOnW, rawHasPercent)) return LenKind::Unsupported;
     out = borderBox ? box : (box + pbXLin);
     return LenKind::Value;
 }
@@ -258,14 +269,14 @@ bool parseItemMargin(const dom::Element* el, const char* prop, Lin avail, Lin& o
                      bool& dependsOnW, bool& rawHasPercent) {
     const std::string raw = compStyle(el, prop);
     if (raw.empty() || raw == "auto") { out = constLin(0.0); return true; }
-    return parseLinearLength(raw, avail, out, dependsOnW, rawHasPercent);
+    return parseLinearLength(raw, fontPxOf(el), avail, out, dependsOnW, rawHasPercent);
 }
 
 bool parseItemPadding(const dom::Element* el, const char* prop, double liveFallback,
                       Lin avail, Lin& out, bool& dependsOnW, bool& rawHasPercent) {
     const std::string raw = compStyle(el, prop);
     if (raw.empty()) { out = constLin(liveFallback); return true; }
-    return parseLinearLength(raw, avail, out, dependsOnW, rawHasPercent);
+    return parseLinearLength(raw, fontPxOf(el), avail, out, dependsOnW, rawHasPercent);
 }
 
 bool isPlacedExplicitly(const dom::Element* el) {
@@ -609,25 +620,29 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
     if (!wm.empty() && wm != "horizontal-tb") unsupported("writing-mode " + wm);
     if (cm.isColumn && cm.flexWrap) unsupported("a wrapping column flex container");
 
-    {
-        std::string which;
-        if (hasPercent(root, {"padding-left", "padding-right"}, which)) unsupported("container " + which);
-    }
+    // The container's own gaps and padding are px in the model: in em or rem
+    // they are that only while the font scale stays at 1.
+    const FontPx rootFont = fontPxOf(root);
+    const bool fontMoves = std::abs(cfg.fontScaleMin - 1.0) > 1e-9 || std::abs(cfg.fontScaleMax - 1.0) > 1e-9;
+    auto ownPx = [&](const char* prop) -> double {
+        const std::string g = compStyle(root, prop);
+        if (g.empty() || g == "normal") return 0.0;
+        Lin v;
+        bool onW = false, pct = false;
+        if (!parseLinearLength(g, rootFont, Lin{}, v, onW, pct) || pct || (fontMoves && v.f != 0.0)) {
+            unsupported(std::string(prop) + " " + g + (v.f != 0.0 ? " while the font scale changes" : ""));
+            return 0.0;
+        }
+        return v.at(0.0, 1.0);
+    };
+    ownPx("padding-left");   // (Their px are the box's, below.)
+    ownPx("padding-right");
     const auto& rb = root->layoutBox();
     cm.padL = rb.padding.left; cm.padR = rb.padding.right;
     cm.borderL = rb.border.left; cm.borderR = rb.border.right;
     cm.inset = cm.padL + cm.padR + cm.borderL + cm.borderR;
-    auto gapPx = [&](const char* prop) -> double {
-        const std::string g = compStyle(root, prop);
-        if (g.empty() || g == "normal") return 0.0;
-        if (g.find('%') != std::string::npos || g.find('(') != std::string::npos) {
-            unsupported(std::string(prop) + " " + g);
-            return 0.0;
-        }
-        return parsePx(g, 0.0);
-    };
-    cm.colGap = gapPx("column-gap");
-    cm.rowGap = gapPx("row-gap");
+    cm.colGap = ownPx("column-gap");
+    cm.rowGap = ownPx("row-gap");
     if (cm.display == "grid") {
         std::string why;
         if (!parseGridTracks(compStyle(root, "grid-template-columns"), cm, why)) unsupported(why);
@@ -819,9 +834,10 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
         it.maxContent = it.pbXLin + Lin{maxC * (1.0 - fK), 0.0, maxC * fK};
 
         const bool borderBox = compStyle(cel, "box-sizing") == "border-box";
+        const FontPx itemFont = fontPxOf(cel);
         auto value = [&](const char* prop, const char* autoWord, Lin& out) -> LenKind {
             const std::string raw = compStyle(cel, prop);
-            const LenKind k = parseWidthValue(raw, autoWord, borderBox, it.pbXLin, itemAvail, it.minContent,
+            const LenKind k = parseWidthValue(raw, itemFont, autoWord, borderBox, it.pbXLin, itemAvail, it.minContent,
                                               it.maxContent, out, itemDependsOnW, itemRawPct);
             if (k == LenKind::Unsupported) unsupported(std::string(prop) + ": " + raw + " on " + it.selector);
             return k;

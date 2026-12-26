@@ -394,7 +394,9 @@ void proveSingleContainerModel(ContainerModel& cm, const LayoutProveConfig& cfg,
     if (N == 0) return;
 
     bool scales = false;
-    for (const auto& it : cm.items) scales = scales || it.scalesWithFont;
+    for (const auto& it : cm.items)
+        for (const Lin& l : {it.pbXLin, it.mLeftLin, it.mRightLin, it.base, it.minSpec, it.maxSpec, it.widthSpec})
+            scales = scales || it.scalesWithFont || l.f != 0.0;
     const bool fFixed = cfg.fontScaleMax - cfg.fontScaleMin < 1e-9;
     // (Not under flex-wrap: an item that moves up a line can get narrower as the container widens.)
     x.monotone = !cm.hasPercent && (fFixed || !scales) && !cm.flexWrap;

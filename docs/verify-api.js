@@ -292,7 +292,8 @@ bro.verify.app = function(opts) {};
  *
  * Each item's sizes are linear in (W, F), and they come from computed style
  * and from htmlayout's min-/max-content widths. F scales text: an item whose
- * content is text has its min-/max-content times F, while px sizes, padding,
+ * content is text has its min-/max-content times F, and em and rem lengths grow
+ * with it, while px sizes, padding,
  * borders and margins stay as they are.
  * CSS sizing over those sizes is evaluated exactly:
  * - flex lines resolved per CSS Flexbox 9.7, with the automatic minimum
@@ -300,9 +301,9 @@ bro.verify.app = function(opts) {};
  * - line breaking under `flex-wrap`;
  * - px / fr / `repeat(n, ...)` grid tracks, with fr tracks no narrower
  *   than their items' minimum contributions.
- * Sizes may be px, %, linear `calc(...)` (sums/differences/scalar products and
- * nested `calc(...)`/`(...)` over px and %), auto, min-content or max-content;
- * item horizontal padding and margins may be px, %, or linear `calc(...)` (on
+ * Sizes may be px, em, rem, %, linear `calc(...)` (sums/differences/scalar products and
+ * nested `calc(...)`/`(...)` over px, em, rem and %), auto, min-content or max-content;
+ * item horizontal padding and margins may be px, em, rem, %, or linear `calc(...)` (on
  * grid items, percentages resolve against fixed px column tracks; percentage
  * widths/margins/paddings inside `fr` grid tracks are reported UNSUPPORTED).
  *
@@ -326,8 +327,9 @@ bro.verify.app = function(opts) {};
  * - What the model does not cover is not proved; it is listed in
  *   `unsupported` with a reason. Examples:
  *   - non-linear `calc()` (division by non-constant, `min()`/`max()`/`clamp()`),
- *     `calc()` units other than px and % (`em`, `rem`, `vw`, `vh`),
- *     percentage container padding or percentage gaps, and percentage item
+ *     viewport units (`vw`, `vh`),
+ *   - a container whose own gaps or padding are in em or rem while F varies;
+ *   - percentage container padding or percentage gaps, and percentage item
  *     sizes/margins/paddings inside `fr` grid tracks;
  *   - explicit grid placement, and auto-fill / auto-fit tracks;
  *   - vertical writing modes;

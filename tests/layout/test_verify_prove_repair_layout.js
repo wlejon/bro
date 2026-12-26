@@ -161,4 +161,32 @@ function makeEl(tag, styles, text) {
     console.log(`  [PASS] APCA/WCAG Oklab contrast repair: #8fa4bf -> ${label.style.color} (re-proven)`);
 }
 
+// ---- 6. Lengths in em and rem ------------------------------------------------
+{
+    const row = makeEl('div', { display: 'flex', width: '600px', fontSize: '10px' });
+    const boxes = [0, 1].map(() => makeEl('div', { flex: 'none', boxSizing: 'content-box', width: '10em', padding: '0 1rem', height: '20px' }));
+    boxes.forEach((b) => row.appendChild(b));
+    document.body.appendChild(row);
+    const prove = (widthRange, more = {}) => bro.verify.proveLayout(row, { widthRange, ...more });
+
+    // Each is 10 x 10 px and 2 x 16 px of padding: 264 px for both.
+    assert(prove([265, 800]).status === 'PROVEN', JSON.stringify(prove([265, 800])));
+    assert(prove([255, 800]).status === 'COUNTEREXAMPLE', 'too narrow for both');
+    // At twice the size of text they are twice as wide.
+    const big = { fontScaleRange: [1, 2] };
+    assert(prove([529, 800], big).status === 'PROVEN', JSON.stringify(prove([529, 800], big)));
+    assert(prove([500, 800], big).status === 'COUNTEREXAMPLE', 'too narrow for both at twice the size');
+    row.style.fontSize = '20px';
+    assert(prove([455, 800]).status === 'COUNTEREXAMPLE' && prove([465, 800]).status === 'PROVEN', "em is the item's font size");
+    row.style.fontSize = '10px';
+
+    // The row's own gap counts whole, not as its number in px.
+    row.style.columnGap = '3rem';
+    assert(prove([300, 800]).status === 'COUNTEREXAMPLE' && prove([313, 800]).status === 'PROVEN', 'a gap of 48 px');
+    const moving = prove([700, 800], big);
+    assert(moving.status === 'UNSUPPORTED' && /column-gap/.test(JSON.stringify(moving.unsupported)), JSON.stringify(moving));
+    document.body.removeChild(row);
+    console.log('  [PASS] em and rem lengths');
+}
+
 console.log('test_verify_prove_repair_layout OK');
