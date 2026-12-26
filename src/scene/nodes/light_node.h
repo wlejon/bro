@@ -84,11 +84,11 @@ public:
     float shadowBias() const { return shadowBias_; }
     void setShadowBias(float b) { shadowBias_ = b; }
 
-    /// World-space floor on the distance shadow-receiving fragments are
-    /// pushed along their normal before sampling the shadow map. The
-    /// renderer adds a texel-proportional offset of its own (larger at
-    /// grazing incidence); this is an absolute minimum for thin two-sided
-    /// geometry that needs one. Default 0.03.
+    /// Extra world-space distance (m) shadow-receiving fragments are pushed
+    /// along their normal before sampling the shadow map, on top of the
+    /// renderer's own texel-proportional offset (larger at grazing
+    /// incidence). Default 0: a fixed length is nothing in a landscape and
+    /// takes the shadow from under anything about its own size.
     float shadowNormalBias() const { return shadowNormalBias_; }
     void setShadowNormalBias(float b) { shadowNormalBias_ = b; }
 
@@ -125,7 +125,7 @@ private:
     bool castsShadow_ = false;
     float radius_ = 0.0f;
     float shadowBias_ = 0.0f;
-    float shadowNormalBias_ = 0.03f;
+    float shadowNormalBias_ = 0.0f;
     float shadowDistance_ = 0.0f;
 };
 

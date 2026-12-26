@@ -312,8 +312,12 @@
  *   a broad soft highlight in a glossy floor, with or without a shadow.
  *   0: a point, the edge the filter's alone. (The sun's is setAtmosphere's
  *   `sunAngularRadius`.)
- * @property {number} [shadowBias]
- * @property {number} [shadowNormalBias]
+ * @property {number} [shadowBias=0] - extra depth taken from what a shadow is
+ *   compared with (0..1 of the light's range), over the renderer's own, which
+ *   follows the shadow's resolution. Seldom needed.
+ * @property {number} [shadowNormalBias=0] - extra distance (m) a surface is
+ *   lifted along its normal before it looks up its shadow, over the
+ *   renderer's own. More takes the shadow from under things that small.
  * @property {number} [shadowDistance=0] - how far from the camera a
  *   directional light's shadow reaches (m): it fades out over the last
  *   tenth, and nothing past it asks for shadow pages. 0: as far as the

@@ -20,6 +20,7 @@
 /**
  * @typedef {Object} ListenRetentionInfo
  * @property {boolean} [active]
+ * @property {boolean} [paused] - pause() was called, and resume() was not since.
  * @property {number} [seconds]
  * @property {number} [rate]
  * @property {number} [hop]
@@ -104,6 +105,19 @@ class ListenStream {
   info() {}
 
   /**
+   * Stop recording and keep everything else: what listens to the stream, the
+   * audio it retained and its frame count. The microphone closes when nothing
+   * else listens to it. A paused stream takes no feed() either.
+   */
+  pause() {}
+
+  /**
+   * Record again; the frames go on from where they stopped. Throws when the
+   * source cannot be opened, and the stream is still paused then.
+   */
+  resume() {}
+
+  /**
    * @param {Float32Array} samples
    */
   feed(samples) {}
@@ -161,4 +175,15 @@ bro.listen.frame = function() {};
  * @returns {ListenRetentionInfo}
  */
 bro.listen.info = function() {};
+
+/**
+ * Pause the default microphone stream, which bro.sense, bro.kws, bro.wake and
+ * bro.gesture listen to: ListenStream.pause().
+ */
+bro.listen.pause = function() {};
+
+/**
+ * Go on listening to the default microphone stream: ListenStream.resume().
+ */
+bro.listen.resume = function() {};
 

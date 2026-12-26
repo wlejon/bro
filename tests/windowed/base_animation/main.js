@@ -54,9 +54,11 @@ async function run() {
         await frames(2);
         seen.push(presentedLeft());
     }
-    const moves = seen.filter((x, i) => i > 0 && x > seen[i - 1]).length;
+    // (Where a frame takes long, it is at its end before the last looks.)
+    const going = seen.slice(0, seen.indexOf(240) + 1 || seen.length);
+    const moves = going.filter((x, i) => i > 0 && x > going[i - 1]).length;
     assert(seen[seen.length - 1] > 20, `the box moved on screen: presented lefts ${seen}`);
-    assert(moves >= seen.length - 2, `the box moved between every few frames, not in jumps: ${seen}`);
+    assert(going.length >= 4 && moves >= going.length - 2, `the box moved between every few frames, not in jumps: ${seen}`);
     console.log('windowed base animation: ' + seen.join(' '));
 }
 

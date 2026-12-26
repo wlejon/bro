@@ -1,4 +1,5 @@
 // yue.endless (YuE2Endless) and bro.music.beat through JS (docs/music-endless-api.js).
+// @realtime
 // The stream's own oracles live in brosoundml (test_yue2_endless: unpaced
 // exactness, drops, paced branches and commits, service gaps) and in
 // yue2-research (native/endless_stream.js: endless.js bit for bit); this

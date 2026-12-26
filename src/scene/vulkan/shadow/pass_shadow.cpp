@@ -13,9 +13,16 @@ namespace {
 
 // Slope-scaled polygon offset on the conventional [0,1] shadow depth: the big
 // hammer against acne across the slopes a light sees. The receivers add a
-// texel-sized normal offset and bias on top (common/lighting.bk).
+// texel-sized normal offset and bias on top (common/lighting.bk). Only a
+// two-sided caster stores faces the light sees. A closed one stores its far
+// side, which no light reaches: pushing that away from the light would push it
+// through the ground it nearly touches, and light would show there.
 constexpr float kDepthBiasConstant = 4.0f;
 constexpr float kDepthBiasSlope = 2.0f;
+
+void setCasterBias(VkCommandBuffer cmd, bool twoSided) {
+    vkCmdSetDepthBias(cmd, twoSided ? kDepthBiasConstant : 0.0f, 0.0f, twoSided ? kDepthBiasSlope : 0.0f);
+}
 
 /// A view's rect of the scratch target, its pages and their border.
 VkRect2D viewRect(const ShadowViewPlan& v) {
@@ -57,6 +64,7 @@ void PassShadow::drawView(SceneFrame& frame, int index) {
         "shadow:pages:static", "shadow:pages:instanced", "shadow:pages:skinned", "shadow:pages:scatter",
         "shadow:pages:tube",   "shadow:pages:veg",       "shadow:pages:instancedVeg"};
     const char* run = nullptr;
+    int bias = -1;   // the sidedness it is set for
     for (const MeshDraw& draw : frame.lists.meshes) {
         if (!draw.castsShadow || !shadowCastsInto(view, draw.shadowMotion, draw.shadowRange)) continue;
         if (draw.emptyIn(1 + index) ||
@@ -68,6 +76,8 @@ void PassShadow::drawView(SceneFrame& frame, int index) {
         const char* label = (view.kind != ShadowViewKind::Pages ? kMoving : kPages)[static_cast<int>(draw.kind)];
         if (frame.timer && run && run != label) frame.timer->mark(cmd, run);
         run = label;
+        if (bias != static_cast<int>(draw.twoSided)) setCasterBias(cmd, draw.twoSided);
+        bias = draw.twoSided;
         // (A culled draw casts the instances this view holds.)
         if (draw.culledIn(1 + index))
             frame.gpu.casters.draw(frame, cmd, lightViewProj, draw.inView(1 + index), culling ? &view.frustum : nullptr);
@@ -97,7 +107,6 @@ void PassShadow::record(SceneFrame& frame) {
         info.layerCount = 1;
         info.pDepthAttachment = &depth;
         frame.gpu.device.cmdBeginRendering(cmd, &info);
-        vkCmdSetDepthBias(cmd, kDepthBiasConstant, 0.0f, kDepthBiasSlope);
     };
 
     // The sun's moving maps: what moves and what sways, every frame.

@@ -30,6 +30,12 @@ Element* detailsOfContent(const Element* el) {
     return root->host();
 }
 
+bool laysOutItems(const Element* details) {
+    const auto& style = details->computedStyle();
+    const auto it = style.find("display");
+    return it != style.end() && (it->second == "flex" || it->second == "inline-flex" || it->second == "grid" || it->second == "inline-grid");
+}
+
 void makeDetailsContent(Element* details) {
     if (!isHtmlTag(details, "DETAILS") || details->hasShadow()) return;
     Document* doc = details->document();

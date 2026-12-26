@@ -18,7 +18,7 @@ document.body.innerHTML = `
 </style>
 <div id=plain></div><div id=none><div id=kid></div></div><div id=vis></div><div id=clear></div><div id=far></div>
 <div id=box><div id=tall></div><div id=out></div></div><div id=under></div><div id=lid></div><div id=same></div><div id=bare></div>
-<span id=empty></span>`;
+<span id=empty></span><details id=shut><summary>More</summary><p><b id=in>Words</b></p></details>`;
 flush();
 const why = (id) => bro.eye.why(document.getElementById(id));
 const plain = why('plain');
@@ -26,6 +26,7 @@ assert(plain.seen && plain.pixels > 3000 && plain.contrast > 30 && !plain.reason
 assert(plain.box.map(Math.round).join() === '0,0,100,40', 'its pixels are its box: ' + plain.box);
 says('display none', why('none'), 'hidden', '');
 says('in display none', why('kid'), 'hidden', 'div#none');
+says('in a closed details', why('in'), 'hidden', 'details#shut');
 says('visibility', why('vis'), 'hidden', '');
 says('opacity', why('clear'), 'transparent', '');
 says('past the right', why('far'), 'off-screen');

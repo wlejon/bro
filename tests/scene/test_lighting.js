@@ -65,10 +65,10 @@ if (!scene) {
     assert(Math.abs(d[0] - 1) < 0.01 && Math.abs(d[1]) < 0.01, 'direction setter');
 
     // Shadow tuning knobs (directional-specific + shared).
-    // 0: the renderer sizes its own depth bias from the shadow texel; this
-    // is an extra constant on top (see LightNode::shadowBias).
-    assert(Math.abs(sun.shadowBias) < 1e-6, 'shadowBias default');
-    assert(Math.abs(sun.shadowNormalBias - 0.03) < 1e-6, 'shadowNormalBias default');
+    // 0: the renderer sizes its own offsets from the shadow texel; these are
+    // extra constants on top (see LightNode::shadowBias).
+    assert(sun.shadowBias === 0, 'shadowBias default');
+    assert(sun.shadowNormalBias === 0, 'shadowNormalBias default');
     sun.shadowBias = 1e-3;
     sun.shadowNormalBias = 0.06;
     assert(Math.abs(sun.shadowBias - 1e-3) < 1e-6, 'shadowBias setter');

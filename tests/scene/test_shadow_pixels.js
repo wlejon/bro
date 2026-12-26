@@ -133,6 +133,22 @@ if (!scn) {
         drop(ball, sun, far);
     }
 
+    // ---- Directional: a small ball standing on the ground shades it right up
+    // to where they touch (no slit of light between them) -------------------
+    {
+        scn.setCamera({ fov: 10, near: 0.05, far: 50, position: [0, 0.3, 1], target: [0, 0, 0] });
+        const ball = scn.createMesh({ mesh: 'sphere', radius: 0.05, color: 'white', y: 0.05 });
+        const sun = scn.createLight({ type: 'directional', direction: [1, -1, 0], intensity: 3 });
+        sun.castsShadow = true;
+        settle();
+        const f = scn.captureFrame();
+        const lit = ground(scn, f, -0.06, 0.05);
+        const under = ground(scn, f, 0.02, 0.025);
+        assert(lit > 60, `the sunlit ground is bright (${lit.toFixed(1)})`);
+        assert(under < lit * 0.4, `the ground is dark beside where the ball touches it (${under.toFixed(1)} vs ${lit.toFixed(1)})`);
+        drop(ball, sun);
+    }
+
     // ---- Spot: the cone, and a spot shadow ---------------------------------
     {
         overview();

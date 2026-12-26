@@ -775,10 +775,10 @@ children:
                 if (Element* part = baseSelectPart(elem, pseudo)) part->notePathDirty(true, false);
     }
 
-    // A <details> whose content the page styles has a box for it, whose rules
-    // may match otherwise now.
-    if (needsResolve && isHtmlTag(elem, "DETAILS") && cascade_.hasPseudoElementRules("details-content")) {
-        if (!elem->hasShadow()) {
+    // A <details> whose content the page styles, or lays out as an item, has a
+    // box for it, whose rules may match otherwise now.
+    if (needsResolve && isHtmlTag(elem, "DETAILS")) {
+        if (!elem->hasShadow() && (cascade_.hasPseudoElementRules("details-content") || laysOutItems(elem))) {
             makeDetailsContent(elem);
             // (The marks this left on it are for what is below, resolved next.)
             elem->clearDirty();

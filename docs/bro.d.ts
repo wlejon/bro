@@ -699,6 +699,8 @@ declare namespace bro {
     frame: any;
     info: any;
     open: any;
+    pause: any;
+    resume: any;
     retain: any;
     supported: any;
     [key: string]: any;
@@ -3629,6 +3631,8 @@ declare class ListenStream {
   feed(...args: any[]): any;
   frame(...args: any[]): any;
   info(...args: any[]): any;
+  pause(...args: any[]): any;
+  resume(...args: any[]): any;
   retain(...args: any[]): any;
   [key: string]: any;
 }

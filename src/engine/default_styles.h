@@ -324,8 +324,8 @@ template {
 /* When the <details> element is not open, everything except its <summary>
    flow-collapses: still laid out (geometry queries return real boxes) but
    contributing no height, never painted and never hit. On a page with a
-   ::details-content rule its box does that for all of it instead
-   (dom/details_content.h). Clicking the
+   ::details-content rule, or in a flex or grid <details>, its box does that
+   for all of it instead (dom/details_content.h). Clicking the
    <summary> toggles the [open] attribute (see the click handler in
    replaced_elements.cpp), and CSS does the rest. */
 

@@ -25,6 +25,7 @@ if (!scene) {
     scene.createMesh({ mesh: Mesh.plane(400, 400), color: [0.6, 0.6, 0.6], castsShadow: false });
     const sun = scene.createLight({ type: 'directional', direction: [-Math.cos(Math.PI / 6), -0.5, 0], intensity: 3 });
     sun.castsShadow = true;
+    sun.shadowNormalBias = 0.03;    // so that the maps alone leave light at the foot
     // The slab's west edge at x 0; its shadow falls west of it.
     const slab = scene.createMesh({ mesh: Mesh.box(1, H / 2, 1), color: [0.5, 0.5, 0.5], castsShadow: true,
                                    x: 1, y: H / 2, z: 0 });
