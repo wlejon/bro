@@ -409,7 +409,18 @@ void remake(Document& doc, Element* scroller) {
 
 // --- which one is current -------------------------------------------------
 
-struct Extent { float now = 0, max = 0, view = 0; };   // of a scroller, on one axis
+// Of a scroller, on one axis; one that scrolls back from 0 is measured that way.
+struct Extent {
+    float now = 0, max = 0, view = 0;
+    bool back = false;
+};
+
+Extent extentOf(const Element* scroller, bool horizontal, float view) {
+    const ScrollRange range = scrollRangeOf(scroller, horizontal);
+    const float now = horizontal ? clampedScrollLeftOf(scroller) : clampedScrollTopOf(scroller);
+    const bool back = range.min < 0;
+    return {back ? -now : now, range.length(), view, back};
+}
 
 // The offsets that bring each target to the start, made ones that can be
 // scrolled to: what lies past the end is spread over the last of the range.
@@ -454,8 +465,8 @@ int currentOf(const Document& doc, const Element* scroller, const std::vector<El
     Extent rx, ry;
     if (scroller) {
         view = absoluteContentBox(scroller);
-        rx = {clampedScrollLeftOf(scroller), maxScrollLeftOf(scroller), view.width};
-        ry = {clampedScrollTopOf(scroller), maxScrollTopOf(scroller), view.height};
+        rx = extentOf(scroller, true, view.width);
+        ry = extentOf(scroller, false, view.height);
     } else {
         const auto& box = doc.documentElement()->layoutBox();
         float height = box.marginBox().height;
@@ -468,8 +479,8 @@ int currentOf(const Document& doc, const Element* scroller, const std::vector<El
     for (size_t i = 0; i < targets.size(); ++i) {
         if (!targets[i]) continue;
         const AbsolutePoint p = startOf(targets[i], scroller, view);
-        xs[i] = p.x;
-        ys[i] = p.y;
+        xs[i] = rx.back ? -p.x : p.x;
+        ys[i] = ry.back ? -p.y : p.y;
         among.push_back(i);
     }
     if (among.empty()) return -1;
@@ -495,9 +506,9 @@ bool settleButtons(const Element* scroller, Controls& c) {
         Element* button = c.buttons[i];
         if (!button) continue;
         const bool vertical = scrollsVertically(scroller, i);
-        const float max = !isScroller(scroller) ? 0 : vertical ? maxScrollTopOf(scroller) : maxScrollLeftOf(scroller);
+        const ScrollRange range = isScroller(scroller) ? scrollRangeOf(scroller, !vertical) : ScrollRange{};
         const float now = vertical ? clampedScrollTopOf(scroller) : clampedScrollLeftOf(scroller);
-        const bool disabled = scrollsOn(i) ? now >= max - 0.5f : now <= 0.5f;
+        const bool disabled = scrollsOn(i) ? now >= range.max - 0.5f : now <= range.min + 0.5f;
         if (disabled == button->hasAttribute("disabled")) continue;
         changed = true;
         if (disabled) button->setAttribute("disabled", "");
@@ -724,7 +735,7 @@ void activateScrollControl(Element* box) {
     Element* scroller = root && root->options().beside ? root->host() : nullptr;
     Controls* c = controlsOf(scroller);
     if (!c || box->hasAttribute("disabled")) return;
-    const float maxX = maxScrollLeftOf(scroller), maxY = maxScrollTopOf(scroller);
+    const ScrollRange rangeX = scrollRangeOf(scroller, true), rangeY = scrollRangeOf(scroller, false);
     float x = clampedScrollLeftOf(scroller), y = clampedScrollTopOf(scroller);
     const AbsoluteRect view = absoluteContentBox(scroller);
     bool known = false;
@@ -744,8 +755,8 @@ void activateScrollControl(Element* box) {
         c->current.assign(&doc, item);
         c->pinned = true;
         c->arrived = false;
-        c->toX = std::clamp(to.x, 0.0f, maxX);
-        c->toY = std::clamp(to.y, 0.0f, maxY);
+        c->toX = rangeX.clamp(to.x);
+        c->toY = rangeY.clamp(to.y);
         c->left = std::hypot(c->toX - x, c->toY - y);
         if (c->left < 1) c->arrived = true;
         x = to.x;
@@ -754,8 +765,8 @@ void activateScrollControl(Element* box) {
         break;
     }
     if (!known) return;
-    x = std::clamp(x, 0.0f, maxX);
-    y = std::clamp(y, 0.0f, maxY);
+    x = rangeX.clamp(x);
+    y = rangeY.clamp(y);
     if (valueOf(scroller->computedStyle(), "scroll-behavior") == "smooth" && doc.scrollMotion()) {
         doc.scrollMotion()->start(scroller, x, y);
         return;

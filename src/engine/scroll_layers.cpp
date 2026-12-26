@@ -133,7 +133,7 @@ void ScrollLayerSet::endScrollPiece(dom::Element* scroller, uint32_t index, bool
     if (at < it->second->parts.size()) it->second->parts[at]->reusable = reusable;
 }
 
-void ScrollLayerSet::setThumb(uint32_t elementId, int axis, float w, float h, float crossPos, float scrollRange,
+void ScrollLayerSet::setThumb(uint32_t elementId, int axis, float w, float h, float crossPos, dom::ScrollRange range,
                               float thumbRange, bromath::Color color) {
     auto it = layers_.find(elementId);
     if (it == layers_.end() || axis < 0 || axis > 1) return;
@@ -142,7 +142,7 @@ void ScrollLayerSet::setThumb(uint32_t elementId, int axis, float w, float h, fl
     t.w = w;
     t.h = h;
     t.crossPos = crossPos;
-    t.scrollRange = scrollRange;
+    t.range = range;
     t.thumbRange = thumbRange;
     t.color = color;
 }
@@ -293,7 +293,7 @@ void ScrollLayerSet::replay(render::SurfaceRenderer* renderer) {
         for (int a = 0; a < 2; ++a) {
             const Layer::Thumb& t = l.thumbs[a];
             ThumbShown& ts = up.thumb[a];
-            ts.scrollRange = t.scrollRange;
+            ts.range = t.range;
             ts.thumbRange = t.thumbRange;
             ts.phase = phase(t.crossPos, s);
             if (!t.on) {
@@ -336,7 +336,7 @@ void ScrollLayerSet::replay(render::SurfaceRenderer* renderer) {
             }
             for (int a = 0; a < 2; ++a) {
                 ThumbShown& ts = sh.thumbs[a];
-                ts.scrollRange = up.thumb[a].scrollRange;
+                ts.range = up.thumb[a].range;
                 ts.thumbRange = up.thumb[a].thumbRange;
                 ts.phase = up.thumb[a].phase;
                 if (up.thumbDrawn[a]) {

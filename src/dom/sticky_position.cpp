@@ -32,7 +32,7 @@ bool scrollsAxis(const Element* el, bool horizontal) {
     // <html> that has nowhere to go leaves the scrolling to the viewport.
     const Document* doc = el->document();
     if (doc && doc->documentElement() == el)
-        return (horizontal ? maxScrollLeftOf(el) : maxScrollTopOf(el)) > 0.0f;
+        return scrollRangeOf(el, horizontal).any();
     return true;
 }
 
@@ -130,12 +130,13 @@ float offsetOnAxis(const Element* el, bool horizontal, const At* at = nullptr) {
     }
 
     // A block that scrolls holds all of its contents, not its visible part.
-    float blockSize = sizeOf(block);
+    float blockSize = sizeOf(block), before = 0.0f;
     if (block == scroller) {
         const auto& sb = block->layoutBox();
         blockSize = std::max(blockSize, horizontal ? sb.naturalWidth : sb.naturalHeight);
+        before = horizontal ? sb.naturalLeft : sb.naturalTop;
     }
-    const float blockStart = blockOrigin + (horizontal ? b.margin.left : b.margin.top);
+    const float blockStart = blockOrigin - before + (horizontal ? b.margin.left : b.margin.top);
     const float blockEnd = blockOrigin + blockSize - (horizontal ? b.margin.right : b.margin.bottom);
 
     if (hasEnd) pos -= std::min(std::max(0.0f, pos + size - hi), std::max(0.0f, pos - blockStart));

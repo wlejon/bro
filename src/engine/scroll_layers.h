@@ -30,6 +30,7 @@
 // what it drew with where it drew it (Shown); the main thread composites what
 // was published, whichever thread published it.
 
+#include "dom/element_scroll.h"
 #include "engine/published_frame.h"
 #include "render/surface.h"
 #include "layout/scroll_layer.h"
@@ -81,9 +82,9 @@ public:
     // A scrollbar thumb of a layer's scroller, for the pass being recorded
     // (main thread): `axis` 0 vertical, 1 horizontal. Its quad (the layer
     // break the caller records) is the thumb at scroll 0; along its axis it
-    // starts at the track's start + scroll / scrollRange * thumbRange, at a
+    // starts at the track's start + (scroll - range.min) / range.length() * thumbRange, at a
     // whole device pixel (Scrollbar::snapThumb), as painting it in place puts it.
-    void setThumb(uint32_t elementId, int axis, float w, float h, float crossPos, float scrollRange,
+    void setThumb(uint32_t elementId, int axis, float w, float h, float crossPos, dom::ScrollRange range,
                   float thumbRange, bromath::Color color);
     // Whether a layer's scroller has a scroll container under it (whose bars
     // the page paints where this scroller's scroll puts them).
@@ -108,7 +109,8 @@ public:
     struct ThumbShown {
         render::LayerSurface picture;
         float phase = 0;  // across its axis
-        float scrollRange = 0, thumbRange = 0;
+        float thumbRange = 0;
+        dom::ScrollRange range;
     };
     struct Shown {
         std::vector<render::LayerSurface> parts;        // [0] the content, then the pieces
@@ -172,7 +174,8 @@ private:
         uint64_t passes = 0;             // passes that placed it
         struct Thumb {
             bool on = false;
-            float w = 0, h = 0, crossPos = 0, scrollRange = 0, thumbRange = 0;
+            float w = 0, h = 0, crossPos = 0, thumbRange = 0;
+            dom::ScrollRange range;
             bromath::Color color;
             bool operator==(const Thumb& o) const {
                 return on == o.on && w == o.w && h == o.h && crossPos == o.crossPos &&

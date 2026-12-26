@@ -80,7 +80,7 @@ dom::Element* rootScrollerElement() {
     dom::Element* html = eng->document()->documentElement();
     if (!html) return nullptr;
     eng->flushLayoutForRead(eng->document());
-    if (dom::elementClipsOverflow(html) && dom::maxScrollTopOf(html) > 0.0f) return html;
+    if (dom::elementClipsOverflow(html) && dom::scrollRangeOf(html, false).any()) return html;
     return nullptr;
 }
 
@@ -116,8 +116,8 @@ bool scrollIsSmooth(Value options, dom::Element* el) {
 void scrollElementTo(dom::Element* el, double left, double top, bool smooth) {
     dom::Document* doc = el->document();
     if (smooth && doc && doc->scrollMotion()) {
-        doc->scrollMotion()->start(el, std::clamp(static_cast<float>(left), 0.0f, dom::maxScrollLeftOf(el)),
-                                   std::clamp(static_cast<float>(top), 0.0f, dom::maxScrollTopOf(el)));
+        doc->scrollMotion()->start(el, dom::scrollRangeOf(el, true).clamp(static_cast<float>(left)),
+                                   dom::scrollRangeOf(el, false).clamp(static_cast<float>(top)));
         return;
     }
     if (top != static_cast<double>(el->scrollTopValue())) dom::setElementScrollTop(el, top);
@@ -535,7 +535,7 @@ void decorateElementGeometry(ObjectBuilder& b) {
             if (!st->el || isInlineDisplay(st->el)) return ev::fromDouble(0.0).rawBits();
             const auto& box = laidOutBox(st->el);
             double clientW = box.contentRect.width + box.padding.left + box.padding.right;
-            double contentW = box.naturalWidth;
+            double contentW = box.naturalWidth + box.naturalLeft;
             if (auto* inp = st->el->inputControl()) {
                 contentW = std::max<double>(contentW, inp->contentScrollWidth());
             }
@@ -551,7 +551,7 @@ void decorateElementGeometry(ObjectBuilder& b) {
             if (!st->el || isInlineDisplay(st->el)) return ev::fromDouble(0.0).rawBits();
             const auto& box = laidOutBox(st->el);
             double clientH = box.contentRect.height + box.padding.top + box.padding.bottom;
-            double contentH = std::max(box.naturalHeight, box.unclampedHeight);
+            double contentH = std::max(box.naturalHeight + box.naturalTop, box.unclampedHeight);
             if (auto* ta = st->el->textareaControl()) {
                 contentH = std::max<double>(contentH, ta->contentScrollHeight());
             }

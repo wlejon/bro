@@ -146,8 +146,8 @@ inline int runScrollLayerSetConformance() {
         recordFillRect(p1.buffer, 10, 110, 30, 20, bromath::Color{0.2f, 0.8f, 0.2f, 1.0f});
         layers.endScrollPiece(sc1, 1, /*reusable=*/true);
 
-        layers.setThumb(id1, /*axis=*/0, 8.0f, 30.0f, 112.0f, 400.0f, 50.0f, bromath::Color{0.5f, 0.5f, 0.5f, 0.9f});
-        layers.setThumb(id1, /*axis=*/1, 30.0f, 8.0f, 72.0f, 300.0f, 60.0f, bromath::Color{0.4f, 0.6f, 0.8f, 0.9f});
+        layers.setThumb(id1, /*axis=*/0, 8.0f, 30.0f, 112.0f, {0.0f, 400.0f}, 50.0f, bromath::Color{0.5f, 0.5f, 0.5f, 0.9f});
+        layers.setThumb(id1, /*axis=*/1, 30.0f, 8.0f, 72.0f, {0.0f, 300.0f}, 60.0f, bromath::Color{0.4f, 0.6f, 0.8f, 0.9f});
 
         // Also record sc2 so we can test endPass() layer drop later.
         auto rec2 = layers.beginScrollLayer(sc2, makePlace(0.0f, 0.0f, 1.0f), true);
@@ -222,8 +222,8 @@ inline int runScrollLayerSetConformance() {
         layers.endScrollPiece(sc1, 0, true);
         // Keep identical vertical & horizontal thumbs so we can verify thumb caching,
         // mutation re-raster, and isolated removal cleanly below.
-        layers.setThumb(id1, 0, 8.0f, 30.0f, 112.0f, 400.0f, 50.0f, bromath::Color{0.5f, 0.5f, 0.5f, 0.9f});
-        layers.setThumb(id1, 1, 30.0f, 8.0f, 72.0f, 300.0f, 60.0f, bromath::Color{0.4f, 0.6f, 0.8f, 0.9f});
+        layers.setThumb(id1, 0, 8.0f, 30.0f, 112.0f, {0.0f, 400.0f}, 50.0f, bromath::Color{0.5f, 0.5f, 0.5f, 0.9f});
+        layers.setThumb(id1, 1, 30.0f, 8.0f, 72.0f, {0.0f, 300.0f}, 60.0f, bromath::Color{0.4f, 0.6f, 0.8f, 0.9f});
         // Do NOT record sc2 -> endPass() must drop sc2!
         layers.endPass();
 
@@ -251,8 +251,8 @@ inline int runScrollLayerSetConformance() {
         auto p0Same = layers.beginScrollPiece(sc1, 0, {999u}, true);
         SL_CHECK(p0Same.reuse);
         layers.endScrollPiece(sc1, 0, true);
-        layers.setThumb(id1, 0, 8.0f, 30.0f, 112.0f, 400.0f, 50.0f, bromath::Color{0.5f, 0.5f, 0.5f, 0.9f});
-        layers.setThumb(id1, 1, 30.0f, 8.0f, 72.0f, 300.0f, 60.0f, bromath::Color{0.4f, 0.6f, 0.8f, 0.9f});
+        layers.setThumb(id1, 0, 8.0f, 30.0f, 112.0f, {0.0f, 400.0f}, 50.0f, bromath::Color{0.5f, 0.5f, 0.5f, 0.9f});
+        layers.setThumb(id1, 1, 30.0f, 8.0f, 72.0f, {0.0f, 300.0f}, 60.0f, bromath::Color{0.4f, 0.6f, 0.8f, 0.9f});
         layers.endPass();
         replayFrame(1.0f);
         SL_CHECK(layers.rasters() == rThumbPre);
@@ -266,8 +266,8 @@ inline int runScrollLayerSetConformance() {
         auto p0Mut = layers.beginScrollPiece(sc1, 0, {999u}, true);
         SL_CHECK(p0Mut.reuse);
         layers.endScrollPiece(sc1, 0, true);
-        layers.setThumb(id1, 0, 8.0f, 30.0f, 112.0f, 400.0f, 50.0f, bromath::Color{0.5f, 0.5f, 0.5f, 0.9f});
-        layers.setThumb(id1, 1, 44.0f, 10.0f, 72.0f, 300.0f, 60.0f, bromath::Color{0.9f, 0.2f, 0.3f, 1.0f});
+        layers.setThumb(id1, 0, 8.0f, 30.0f, 112.0f, {0.0f, 400.0f}, 50.0f, bromath::Color{0.5f, 0.5f, 0.5f, 0.9f});
+        layers.setThumb(id1, 1, 44.0f, 10.0f, 72.0f, {0.0f, 300.0f}, 60.0f, bromath::Color{0.9f, 0.2f, 0.3f, 1.0f});
         layers.endPass();
         replayFrame(1.0f);
         SL_CHECK(layers.rasters() == rThumbPre);  // parts did NOT re-raster!

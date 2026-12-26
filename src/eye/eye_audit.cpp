@@ -807,8 +807,8 @@ EyeAuditResult auditDocument(engine::Engine& engine, const EyeAuditOptions& opts
             const bool ellipsisX = box.textTruncated && (styleProp(el, "text-overflow") == "ellipsis");
             const bool clipsNonScrollX = engine::overflowClips(ovX) && !engine::overflowScrollable(ovX) && !ellipsisX;
             const bool clipsNonScrollY = engine::overflowClips(ovY) && !engine::overflowScrollable(ovY);
-            const double overX = clipsNonScrollX ? std::max(0.0, static_cast<double>(box.naturalWidth - box.contentRect.width)) : 0.0;
-            const double overY = clipsNonScrollY ? std::max(0.0, static_cast<double>(box.naturalHeight - box.contentRect.height)) : 0.0;
+            const double overX = clipsNonScrollX ? std::max(0.0, static_cast<double>(box.naturalWidth + box.naturalLeft - box.contentRect.width)) : 0.0;
+            const double overY = clipsNonScrollY ? std::max(0.0, static_cast<double>(box.naturalHeight + box.naturalTop - box.contentRect.height)) : 0.0;
             if (overX > 2.0 || overY > 2.0) {
                 EyeIssue iss;
                 iss.kind = "overflow-clip";

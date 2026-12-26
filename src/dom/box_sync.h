@@ -23,7 +23,8 @@ inline BoxDelta boxDelta(const htmlayout::layout::LayoutBox& a, const htmlayout:
     };
     if (a.contentRect.width != b.contentRect.width || a.contentRect.height != b.contentRect.height ||
         edgesNe(a.margin, b.margin) || edgesNe(a.padding, b.padding) || edgesNe(a.border, b.border) ||
-        a.naturalWidth != b.naturalWidth || a.naturalHeight != b.naturalHeight || a.flowHeight != b.flowHeight ||
+        a.naturalWidth != b.naturalWidth || a.naturalHeight != b.naturalHeight || a.naturalLeft != b.naturalLeft ||
+        a.naturalTop != b.naturalTop || a.flowHeight != b.flowHeight ||
         a.textTruncated != b.textTruncated || a.clampHidden != b.clampHidden ||
         a.baselineOffset != b.baselineOffset || a.firstBaselineOffset != b.firstBaselineOffset ||
         a.inlineExtentAbove != b.inlineExtentAbove || a.inlineExtentBelow != b.inlineExtentBelow ||

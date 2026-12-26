@@ -361,12 +361,11 @@ bool Engine::Impl::systemHandleWheel(float x, float y, float dx, float dy) {
         while (el) {
             std::string ov = getOverflowY(el->computedStyle());
             if (overflowScrollable(ov)) {
-                float maxST = dom::maxScrollTopOf(el);
-                if (maxST > 0) {
+                if (const dom::ScrollRange range = dom::scrollRangeOf(el, false); range.any()) {
                     float scrollPx = -platform::wheelDeltaToPixels(
                         platform::verticalWheelDelta(dx, dy), input_.config.scrollSpeed);
                     float prev = el->scrollTopValue();
-                    float next = std::clamp(prev + scrollPx, 0.0f, maxST);
+                    float next = range.clamp(prev + scrollPx);
                     if (next != prev) {
                         el->setScrollTopValue(next);
                         systemPanels_->markDirty();

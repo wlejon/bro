@@ -264,7 +264,7 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
                     const ScrollLayerSet::ThumbShown& t = s.thumbs[a];
                     const float scroll = a == 0 ? s.scrollY : s.scrollX;
                     const float along = (a == 0 ? quad.y : quad.x) +
-                                        (t.scrollRange > 0.0f ? (scroll / t.scrollRange) * t.thumbRange : 0.0f);
+                                        (t.range.any() ? (scroll - t.range.min) / t.range.length() * t.thumbRange : 0.0f);
                     auto thumbDst = [&](int w, int h) {
                         return a == 0 ? gfx::Rect::xywh(std::round(quad.x * at.sx - t.phase),
                                                          std::round(along * at.sy) + std::round(at.oy * at.sy),

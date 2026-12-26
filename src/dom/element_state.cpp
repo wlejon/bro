@@ -134,7 +134,8 @@ std::string scrollStateOf(const Element* el, std::string_view feature) {
         }
         const float x = clampedScrollLeftOf(el), y = clampedScrollTopOf(el);
         const bool on = elementClipsOverflow(el) && styleOf(el, "overflow") != "clip";
-        if (on) edges(y > 0.5f, y < maxScrollTopOf(el) - 0.5f, x > 0.5f, x < maxScrollLeftOf(el) - 0.5f);
+        const ScrollRange rx = scrollRangeOf(el, true), ry = scrollRangeOf(el, false);
+        if (on) edges(y > ry.min + 0.5f, y < ry.max - 0.5f, x > rx.min + 0.5f, x < rx.max - 0.5f);
         return out;
     }
     Document* doc = el->document();

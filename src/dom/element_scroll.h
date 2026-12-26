@@ -26,16 +26,19 @@ class Element;
 /// as it does in every browser.
 std::string usedOverflow(const htmlayout::css::ComputedStyle& style, bool horizontal);
 
-/// The largest scrollTop `el` can hold: its unclamped content height minus the
-/// height actually shown. 0 for an element that does not overflow.
-float maxScrollTopOf(const Element* el);
-
-/// The largest scrollLeft `el` can hold: its unclamped content width minus the
-/// width actually shown. 0 for an element that does not overflow.
-float maxScrollLeftOf(const Element* el);
+/// The scrollLeft (or scrollTop) `el` can hold: from 0 to what overflows its
+/// end, or down to minus that where its content runs the other way (right to
+/// left, a reversed flex container). Nothing for one that does not scroll.
+struct ScrollRange {
+    float min = 0.0f, max = 0.0f;
+    bool any() const { return max > min; }
+    float length() const { return max - min; }
+    float clamp(float v) const { return v < min ? min : v > max ? max : v; }
+};
+ScrollRange scrollRangeOf(const Element* el, bool horizontal);
 
 /// The scrollTop / scrollLeft `el` actually applies: the stored offset clamped
-/// into [0, max]. The stored value can briefly run past the max (script wrote
+/// into its range. The stored value can briefly run past it (script wrote
 /// it before layout caught up, or the content shrank); paint, geometry and hit
 /// testing all read it through these so they agree on where the content is.
 float clampedScrollTopOf(const Element* el);

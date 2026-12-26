@@ -134,8 +134,8 @@ bool DrawTraversal::paintScrollLayer(dom::Element* elem, const htmlayout::css::C
     // It draws its own text, as far as it is scrolled: there are no children to put on a layer.
     if (elem->controlKind() == dom::ControlKind::Textarea) return false;
     auto scrolls = [](const std::string& ov) { return ov == "auto" || ov == "scroll"; };
-    const bool scrollY = scrolls(getOverflowY(style)) && dom::maxScrollTopOf(elem) > 0.0f;
-    const bool scrollX = scrolls(getOverflowX(style)) && dom::maxScrollLeftOf(elem) > 0.0f;
+    const bool scrollY = scrolls(getOverflowY(style)) && dom::scrollRangeOf(elem, false).any();
+    const bool scrollX = scrolls(getOverflowX(style)) && dom::scrollRangeOf(elem, true).any();
     if (!scrollX && !scrollY) return false;
     const ScrollLayerVeto veto = scrollLayerVeto(elem, style, bw, bh);
     if (veto != ScrollLayerVeto::None) {

@@ -90,11 +90,11 @@ std::string buildInspectString(bro::dom::Element* el, bool verbose) {
     out << "    absolute: (" << fmtF(ax) << ", " << fmtF(ay) << ")\n";
 
     float scrollTop = el->scrollTopValue();
-    float natH = box.naturalHeight;
+    float natH = box.naturalHeight + box.naturalTop;
     float scrollLeft = el->scrollLeftValue();
-    float natW = box.naturalWidth;
-    const bool overflowsY = scrollTop > 0 || natH > box.contentRect.height + 0.5f;
-    const bool overflowsX = scrollLeft > 0 || natW > box.contentRect.width + 0.5f;
+    float natW = box.naturalWidth + box.naturalLeft;
+    const bool overflowsY = scrollTop != 0 || natH > box.contentRect.height + 0.5f;
+    const bool overflowsX = scrollLeft != 0 || natW > box.contentRect.width + 0.5f;
     if (overflowsY || overflowsX) out << "  Scroll:\n";
     if (overflowsY) {
         out << "    scrollTop:    " << fmtF(scrollTop) << "\n";
