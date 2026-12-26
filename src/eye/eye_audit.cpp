@@ -566,6 +566,39 @@ void sampleRenderedContrast(const uint8_t* pixels, int frameW, int frameH,
 
 }  // namespace
 
+std::string sceneCover(engine::Engine& engine) {
+    constexpr int kSide = 5;  // points across and down
+    const float scrollY = engine.viewportScrollY();
+    for (const dom::Element* scene : engine.sceneElements()) {
+        const dom::AbsoluteRect box = dom::absoluteBorderBox(scene);
+        const EyeRect seen = intersectRect({box.x, box.y - scrollY, box.width, box.height},
+                                           {0, 0, double(engine.contentWidth()), double(engine.contentHeight())});
+        if (seen.w < 2.0 || seen.h < 2.0) continue;
+        std::vector<std::pair<const dom::Element*, int>> over;
+        int covered = 0;
+        for (int i = 0; i < kSide * kSide; ++i) {
+            const float x = static_cast<float>(seen.x + seen.w * (i % kSide + 0.5) / kSide);
+            const float y = static_cast<float>(seen.y + seen.h * (i / kSide + 0.5) / kSide);
+            const dom::Element* hit = engine.hitTest(x, y + scrollY);
+            if (!hit || hit == scene || isAncestor(hit, scene)) continue;
+            // The outermost box that hides it: the screen, not a word on it.
+            const dom::Element* by = nullptr;
+            for (const dom::Element* cur = hit; cur && !isAncestor(cur, scene); cur = cur->parentElement())
+                if (paintsOver(cur, cur->parentElement())) by = cur;
+            if (!by || !paintsOver(hit, by->parentElement())) continue;
+            ++covered;
+            const auto at = std::find_if(over.begin(), over.end(), [by](const auto& o) { return o.first == by; });
+            if (at == over.end()) over.emplace_back(by, 1);
+            else ++at->second;
+        }
+        if (covered * 5 < kSide * kSide * 4) continue;
+        return buildSelector(std::max_element(over.begin(), over.end(), [](const auto& a, const auto& b) {
+                                 return a.second < b.second;
+                             })->first);
+    }
+    return {};
+}
+
 EyeAuditResult auditDocument(engine::Engine& engine, const EyeAuditOptions& opts) {
     EyeAuditResult result;
     engine.flush();

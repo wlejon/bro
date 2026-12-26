@@ -713,6 +713,8 @@ public:
     const GizmoManager& gizmo() const;
     scene::CullStats sceneCullStats() const;
     std::vector<scene::SceneGraph*> activeSceneGraphs() const;
+    /// The elements the page's 3D scenes are shown by.
+    std::vector<dom::Element*> sceneElements() const;
 
     MenuBar& menuBar();
     const MenuBar& menuBar() const;
