@@ -3,10 +3,9 @@
 // Element scrolling as an engine operation rather than as binding code.
 //
 // `el.scrollTop = v` is not a field write. It clamps to the scrollable range,
-// it has to survive the fact that layout is ASYNC (the classic
-// `el.scrollTop = el.scrollHeight` runs in the same turn as the append it is
-// following, when neither number is known yet), it dirties the document so the
-// new offset is painted, and it fires a trusted `scroll` event.
+// it dirties the document so the new offset is painted, and it fires a trusted
+// `scroll` event. The range is the last layout's: who scrolls to content made
+// in the same turn lays out first (the host's setters do).
 //
 // They live here, in the DOM layer, because they are properties of scrolling
 // and not of who asked for it: scrollIntoView, a compiled program calling
@@ -49,10 +48,8 @@ float clampedScrollLeftOf(const Element* el);
 bool elementClipsOverflow(const Element* el);
 bool elementClipsOverflowX(const Element* el);
 
-/// `el.scrollTop = v`, with the whole operation: clamp, the deferred
-/// scroll-to-bottom intent when the request asks for the end while a layout is
-/// still pending, the document dirty mark, and the `scroll` event when the
-/// offset actually moved.
+/// `el.scrollTop = v`, with the whole operation: clamp, the document dirty
+/// mark, and the `scroll` event when the offset actually moved.
 void setElementScrollTop(Element* el, double v);
 
 /// `el.scrollLeft = v`: clamp, mark document dirty, and fire `scroll` event if moved.

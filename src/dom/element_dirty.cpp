@@ -15,14 +15,6 @@
 
 namespace bro::dom {
 
-void Element::setScrollToBottom(bool v) {
-    scrollToBottom_ = v;
-    if (document_) {
-        if (v) document_->addScrollToBottomElement(this);
-        else   document_->removeScrollToBottomElement(this);
-    }
-}
-
 namespace {
 std::atomic<uint64_t> g_paintEpoch{1};
 

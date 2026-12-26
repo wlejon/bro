@@ -585,7 +585,10 @@ void decorateElementGeometry(ObjectBuilder& b) {
                        laidOutBox(st->el);
                        scrollElementTo(st->el, st->el->scrollLeftValue(), v, true);
                    } else {
-                       if (st->el->textareaControl()) laidOutBox(st->el);
+                       // Lay out first, as for scrollLeft below. The start is
+                       // the start whatever the layout: a list that goes back
+                       // to it on every change of view costs none.
+                       if (v > 0.0 || st->el->textareaControl()) laidOutBox(st->el);
                        dom::setElementScrollTop(st->el, v);
                    }
                    return ev::undefined();

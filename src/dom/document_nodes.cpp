@@ -261,10 +261,6 @@ void Document::adoptOne(Node* node, Document* src) {
                 src->noteVideoElement(elem, false);
                 noteVideoElement(elem, true);
             }
-            if (src->scrollToBottomElements_.count(elem)) {
-                src->removeScrollToBottomElement(elem);
-                addScrollToBottomElement(elem);
-            }
             if (elem->tagName() == "STYLE" || elem->tagName() == "LINK") {
                 src->forgetSheetOwner(elem);
                 elem->setStyleSheetAdded(false);
@@ -406,7 +402,6 @@ void Document::freeNode(Node* node) {
         forgetScrollControls(*this, elem);
         // And the top layer, which the paint and hit-test paths walk.
         if (!topLayer_.empty()) removeFromTopLayer(elem);
-        removeScrollToBottomElement(elem);
         forgetScrolled(elem);
         forgetScrollContainer(elem);
         noteVideoElement(elem, false);

@@ -616,11 +616,6 @@ public:
     void forgetSheetOwner(const Element* owner);
     void forgetShadowScope(const ShadowRoot* sr, bool keepAdopted = false);
 
-    // Scroll-to-bottom tracking — elements register here instead of walking DOM
-    void addScrollToBottomElement(Element* el) { scrollToBottomElements_.insert(el); }
-    void removeScrollToBottomElement(Element* el) { scrollToBottomElements_.erase(el); }
-    const std::unordered_set<Element*>& scrollToBottomElements() const { return scrollToBottomElements_; }
-
     // Base path for resolving relative URLs
     void setBasePath(const std::string& path) { basePath_ = path; }
     // The file parse()'s page is, so that what is in a <style> of it can be
@@ -1042,9 +1037,6 @@ private:
     // display:none (on a page with @starting-style rules): the elements there
     // have no before-change style, so they transition from their starting one.
     int enteringRendering_ = 0;
-
-    // Elements that need scroll-to-bottom after next layout
-    std::unordered_set<Element*> scrollToBottomElements_;
 
     // Selection + live ranges (registered via Range::setDocument()).
     std::unique_ptr<Selection> selection_;

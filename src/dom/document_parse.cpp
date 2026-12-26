@@ -79,7 +79,6 @@ void Document::parse(const std::string& html, const std::vector<AuthorSheet>& au
     scrolled_.clear();
     scrollContainers_.clear();
     videoElements_.clear();
-    scrollToBottomElements_.clear();
     detachCandidates_.clear();
     pendingFrees_.clear();
     pendingSet_.clear();
