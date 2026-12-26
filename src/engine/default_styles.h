@@ -452,9 +452,10 @@ dialog:modal::backdrop {
 
 /* ---------- Links ---------- */
 
-a {
+a:any-link, area:any-link {
     color: #00e;
     text-decoration: underline;
+    cursor: pointer;
 }
 
 /* ---------- Horizontal rule ---------- */

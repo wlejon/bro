@@ -82,6 +82,7 @@ Value jsEyeStyle(Value, std::span<const Value> a) {
         return ev::throwError("bro.eye.style: bro has no CSS property '" + property + "'" +
                               (near.empty() ? "" : "; is it '" + near + "'?"));
     }
+    if (property == "all") return ev::throwError("bro.eye.style: 'all' is every property; ask of one");
     if (!custom && htmlayout::css::isShorthandProperty(property)) {
         const auto longhands = htmlayout::css::expandShorthand(property, "unset");
         if (longhands.size() != 1) {

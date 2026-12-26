@@ -20,6 +20,7 @@ namespace {
 // (expandShorthand also answers for older names and logical ones, each of
 // which is a declaration of its own here.)
 constexpr std::string_view kShorthands[] = {
+    "all",
     "margin", "padding", "inset", "border", "border-top", "border-right", "border-bottom", "border-left",
     "border-width", "border-style", "border-color", "border-radius", "border-image", "outline", "background", "mask",
     "font", "list-style", "text-decoration", "text-emphasis", "overflow", "gap", "flex", "flex-flow", "columns",
