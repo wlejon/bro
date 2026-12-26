@@ -3,6 +3,7 @@
 // inheritance, spans/optionals, exceptions, raw escape hatches, and realms.
 #include "embed/embed.h"
 #include "embed/embed_bind.h"
+#include "embed/embed_unread_options.h"
 #include "eval/eval.h"
 
 #include <cstdint>
@@ -87,6 +88,34 @@ struct Widget : BaseItem {
     }
 
     void failJs() const { ev::throwTypeError("custom js type error"); }
+
+    Value allocNoexcept(Value opt) const noexcept {
+        ev::Persistent keep(opt);
+        bool triggerGc = false;
+        if (ev::isObject(keep.get())) {
+            (void)ev::getProperty(keep.get(), "usedOpt");
+            triggerGc = ev::toBool(ev::getProperty(keep.get(), "triggerGc"));
+        }
+        if (triggerGc) {
+            ev::collectYoungGarbage();
+            ev::collectGarbage();
+        }
+        std::string s = name + ":" + std::to_string(count);
+        return ev::fromUtf8(s);
+    }
+
+    std::optional<Value> optNoexcept(Value opt) const noexcept {
+        ev::Persistent keep(opt);
+        if (ev::isObject(keep.get())) (void)ev::getProperty(keep.get(), "usedOpt");
+        return ev::fromUtf8("opt:" + std::to_string(count));
+    }
+
+    std::string checkConstValueRef(const Value& obj, double bias) const {
+        ev::Persistent keep(obj);
+        if (!ev::isObject(keep.get())) return "not-obj";
+        const std::string tag = ev::toUtf8(ev::getProperty(keep.get(), "tag"));
+        return tag + ":" + std::to_string(static_cast<int>(bias));
+    }
 };
 
 ev::HostClass g_tagClass;
@@ -159,6 +188,9 @@ void installBindings() {
         .method<&Widget::borrowTag>("borrowTag")
         .requiredMethod<&Widget::requiredAdd>("requiredAdd")
         .method<&Widget::failJs>("failJs")
+        .method<&Widget::allocNoexcept>("allocNoexcept")
+        .method<&Widget::optNoexcept>("optNoexcept")
+        .method<&Widget::checkConstValueRef>("checkConstValueRef")
         .rawMethod("poly", 1, [](Value self, std::span<const Value> args) -> Value {
             auto* w = static_cast<Widget*>(g_widgetClass.unwrap(self));
             if (!w) ev::throwTypeError("Expected BindWidget");
@@ -379,6 +411,105 @@ int main() {
         )JS");
     }
     ev::destroyRealm(realmB);
+
+    // 6. Moving-GC safety: noexcept Value-taking/returning methods are NOT
+    // tagged NoCollect (stack maps remain active even with unread-option
+    // watch callbacks and JS heap allocations), while pure scalar noexcept
+    // leaves still get NoCollect; and ArgStorage<span<const Elem>> roots its
+    // TypedArray and rejects buffers detached during later argument coercion.
+    {
+        bronze::abi::HostFastDesc scalarDesc{};
+        CHECK(ev::lookupHostFastDesc("host:BindBaseItem.getBaseId#method", scalarDesc));
+        CHECK(scalarDesc.isNoexceptLeaf == true);
+
+        bronze::abi::HostFastDesc valueDesc{};
+        CHECK(ev::lookupHostFastDesc("host:BindWidget.allocNoexcept#method", valueDesc));
+        CHECK(valueDesc.isNoexceptLeaf == false);
+
+        bronze::abi::HostFastDesc optDesc{};
+        CHECK(ev::lookupHostFastDesc("host:BindWidget.optNoexcept#method", optDesc));
+        CHECK(optDesc.isNoexceptLeaf == false);
+
+        bronze::abi::HostFastDesc constRefDesc{};
+        CHECK(!ev::lookupHostFastDesc("host:BindWidget.checkConstValueRef#method", constRefDesc));
+
+        int watchHits = 0;
+        ev::setUnreadOptionHandler([&watchHits](const ev::UnreadOptions&) {
+            ++watchHits;
+            // Force young + full moving GCs while watchBound holds Value / optional<Value> returns.
+            (void)ev::fromUtf8("unread_option_handler_alloc");
+            ev::collectYoungGarbage();
+            ev::collectGarbage();
+        });
+        runJsExpectTrue("gc_noexcept_value_and_span_detach", R"JS(
+            (() => {
+                const w = new BindWidget(7, 1.0);
+
+                // Warm named helper into Tier-2 JIT while holding a fresh young object
+                // across noexcept Value-returning fast calls that trigger minor + full GCs.
+                function tier2NoexceptCall(widget, i) {
+                    const live = { tag: 'k' + i, arr: [i, i + 1] };
+                    const opts = i < 6 ? { usedOpt: 1, ['u' + i]: i, triggerGc: true }
+                                       : { usedOpt: 1, triggerGc: (i % 64) === 0 };
+                    const s = widget.allocNoexcept(opts);
+                    if (s !== 'w:7') throw new Error('bad allocNoexcept at ' + i + ': ' + s);
+                    if (live.tag !== 'k' + i || live.arr[0] !== i || live.arr[1] !== i + 1) {
+                        throw new Error('live young object corrupted at ' + i);
+                    }
+                    return s;
+                }
+                for (let i = 0; i < 2500; i++) {
+                    tier2NoexceptCall(w, i);
+                }
+
+                // Exercise std::optional<Value> return rooting through watchBound on Tier-2 fast path:
+                // pass undefined during warmup so watched stays 0 until Tier-2 FastMethodThunkBuilder runs.
+                function tier2OptCall(widget, i) {
+                    const opts = i < 2000 ? undefined : (i < 2006 ? { usedOpt: 1, ['o' + i]: i } : { usedOpt: 1 });
+                    const s = widget.optNoexcept(opts);
+                    if (s !== 'opt:7') throw new Error('bad optNoexcept at ' + i + ': ' + s);
+                }
+                for (let i = 0; i < 2500; i++) {
+                    tier2OptCall(w, i);
+                }
+
+                // const Value& parameter must stay rooted across later arg valueOf() GC churn.
+                const churnBias = {
+                    valueOf() {
+                        const tmp = [];
+                        for (let i = 0; i < 200; i++) tmp.push({ a: i, b: 'str' + i });
+                        return 10.0;
+                    }
+                };
+                for (let i = 0; i < 20; i++) {
+                    const freshObj = { tag: 'ref' + i };
+                    const got = w.checkConstValueRef(freshObj, churnBias);
+                    if (got !== 'ref' + i + ':10') throw new Error('checkConstValueRef failed: ' + got);
+                }
+
+                // GC churn during arg 1 coercion must not corrupt arg 0 span.
+                const fa = new Float32Array([1.5, 2.5, 3.0]);
+                if (w.sumSpan(fa, churnBias) !== 17.0) throw new Error('sumSpan churn failed');
+
+                // Detaching arg 0's ArrayBuffer during arg 1 coercion must throw TypeError.
+                let detachThrew = false;
+                const detachBias = {
+                    valueOf() {
+                        fa.buffer.transfer();
+                        return 1.0;
+                    }
+                };
+                try {
+                    w.sumSpan(fa, detachBias);
+                } catch (e) {
+                    detachThrew = (e instanceof TypeError) && /detached/i.test(e.message);
+                }
+                return detachThrew;
+            })()
+        )JS");
+        ev::setUnreadOptionHandler(nullptr);
+        CHECK(watchHits >= 10);
+    }
 
     std::printf("bro_bind_test: OK\n");
     return 0;
