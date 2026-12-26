@@ -152,6 +152,34 @@ bool hasNonConstantHorizEdges(const dom::Element* el, bool checkMargin) {
     return false;
 }
 
+bool inFontUnits(const dom::Element* el, const char* prop) {
+    const std::string v = compStyle(el, prop);
+    size_t at = v.size();
+    while (at > 0 && std::isalpha(static_cast<unsigned char>(v[at - 1]))) --at;
+    return at > 0 && isFontUnit(v.substr(at));
+}
+
+// Horizontal padding and border by font scale: padding in em, rem and the like goes with it.
+// (The box has them at 1.)
+Lin insetOf(const dom::Element* el) {
+    const auto& b = el->layoutBox();
+    Lin in = constLin(b.border.left + b.border.right);
+    const auto add = [&](const char* prop, double px) { in = in + (inFontUnits(el, prop) ? Lin{0.0, 0.0, px} : constLin(px)); };
+    add("padding-left", b.padding.left);
+    add("padding-right", b.padding.right);
+    return in;
+}
+
+// What the only-by-font-scale bounds of a box say of a child that fills its content box.
+std::vector<Lin> floorsInside(const std::vector<Lin>& floors, const dom::Element* parent, const dom::Element* child) {
+    const std::string w = compStyle(child, "width"), pos = compStyle(child, "position");
+    if ((!w.empty() && w != "auto") || pos == "absolute" || pos == "fixed") return {};
+    const Lin off = insetOf(parent) + constLin(parsePx(compStyle(child, "margin-left"), 0.0) + parsePx(compStyle(child, "margin-right"), 0.0));
+    std::vector<Lin> in;
+    for (const Lin& f : floors) in.push_back(f - off);
+    return in;
+}
+
 bool isAbsContainingBlock(const dom::Element* el) {
     if (!el) return false;
     const std::string pos = compStyle(el, "position");
@@ -178,9 +206,9 @@ bool parseStrictSignedPx(const std::string& raw, double& out) {
     return false;
 }
 
-bool viewportOffset(dom::Element* root, double& offset);
+bool viewportOffset(dom::Element* root, const LayoutProveConfig& cfg, double& offset);
 
-bool parentMatchesViewportExactly(const dom::Element* parent) {
+bool parentMatchesViewportExactly(const dom::Element* parent, const LayoutProveConfig& cfg) {
     if (!parent) return false;
     std::string tag = parent->tagName();
     for (char& c : tag) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -188,7 +216,7 @@ bool parentMatchesViewportExactly(const dom::Element* parent) {
     const auto& plb = parent->layoutBox();
     if (plb.padding.left + plb.padding.right + plb.border.left + plb.border.right > 0.5) return false;
     double off = 0.0;
-    if (!viewportOffset(const_cast<dom::Element*>(parent), off)) return false;
+    if (!viewportOffset(const_cast<dom::Element*>(parent), cfg, off)) return false;
     return std::abs(off) <= 0.5;
 }
 
@@ -197,13 +225,14 @@ bool parentMatchesViewportExactly(const dom::Element* parent) {
 // inset-positioned (position: absolute/fixed; left + right) frames whose containing block is verified.
 bool childWidthRange(const dom::Element* parent, const dom::Element* el,
                      double parentMin, double parentMax, double innerMin, double innerMax,
-                     double& lo, double& hi) {
+                     const LayoutProveConfig& cfg, double& lo, double& hi) {
     const auto& b = el->layoutBox();
     double mL = 0.0, mR = 0.0;
     if (!parseStrictSignedPx(compStyle(el, "margin-left"), mL)) return false;
     if (!parseStrictSignedPx(compStyle(el, "margin-right"), mR)) return false;
     const double m = mL + mR;
     const double pb = b.padding.left + b.padding.right + b.border.left + b.border.right;
+    const Lin pbLin = insetOf(el);
     const bool borderBox = compStyle(el, "box-sizing") == "border-box";
     const std::string minW = compStyle(el, "min-width");
     if (!minW.empty() && minW != "auto" && minW != "0" && minW != "0px") return false;
@@ -214,11 +243,11 @@ bool childWidthRange(const dom::Element* parent, const dom::Element* el,
     const std::string fl = compStyle(el, "float");
     if ((pos == "absolute" || pos == "fixed") && (fl.empty() || fl == "none")) {
         if (pos == "fixed") {
-            if (!parentMatchesViewportExactly(parent)) return false;
+            if (!parentMatchesViewportExactly(parent, cfg)) return false;
         } else {
             const bool parentIsCb = isAbsContainingBlock(parent);
             if (!parentIsCb) {
-                if (!parentMatchesViewportExactly(parent)) return false;
+                if (!parentMatchesViewportExactly(parent, cfg)) return false;
                 if (auto* pNode = parent->parentNode(); pNode && pNode->nodeType() == dom::NodeType::Element) {
                     if (isAbsContainingBlock(static_cast<const dom::Element*>(pNode))) return false;
                 }
@@ -253,12 +282,13 @@ bool childWidthRange(const dom::Element* parent, const dom::Element* el,
     if (end == w.c_str()) return false;
     const std::string unit(end);
     if (unit == "px") {
-        lo = hi = borderBox ? v : v + pb;
+        lo = borderBox ? v : v + pbLin.at(0.0, cfg.fontScaleMin);
+        hi = borderBox ? v : v + pbLin.at(0.0, cfg.fontScaleMax);
         return true;
     }
     if (unit == "%") {
-        lo = innerMin * v / 100.0 + (borderBox ? 0.0 : pb);
-        hi = innerMax * v / 100.0 + (borderBox ? 0.0 : pb);
+        lo = innerMin * v / 100.0 + (borderBox ? 0.0 : pbLin.at(0.0, cfg.fontScaleMin));
+        hi = innerMax * v / 100.0 + (borderBox ? 0.0 : pbLin.at(0.0, cfg.fontScaleMax));
         return true;
     }
     return false;
@@ -297,28 +327,27 @@ void walkNestedContainers(dom::Element* el, double wMin, double wMax, const std:
         }
         return;
     }
-    const auto& lb = el->layoutBox();
-    const double inset = lb.padding.left + lb.padding.right + lb.border.left + lb.border.right;
-    const double innerMin = std::max(0.0, wMin - inset);
-    const double innerMax = std::max(innerMin, wMax - inset);
+    const Lin inset = insetOf(el);
+    const double innerMin = std::max(0.0, wMin - inset.at(0.0, cfg.fontScaleMax));
+    const double innerMax = std::max(innerMin, wMax - inset.at(0.0, cfg.fontScaleMin));
     for (dom::Node* ch : el->childNodes()) {
         if (ch->nodeType() != dom::NodeType::Element) continue;
         auto* cel = static_cast<dom::Element*>(ch);
         if (compStyle(cel, "display") == "none") continue;
         if (!isFlexOrGrid(cel) && !containsFlexOrGrid(cel)) continue;
         double lo = 0.0, hi = 0.0;
-        if (!childWidthRange(el, cel, wMin, wMax, innerMin, innerMax, lo, hi)) {
+        if (!childWidthRange(el, cel, wMin, wMax, innerMin, innerMax, cfg, lo, hi)) {
             rep.unsupported.push_back({buildVerifySelector(cel), "container",
                                        "a nested flex/grid container whose width does not follow its parent's in a way the prover models"});
             continue;
         }
-        walkNestedContainers(cel, lo, hi, {}, cfg, depth, rep);
+        walkNestedContainers(cel, lo, hi, floorsInside(floors, el, cel), cfg, depth, rep);
     }
 }
 
 // How much narrower the container's border box is than the viewport, when its width follows
 // the viewport's: every box from it up to the root is an in-flow block with width auto.
-bool viewportOffset(dom::Element* root, double& offset) {
+bool viewportOffset(dom::Element* root, const LayoutProveConfig& cfg, double& offset) {
     auto* eng = hostEngine();
     if (!eng) return false;
     for (dom::Node* n = root; n && n->nodeType() == dom::NodeType::Element; n = n->parentNode()) {
@@ -332,6 +361,10 @@ bool viewportOffset(dom::Element* root, double& offset) {
         const std::string mn = compStyle(e, "min-width");
         if (!mn.empty() && mn != "auto" && mn != "0" && mn != "0px") return false;
         if (hasNonConstantHorizEdges(e, true)) return false;
+        if (cfg.fontScaleMin != 1.0 || cfg.fontScaleMax != 1.0) {
+            if (n != root && (inFontUnits(e, "padding-left") || inFontUnits(e, "padding-right"))) return false;
+            if (inFontUnits(e, "margin-left") || inFontUnits(e, "margin-right")) return false;
+        }
         const std::string tag = e->tagName();
         if (tag == "html" || tag == "HTML") break;
     }
@@ -508,7 +541,7 @@ bool parseGridTracks(const std::string& raw, ContainerModel& cm, std::string& wh
     return true;
 }
 
-void measureElementWordBounds(dom::Element* el, const LayoutProveConfig& cfg, FlexItemModel& it) {
+void measureElementWordBounds(dom::Element* el, const LayoutProveConfig& cfg, FlexItemModel& it, std::string& why) {
     if (!el || !hasDirectText(el)) return;
     const std::string ow = compStyle(el, "overflow-wrap");
     const std::string wb = compStyle(el, "word-break");
@@ -531,20 +564,28 @@ void measureElementWordBounds(dom::Element* el, const LayoutProveConfig& cfg, Fl
     const std::string ws = compStyle(el, "white-space");
     const bool nowrap = (ws == "nowrap" || ws == "pre");
 
+    const Lin letters = spacingOf(el, "letter-spacing", why), gaps = spacingOf(el, "word-spacing", why);
+    if (!why.empty()) return;
     auto measureAt = [&](double fScale) -> double {
         render::FontRef fr;
         fr.family = fam;
         fr.size = static_cast<float>(baseSize * fScale);
         fr.weight = weight;
         fr.italic = italic;
-        if (nowrap) {
-            return static_cast<double>(r->measureText(text, fr).width);
-        }
+        const auto width = [&](const std::string& s) {
+            double chars = 0.0, spaces = 0.0;
+            for (char c : s) {
+                if ((static_cast<unsigned char>(c) & 0xC0) != 0x80) ++chars;
+                if (c == ' ') ++spaces;
+            }
+            return static_cast<double>(r->measureText(s, fr).width) + chars * letters.at(0.0, fScale) + spaces * gaps.at(0.0, fScale);
+        };
+        if (nowrap) return width(text);
         double maxWord = 0.0;
         std::istringstream iss(text);
         std::string word;
         while (iss >> word) {
-            maxWord = std::max(maxWord, static_cast<double>(r->measureText(word, fr).width));
+            maxWord = std::max(maxWord, width(word));
         }
         return maxWord;
     };
@@ -552,9 +593,11 @@ void measureElementWordBounds(dom::Element* el, const LayoutProveConfig& cfg, Fl
     const double wMin = measureAt(cfg.fontScaleMin);
     const double wMax = (std::abs(cfg.fontScaleMax - cfg.fontScaleMin) < 1e-6) ? wMin : measureAt(cfg.fontScaleMax);
     if (wMin > 0.5 || wMax > 0.5) {
+        // (Between the two the widest word is no wider than the line through them.)
+        const double dF = cfg.fontScaleMax - cfg.fontScaleMin;
+        const double slope = dF > 1e-9 ? (wMax - wMin) / dF : 0.0;
         it.hasWordMetrics = true;
-        it.wordWAtFMin = wMin;
-        it.wordWAtFMax = wMax;
+        it.word = Lin{wMin - slope * cfg.fontScaleMin, 0.0, slope};
     }
 }
 
@@ -573,22 +616,21 @@ void proveNestedContainers(const ContainerModel& cm, const LayoutProveConfig& cf
             continue;
         }
         // The item lays its children out as a block in its content box.
-        const auto& lb = it.el->layoutBox();
-        const double inset = lb.padding.left + lb.padding.right + lb.border.left + lb.border.right;
-        const double innerMin = std::max(0.0, it.derivedWMin - inset);
-        const double innerMax = std::max(innerMin, it.derivedWMax - inset);
+        const Lin inset = insetOf(it.el);
+        const double innerMin = std::max(0.0, it.derivedWMin - inset.at(0.0, cfg.fontScaleMax));
+        const double innerMax = std::max(innerMin, it.derivedWMax - inset.at(0.0, cfg.fontScaleMin));
         for (dom::Node* ch : it.el->childNodes()) {
             if (ch->nodeType() != dom::NodeType::Element) continue;
             auto* cel = static_cast<dom::Element*>(ch);
             if (compStyle(cel, "display") == "none") continue;
             if (!isFlexOrGrid(cel) && !containsFlexOrGrid(cel)) continue;
             double lo = 0.0, hi = 0.0;
-            if (!childWidthRange(it.el, cel, it.derivedWMin, it.derivedWMax, innerMin, innerMax, lo, hi)) {
+            if (!childWidthRange(it.el, cel, it.derivedWMin, it.derivedWMax, innerMin, innerMax, cfg, lo, hi)) {
                 rep.unsupported.push_back({buildVerifySelector(cel), "container",
                                            "a nested flex/grid container whose width does not follow its parent's in a way the prover models"});
                 continue;
             }
-            walkNestedContainers(cel, lo, hi, {}, cfg, depth + 1, rep);
+            walkNestedContainers(cel, lo, hi, floorsInside(it.derivedFloors, it.el, cel), cfg, depth + 1, rep);
         }
     }
 }
@@ -616,7 +658,7 @@ LayoutProveReport runProveLayoutFull(dom::Element* root, const LayoutProveConfig
         rep.proven = false;
     };
     double offset = 0.0;
-    const bool follows = viewportOffset(root, offset);
+    const bool follows = viewportOffset(root, cfg, offset);
     std::vector<double> bps;
     for (double b : cfg.extraBreakpoints) {
         if (b > cfg.widthMin + 0.01 && b < cfg.widthMax - 0.01) bps.push_back(b);

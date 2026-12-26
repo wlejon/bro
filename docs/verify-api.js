@@ -291,10 +291,11 @@ bro.verify.app = function(opts) {};
  * width W in `widthRange` and font scale F in `fontScaleRange`.
  *
  * Each item's sizes are linear in (W, F), and they come from computed style
- * and from htmlayout's min-/max-content widths. F scales text: an item whose
- * content is text has its min-/max-content times F, and em and rem lengths grow
- * with it, while px sizes, padding,
- * borders and margins stay as they are.
+ * and from htmlayout's min-/max-content widths. F scales every font: text and
+ * lengths in em and rem grow with it, while px sizes, padding, borders and
+ * margins stay as they are. Content widths are measured with the fonts at
+ * three scales, so an item may hold icons, nested boxes and letter-spacing
+ * beside its text; the measurements show the width linear over the range.
  * CSS sizing over those sizes is evaluated exactly:
  * - flex lines resolved per CSS Flexbox 9.7, with the automatic minimum
  *   (`min-width: auto` is the item's min-content);
@@ -303,6 +304,7 @@ bro.verify.app = function(opts) {};
  *   than their items' minimum contributions.
  * Sizes may be px, em, rem, %, linear `calc(...)` (sums/differences/scalar products and
  * nested `calc(...)`/`(...)` over px, em, rem and %), auto, min-content or max-content;
+ * the container's gaps may be too, and its padding but for %;
  * item horizontal padding and margins may be px, em, rem, %, or linear `calc(...)` (on
  * grid items, percentages resolve against fixed px column tracks; percentage
  * widths/margins/paddings inside `fr` grid tracks are reported UNSUPPORTED).
@@ -328,13 +330,14 @@ bro.verify.app = function(opts) {};
  *   `unsupported` with a reason. Examples:
  *   - non-linear `calc()` (division by non-constant, `min()`/`max()`/`clamp()`),
  *     viewport units (`vw`, `vh`),
- *   - a container whose own gaps or padding are in em or rem while F varies;
- *   - percentage container padding or percentage gaps, and percentage item
+ *   - percentage container padding, and percentage item
  *     sizes/margins/paddings inside `fr` grid tracks;
- *   - explicit grid placement, and auto-fill / auto-fit tracks;
+ *   - explicit grid placement, and auto-fill / auto-fit of several tracks;
  *   - vertical writing modes;
- *   - anonymous text items;
- *   - an item mixing text with other boxes while F varies;
+ *   - while F varies: an item whose widest word or line is another as the font
+ *     grows, or which holds a text field, a table, a box with a `max-width` or
+ *     an `aspect-ratio`; lengths in ch, ex and the like; auto-fill / auto-fit
+ *     beside gaps or padding in em or rem;
  *   - container queries, and aspect-ratio / orientation media queries;
  *   - more than 64 items, and nesting deeper than 8;
  *   - a container whose current layout the model does not reproduce (it is

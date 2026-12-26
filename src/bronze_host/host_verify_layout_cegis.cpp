@@ -52,15 +52,15 @@ ContainerModel applyParamsToModel(const ContainerModel& base, const std::vector<
     for (const auto& p : ps) {
         switch (p.kind) {
             case ParamKind::ColGap:
-                cm.colGap = p.val;
+                cm.colGap = constLin(p.val);
                 break;
             case ParamKind::PadLeft:
-                cm.inset += (p.val - cm.padL);
-                cm.padL = p.val;
+                cm.inset = cm.inset - cm.padL + constLin(p.val);
+                cm.padL = constLin(p.val);
                 break;
             case ParamKind::PadRight:
-                cm.inset += (p.val - cm.padR);
-                cm.padR = p.val;
+                cm.inset = cm.inset - cm.padR + constLin(p.val);
+                cm.padR = constLin(p.val);
                 break;
             case ParamKind::GridTrack:
                 if (p.index >= 0 && p.index < static_cast<int>(cm.colTracks.size())) {
@@ -111,7 +111,7 @@ double evalWitnessLoss(const ContainerModel& cm,
         if (cm.display == "grid" && !cm.colTracks.empty()) {
             const int C = static_cast<int>(cm.colTracks.size());
             const auto tracks = gridTracksAt(cm, W, F);
-            double totalTrack = (C > 1) ? cm.colGap * (C - 1) : 0.0;
+            double totalTrack = (C > 1) ? cm.colGap.at(W, F) * (C - 1) : 0.0;
             for (double t : tracks) totalTrack += t;
             const double over = totalTrack - avail + margin;
             if (over > 0.0) loss += over * over;
@@ -150,7 +150,7 @@ double evalWitnessLoss(const ContainerModel& cm,
             std::vector<int> lineOf;
             const auto widths = layoutWidthsAt(cm, W, F, &lines, &lineOf);
             if (!cm.flexWrap) {
-                double sum = (N > 1) ? cm.colGap * (N - 1) : 0.0;
+                double sum = (N > 1) ? cm.colGap.at(W, F) * (N - 1) : 0.0;
                 for (int i = 0; i < N; ++i) {
                     sum += widths[i] + cm.items[i].mLeftLin.at(W, F) + cm.items[i].mRightLin.at(W, F);
                 }
@@ -205,15 +205,14 @@ bool repairContainerCegis(dom::Element* container,
 
     // Parameterize editable continuous CSS properties
     std::vector<LayoutParam> ps;
-    if (base.colGap > 0.0) {
-        ps.push_back({ParamKind::ColGap, -1, false, base.colGap, base.colGap, 0.0, base.colGap, std::max(8.0, base.colGap)});
-    }
-    if (base.padL > 0.0) {
-        ps.push_back({ParamKind::PadLeft, -1, false, base.padL, base.padL, 0.0, base.padL, std::max(8.0, base.padL)});
-    }
-    if (base.padR > 0.0) {
-        ps.push_back({ParamKind::PadRight, -1, false, base.padR, base.padR, 0.0, base.padR, std::max(8.0, base.padR)});
-    }
+    // (An edit sets a length in px: what it is where there is the least room.)
+    const auto length = [&](ParamKind kind, const Lin& of) {
+        const double px = of.at(cfg.widthMin, cfg.fontScaleMax);
+        if (px > 0.0) ps.push_back({kind, -1, false, px, px, 0.0, px, std::max(8.0, px)});
+    };
+    length(ParamKind::ColGap, base.colGap);
+    length(ParamKind::PadLeft, base.padL);
+    length(ParamKind::PadRight, base.padR);
 
     const int N = static_cast<int>(base.items.size());
     if (base.display == "grid" && !base.colTracks.empty() && !base.autoRepeatGrid) {

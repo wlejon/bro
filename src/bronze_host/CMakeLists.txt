@@ -345,6 +345,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_verify_layout.cpp
     host_verify_layout_cegis.cpp
     host_verify_layout_tree.cpp
+    host_verify_layout_content.cpp
     host_verify_layout_model.cpp
     host_verify_layout_checks.cpp
     host_verify_input.cpp
