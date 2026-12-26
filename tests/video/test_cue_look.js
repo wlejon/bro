@@ -1,5 +1,7 @@
+// @realtime
 // A cue's outline, its lines of one length, the slide of a region that
-// scrolls, and cues that make room for the controls.
+// scrolls (seen on its way, while the film plays), and cues that make room
+// for the controls.
 
 const os = require('os');
 const path = require('path');

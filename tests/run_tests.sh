@@ -588,24 +588,36 @@ run_one_test() {
 
     local EXTRA_TEST_ARGS=( "--grant" "$GRANTS" )
 
-    # The model groups load weights and, the first run after a brotensor
-    # change, compile their GPU kernels cold (minutes, not a hang): their own
+    # The tensor and model groups wait on the GPU at every step, load weights
+    # and, the first run after a brotensor change, compile their GPU kernels
+    # cold (minutes on a slow machine, not a hang): their own
     # cap, BRO_ML_TEST_TIMEOUT (default 900 s), never below TEST_TIMEOUT.
     local RUN_TIMEOUT="$TEST_TIMEOUT"
     case "$REL" in
-        lm/*|music/*|diffusion/*|vision/*|stt/*|tts/*|diar/*|rave/*|motion/*|triposplat/*)
+        tensor/*|lm/*|music/*|diffusion/*|vision/*|stt/*|tts/*|diar/*|rave/*|motion/*|triposplat/*)
             RUN_TIMEOUT="${BRO_ML_TEST_TIMEOUT:-900}"
             [[ $RUN_TIMEOUT -lt $TEST_TIMEOUT ]] && RUN_TIMEOUT="$TEST_TIMEOUT"
             ;;
     esac
 
-    if [[ -n "$TIMEOUT_BIN" ]]; then
-        OUTPUT=$(env "${EXTRA_ENV[@]}" "$TIMEOUT_BIN" -k 10 "$RUN_TIMEOUT" "$BRO" "${EXTRA_TEST_ARGS[@]}" "$TEST_APP_FOR_RUN" "$TEST_FILE" 2>&1)
-        STATUS=$?
-    else
-        OUTPUT=$(env "${EXTRA_ENV[@]}" "$BRO" "${EXTRA_TEST_ARGS[@]}" "$TEST_APP_FOR_RUN" "$TEST_FILE" 2>&1)
-        STATUS=$?
-    fi
+    # A virtual Mac shares its GPU with others. When the host resets it, every
+    # process using it loses its device in the same moment, whatever it was
+    # drawing. There, and only there, a test that lost the GPU runs once more,
+    # and the log says so. On a real GPU a lost device is a failure at once.
+    local TRY
+    for TRY in 1 2; do
+        if [[ -n "$TIMEOUT_BIN" ]]; then
+            OUTPUT=$(env "${EXTRA_ENV[@]}" "$TIMEOUT_BIN" -k 10 "$RUN_TIMEOUT" "$BRO" "${EXTRA_TEST_ARGS[@]}" "$TEST_APP_FOR_RUN" "$TEST_FILE" 2>&1)
+            STATUS=$?
+        else
+            OUTPUT=$(env "${EXTRA_ENV[@]}" "$BRO" "${EXTRA_TEST_ARGS[@]}" "$TEST_APP_FOR_RUN" "$TEST_FILE" 2>&1)
+            STATUS=$?
+        fi
+        [[ $TRY -eq 1 && "$OUTPUT" == *"Apple Paravirtual device"* && "$OUTPUT" == *"kIOGPUCommandBufferCallbackError"* ]] || break
+        echo "  AGAIN $REL  (the virtual machine's GPU was reset)"
+        echo "$OUTPUT" | grep -oE "Caused GPU [A-Za-z ]+Error|Innocent[A-Za-z ]*" | sort | uniq -c | head -3 | sed 's/^/        /'
+        sleep 5
+    done
     [[ -n "$CONF_HOME" ]] && rm -rf "$CONF_HOME"
 
     # The engine fails fast when Vulkan initialization fails: say so loud and clear.
