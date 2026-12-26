@@ -103,11 +103,12 @@ using LayerSource = std::variant<CanvasLayerSource, WebGLLayerSource, SceneLayer
 
 /// Where a layer lands, in the surface space of the HTML painted around it
 /// (CSS px; content space for the app document), and the overflow/scroll
-/// clip active where it was reached. The layer is composited outside the
-/// canvas's clip stack, so the compositor re-applies the clip itself.
+/// clip and opacity active where it was reached. The layer is composited
+/// outside the canvas's clips and layers, so the compositor re-applies both.
 struct LayerQuad {
     float x = 0, y = 0, w = 0, h = 0;
     float clipX = 0, clipY = 0, clipW = -1, clipH = -1;  // clipW < 0: unclipped
+    float alpha = 1.0f;
 
     bool clipped() const { return clipW >= 0.0f && clipH >= 0.0f; }
 };

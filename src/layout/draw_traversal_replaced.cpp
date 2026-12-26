@@ -83,13 +83,7 @@ void DrawTraversal::paintReplacedContent(dom::Element* elem,
             lb.element = elem;
             lb.localX = box.contentRect.x + offsetX, lb.localY = box.contentRect.y + offsetY;
             lb.localW = box.contentRect.width, lb.localH = box.contentRect.height;
-            const auto cb = dom::absoluteContentBox(elem);
-            lb.quad.x = cb.x + rootOffsetX_;
-            lb.quad.y = cb.y + rootOffsetY_;
-            lb.quad.w = cb.width;
-            lb.quad.h = cb.height;
-            if (!quadClipRect(elem, lb.quad.clipX, lb.quad.clipY, lb.quad.clipW, lb.quad.clipH))
-                lb.quad.clipW = lb.quad.clipH = -1.0f;
+            lb.quad = quadOf(elem);
             lb.source = render::TerminalLayerSource{termCtrl->layerId()};
             if (lb.quad.w > 0 && lb.quad.h > 0) layerBreakCb_(lb);
         } else {
@@ -104,13 +98,7 @@ void DrawTraversal::paintReplacedContent(dom::Element* elem,
             lb.element = elem;
             lb.localX = box.contentRect.x + offsetX, lb.localY = box.contentRect.y + offsetY;
             lb.localW = box.contentRect.width, lb.localH = box.contentRect.height;
-            const auto cb = dom::absoluteContentBox(elem);
-            lb.quad.x = cb.x + rootOffsetX_;
-            lb.quad.y = cb.y + rootOffsetY_;
-            lb.quad.w = cb.width;
-            lb.quad.h = cb.height;
-            if (!quadClipRect(elem, lb.quad.clipX, lb.quad.clipY, lb.quad.clipW, lb.quad.clipH))
-                lb.quad.clipW = lb.quad.clipH = -1.0f;
+            lb.quad = quadOf(elem);
             lb.source = render::RemoteViewLayerSource{remoteCtrl->viewId()};
             if (lb.quad.w > 0 && lb.quad.h > 0) layerBreakCb_(lb);
         }
