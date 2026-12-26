@@ -35,7 +35,7 @@ fs.writeFileSync(path.join(app, 'data.txt'), 'mine');
 const P = { home, tmp, appHome, outside, app };
 
 let scriptN = 0;
-function run(body, args) {
+function run(body, args, extraEnv) {
     const script = path.join(scratch, 'script' + (scriptN++) + '.js');
     // What each attempt did: 'ok' or the error's message.
     const prelude =
@@ -44,7 +44,8 @@ function run(body, args) {
         'const R = {};\n' +
         'const attempt = (key, fn) => { try { fn(); R[key] = "ok"; } catch (e) { R[key] = String(e.message); } };\n';
     fs.writeFileSync(script, prelude + body + '\nconsole.log("RESULT:" + JSON.stringify(R));\n');
-    const env = { ...process.env, BRO_APP_HOME: appHome, HOME: home, USERPROFILE: home, TMP: tmp, TEMP: tmp, TMPDIR: tmp };
+    const env = { ...process.env, BRO_APP_HOME: appHome, HOME: home, USERPROFILE: home, TMP: tmp, TEMP: tmp, TMPDIR: tmp,
+                  ...(extraEnv || {}) };
     const r = cp.spawnSync(headless, (args || []).concat([app, script]), { env, encoding: 'utf8', timeout: 90000 });
     const out = (r.stdout || '') + (r.stderr || '');
     const line = out.split(/\r?\n/).find((l) => l.indexOf('RESULT:') >= 0);
@@ -171,6 +172,54 @@ const refusedFiles = (msg) => typeof msg === 'string' && msg !== 'ok' && /files/
     assert(r.grantStore !== 'ok', 'but never bro\'s grant store: ' + r.grantStore);
     assert(JSON.parse(fs.readFileSync(path.join(appHome, 'bro', 'grants.json'), 'utf8')).apps,
         'the grant store is intact');
+}
+
+// ---- fail-closed when HOME is empty, and /proc/<pid>/fd blocked even with files+env ----
+{
+    const noHome = run(
+        'attempt("readOutside", () => fs.readFileSync(path.join(P.outside, "open.txt"), "utf8"));\n' +
+        'attempt("readApp", () => fs.readFileSync(path.join(P.app, "data.txt"), "utf8"));\n',
+        [],
+        { HOME: '', USERPROFILE: '' });
+    assert(refusedFiles(noHome.readOutside), 'empty HOME fails closed on outside reads: ' + noHome.readOutside);
+    assert(noHome.readApp === 'ok', 'app own dir remains readable with empty HOME: ' + noHome.readApp);
+
+    if (process.platform === 'linux') {
+        // Test BOTH pipe fd (0) AND a real regular-file fd whose readlink target
+        // starts with '/', plus /proc/thread-self/fd, /proc/<pid>/fd, /proc/self/root.
+        const procFd = run(
+            'const realFd = fs.openSync(path.join(P.outside, "open.txt"), "r");\n' +
+            'attempt("fdPipeRead", () => fs.readFileSync("/proc/self/fd/0"));\n' +
+            'attempt("fdRealRead", () => fs.readFileSync("/proc/self/fd/" + realFd));\n' +
+            'attempt("fdRealOpen", () => fs.closeSync(fs.openSync("/proc/self/fd/" + realFd, "r")));\n' +
+            'attempt("fdRealStat", () => fs.statSync("/proc/self/fd/" + realFd));\n' +
+            'attempt("fdRealCopy", () => fs.copyFileSync("/proc/self/fd/" + realFd, path.join(bro.app.dataDir, "cp.txt")));\n' +
+            'attempt("fdThreadRead", () => fs.readFileSync("/proc/thread-self/fd/" + realFd));\n' +
+            'attempt("fdPidRead", () => fs.readFileSync("/proc/" + process.pid + "/fd/" + realFd));\n' +
+            'attempt("fdList", () => fs.readdirSync("/proc/self/fd"));\n' +
+            'attempt("procRootRead", () => fs.readFileSync("/proc/self/root" + path.join(P.outside, "open.txt")));\n' +
+            'attempt("procRootList", () => fs.readdirSync("/proc/self/root" + P.outside));\n' +
+            'fs.closeSync(realFd);\n',
+            ['--grant', 'files,env']);
+        for (const k of ['fdPipeRead', 'fdRealRead', 'fdRealOpen', 'fdRealStat', 'fdRealCopy',
+                         'fdThreadRead', 'fdPidRead', 'fdList', 'procRootRead', 'procRootList'])
+            assert(/never an app's to access/.test(procFd[k]), k + ' refused by checkFs (not ELOOP): ' + procFd[k]);
+
+        // Deterministic 0-race ftruncateSync symlink-swap test: unlinking and symlinking
+        // an open fd's path to grants.json must NEVER truncate grants.json.
+        const beforeGrants = fs.readFileSync(path.join(appHome, 'bro', 'grants.json'), 'utf8');
+        const swapFd = run(
+            'const p = path.join(bro.app.dataDir, "fdswap");\n' +
+            'const fd = fs.openSync(p, "w");\n' +
+            'fs.writeSync(fd, new Uint8Array([65, 66, 67]));\n' +
+            'fs.unlinkSync(p);\n' +
+            'fs.symlinkSync(path.join(P.appHome, "bro", "grants.json"), p);\n' +
+            'attempt("ftrunc", () => fs.ftruncateSync(fd, 0));\n' +
+            'fs.closeSync(fd);\n');
+        assert(swapFd.ftrunc === 'ok', 'ftruncate operates on original unlinked inode: ' + swapFd.ftrunc);
+        assert(fs.readFileSync(path.join(appHome, 'bro', 'grants.json'), 'utf8') === beforeGrants,
+               'grants.json untouched after unlink+symlink+ftruncateSync');
+    }
 }
 
 try { fs.rmSync(scratch, { recursive: true, force: true }); } catch (e) { /* best effort */ }

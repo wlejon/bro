@@ -97,9 +97,18 @@ static std::string legacyStoragePathFor(const std::string& rawBasePath) {
 }
 
 // The running document's own, when it does not share the app's storage
-// (Compartment::storageFolder).
+// (Compartment::storageFolder, walking ancestors for iframes inside appviews).
+static const Compartment* enclosingStorageCompartment() {
+    if (!onPageRealmThread()) return nullptr;
+    for (const Compartment* c = currentCompartment(); c; c = c->parent) {
+        if (!c->storageFolder.empty() || c->kind == CompartmentKind::AppView) return c;
+    }
+    return nullptr;
+}
+
 static std::string ownStorageFolder() {
-    return onPageRealmThread() ? currentCompartment()->storageFolder : std::string();
+    const Compartment* c = enclosingStorageCompartment();
+    return c ? c->storageFolder : std::string();
 }
 
 // Where the app's state lives when it is not beside the app: the scratch
@@ -108,7 +117,10 @@ static std::string ownStorageFolder() {
 // stays beside its document: an app directory is often read-only, shared by
 // every user and every test run, so state an app owns does not belong in it.
 static std::string storageDataRoot() {
-    if (std::string own = ownStorageFolder(); !own.empty()) return own;
+    if (const Compartment* c = enclosingStorageCompartment()) {
+        if (!c->storageFolder.empty()) return c->storageFolder;
+        if (c->kind == CompartmentKind::AppView) return {};
+    }
     const std::string scratchHome = engine::scratchProfileHome();
     if (!scratchHome.empty()) return (std::filesystem::path(scratchHome) / "data").string();
     const auto& app = engine::currentApp();
@@ -124,10 +136,16 @@ static std::string storageFilePathFor(const std::string& rawBasePath) {
     }
     namespace fs = std::filesystem;
     const fs::path dataRoot = fs::path(root);
-    if (auto* eng = hostEngine(); eng && !eng->appDir().empty()) {
+    std::string appRootDir;
+    if (const Compartment* c = enclosingStorageCompartment(); c && !c->appDir.empty()) {
+        appRootDir = c->appDir;
+    } else if (auto* eng = hostEngine(); eng && !eng->appDir().empty()) {
+        appRootDir = eng->appDir();
+    }
+    if (!appRootDir.empty()) {
         std::error_code ec;
-        fs::path appAbs = fs::weakly_canonical(fs::path(eng->appDir()), ec);
-        if (ec) appAbs = fs::absolute(fs::path(eng->appDir()), ec).lexically_normal();
+        fs::path appAbs = fs::weakly_canonical(fs::path(appRootDir), ec);
+        if (ec) appAbs = fs::absolute(fs::path(appRootDir), ec).lexically_normal();
         ec.clear();
         fs::path docAbs = fs::weakly_canonical(fs::path(bp), ec);
         if (ec) docAbs = fs::absolute(fs::path(bp), ec).lexically_normal();

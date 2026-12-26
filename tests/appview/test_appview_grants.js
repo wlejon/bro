@@ -18,7 +18,7 @@ assert(headless, 'a bro-headless binary to run the page');
 
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bro_view_grants_'))).replace(/\\/g, '/');
 const dirs = {};
-for (const d of ['home', 'tmp', 'apphome', 'appdata', 'page', 'page/view']) {
+for (const d of ['home', 'tmp', 'apphome', 'appdata', 'page', 'page/view', 'extview']) {
   dirs[d] = scratch + '/' + d;
   fs.mkdirSync(dirs[d], { recursive: true });
 }
@@ -80,6 +80,57 @@ fs.writeFileSync(dirs['page/view'] + '/index.html', `<!DOCTYPE html><html><body 
   addEventListener('message', (e) => probe('view', e.data.home, e.data.server, (out) => parent.postMessage(out)));
 </script></body></html>`);
 
+// An external sibling <appview> (outside page/) probing localStorage and IndexedDB isolation
+// (and confirming its own Worker shares its isolated IndexedDB folder, not the host's).
+fs.writeFileSync(dirs.extview + '/bro.json', JSON.stringify({ id: 'org.bro.test.ExtView', name: 'Ext View' }));
+fs.writeFileSync(dirs.extview + '/idb_worker.js', `
+  onmessage = () => {
+    const req = indexedDB.open('sharedName', 1);
+    req.onsuccess = (ev) => {
+      const db = ev.target.result;
+      const tx = db.transaction('items', 'readonly');
+      const g1 = tx.objectStore('items').get('k');
+      const g2 = tx.objectStore('items').get('secret');
+      tx.oncomplete = () => { db.close(); postMessage({ viewVal: g1.result, hostVal: g2.result }); };
+    };
+    req.onerror = () => postMessage({ error: String(req.error) });
+  };
+`);
+fs.writeFileSync(dirs.extview + '/index.html', `<!DOCTYPE html><html><body style="margin:0"><script>
+  addEventListener('message', () => {
+    const out = { sawHostLs: localStorage.getItem('hostSecret'), sawHostIdb: false, ownOk: false, workerIdbOk: false };
+    localStorage.setItem('viewKey', 'fromView');
+    const req = indexedDB.open('sharedName', 1);
+    req.onupgradeneeded = (ev) => {
+      const db = ev.target.result;
+      if (!db.objectStoreNames.contains('items')) db.createObjectStore('items');
+    };
+    req.onsuccess = (ev) => {
+      const db = ev.target.result;
+      const tx = db.transaction('items', 'readwrite');
+      const store = tx.objectStore('items');
+      const g = store.get('secret');
+      g.onsuccess = () => {
+        out.sawHostIdb = g.result !== undefined;
+        store.put('viewVal', 'k');
+      };
+      tx.oncomplete = () => {
+        db.close();
+        out.ownOk = localStorage.getItem('viewKey') === 'fromView';
+        const w = new Worker('idb_worker.js');
+        w.onmessage = (m) => {
+          out.workerIdbOk = m.data && m.data.viewVal === 'viewVal' && m.data.hostVal === undefined;
+          w.terminate();
+          parent.postMessage({ storageProbe: out });
+        };
+        w.onerror = (m) => { out.workerErr = m.message; parent.postMessage({ storageProbe: out }); };
+        w.postMessage('go');
+      };
+    };
+    req.onerror = () => parent.postMessage({ storageProbe: { error: String(req.error) } });
+  });
+</script></body></html>`);
+
 // ---- the server -----------------------------------------------------------------
 
 const hits = [];
@@ -104,12 +155,37 @@ fs.writeFileSync(script, `${probe}
   view.addEventListener('permissionrequest', (e) => { R.asked++; e.deny(); });
   view.style.cssText = 'position: absolute; left: 0; top: 100px; width: 300px; height: 200px';
   view.src = 'view';
-  addEventListener('message', (e) => { R.view = e.data; });
+  addEventListener('message', (e) => {
+    if (e.data && e.data.storageProbe) R.storage = e.data.storageProbe;
+    else R.view = e.data;
+  });
+  localStorage.setItem('hostSecret', 'topsecret');
+  let hostIdbReady = false;
+  {
+    const req = indexedDB.open('sharedName', 1);
+    req.onupgradeneeded = (ev) => ev.target.result.createObjectStore('items');
+    req.onsuccess = (ev) => {
+      const db = ev.target.result;
+      const tx = db.transaction('items', 'readwrite');
+      tx.objectStore('items').put('hostOnly', 'secret');
+      tx.oncomplete = () => { db.close(); hostIdbReady = true; };
+    };
+  }
+  wait(() => hostIdbReady);
   document.body.appendChild(view);
   flush();
   wait(() => view.contentWindow);
   view.contentWindow.postMessage({ home, server });
   wait(() => R.view);
+  const ext = document.createElement('appview');
+  ext.style.cssText = 'position: absolute; left: 0; top: 310px; width: 200px; height: 100px';
+  ext.src = ${JSON.stringify(dirs.extview)};
+  document.body.appendChild(ext);
+  flush();
+  wait(() => ext.contentWindow);
+  ext.contentWindow.postMessage('go');
+  wait(() => R.storage);
+  R.hostStillClean = localStorage.getItem('hostSecret') === 'topsecret' && localStorage.getItem('viewKey') === null;
   // Its box is painted by now, and what the painter asked for on its way.
   for (let i = 0; i < 20; i++) { runFrames(1); wallSleep(10); }
   console.log('RESULT:' + JSON.stringify(R));
@@ -152,6 +228,10 @@ for (const w of R.view.workers) {
 }
 assert(!hits.some((u) => u.startsWith('/view-')), `nothing of the view's reached the server (${hits})`);
 assert(R.asked === 0, 'and nobody was asked for what it does not declare');
+assert(R.storage && R.storage.sawHostLs === null && R.storage.sawHostIdb === false &&
+       R.storage.ownOk === true && R.storage.workerIdbOk === true,
+       `external <appview> storage is isolated from host and shared with its Worker (${JSON.stringify(R.storage)})`);
+assert(R.hostStillClean === true, 'host localStorage was untouched by <appview>');
 
 fs.rmSync(scratch, { recursive: true, force: true });
 console.log('test_appview_grants OK');

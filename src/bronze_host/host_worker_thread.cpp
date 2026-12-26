@@ -354,13 +354,15 @@ void WorkerInstance::threadFunc() {
         brokit::api::addFsBasePath(workerBase);
         brokit::api::addFetchBasePath(workerBase);
         brokit::api::setRequireBasePath(std::filesystem::path(std::u8string(workerBase.begin(), workerBase.end())));
-        // (An appview's: in a folder that is its own to write.)
-        brokit::api::setIndexedDBPath(grants_ && !origin_.folder.empty() ? origin_.folder
-                                                                         : hostStorageFolder(workerBase));
+        // Isolated compartments (appview or window with custom storageFolder)
+        // keep their own IndexedDB folder even on Worker threads.
+        brokit::api::setIndexedDBPath(!origin_.folder.empty() ? origin_.folder
+                                                              : hostStorageFolder(workerBase));
     }
-    // The page's `bro://app/` URLs are the app folder's files here too
-    // (pixi's worker fetches its textures by the page's absolute URLs).
-    if (eng && !eng->appDir().empty()) brokit::api::addFetchUrlMount("bro://app", eng->appDir());
+    // The page's `bro://app/` URLs resolve against this worker's own app
+    // folder (an <appview>'s appDir, never the host page's).
+    const std::string fetchAppDir = !appDir_.empty() ? appDir_ : (eng ? eng->appDir() : std::string());
+    if (!fetchAppDir.empty()) brokit::api::addFetchUrlMount("bro://app", fetchAppDir);
     // `bro`: bro.net / bro.net.sync over this thread's own subscriber, the
     // sibling compute APIs over this thread's own classes, bro.server over
     // the control above (host_bro_root.cpp); the loop below polls them.

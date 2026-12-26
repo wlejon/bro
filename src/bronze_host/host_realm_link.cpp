@@ -198,17 +198,22 @@ WebOrigin currentWebOrigin() {
     engine::Engine* eng = hostEngine();
     origin.appDir = eng ? eng->appDir() : std::string();
     const Compartment* c = currentCompartment();
-    while (c->parent && c->kind != CompartmentKind::AppView) c = c->parent;
+    while (c->parent && c->kind != CompartmentKind::AppView && c->storageFolder.empty()) c = c->parent;
     if (c->kind != CompartmentKind::AppView) {
-        origin.folder = hostStorageFolder(origin.appDir.empty() ? std::string(".") : origin.appDir);
+        origin.folder = !c->storageFolder.empty()
+                            ? c->storageFolder
+                            : hostStorageFolder(origin.appDir.empty() ? std::string(".") : origin.appDir);
         return origin;
     }
-    // An appview is an app of its own: its declared data folder, or a folder
-    // named for it inside its host's (always there, in a page whose storage is
-    // apart from the app's).
+    // An appview is an app of its own: use its dedicated storageFolder directly
+    // so main-thread IndexedDB and its Workers/SharedWorkers share one folder.
     origin.appDir = c->appDir;
+    if (!c->storageFolder.empty()) {
+        origin.folder = c->storageFolder;
+        return origin;
+    }
     const engine::AppRuntimeInfo& app = compartmentApp();
-    if (c->storageFolder.empty() && engine::scratchProfileHome().empty() &&!app.manifest.id.empty() && !app.dirs.data.empty()) {
+    if (engine::scratchProfileHome().empty() && !app.manifest.id.empty() && !app.dirs.data.empty()) {
         origin.folder = app.dirs.data;
     } else {
         const std::string host = hostStorageFolder(eng && !eng->appDir().empty() ? eng->appDir() : std::string("."));

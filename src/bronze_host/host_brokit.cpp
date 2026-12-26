@@ -234,25 +234,32 @@ void installBrokitGlobals(engine::Engine& engine) {
     // and the app directory as the base a relative `fs` path or `fetch` URL
     // resolves against. IndexedDB files land where dom_storage.cpp
     // keeps localStorage's `.storage.json`.
-    for (const auto& [prefix, target] : engine.assetMounts().mounts()) {
-        bk::addFsPrefixMount(prefix, target);
-    }
-    if (!engine.appDir().empty()) {
-        bk::addFsBasePath(engine.appFolder());
-        bk::addFetchBasePath(engine.appFolder());
-        // The page's own URLs (`bro://app/...`, what `new URL(x, location.href)`
-        // makes) fetch the app folder's files, as a page's same-origin URLs do.
-        bk::addFetchUrlMount("bro://app", engine.appDir());
-        // require('./x.js') from a page script (or a handler it left) has
-        // no calling file on brokit's stack; it resolves against the app
-        const std::string& app = engine.appFolder();
-        bk::setRequireBasePath(std::filesystem::path(std::u8string(app.begin(), app.end())));
-        // brokit keeps one folder for the thread, so a window with storage of
-        // its own (Compartment::storageFolder) has the app's databases.
-        if (currentCompartment()->storageFolder.empty()) bk::setIndexedDBPath(hostStorageFolder(engine.appDir()));
-    }
-
     if (currentCompartmentId() == 0) {
+        for (const auto& [prefix, target] : engine.assetMounts().mounts()) {
+            bk::addFsPrefixMount(prefix, target);
+        }
+        if (!engine.appDir().empty()) {
+            bk::addFsBasePath(engine.appFolder());
+            bk::addFetchBasePath(engine.appFolder());
+            bk::addFetchUrlMount("bro://app", engine.appDir());
+            const std::string& app = engine.appFolder();
+            bk::setRequireBasePath(std::filesystem::path(std::u8string(app.begin(), app.end())));
+        }
+        // Resolve IndexedDB's folder dynamically per compartment so an
+        // <appview>, its iframes, or an isolated window never reads or deletes
+        // the host app's databases even though they share the main thread.
+        const std::string appDirCopy = engine.appDir();
+        bk::setIndexedDBPathResolver([appDirCopy]() -> std::string {
+            if (onPageRealmThread()) {
+                for (const Compartment* c = currentCompartment(); c; c = c->parent) {
+                    if (!c->storageFolder.empty()) return c->storageFolder;
+                    if (c->kind == CompartmentKind::AppView) return c->appDir;
+                }
+            }
+            return appDirCopy.empty() ? std::string() : hostStorageFolder(appDirCopy);
+        });
+        engine.addShutdownHook([] { bk::setIndexedDBPathResolver(nullptr); });
+
         BrokitPumps& pumps = hostContext().slot<BrokitPumps>(HostSlot::Brokit);
         pumps.fetchTick.set(globalProperty("__brokit_fetch_tick"));
         pumps.wsTick.set(globalProperty("__brokit_ws_tick"));

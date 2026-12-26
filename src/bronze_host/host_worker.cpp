@@ -474,12 +474,13 @@ void installWorkerGlobals(engine::Engine& engine) {
         // Relative to the document that makes it: an <appview>'s worker is
         // its app's script, not one from the page's folder.
         const Compartment* comp = currentCompartment();
+        const Compartment* ownerView = comp;
+        while (ownerView && ownerView->kind != CompartmentKind::AppView) ownerView = ownerView->parent;
         WorkerMaker m;
         m.base = comp && !comp->basePath.empty() ? comp->basePath : engine.appFolder();
         if (m.base.empty()) m.base = ".";
         m.folder = m.base;
-        m.appDir = comp && comp->kind == CompartmentKind::AppView && !comp->appDir.empty() ? comp->appDir
-                                                                                         : engine.appDir();
+        m.appDir = ownerView && !ownerView->appDir.empty() ? ownerView->appDir : engine.appDir();
         m.aotDir = comp && !comp->aotDir.empty() ? comp->aotDir : engine.aotDir();
         m.mounts = &engine.assetMounts();
         m.gpu = mayDrawWithGpu();

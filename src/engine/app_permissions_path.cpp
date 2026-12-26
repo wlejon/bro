@@ -69,6 +69,32 @@ bool isReparseOrSymlink(fs::file_type ft) {
     return false;
 }
 
+#if !defined(_WIN32)
+bool isDigits(std::string_view s) {
+    if (s.empty()) return false;
+    for (char c : s)
+        if (c < '0' || c > '9') return false;
+    return true;
+}
+
+bool isProcMagicLink(const fs::path& p) {
+    std::vector<std::string> parts;
+    for (const fs::path& c : p.relative_path()) {
+        if (!c.empty() && c != ".") parts.push_back(u8str(c));
+    }
+    if (parts.size() < 3 || parts[0] != "proc") return false;
+    if (parts[1] != "self" && parts[1] != "thread-self" && !isDigits(parts[1])) return false;
+    size_t idx = 2;
+    if (parts[idx] == "task" && parts.size() >= 5 && isDigits(parts[idx + 1])) idx += 2;
+    if (idx >= parts.size()) return false;
+    const std::string& e = parts[idx];
+    if (e == "exe") return idx + 1 == parts.size();
+    if (e == "root" || e == "cwd") return idx < parts.size();
+    if (e == "fd" || e == "map_files") return idx + 1 < parts.size();
+    return false;
+}
+#endif
+
 }  // namespace
 
 bool hasWinSpecialPrefix(std::string_view s) {
@@ -130,6 +156,9 @@ fs::path resolveAllSymlinks(const fs::path& abs, bool& ok, bool* sawSymlinkOut) 
             continue;
         }
         cur /= comp;
+#if !defined(_WIN32)
+        if (isProcMagicLink(cur)) continue;
+#endif
         std::error_code stEc;
         const fs::file_status st = fs::symlink_status(cur, stEc);
         if (stEc && st.type() != fs::file_type::not_found) {
@@ -224,6 +253,17 @@ std::string canonicalDisplay(const std::string& path, bool* okOut, bool* sawSyml
             fallback.pop_back();
         return fallback;
     }
+#if !defined(_WIN32)
+    // Do not call weakly_canonical on Linux /proc magic links (fd/*, map_files/*,
+    // root, cwd, exe): realpath() would re-expand them and hide the /proc origin
+    // from AppPermissions::checkFs.
+    if (isProcMagicLink(resolved)) {
+        std::string s = u8str(resolved.lexically_normal());
+        while (s.size() > 1 && s.back() == '/') s.pop_back();
+        if (okOut) *okOut = true;
+        return s;
+    }
+#endif
     std::error_code canEc;
     fs::path c = fs::weakly_canonical(resolved, canEc);
     if (canEc && okOut) {

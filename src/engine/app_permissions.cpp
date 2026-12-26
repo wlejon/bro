@@ -278,7 +278,8 @@ void AppPermissions::configure(const PermissionsSetup& setup) {
     refusedAt_.clear();
     lastUsed_.clear();
 
-    home_ = homeDir().empty() ? std::string() : canonicalPath(homeDir());
+    const std::string rawHome = setup.hasHomeDir ? setup.homeDir : detail::homeDir();
+    home_ = rawHome.empty() ? std::string() : canonicalPath(rawHome);
     writeRoots_.clear();
     readRoots_.clear();
     protected_.clear();
@@ -614,12 +615,22 @@ std::string AppPermissions::checkFs(const std::string& path, bool write, bool ma
         std::string pid, entry;
         if (procEntry(p, pid, entry)) {
             const bool self = pid == "self" || pid == "thread-self" || "/proc/" + pid == procSelf_;
-            const bool memory = entry == "mem" || (entry.rfind("task/", 0) == 0 && entry.ends_with("/mem"));
+            std::string_view sub = entry;
+            if (sub.rfind("task/", 0) == 0) {
+                const size_t slash = sub.find('/', 5);
+                sub = (slash == std::string_view::npos) ? std::string_view() : sub.substr(slash + 1);
+            }
+            const bool memory = sub == "mem";
+            const bool magicLink = sub == "fd" || sub.rfind("fd/", 0) == 0 ||
+                                   sub == "map_files" || sub.rfind("map_files/", 0) == 0 ||
+                                   sub == "root" || sub.rfind("root/", 0) == 0 ||
+                                   sub == "cwd" || sub.rfind("cwd/", 0) == 0 ||
+                                   sub == "exe";
             if (write && self)
                 return appName_ + " may not write " + p + ": it is this process's own state, which no app writes";
-            if (memory)
+            if (memory || magicLink)
                 return appName_ + (write ? " may not write " : " may not read ") + p +
-                       ": a process's memory is never an app's to access";
+                       ": a process's memory and file descriptors are never an app's to access";
         }
         if (write) {
             const std::string pCmp = protectedCompareForm(p);
@@ -642,7 +653,7 @@ std::string AppPermissions::checkFs(const std::string& path, bool write, bool ma
             const bool environFile =
                 procEntry(p, pid2, entry2) && (entry2 == "environ" || entry2.ends_with("/environ"));
             if (!environFile) {
-                if (home_.empty() || !pathWithin(p, home_)) return {};
+                if (!home_.empty() && !pathWithin(p, home_)) return {};
                 if (underAny(p, readRoots_) || underAny(p, picked_) || derived_.count(p)) return {};
             }
         }

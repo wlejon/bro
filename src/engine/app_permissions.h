@@ -56,6 +56,8 @@ struct PermissionsSetup {
     std::vector<std::string> hostGrants;    // EngineConfig::hostGrants ("declared" expanded here)
     AppDirs dirs;
     std::vector<std::string> readRoots;     // bro's resources, the mounts, the models dirs
+    std::string homeDir;                    // optional override (e.g. inherited from processPermissions)
+    bool hasHomeDir = false;                // when true, use homeDir even if empty
 };
 
 struct PermissionsReport {
@@ -155,6 +157,7 @@ public:
     void decide(std::string_view cap, bool allow);
     const std::string& installHash() const { return installHash_; }
     const std::string& appDir() const { return appDir_; }
+    const std::string& homeDir() const { return home_; }
     // Whether a bro.conf change (broconf's gate subject: "set <path>.<key>
     // in the desktop settings", or "reset ...") is to the app's own settings,
     // the section named by its id: always its to write, as its own folders are.

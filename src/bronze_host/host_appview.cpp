@@ -296,13 +296,18 @@ void dispatchAppViewEvents() {
 }
 
 void prepareAppView(engine::Engine& engine, CompartmentSetup& setup) {
+    auto u8p = [](const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); };
+    auto u8s = [](const fs::path& p) {
+        const std::u8string u = p.generic_u8string();
+        return std::string(u.begin(), u.end());
+    };
     std::error_code ec;
-    const std::string dir = fs::absolute(fs::path(setup.appDir), ec).lexically_normal().string();
+    const std::string dir = u8s(fs::absolute(u8p(setup.appDir), ec).lexically_normal());
     engine::AppDescriptor d;
-    const fs::path manifest = fs::path(dir) / "bro.json";
+    const fs::path manifest = u8p(dir) / "bro.json";
     if (fs::is_regular_file(manifest, ec)) {
         std::string err;
-        if (!engine::parseAppManifest(manifest.string(), d, &err))
+        if (!engine::parseAppManifest(u8s(manifest), d, &err))
             LOG_WARN("appview %s: %s; it runs with no identity of its own and no permissions", dir.c_str(),
                      err.c_str());
     }
@@ -312,10 +317,46 @@ void prepareAppView(engine::Engine& engine, CompartmentSetup& setup) {
     info->manifest = d;
     info->cwd = engine::currentWorkingDirectory();
     info->dirs = engine::appDirsFor(info->id);
+    const std::string hostDir = engine::canonicalPath(engine.appDir());
+    const std::string viewDir = engine::canonicalPath(dir);
+    const auto& hostApp = engine::currentApp();
+    // Isolate all appview directories from the host app: under BRO_APP_HOME
+    // appDirsFor returns the shared scratch root regardless of id, and an
+    // anonymous or id-colliding appview must never inherit host config/cache/log/data.
+    util::Sha256 storageHash;
+    storageHash.update(info->id.data(), info->id.size());
+    storageHash.update("\0", 1);
+    storageHash.update(dir.data(), dir.size());
+    const std::string tag = storageHash.hex().substr(0, 16);
+    const bool idCollides = !hostApp.id.empty() && info->id == hostApp.id && viewDir != hostDir;
+    const bool dirsOverlap =
+        (!hostApp.dirs.data.empty() && info->dirs.data == hostApp.dirs.data) ||
+        (!hostApp.dirs.config.empty() && info->dirs.config == hostApp.dirs.config) ||
+        (!hostApp.dirs.cache.empty() && info->dirs.cache == hostApp.dirs.cache) ||
+        (!hostApp.dirs.logDir.empty() && info->dirs.logDir == hostApp.dirs.logDir);
+    if (!engine::scratchProfileHome().empty() || d.id.empty() || idCollides || dirsOverlap ||
+        info->dirs.data.empty()) {
+        const fs::path root = !engine::scratchProfileHome().empty()
+                                  ? u8p(engine::scratchProfileHome())
+                                  : u8p(!info->dirs.data.empty() ? info->dirs.data : dir);
+        const fs::path base = root / "appviews" / tag;
+        info->dirs.config = u8s(base / "config");
+        info->dirs.data = u8s(base / "data");
+        info->dirs.cache = u8s(base / "cache");
+        info->dirs.logDir = u8s(base / "log");
+        info->dirs.logFile = u8s(base / "log" / (tag + ".log"));
+    }
 
     engine::PermissionsSetup perms;
     perms.appDir = dir;
-    perms.appId = info->id;
+    // Inherit the host process's original $HOME (captured before any JS ran)
+    // so an <appview> granted `env` cannot mutate HOME and reload to reclassify
+    // the user's real home directory as "outside home".
+    perms.homeDir = engine::processPermissions().homeDir();
+    perms.hasHomeDir = true;
+    // Prevent an external <appview> declaring the host app's id from claiming
+    // ownsConfChange over the host app's bro.conf section.
+    perms.appId = idCollides ? std::string() : info->id;
     perms.appName = d.name;
     perms.declared = d.permissions;
     // The host page's own grants never pass to the app it runs: what the
@@ -323,10 +364,9 @@ void prepareAppView(engine::Engine& engine, CompartmentSetup& setup) {
     perms.dirs = info->dirs;
     // bro's shared asset folders (/system, /std) are readable by every app;
     // the page's own folder and the mounts inside it (/app) are the page's.
-    const std::string hostDir = engine::canonicalPath(engine.appDir());
     for (const auto& [prefix, mount] : engine.assetMounts().mounts()) {
         const std::string m = engine::canonicalPath(mount);
-        const bool inHost = !hostDir.empty() && (m == hostDir || m.rfind(hostDir + "/", 0) == 0);
+        const bool inHost = !hostDir.empty() && engine::pathWithin(m, hostDir);
         if (!inHost) perms.readRoots.push_back(mount);
     }
     if (engine::Settings* s = engine.settings())
@@ -336,6 +376,7 @@ void prepareAppView(engine::Engine& engine, CompartmentSetup& setup) {
 
     setup.name = d.name.empty() ? info->id : d.name;
     setup.appDir = dir;
+    setup.storageFolder = info->dirs.data;
     setup.permissions = std::move(p);
     setup.app = std::move(info);
     if (std::string exe = engine::currentAppExecutable(setup.app->id, dir); !exe.empty()) {
