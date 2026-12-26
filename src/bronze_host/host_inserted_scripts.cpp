@@ -60,10 +60,13 @@ void fireScriptEvent(dom::Element* el, const char* type) {
     if (auto* eng = hostEngine()) eng->dispatchElementEvent(el, evt);
 }
 
-void runScriptText(const std::string& code, const std::string& name) {
+// `file`: the text of a script's file, whose functions are kept; text written
+// into the page can be new each time, and is freed once nothing reaches it.
+void runScriptText(const std::string& code, const std::string& name, bool file) {
     auto* eng = hostEngine();
     if (!eng) return;
-    ev::CallResult r = evalScriptJitResult(*eng, code, name, nullptr, false, ScriptGoal::ClassicScript);
+    ev::CallResult r = evalScriptJitResult(*eng, code, name, nullptr, false, ScriptGoal::ClassicScript,
+                                            /*allowAot=*/true, /*keepFunctions=*/file);
     if (r.thrown) {
         ev::Persistent thrown(r.value);
         if (!hostDispatchUncaughtError(thrown.get())) reportBronzeError(name.c_str(), thrown.get());
@@ -124,7 +127,7 @@ void prepareScript(dom::Element* el) {
     if (!external) {
         if (!module) {
             // In its document's realm, whichever page's script inserted it.
-            runEntry(doc, EntryKind::Sync, [text, url = documentUrl(doc)] { runScriptText(text, url); });
+            runEntry(doc, EntryKind::Sync, [text, url = documentUrl(doc)] { runScriptText(text, url, /*file=*/false); });
             return;
         }
         postDocumentTask(handle, [text](dom::Element* target) {
@@ -145,7 +148,7 @@ void prepareScript(dom::Element* el) {
             fireScriptEvent(target, "error");
             return;
         }
-        if (!module) runScriptText(*body, url);
+        if (!module) runScriptText(*body, url, /*file=*/!held);
         else if (firstOfModule(target->document(), url)) runModuleText(*body, held ? url : path, /*file=*/!held);
         if (dom::Element* again = handle.get()) fireScriptEvent(again, "load");
     });

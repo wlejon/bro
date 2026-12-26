@@ -218,12 +218,6 @@ HostEvalJitState* evalJitStateIfPresent() {
     return hostContext().slotIfPresent<HostEvalJitState>(HostSlot::EvalJit);
 }
 
-std::string registryKey(const std::string& filename) {
-    std::error_code ec;
-    std::filesystem::path p = std::filesystem::weakly_canonical(filename, ec);
-    return (ec ? std::filesystem::path(filename) : p).generic_string();
-}
-
 // This realm's page modules all published (others' are not this realm's
 // imports, and a destroyed realm's are dropped with it).
 bool pageModulesSettled() {
@@ -394,6 +388,12 @@ std::unique_ptr<bronze::eval::CompiledScript> compileWithPumping(engine::Engine&
 
 }  // namespace
 
+std::string registryKey(const std::string& filename) {
+    std::error_code ec;
+    std::filesystem::path p = std::filesystem::weakly_canonical(filename, ec);
+    return (ec ? std::filesystem::path(filename) : p).generic_string();
+}
+
 bronze::eval::EvalOptions scriptEvalOptions(engine::Engine& engine, const std::string& filename,
                                             bool moduleFile, ScriptGoal goal) {
     bronze::eval::EvalOptions opts;
@@ -527,7 +527,8 @@ std::string wrapAsyncIife(const std::string& code, const std::string& filename) 
 bronze::embed::CallResult evalScriptJitResult(engine::Engine& engine, const std::string& code,
                                               const std::string& filename,
                                               bronze::embed::ModuleHandle* moduleHandleOut,
-                                              bool moduleFile, ScriptGoal goal, bool allowAot) {
+                                              bool moduleFile, ScriptGoal goal, bool allowAot,
+                                              bool keepFunctions) {
     HostEvalScope evalScope;
     if (!isWebHostGlobalsInstalled()) {
         installWebHostGlobals(engine);
@@ -536,6 +537,7 @@ bronze::embed::CallResult evalScriptJitResult(engine::Engine& engine, const std:
 
     bronze::eval::EvalOptions opts = scriptEvalOptions(engine, filename, moduleFile, goal);
     opts.moduleHandleOut = moduleHandleOut;
+    opts.livesWithFunctions = keepFunctions;
     const std::string execCode = scriptExecCode(code, filename);
 
     // An installed app's executable runs the unit's ahead-of-time module

@@ -26,6 +26,9 @@ void stopBackgroundCompiles();
 /// cache directory, or BRO_CODE_CACHE_DIR; nothing when BRO_CODE_CACHE=0.
 void applyCodeCacheOptions(bronze::eval::EvalOptions& opts);
 
+/// The path the realm's module registry has the module file `filename` under.
+std::string registryKey(const std::string& filename);
+
 /// Runs a CommonJS module for brokit's require() (brokit::api::
 /// setRequireEvaluator): `code` is the module's envelope, `file` its path. The
 /// compile is in process and goes through the code cache, on the calling
@@ -45,11 +48,16 @@ bronze::embed::CallResult evalRequireModule(const std::string& code, const std::
 /// published under the file's path, so a driver script's `import` of it binds
 /// the page's instance instead of running the file again (bronze
 /// EvalOptions::publishEntry). `goal`: how the top level binds.
+/// `keepFunctions`: the text loads something that stays (a module, a script's
+/// file), so a program that defines functions is kept for the life of the
+/// process and compiled callers enter them directly (bronze
+/// EvalOptions::livesWithFunctions); a call through the runtime costs a small
+/// function several times its own work.
 bronze::embed::CallResult evalScriptJitResult(engine::Engine& engine, const std::string& code,
                                               const std::string& filename = {},
                                               bronze::embed::ModuleHandle* moduleHandleOut = nullptr,
                                               bool moduleFile = false, ScriptGoal goal = ScriptGoal::Unit,
-                                              bool allowAot = true);
+                                              bool allowAot = true, bool keepFunctions = false);
 
 /// An event handler content attribute's function, `function name(params)
 /// { body }` with `scopes`, the outermost first, as its scope chain inside

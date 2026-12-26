@@ -327,7 +327,8 @@ Value dynamicImport(Value specifierValue, const std::string& referrerUrl) {
     return answerDynamicImport(specifierValue, referrerUrl, &activeEngine->assetMounts(),
                                [&](const std::string& code, const std::string& standIn) {
                                    return evalScriptJitResult(*activeEngine, code, standIn, nullptr, false,
-                                                              ScriptGoal::Module);
+                                                              ScriptGoal::Module, /*allowAot=*/true,
+                                                              /*keepFunctions=*/true);
                                });
 }
 
@@ -391,6 +392,13 @@ Value answerDynamicImport(Value specifierValue, const std::string& referrerUrl, 
             ev::Persistent err(errorValue("import(): could not load module '" + specifier + "' from '" +
                                           referrer + "' (no file " + resolvedTarget.generic_string() + ")"));
             ev::rejectPromise(promise.get(), err.get());
+            return promise.get();
+        }
+        // Loaded already: its namespace is the answer, with nothing to compile.
+        Value loaded;
+        if (ev::lookupModuleNamespace(registryKey(targetUtf8), loaded)) {
+            ev::Persistent ns(loaded);
+            ev::resolvePromise(promise.get(), ns.get());
             return promise.get();
         }
     }
