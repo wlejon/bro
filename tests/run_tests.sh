@@ -683,7 +683,11 @@ for i in "${!FILTERED_RELS[@]}"; do
     REL="${FILTERED_RELS[$i]}"
     G="${REL%%/*}"
     [[ "$G" == "$REL" ]] && G="."   # top-level test file (none today)
-    if [[ "$SPLIT_GROUPS" == *" $G "* ]]; then
+    # A test whose own first lines say `@realtime` checks something against the
+    # clock on the wall: such tests are a group of their own, which runs alone.
+    if [[ -f "${FILTERED_FILES[$i]}" ]] && head -n 8 "${FILTERED_FILES[$i]}" | grep -q '^// @realtime'; then
+        G="realtime"
+    elif [[ "$SPLIT_GROUPS" == *" $G "* ]]; then
         N=${SPLIT_SEEN[$G]:-0}
         SPLIT_SEEN[$G]=$(( N + 1 ))
         G="$G~$(( N % SPLIT_CHUNKS ))"
@@ -695,6 +699,12 @@ for i in "${!FILTERED_RELS[@]}"; do
         GROUP_INDICES[$G]+=" $i"
     fi
 done
+# (Its lines come last, as it does: every group waits to be printed for those before it.)
+if [[ -n "${GROUP_INDICES[realtime]:-}" ]]; then
+    REST=()
+    for G in "${GROUPS_ORDERED[@]}"; do [[ "$G" != realtime ]] && REST+=("$G"); done
+    GROUPS_ORDERED=(${REST[@]+"${REST[@]}"} realtime)
+fi
 
 # --- Job count ---------------------------------------------------------------
 
@@ -764,9 +774,10 @@ else
     # One unit per group (a unit spec is space-separated group names). Each
     # headless run keeps settings of its own, so no groups need chaining.
     UNITS=()
-    # The windowed self-tests run in real time, and a frame late under the
-    # other jobs' load fails them: they run alone, once the rest is done.
-    ALONE_GROUPS=" windowed "
+    # The windowed self-tests and those marked @realtime run in real time, and
+    # a frame late under the other jobs' load fails them: they run alone, once
+    # the rest is done.
+    ALONE_GROUPS=" windowed realtime "
     for G in "${GROUPS_ORDERED[@]}"; do
         if [[ "$ALONE_GROUPS" != *" $G "* ]]; then
             UNITS+=("$G")

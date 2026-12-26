@@ -1,6 +1,7 @@
 // Two RTCPeerConnections in one page, over the machine's own network: perfect
 // negotiation, data both ways, a tone that arrives as the tone it was (read
 // from the output mix, which plays nowhere headless), and pictures.
+// @realtime
 
 // The network has the wall's time, the sound the page's: they go on together.
 function until(ready, what, turns = 3000) {
