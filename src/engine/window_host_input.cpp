@@ -25,6 +25,7 @@
 // host document here never races the raster worker.
 
 #include "layout/svg_hit.h"
+#include "engine/app_permissions.h"
 #include "engine/focus_order.h"
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
@@ -214,6 +215,7 @@ void Engine::hostMouseDown(uint64_t hostId, float x, float y, int platformButton
     WindowHost* hp = impl_->windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
     WindowHost& h = *hp;
+    notePersonActed();
 
     const float prevX = h.lastMouseX, prevY = h.lastMouseY;
     h.lastMouseX = x;
@@ -523,6 +525,7 @@ void Engine::hostKeyDown(uint64_t hostId, int keycode, int scancode, int mod,
     WindowHost* hp = impl_->windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
     WindowHost& h = *hp;
+    if (!repeat) notePersonActed();
     impl_->input_.dropTextAfterKeyDown = false;
 
     // The physical keyboard is one device shared by every window: keep the

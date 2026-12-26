@@ -49,6 +49,9 @@ constexpr const char* kWhereToChange = "You can change it in Preferences, under 
 constexpr const char* kWhereToChange = "You can change it in Preferences, under Privacy (Ctrl+, in most apps).";
 #endif
 
+// How often the person has pressed something (notePersonActed).
+std::atomic<uint64_t> g_personActs{0};
+
 double epochMs() {
     return static_cast<double>(
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
@@ -272,7 +275,7 @@ void AppPermissions::configure(const PermissionsSetup& setup) {
     }
     applyStore(store, stamp);
     everGranted_.clear();
-    cancelled_.clear();
+    refusedAt_.clear();
     lastUsed_.clear();
 
     home_ = homeDir().empty() ? std::string() : canonicalPath(homeDir());
@@ -366,8 +369,7 @@ AppPermissions::Judgement AppPermissions::judge(std::string_view cap) const {
     const bool revoked = contains(everGranted_, cap);
     if (it != decisions_.end() && it->second == Decision::Deny)
         return {GrantState::Denied, revoked ? "it was revoked while the app ran" : "it was denied"};
-    if (contains(cancelled_, cap))
-        return {GrantState::Denied, "its question was cancelled (the next launch asks again)"};
+    if (refusedAt_.contains(std::string(cap))) return {GrantState::Undecided, "it was denied"};
     return {GrantState::Undecided,
             revoked ? "it was revoked while the app ran (it asks again)" : "it has not been granted yet"};
 }
@@ -390,6 +392,8 @@ std::string AppPermissions::refusal(std::string_view cap, const std::string& wha
     const auto decided = decisions_.find(std::string(cap));
     if (!lockedDenied_ && decided != decisions_.end() && decided->second == Decision::Deny)
         s += std::string(". ") + kWhereToChange;
+    else if (!lockedDenied_ && refusedAt_.contains(std::string(cap)))
+        s += ". It asks again when you next try";
     // Granted earlier in this run: the program's error is a PermissionRevoked.
     if (contains(everGranted_, cap)) return std::string(bronze::embed::kPermissionRevokedPrefix) + s;
     return s;
@@ -437,6 +441,11 @@ std::string AppPermissions::use(std::string_view cap, const std::string& what, b
     }
     if (j.state == GrantState::Denied) return refusal(cap, what, j.reason);
     if (!mayAsk) return refusal(cap, what, j.reason);
+    // Refused a moment ago, and the person has pressed nothing since: the
+    // app tries again by itself (a retry, a second Worker), which is no
+    // reason to ask them again.
+    if (const auto no = refusedAt_.find(std::string(cap)); no != refusedAt_.end() && no->second == g_personActs.load())
+        return refusal(cap, what, j.reason);
     if (std::this_thread::get_id() != mainThread_) {
         lock.unlock();
         if (std::optional<std::string> answered = askOnMainThread(*this, cap, what)) return *answered;
@@ -457,7 +466,8 @@ std::string AppPermissions::use(std::string_view cap, const std::string& what, b
     const Capability* c = findCapability(cap);
     const std::string question = appNameCopy + " wants to " + c->summary + ".\n\n" +
                                  (what.empty() ? std::string() : "Now: " + what + "\n\n") +
-                                 "Your answer is remembered. " + kWhereToChange;
+                                 "If you say no, it asks again when you next try. If you allow it, it stays allowed. " +
+                                 kWhereToChange;
     std::optional<bool> answer;
     bool cancelled = false;   // closed from the control socket, not by the user
     const AskAnswer hosted = asker ? asker(cap, question, what) : AskAnswer::Unhandled;
@@ -505,20 +515,28 @@ std::string AppPermissions::use(std::string_view cap, const std::string& what, b
         return refusal(cap, what, j.reason);
     }
     if (!answer) {
-        // Not a decision, so not kept: the next use asks again, but for a
-        // cancelled one, which would come back at every use: the next launch.
-        if (cancelled && !contains(cancelled_, cap)) cancelled_.emplace_back(cap);
+        // Nobody said anything: the next use asks again, a cancelled one's
+        // once the person has pressed something, as after a no.
+        if (cancelled) refusedAt_[std::string(cap)] = g_personActs.load();
         return refusal(cap, what, "nobody answered the prompt for it");
     }
-    const Decision d = *answer ? Decision::Allow : Decision::Deny;
-    decisions_[std::string(cap)] = d;
-    if (*answer) noteUse(cap);
-    const std::string refused = *answer ? std::string() : refusal(cap, what, "it was denied");
+    if (!*answer) {
+        // A no is for this try and never kept; only Preferences (or the
+        // command line) denies for good.
+        refusedAt_[std::string(cap)] = g_personActs.load();
+        LOG_INFO("permissions: %s was denied %s", appNameCopy.c_str(), std::string(cap).c_str());
+        return refusal(cap, what, "it was denied");
+    }
+    decisions_[std::string(cap)] = Decision::Allow;
+    refusedAt_.erase(std::string(cap));
+    noteUse(cap);
     lock.unlock();
-    persist(cap, d);
-    LOG_INFO("permissions: %s %s %s", appNameCopy.c_str(), *answer ? "was granted" : "was denied", std::string(cap).c_str());
-    return refused;
+    persist(cap, Decision::Allow);
+    LOG_INFO("permissions: %s was granted %s", appNameCopy.c_str(), std::string(cap).c_str());
+    return {};
 }
+
+void notePersonActed() { g_personActs.fetch_add(1); }
 
 void AppPermissions::setAsker(Asker asker) {
     std::lock_guard<std::mutex> lock(mu_);
@@ -526,21 +544,30 @@ void AppPermissions::setAsker(Asker asker) {
 }
 
 void AppPermissions::decide(std::string_view cap, bool allow) {
-    const Decision d = allow ? Decision::Allow : Decision::Deny;
+    const std::string capName(cap);
     std::string appNameCopy;
+    bool wasGranted = false;
     {
         std::lock_guard<std::mutex> lock(mu_);
         const Capability* c = findCapability(cap);
         if (!configured_ || lockedDenied_ || !c || c->kind == CapabilityKind::Shell || !contains(declared_, cap)) return;
-        const bool wasGranted = judge(cap).state == GrantState::Granted;
-        decisions_[std::string(cap)] = d;
-        if (!allow && wasGranted && !contains(everGranted_, cap)) {
-            everGranted_.push_back(std::string(cap));
+        wasGranted = judge(cap).state == GrantState::Granted;
+        if (allow) {
+            decisions_[capName] = Decision::Allow;
+            refusedAt_.erase(capName);
+        } else {
+            // A no, as a dialog's: it takes back an allow and asks again; a
+            // denial made in Preferences stays one.
+            if (const auto it = decisions_.find(capName); it != decisions_.end() && it->second == Decision::Allow)
+                decisions_.erase(it);
+            refusedAt_[capName] = g_personActs.load();
+            if (wasGranted && !contains(everGranted_, cap)) everGranted_.push_back(capName);
         }
         appNameCopy = appName_;
     }
     clearDirCache();
-    persist(cap, d);
+    if (allow) persist(cap, Decision::Allow);
+    else if (wasGranted) persist(cap, Decision::Undecided);
     LOG_INFO("permissions: %s %s %s (its host page asked)", appNameCopy.c_str(), allow ? "was granted" : "was denied",
              std::string(cap).c_str());
 }

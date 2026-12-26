@@ -354,8 +354,11 @@ bro.app.revealPath = function(path) {};
  * (docs/apps.md, Permissions), read afresh on every access. `granted`,
  * `denied` and `undecided` cover the declared capabilities and any the host
  * granted outright (`--grant`, helm). An undeclared capability is denied and
- * never asked for; a declared one nobody has decided is asked for at its first
- * use (a Worker's waits for the answer), or now with requestPermission. A gated namespace not
+ * never asked for; a declared one nobody has decided is asked for when it is
+ * used (a Worker's waits for the answer), or now with requestPermission. It
+ * stays undecided when the user says no, and is asked for again at the next
+ * use after they press something; `denied` is one they turned off in
+ * Preferences (`bro.settings.openPreferences('privacy')` shows where). A gated namespace not
  * granted is a stub: `bro.<ns>.available === false`, `bro.<ns>.reason` says
  * why, and every call throws.
  * @readonly
@@ -367,11 +370,13 @@ bro.app.revealPath = function(path) {};
 bro.app.permissions;
 
 /**
- * Ask for a capability now, rather than at its first use: shows bro's dialog
+ * Ask for a capability now, rather than when it is used: shows bro's dialog
  * for a declared ask capability nobody has decided (headless: the
- * `setDialogAnswer` answer, refused without one), and keeps the answer.
+ * `setDialogAnswer` answer, refused without one). A yes is kept; after a no,
+ * call it again from a click or a key and it asks again.
  * Resolves with whether the app has the capability: at once, without asking,
- * for one already decided, one not declared, and a shell capability (false).
+ * for one already decided, one not declared, a shell capability (false), and
+ * one just refused when the user has pressed nothing since (false).
  * Rejects with an Error for a name that is not a capability.
  * @param {string} name A capability, e.g. 'net', 'files', 'sys.processes'.
  * @returns {Promise<boolean>}

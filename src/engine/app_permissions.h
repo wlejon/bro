@@ -15,7 +15,10 @@
 // declare is denied without asking. One declared and undecided is asked for
 // on its first use (the desktop shell's prompt where one
 // serves the session, platform/permission_prompts.h, else a native OK / Cancel
-// dialog; headless answers through setDialogAnswer), and the answer is kept.
+// dialog; headless answers through setDialogAnswer). A yes is kept. A no is
+// for that try: the next use after the person has pressed something
+// (notePersonActed) asks again, and only a denial made in Preferences or with
+// `bro --revoke-app` refuses without asking.
 // The main thread asks: a Worker's use waits for it (setThreadMayAsk), and on
 // any other thread the capability is denied until granted.
 //
@@ -140,15 +143,15 @@ public:
     /// Who asks the user about this app's undecided capabilities. Unset (or
     /// answering Unhandled), the shell's prompt or else bro's native dialog asks. An app running inline
     /// in a host page (an <appview>) has its host page ask instead: Allow /
-    /// Deny is the user's answer, kept like the dialog's; Pending means the
+    /// Deny is the user's answer, as the dialog's is; Pending means the
     /// host is asking in its own time, so this use is refused (not kept) and
     /// the answer arrives through decide().
     enum class AskAnswer { Unhandled, Allow, Deny, Pending };
     using Asker = std::function<AskAnswer(std::string_view cap, const std::string& question,
                                           const std::string& what)>;
     void setAsker(Asker asker);
-    /// The user's answer about `cap`, from wherever it was asked: kept in the
-    /// store as a prompt's is.
+    /// The user's answer about `cap`, from wherever it was asked, as a
+    /// prompt's is: a yes is kept; a no takes back a kept yes and asks again.
     void decide(std::string_view cap, bool allow);
     const std::string& installHash() const { return installHash_; }
     const std::string& appDir() const { return appDir_; }
@@ -190,8 +193,10 @@ private:
     // Capabilities granted at some point of this run: one refused now was
     // revoked, and says so.
     std::vector<std::string> everGranted_;
-    // Those whose question the control socket cancelled: refused for this run.
-    std::vector<std::string> cancelled_;
+    // Those whose question was answered no (or cancelled over the control
+    // socket), with what the count of the person's presses was then: refused
+    // unasked until it moves.
+    std::map<std::string, uint64_t> refusedAt_;
     // Canonical, comparable forms (canonicalPath below).
     std::vector<std::string> writeRoots_, readRoots_, picked_, protected_;
     std::unordered_set<std::string> derived_;  // grantDerivedRead's, canonical files
@@ -207,6 +212,10 @@ private:
     bool usagePending_ = false, usageUrgent_ = false;
     double usageWrittenAt_ = 0.0;
 };
+
+/// The person pressed a key, a button or the screen in one of this process's
+/// windows. What they refused before may be asked for again.
+void notePersonActed();
 
 /// Environment variables every app sees without `env`: who the user is, the
 /// locale and time zone, the terminal and the desktop session, and where the

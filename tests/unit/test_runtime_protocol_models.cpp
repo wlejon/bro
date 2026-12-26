@@ -311,7 +311,7 @@ void testPermissionsProtocolModelAndConcreteReplay() {
         perms.decide("net", true);
         PCHECK(perms.granted("net"));
         perms.decide("net", false);
-        PCHECK(perms.state("net") == engine::GrantState::Denied);
+        PCHECK(perms.state("net") == engine::GrantState::Undecided);   // to be asked for again
         const std::string revMsg = perms.use("net", "fetch", /*mayAsk=*/false);
         PCHECK(revMsg.rfind(bronze::embed::kPermissionRevokedPrefix, 0) == 0);
 

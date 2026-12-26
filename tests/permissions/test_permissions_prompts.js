@@ -4,7 +4,7 @@
 // runs under the same scratch BRO_APP_HOME ask it instead of the dialog.
 //
 //   - allowed: the app is granted, and keeps the decision in the scratch store;
-//   - denied: refused, and the denial is kept;
+//   - denied: refused, nothing is kept, and it is asked again;
 //   - the asker quits mid-prompt: the shell sees the request cancelled, and
 //     nothing is kept;
 //   - no shell: the app falls back to the dialog (setDialogAnswer) as before.
@@ -123,12 +123,14 @@ try {
     assert(again.result && again.result.got === true && !viaShell(again.out),
         'a kept allow is not asked again: ' + again.out.slice(-1500));
 
-    // ---- denied: refused, and the denial is kept -------------------------------------
-    const deny = ask('env');
-    assert(deny.result && viaShell(deny.out), 'the deny run asked the shell: ' + deny.out.slice(-1500));
-    assert(deny.result.got === false && deny.result.p.denied.indexOf('env') >= 0,
-        'the shell denied it: ' + JSON.stringify(deny.result));
-    assert(store().indexOf('"env":"deny"') >= 0, 'the asker kept the denial: ' + store());
+    // ---- denied: refused, and asked again by the next run ------------------------------
+    for (const turn of ['first', 'second']) {
+        const deny = ask('env');
+        assert(deny.result && viaShell(deny.out), 'the ' + turn + ' deny run asked the shell: ' + deny.out.slice(-1500));
+        assert(deny.result.got === false && deny.result.p.undecided.indexOf('env') >= 0,
+            'the shell denied it: ' + JSON.stringify(deny.result));
+        assert(store().indexOf('"env"') < 0, 'the asker kept nothing: ' + store());
+    }
 
     // ---- the asker quits mid-prompt -----------------------------------------------------
     const quit = ask('net');
@@ -144,8 +146,8 @@ try {
 assert(shellResult, 'the shell reported what it saw: ' + shellOut.slice(-2000));
 const seen = shellResult;
 const requests = seen.filter((e) => e.kind === 'request');
-assert(JSON.stringify(requests.map((e) => e.capability)) === '["spawn","env","net"]',
-    'the shell saw each first ask once, in order: ' + JSON.stringify(seen));
+assert(JSON.stringify(requests.map((e) => e.capability)) === '["spawn","env","env","net"]',
+    'the shell saw each ask once, in order: ' + JSON.stringify(seen));
 for (const r of requests) {
     assert(r.app.id === 'org.bro.test.PromptAsker' && r.app.name === 'Asker', 'the request names the app: ' + JSON.stringify(r));
     assert(r.app.identity.indexOf('path:') === 0 && r.app.dir.length > 0 && r.app.pid > 0,
@@ -154,7 +156,7 @@ for (const r of requests) {
 }
 assert(seen.filter((e) => e.kind === 'respond').every((e) => e.ok === true), 'each answer was delivered: ' + JSON.stringify(seen));
 const cancels = seen.filter((e) => e.kind === 'cancel');
-assert(cancels.length === 1 && cancels[0].capability === 'net' && cancels[0].id === requests[2].id,
+assert(cancels.length === 1 && cancels[0].capability === 'net' && cancels[0].id === requests[3].id,
     'only the quitting asker\'s request was cancelled: ' + JSON.stringify(seen));
 assert(cancels[0].settled === 'cancelled' && cancels[0].late === false,
     'a cancelled request cannot be answered: ' + JSON.stringify(cancels[0]));

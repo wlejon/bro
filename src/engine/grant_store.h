@@ -15,10 +15,14 @@
 // and lists the files and folders the user picked for it (the powerbox,
 // app_permissions.h). One global flag, devMode, grants every app every ask
 // capability its manifest declares; shell capabilities are never in the
-// store's gift, whatever it holds.
+// store's gift, whatever it holds. A "deny" is one made in Preferences or on
+// the command line, never a no to a question (which is not kept);
+// deniesForGood says the file was written so. In a file without it a "deny"
+// may be such a no, and is read as undecided.
 //
 //   {
 //     "devMode": false,
+//     "deniesForGood": true,
 //     "apps": {
 //       "install:org.example.Notes": {
 //         "id": "org.example.Notes",

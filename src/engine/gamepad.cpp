@@ -11,6 +11,7 @@
 //     slot, snapshot, event, and action-dispatch code without hardware.
 
 #include "engine/game_input.h"
+#include "engine/app_permissions.h"
 #include "engine/engine.h"
 
 #include "dom/document.h"
@@ -278,6 +279,7 @@ void GameInput::handleGamepadRemoved(uint32_t instanceId) {
 
 void GameInput::handleGamepadButton(uint32_t instanceId, int button, bool down) {
     engine_.noteUserActivity();
+    if (down) notePersonActed();
     GamepadState* gp = gamepadByInstance(instanceId);
     if (!gp) return;
     int w3c = platformButtonToW3C(button);

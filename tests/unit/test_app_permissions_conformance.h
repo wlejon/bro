@@ -510,13 +510,22 @@ inline int runAppPermissionsConformanceSuite() {
             PCHECK(perms.use("net", "fetch2", true).empty());
             PCHECK(askerCalls == 2);
 
-            // Main thread Deny -> refuses and persists Denied (no re-ask).
+            // Main thread Deny -> refuses and keeps nothing; the app's own retry is
+            // refused unasked, and once the person has pressed something it asks again.
             nextAnswer = engine::AppPermissions::AskAnswer::Deny;
             PCHECK(!perms.use("mic", "mic", true).empty());
             PCHECK(askerCalls == 3);
-            PCHECK(perms.state("mic") == engine::GrantState::Denied);
+            PCHECK(perms.state("mic") == engine::GrantState::Undecided);
             PCHECK(!perms.use("mic", "mic2", true).empty());
             PCHECK(askerCalls == 3);
+            engine::notePersonActed();
+            PCHECK(!perms.use("mic", "mic3", true).empty());
+            PCHECK(askerCalls == 4);
+            nextAnswer = engine::AppPermissions::AskAnswer::Allow;
+            engine::notePersonActed();
+            PCHECK(perms.use("mic", "mic4", true).empty());
+            PCHECK(askerCalls == 5);
+            PCHECK(perms.granted("mic"));
 
             // ownsConfChange exact prefix/dot/verb boundary checks.
             PCHECK(perms.ownsConfChange("set " + s6.appId + ".theme"));

@@ -58,7 +58,7 @@ const trySpawn = '(() => { try { require("child_process").spawnSync(' +
     assert(r.result.p.declared.length === 0 && r.result.p.granted.length === 0, 'nothing declared or granted');
 }
 
-// ---- declared: asked once, the answer persists --------------------------------
+// ---- declared: asked until allowed, then never again ---------------------------
 {
     const app = makeApp('declared', { id: 'org.bro.test.PermDeclared', name: 'Declared', permissions: ['spawn'] });
     const home = path.join(scratch, 'home-declared');
@@ -69,13 +69,38 @@ const trySpawn = '(() => { try { require("child_process").spawnSync(' +
     assert(r0.result.spawn.length > 0, 'an unanswered ask refuses: ' + r0.result.spawn);
     assert(JSON.stringify(r0.result.p.undecided) === '["spawn"]', 'and decides nothing: ' + JSON.stringify(r0.result.p));
 
-    // Denied: refused, and the next run is refused without asking.
-    const r1 = run(app, home, 'setDialogAnswer(false);\n' + report('{spawn: ' + trySpawn + '}'));
-    assert(r1.result && asked(r1.out) && r1.result.spawn.length > 0, 'the user said no: ' + r1.out.slice(-1500));
-    const r2 = run(app, home, 'setDialogAnswer(true);\n' + report('{spawn: ' + trySpawn + ', p: bro.app.permissions}'));
-    assert(r2.result && !asked(r2.out), 'a denial is kept: not asked again: ' + r2.out.slice(-1500));
-    assert(r2.result.spawn.length > 0 && JSON.stringify(r2.result.p.denied) === '["spawn"]',
-        'and refused: ' + JSON.stringify(r2.result));
+    // Denied: refused. The app trying again by itself is refused unasked;
+    // once the person has pressed something it asks again, by use and by
+    // requestPermission alike. Nothing is kept, so the next run asks too.
+    const count = (out) => out.split('[permission]').length - 1;
+    const r1 = run(app, home, 'setDialogAnswer(false);\nconst tries = [];\n' +
+        'for (let i = 0; i < 3; i++) tries.push(' + trySpawn + ');\n' +
+        'const p = bro.app.permissions;\nclick(5, 5);\ntries.push(' + trySpawn + ');\nclick(5, 5);\n' +
+        'bro.app.requestPermission("spawn");\n' + report('{tries, p}'));
+    assert(r1.result && r1.result.tries.every((s) => /it was denied/.test(s)), 'the user said no: ' + r1.out.slice(-1500));
+    assert(count(r1.out) === 3, 'asked at the first try and after each click, not in between: ' + r1.out.slice(-2500));
+    assert(JSON.stringify(r1.result.p.undecided) === '["spawn"]', 'a no decides nothing: ' + JSON.stringify(r1.result.p));
+    const r2 = run(app, home, 'setDialogAnswer(false);\nconst no = ' + trySpawn + ';\nclick(5, 5);\nsetDialogAnswer(true);\n' +
+        report('{no, spawn: ' + trySpawn + ', p: bro.app.permissions}'));
+    assert(r2.result && count(r2.out) === 2 && r2.result.no.length > 0, 'the next run asks: ' + r2.out.slice(-1500));
+    assert(r2.result.spawn === '' && JSON.stringify(r2.result.p.granted) === '["spawn"]',
+        'and allowed the second time, it may: ' + JSON.stringify(r2.result));
+
+    // "deny" in a store: for good when the file says its denials are, else it
+    // may have been a no to a question, and is asked about.
+    const denied = (name, mark) => {
+        const h = path.join(scratch, name);
+        fs.mkdirSync(path.join(h, 'bro'), { recursive: true });
+        fs.writeFileSync(path.join(h, 'bro', 'grants.json'), JSON.stringify({
+            ...mark, apps: { ['path:' + fs.realpathSync(app).replace(/\\/g, '/')]: { capabilities: { spawn: 'deny' } } },
+        }));
+        return run(app, h, 'setDialogAnswer(true);\n' + report('{spawn: ' + trySpawn + ', p: bro.app.permissions}'));
+    };
+    const good = denied('home-declared-deny', { deniesForGood: true });
+    assert(good.result && !asked(good.out) && /it was denied/.test(good.result.spawn) &&
+        JSON.stringify(good.result.p.denied) === '["spawn"]', 'denied in Preferences: refused unasked: ' + good.out.slice(-1500));
+    const once = denied('home-declared-no', {});
+    assert(once.result && asked(once.out) && once.result.spawn === '', 'an unmarked one is asked about: ' + once.out.slice(-1500));
 
     // Allowed, in another store: used, and the next run uses it without asking.
     const home2 = path.join(scratch, 'home-declared-allow');
@@ -144,6 +169,7 @@ const trySpawn = '(() => { try { require("child_process").spawnSync(' +
     fs.mkdirSync(path.join(home, 'bro'), { recursive: true });
     fs.writeFileSync(path.join(home, 'bro', 'grants.json'), JSON.stringify({
         devMode: true,
+        deniesForGood: true,
         // The identity: the canonical folder, with forward slashes.
         apps: { ['path:' + fs.realpathSync(app).replace(/\\/g, '/')]:
                 { capabilities: { spawn: 'deny', compositor: 'allow', shell: 'allow' } } },
