@@ -49,6 +49,29 @@ const near = (a, b, by = 12) => a.every((v, k) => Math.abs(v - b[k]) <= by);
     assert(near(at(80, 80), [255, 0, 0]) && near(at(130, 80), [0, 255, 0]), `${at(80, 80)} over ${at(130, 80)}`);
 }
 
+// ── A line's fill ──
+// An SVG path is filled black unless it says otherwise. Of a straight line
+// that is nothing, but a PDF reader would draw it a pixel thick.
+{
+    const drawn = (d) => {
+        const { raw } = print(`<svg width="96" height="96"><path d="${d}" stroke="#ccc"/></svg>`);
+        const streams = [...raw.matchAll(/stream\n([\s\S]*?)\nendstream/g)].map((m) => Uint8Array.from(m[1], (c) => c.charCodeAt(0)));
+        let text = '', left = streams.length;
+        for (const s of streams)
+            new Response(new Blob([s]).stream().pipeThrough(new DecompressionStream('deflate'))).text()
+                .then((t) => { text += t; }, () => {}).finally(() => { left--; });
+        assert(waitUntil(() => left === 0), 'streams read');
+        return text;
+    };
+    const fills = (t) => (t.match(/^0 0 0 rg$/gm) ?? []).length;
+    for (const d of ['M20 2V38', 'M2 2L38 20', 'M2 2C10 10 20 20 30 30', 'M2 2H38M2 9H38', 'M5 5L30 30L10 10Z']) {
+        const t = drawn(d);
+        assert(/0\.8 0\.8 0\.8 RG/.test(t), `${d}: stroked`);
+        assert(fills(t) === 0, `${d}: a flat shape is not filled`);
+    }
+    assert(fills(drawn('M2 2H38V9')) === 1, 'a shape with an inside is');
+}
+
 // ── What cannot be ──
 {
     const { raw } = print('<div class="box" style="filter: grayscale(1)"><div class="box" style="mix-blend-mode: multiply; background: #f00"></div></div>');
