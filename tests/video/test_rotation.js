@@ -52,7 +52,7 @@ function open(rotation, left) {
     document.body.appendChild(v);
     flush();
     v.src = encode(rotation);
-    assert(v.readyState >= 1, 'metadata ready for the ' + rotation + ' clip');
+    assert(waitUntil(() => v.readyState >= 1), 'metadata ready for the ' + rotation + ' clip');
     v.style.cssText = 'position:absolute;top:20px;left:' + left + 'px;width:' +
                       v.videoWidth + 'px;height:' + v.videoHeight + 'px;';
     return v;
