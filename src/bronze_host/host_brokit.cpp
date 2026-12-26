@@ -248,17 +248,18 @@ void installBrokitGlobals(engine::Engine& engine) {
         // Resolve IndexedDB's folder dynamically per compartment so an
         // <appview>, its iframes, or an isolated window never reads or deletes
         // the host app's databases even though they share the main thread.
-        const std::string appDirCopy = engine.appDir();
-        bk::setIndexedDBPathResolver([appDirCopy]() -> std::string {
+        // The Engine is asked for as a path is wanted: two on one thread have
+        // one resolver between them, and either may end first.
+        bk::setIndexedDBPathResolver([]() -> std::string {
             if (onPageRealmThread()) {
                 for (const Compartment* c = currentCompartment(); c; c = c->parent) {
                     if (!c->storageFolder.empty()) return c->storageFolder;
                     if (c->kind == CompartmentKind::AppView) return c->appDir;
                 }
             }
-            return appDirCopy.empty() ? std::string() : hostStorageFolder(appDirCopy);
+            const engine::Engine* eng = hostEngine();
+            return !eng || eng->appDir().empty() ? std::string() : hostStorageFolder(eng->appDir());
         });
-        engine.addShutdownHook([] { bk::setIndexedDBPathResolver(nullptr); });
 
         BrokitPumps& pumps = hostContext().slot<BrokitPumps>(HostSlot::Brokit);
         pumps.fetchTick.set(globalProperty("__brokit_fetch_tick"));
