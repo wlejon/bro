@@ -212,7 +212,7 @@
 
 /**
  * @typedef {Object} EyeAuditIssue
- * @property {'text-contrast'|'text-truncated'|'overflow-clip'|'overlap'|'offscreen'|'small-hit-target'|'blank-frame'|'exposure-clip'|'banding'|'tiling-artifact'|'floating'|'interpenetration'|'inverted-normals'|'uv-stretch'|'low-silhouette-contrast'|'z-fighting'|'frame-clipped'|'under-framed'|'flat-lighting'} kind
+ * @property {'text-contrast'|'text-truncated'|'overflow-clip'|'overlap'|'covered'|'offscreen'|'small-hit-target'|'blank-frame'|'exposure-clip'|'banding'|'tiling-artifact'|'floating'|'interpenetration'|'inverted-normals'|'uv-stretch'|'low-silhouette-contrast'|'z-fighting'|'frame-clipped'|'under-framed'|'flat-lighting'} kind
  * @property {'error'|'warning'} severity
  * @property {string} selector
  * @property {string} message
@@ -273,7 +273,9 @@ bro.eye.compare = function(frame, reference, opts) {};
 /**
  * Audit the live document against its actually rendered pixels.
  * Checks rendered text contrast (WCAG 2.1 + APCA against underlying canvas/gradient pixels),
- * text truncation, non-scrollable overflow clipping, element overlap, offscreen content,
+ * text truncation, non-scrollable overflow clipping, element overlap, text a box is painted
+ * over (`covered`: `otherSelector` the box, `overlapRatio` how much of the text; what is fixed
+ * or sticky is taken to be meant), offscreen content,
  * undersized interactive targets, and frame-level exposure/banding/tiling defects.
  * `frame: false` skips the frame checks and the whole-frame measurement they need;
  * `frame` in the result is then empty.

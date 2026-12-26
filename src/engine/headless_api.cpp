@@ -621,6 +621,13 @@ std::vector<std::string> Engine::scenePendingWork() {
     return out;
 }
 
+std::vector<dom::Element*> Engine::sceneElements() const {
+    std::vector<dom::Element*> out;
+    for (const auto& sg : impl_->sceneGraphs_)
+        if (sg.graph && sg.element && sg.document == impl_->document_.get()) out.push_back(sg.element);
+    return out;
+}
+
 uint64_t Engine::addPendingWorkSource(PendingWorkSource source) {
     const uint64_t id = impl_->nextPendingWorkSource_++;
     impl_->pendingWorkSources_.emplace_back(id, std::move(source));

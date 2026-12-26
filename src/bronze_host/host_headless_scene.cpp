@@ -8,9 +8,11 @@
 #include "bronze_host/host_access.h"
 #include "bronze_host/host_brokit.h"
 #include "engine/engine.h"
+#include "eye/eye_audit.h"
 #include "render/vulkan_compute.h"
 #include "render/vulkan_context.h"
 #include "scene/scene_renderer.h"
+#include "util/log.h"
 
 #include <json.hpp>
 
@@ -335,6 +337,11 @@ void installHeadlessScenePerf(engine::Engine& engine,
             j["frames"] = frames;
             j["pending"] = pending;
             j["waited"] = waited;
+            // (Said, not waited for: a menu over the scene stays.)
+            const std::string cover = eye::sceneCover(engine);
+            j["coveredBy"] = cover.empty() ? nlohmann::json(nullptr) : nlohmann::json(cover);
+            if (!cover.empty())
+                LOG_WARN("perf.settle: %s covers the 3D scene, so a picture shows that and not the scene", cover.c_str());
             return fromJson(j);
         });
     // perf.measure({ frames, warm, step, held, budget, stepMs }): a run of frames,

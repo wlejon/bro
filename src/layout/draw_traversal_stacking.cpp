@@ -104,9 +104,20 @@ bool getZIndex(const htmlayout::css::ComputedStyle& s, int& outZ) {
     return false;
 }
 
+// An element inside an <svg>, which the SVG painter draws in document order
+// with its opacity, transform, clip and filter. Not an outermost <svg>, which
+// is a box, nor what a foreignObject holds, which are boxes again.
+static bool paintedBySvg(const dom::Element* elem) {
+    if (elem->ns() != dom::Element::Namespace::SVG) return false;
+    const dom::Element* parent = elem->parentElement();
+    return parent && parent->ns() == dom::Element::Namespace::SVG && parent->tagName() != "FOREIGNOBJECT" &&
+           parent->tagName() != "foreignObject";
+}
+
 // Returns true if this element creates a new stacking context.
 bool createsStackingContext(dom::Element* elem, bool isRoot) {
     if (isRoot) return true; // root element always creates SC
+    if (paintedBySvg(elem)) return false;
     auto& s = elem->computedStyle();
 
     // position: fixed / sticky → always SC
@@ -155,16 +166,9 @@ bool createsStackingContext(dom::Element* elem, bool isRoot) {
     if (hasMaskImage(s)) return true;
 
     // clip-path != none (CSS Masking §5): its shape clips the whole subtree,
-    // positioned descendants too, so the element is one. Not an SVG
-    // element's inside an <svg>: SVG paints in document order, and its
-    // clip-path="url(#...)" is the SVG painter's.
+    // positioned descendants too, so the element is one.
     auto cpIt = s.find("clip-path");
-    if (cpIt != s.end() && !cpIt->second.empty() && cpIt->second != "none") {
-        bool inSvg = false;
-        for (dom::Element* p = elem->parentElement(); p && !inSvg; p = p->parentElement())
-            inSvg = p->tagName() == "SVG";
-        if (!inSvg) return true;
-    }
+    if (cpIt != s.end() && !cpIt->second.empty() && cpIt->second != "none") return true;
 
     // isolation: isolate
     auto isoIt = s.find("isolation");
@@ -323,9 +327,10 @@ std::unique_ptr<StackingContext> DrawTraversal::buildStackingContextTree(
 
         bool isThisRoot = (elem == root);
         bool isSC = inTopLayer || isFrame || isOverlay || captured || createsStackingContext(elem, isThisRoot);
-        bool positioned = isPositioned(style);
+        const bool inSvg = paintedBySvg(elem);
+        bool positioned = !inSvg && isPositioned(style);
         auto floatIt = style.find("float");
-        bool isFloat = (floatIt != style.end() && !floatIt->second.empty() && floatIt->second != "none");
+        bool isFloat = (!inSvg && floatIt != style.end() && !floatIt->second.empty() && floatIt->second != "none");
 
         static const std::string kStatic = "static";
         const std::string& elemPosition = styleProp(style, "position", kStatic);

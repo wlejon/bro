@@ -49,8 +49,42 @@ const near = (a, b, by = 12) => a.every((v, k) => Math.abs(v - b[k]) <= by);
     assert(near(at(80, 80), [255, 0, 0]) && near(at(130, 80), [0, 255, 0]), `${at(80, 80)} over ${at(130, 80)}`);
 }
 
+// ── A line's fill ──
+// An SVG path is filled black unless it says otherwise. Of a straight line
+// that is nothing, but a PDF reader would draw it a pixel thick.
+{
+    const drawn = (d) => {
+        const { raw } = print(`<svg width="96" height="96"><path d="${d}" stroke="#ccc"/></svg>`);
+        const streams = [...raw.matchAll(/stream\n([\s\S]*?)\nendstream/g)].map((m) => Uint8Array.from(m[1], (c) => c.charCodeAt(0)));
+        let text = '', left = streams.length;
+        for (const s of streams)
+            new Response(new Blob([s]).stream().pipeThrough(new DecompressionStream('deflate'))).text()
+                .then((t) => { text += t; }, () => {}).finally(() => { left--; });
+        assert(waitUntil(() => left === 0), 'streams read');
+        return text;
+    };
+    const fills = (t) => (t.match(/^0 0 0 rg$/gm) ?? []).length;
+    for (const d of ['M20 2V38', 'M2 2L38 20', 'M2 2C10 10 20 20 30 30', 'M2 2H38M2 9H38', 'M5 5L30 30L10 10Z']) {
+        const t = drawn(d);
+        assert(/0\.8 0\.8 0\.8 RG/.test(t), `${d}: stroked`);
+        assert(fills(t) === 0, `${d}: a flat shape is not filled`);
+    }
+    assert(fills(drawn('M2 2H38V9')) === 1, 'a shape with an inside is');
+}
+
 // ── What cannot be ──
 {
     const { raw } = print('<div class="box" style="filter: grayscale(1)"><div class="box" style="mix-blend-mode: multiply; background: #f00"></div></div>');
     assert(raw.includes('/Subtype /Image'), 'a blend under a filter is a picture');
+}
+
+// ── SVG text with a stroke is still text, whichever is painted first ──
+for (const attrs of ['paint-order="stroke"', '', 'paint-order="stroke" transform="rotate(8)"', 'rotate="10"']) {
+    const { raw, doc, at } = print(`<svg width="200" height="60"><text x="10" y="40" font-size="32" font-weight="bold" stroke="#f00" stroke-width="6" fill="#00f" ${attrs}>Pancakes</text></svg>`);
+    const text = doc.text().replace(/\s+/g, '');
+    assert(text.includes('Pancakes') && !raw.includes('/Subtype /Image'), `${attrs}: found in the page, which reads "${text}"`);
+    let blue = 0, red = 0;
+    for (let y = 5; y < 60; y++) for (let x = 5; x < 190; x++) { blue += near(at(x, y), [0, 0, 255], 40); red += near(at(x, y), [255, 0, 0], 40); }
+    assert(red > 200, `${attrs}: the stroke is drawn, ${red}`);
+    if (attrs.startsWith('paint')) assert(blue > 200, `${attrs}: the fill is over the stroke, ${blue}`);
 }

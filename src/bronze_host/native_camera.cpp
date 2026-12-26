@@ -21,7 +21,7 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <unordered_set>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -40,30 +40,44 @@ struct OpenCamera {
     ev::Persistent onFrame, onError;
     std::optional<uint64_t> told;  // the last picture onFrame had
     ev::HeldAccessId held = 0;
+    engine::Engine* owner = nullptr;  // whose page opened it
 };
 using CameraPtr = std::shared_ptr<OpenCamera>;
 
 // Work a camera is slow at, on a thread of its own; `then` runs on the page's
 // with the promise once it is done.
+struct State;
+
 struct Pending {
     std::future<void> work;
     ev::Persistent promise;
     std::function<void(Value promise)> then;
-    std::function<void()> onStale;
+    std::function<void(State&)> onStale;
     uint64_t generation = 0;
 };
 
 struct State {
     std::vector<CameraPtr> open;
     std::vector<std::unique_ptr<Pending>> pending;
-    std::unordered_set<engine::Engine*> installedEngines;
+    bool pumped = false;
     uint64_t generation = 0;
 };
 
-State& state() {
-    static State* s = new State();  // emptied by the shutdown hook, never destroyed at exit
+// Each Engine's own: two on one thread end at different times, and one's
+// cameras outlive the other. Emptied by its shutdown hook; the map itself is
+// never destroyed at exit.
+std::unordered_map<engine::Engine*, std::unique_ptr<State>>& states() {
+    static auto* all = new std::unordered_map<engine::Engine*, std::unique_ptr<State>>();
+    return *all;
+}
+
+State& stateOf(engine::Engine* eng) {
+    std::unique_ptr<State>& s = states()[eng];
+    if (!s) s = std::make_unique<State>();
     return *s;
 }
+
+State& state() { return stateOf(hostEngine()); }
 
 HostClass& cameraClass() {
     static HostClass cls;
@@ -112,10 +126,11 @@ void closeCamera(const CameraPtr& c) {
     ev::releaseAccess(std::exchange(c->held, 0));
     auto p = std::make_unique<Pending>();
     p->work = std::async(std::launch::async, [feed = std::exchange(c->feed, nullptr)]() mutable { feed.reset(); });
-    state().pending.push_back(std::move(p));
+    State& s = stateOf(c->owner);
+    s.pending.push_back(std::move(p));
     c->onFrame.set(ev::undefined());
     c->onError.set(ev::undefined());
-    std::erase(state().open, c);
+    std::erase(s.open, c);
 }
 
 void failCamera(const CameraPtr& c, Value error) {
@@ -136,8 +151,7 @@ void tellNewest(const CameraPtr& c) {
     ev::call(c->onFrame.get(), ev::undefined(), std::span<const Value>(&arg, 1));
 }
 
-void pump() {
-    State& s = state();
+void pump(State& s) {
     std::vector<std::unique_ptr<Pending>> done;
     for (auto& p : s.pending)
         if (p->work.wait_for(std::chrono::seconds(0)) == std::future_status::ready) done.push_back(std::move(p));
@@ -145,7 +159,7 @@ void pump() {
     bool ranJs = false;
     for (auto& p : done) {
         if (p->generation != s.generation) {
-            if (p->onStale) p->onStale();
+            if (p->onStale) p->onStale(s);
             continue;
         }
         if (p->then) {
@@ -166,23 +180,23 @@ void pump() {
 }
 
 void installPump() {
-    State& s = state();
     auto* eng = hostEngine();
-    if (!eng || !s.installedEngines.insert(eng).second) return;
-    eng->addFramePump([] { pump(); });
+    if (!eng || std::exchange(stateOf(eng).pumped, true)) return;
+    eng->addFramePump([eng] {
+        if (const auto it = states().find(eng); it != states().end()) pump(*it->second);
+    });
     eng->addShutdownHook([eng] {
-        State& st = state();
-        st.installedEngines.erase(eng);
-        ++st.generation;
-        while (!st.open.empty()) {
-            const CameraPtr last = st.open.back();
+        const auto it = states().find(eng);
+        if (it == states().end()) return;
+        while (!it->second->open.empty()) {
+            const CameraPtr last = it->second->open.back();
             closeCamera(last);
         }
-        st.pending.clear();  // waits for each
+        states().erase(it);  // waits for what is pending
     });
 }
 
-Value later(std::function<void()> work, std::function<void(Value)> then, std::function<void()> onStale = {}) {
+Value later(std::function<void()> work, std::function<void(Value)> then, std::function<void(State&)> onStale = {}) {
     installPump();
     auto p = std::make_unique<Pending>();
     ev::Persistent promise(ev::createPromise());
@@ -332,6 +346,7 @@ void decorate(ev::ObjectBuilder& proto) {
 
 CameraPtr newCamera(const ev::Persistent& opts) {
     auto c = std::make_shared<OpenCamera>();
+    c->owner = hostEngine();
     if (ev::isObject(opts.get())) {
         Value v = ev::getProperty(opts.get(), "onFrame");
         if (ev::isFunction(v)) c->onFrame.set(v);
@@ -396,13 +411,13 @@ Value openCamera(Value options) {
             if (c->feed) opened(c, promise);
             else rejectWith(promise, "bro.camera.open: " + *err);
         },
-        [feedSlot] {
+        [feedSlot](State& s) {
             if (!*feedSlot) return;
             auto p = std::make_unique<Pending>();
-            p->generation = state().generation;
+            p->generation = s.generation;
             p->work = std::async(std::launch::async,
                                  [feed = std::exchange(*feedSlot, nullptr)]() mutable { feed.reset(); });
-            state().pending.push_back(std::move(p));
+            s.pending.push_back(std::move(p));
         });
 }
 

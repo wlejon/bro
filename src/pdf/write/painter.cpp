@@ -275,8 +275,35 @@ void Painter::strokePath(const gfx::Path& path, const gfx::Stroke& s) {
     o += "Q\n";
 }
 
+/// Whether each contour lies along a line. Filled it covers nothing, but a PDF
+/// reader gives such a shape the thickness of one device pixel.
+static bool flat(const gfx::Path& path) {
+    std::span<const gfx::Point> p = path.points();
+    size_t start = 0, i = 0;
+    const auto alongLine = [&](size_t end) {
+        size_t far = start;
+        float reach = 0;
+        for (size_t k = start; k < end; ++k)
+            if (const float d = std::hypot(p[k].x - p[start].x, p[k].y - p[start].y); d > reach) reach = d, far = k;
+        if (reach == 0) return true;
+        const float dx = (p[far].x - p[start].x) / reach, dy = (p[far].y - p[start].y) / reach;
+        for (size_t k = start; k < end; ++k)
+            if (std::fabs((p[k].x - p[start].x) * dy - (p[k].y - p[start].y) * dx) > reach * 1e-6f) return false;
+        return true;
+    };
+    for (const gfx::Path::Verb v : path.verbs()) {
+        if (v == gfx::Path::Verb::Move) {
+            if (!alongLine(i)) return false;
+            start = i;
+        }
+        i += v == gfx::Path::Verb::Close ? 0 : v == gfx::Path::Verb::Cubic ? 3 : v == gfx::Path::Verb::Quad ? 2 : 1;
+    }
+    return alongLine(i);
+}
+
 void Painter::draw(const gfx::Path& path, const gfx::Paint& paint) {
     if (path.empty() || paint.color.a <= 0) return;
+    if (!paint.stroke && flat(path)) return;
     gfx::Rect bounds = path.controlBounds();
     if (paint.stroke) {
         const gfx::Stroke& s = *paint.stroke;
