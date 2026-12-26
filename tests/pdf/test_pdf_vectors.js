@@ -54,3 +54,14 @@ const near = (a, b, by = 12) => a.every((v, k) => Math.abs(v - b[k]) <= by);
     const { raw } = print('<div class="box" style="filter: grayscale(1)"><div class="box" style="mix-blend-mode: multiply; background: #f00"></div></div>');
     assert(raw.includes('/Subtype /Image'), 'a blend under a filter is a picture');
 }
+
+// ── SVG text with a stroke is still text, whichever is painted first ──
+for (const attrs of ['paint-order="stroke"', '', 'paint-order="stroke" transform="rotate(8)"', 'rotate="10"']) {
+    const { raw, doc, at } = print(`<svg width="200" height="60"><text x="10" y="40" font-size="32" font-weight="bold" stroke="#f00" stroke-width="6" fill="#00f" ${attrs}>Pancakes</text></svg>`);
+    const text = doc.text().replace(/\s+/g, '');
+    assert(text.includes('Pancakes') && !raw.includes('/Subtype /Image'), `${attrs}: found in the page, which reads "${text}"`);
+    let blue = 0, red = 0;
+    for (let y = 5; y < 60; y++) for (let x = 5; x < 190; x++) { blue += near(at(x, y), [0, 0, 255], 40); red += near(at(x, y), [255, 0, 0], 40); }
+    assert(red > 200, `${attrs}: the stroke is drawn, ${red}`);
+    if (attrs.startsWith('paint')) assert(blue > 200, `${attrs}: the fill is over the stroke, ${blue}`);
+}

@@ -521,8 +521,8 @@ void paintDecoration(SvgPaintCtx& ctx, const SvgTextRun& run, const SvgPaint& fi
 }
 
 // Paint a <text> subtree. The shared pen-walk (svg_text) positions every run.
-// A run with a plain color fill and no stroke draws as text; anything else (a
-// stroke, a gradient or pattern, a textPath) paints its glyph outlines as
+// A plain color fill draws as text, whatever its stroke; anything else (a turned
+// or stroke-first gradient, a pattern, a textPath) paints its glyph outlines as
 // geometry.
 void paintText(SvgPaintCtx& ctx, const dom::Element* textEl) {
     RendererTextMeasurer meas(ctx.r);
@@ -571,11 +571,24 @@ void paintText(SvgPaintCtx& ctx, const dom::Element* textEl) {
                                dashOf(ctx, s));
             continue;
         }
+        const SvgPaint none;
+        const auto paintStroke = [&](const gfx::Path& outline) {
+            paintSvgGeometry(ctx, outline, PathFillRule::NonZero, none, stroke, strokeStyleOf(ctx, s), dashOf(ctx, s),
+                             textBox);
+        };
+        if (run.pathD.empty() && fill.kind == SvgPaint::Kind::Solid) {
+            // The fill stays text, which a printed page can be searched for and
+            // copied from; only the stroke before or after it is an outline.
+            if (strokeFirst) paintStroke(runOutline(ctx.r, run));
+            if (turned) { ctx.r->save(); applyMatrix(ctx.r, turn); }
+            ctx.r->drawText(run.text, run.x, run.baseline, fontRefOf(run), fill.paint.color, run.direction);
+            if (turned) ctx.r->restore();
+            if (!strokeFirst) paintStroke(runOutline(ctx.r, run));
+            continue;
+        }
         const gfx::Path outline = runOutline(ctx.r, run);
-        if (strokeFirst)
-            paintSvgGeometry(ctx, outline, PathFillRule::NonZero, SvgPaint{}, stroke, strokeStyleOf(ctx, s),
-                             dashOf(ctx, s), textBox);
-        paintSvgGeometry(ctx, outline, PathFillRule::NonZero, fill, strokeFirst ? SvgPaint{} : stroke,
+        if (strokeFirst) paintStroke(outline);
+        paintSvgGeometry(ctx, outline, PathFillRule::NonZero, fill, strokeFirst ? none : stroke,
                          strokeStyleOf(ctx, s), dashOf(ctx, s), textBox);
     }
 }
