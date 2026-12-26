@@ -35,4 +35,13 @@ resize(3000, 1000);
 assert(waitUntil(() => box(PANEL, '#panel').w > 2500), 'the panel spans the wide window');
 assert(box(PANEL, '.tabs').w <= 1180, 'its column stays readable: ' + box(PANEL, '.tabs').w);
 
+// A small window has no sidebar: the panel has its whole width, and a menu lists the panels.
+resize(460, 720);
+assert(waitUntil(() => box(PANEL, '#panel').w === 460), 'the panel takes a small window whole');
+const menu = box('nav', '#navmenu');
+assert(menu.y + menu.h <= box(PANEL, '#panel').y, 'under the menu of panels: ' + JSON.stringify(menu));
+if (typeof scriptArgs !== 'undefined' && scriptArgs.length) screenshot(scriptArgs[0] + '/preferences-small.png');
+resize(1280, 720);
+assert(waitUntil(() => box(PANEL, '#panel').x === 220), 'and a wide one has the sidebar again');
+
 __bro.settingsUI.toggle();

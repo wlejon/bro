@@ -4,9 +4,12 @@
 // content region (owned by each settings/*.html panel) whose column is at
 // most MAX_INNER wide, centred, so a wide window does not stretch controls.
 // Every panel needs the same geometry to line up with the shell, so it lives
-// here once.
+// here once. In a window under NARROW wide there is no sidebar: the header is
+// a row taller and holds the list of panels as a menu, and the root has the
+// class `narrow`, for each page's own rules.
 (function() {
     var SIDEBAR_W = 220, HEADER_H = 52, MAX_INNER = 1180, MIN_PAD = 28;
+    var NARROW = 720, NARROW_HEADER_H = 92, NARROW_PAD = 12;
 
     function cardRect(vp) {
         var top = Math.max(0, vp.contentTop || 0);
@@ -16,12 +19,13 @@
     // The content region, and the column inside it: `pad` each side,
     // `inner` wide.
     function contentRect(vp) {
-        var c = cardRect(vp);
-        var width = Math.max(200, c.width - SIDEBAR_W);
-        var inner = Math.min(MAX_INNER, width - 2 * MIN_PAD);
+        var c = cardRect(vp), narrow = vp.width < NARROW;
+        var side = narrow ? 0 : SIDEBAR_W, head = narrow ? NARROW_HEADER_H : HEADER_H;
+        var width = Math.max(200, c.width - side);
+        var inner = Math.min(MAX_INNER, width - 2 * (narrow ? NARROW_PAD : MIN_PAD));
         return {
-            left: c.left + SIDEBAR_W, top: c.top + HEADER_H,
-            width: width, height: c.height - HEADER_H,
+            left: c.left + side, top: c.top + head,
+            width: width, height: c.height - head,
             inner: inner, pad: Math.floor((width - inner) / 2)
         };
     }
@@ -33,11 +37,13 @@
         el.style.setProperty('height', rect.height + 'px');
     }
 
-    function viewport() { return __bro.settingsUI.getViewport(); }
+    function viewport() {
+        var vp = __bro.settingsUI.getViewport();
+        document.documentElement.classList.toggle('narrow', vp.width < NARROW);
+        return vp;
+    }
 
     window.PanelLayout = {
-        SIDEBAR_W: SIDEBAR_W, HEADER_H: HEADER_H,
-
         cardRect: cardRect,
         contentRect: contentRect,
         // The content region now: {left, top, width, height, inner, pad}.

@@ -106,6 +106,14 @@
 .result:hover { background: #1f2226; }
 .result .where { display: block; font-size: 11px; color: #8b929a; }
 .noresult { margin: 6px 22px; color: #8b929a; font-size: 12px; }
+
+/* A small window (PanelLayout): the list is a menu in a second row of the header. */
+#navmenu { display: none; position: absolute; top: 52px; left: 12px; width: 140px; }
+.narrow #header { height: 92px; }
+.narrow #title { left: 12px; }
+.narrow #navmenu { display: block; }
+.narrow #sidebar, .narrow #hint, .narrow #scope .scope-label { display: none; }
+.narrow #scope { top: 52px; left: 164px; }
 </style>
 </head>
 <body>
@@ -113,6 +121,7 @@
     <div id="header">
         <span id="title">Preferences</span>
         <span id="scope"><span class="scope-label">Changes apply to</span><span class="seg" id="scope-seg"><span class="pill" data-scope="all" id="scope-all">All apps</span><span class="pill" data-scope="app" id="scope-app">This app</span></span></span>
+        <select id="navmenu" aria-label="Settings"></select>
         <span id="hint">Ctrl+, or Esc to close</span>
         <span id="close">×</span>
     </div>
@@ -124,6 +133,8 @@
 (function() {
     var card = document.getElementById('card');
     var sidebar = document.getElementById('navlist');
+    var menu = document.getElementById('navmenu');
+    menu.addEventListener('change', function() { __bro.settingsUI.show(menu.value); refreshActive(); });
     var closeBtn = document.getElementById('close');
     if (globalThis.process && process.platform === 'darwin')
         document.getElementById('hint').textContent = 'Cmd+, or Esc to close';
@@ -131,6 +142,13 @@
     function buildTabs() {
         var panels = __bro.settingsUI.getSettingsPanels();
         sidebar.innerHTML = '';
+        menu.innerHTML = '';
+        panels.forEach(function(p) {
+            var o = document.createElement('option');
+            o.value = p.name;
+            o.textContent = p.label || p.name;
+            menu.appendChild(o);
+        });
         for (var i = 0; i < panels.length; i++) {
             var t = document.createElement('div');
             t.className = 'navitem';
@@ -149,6 +167,7 @@
 
     function refreshActive() {
         var active = __bro.settingsUI.getActivePanel();
+        menu.value = active;
         var tabs = sidebar.children;
         for (var i = 0; i < tabs.length; i++) {
             var p = tabs[i].getAttribute('data-panel');
