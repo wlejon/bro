@@ -339,12 +339,12 @@ jobs:
       # runner is a VM, and whether it exposes one (Apple's paravirtual GPU)
       # is a property of the runner image, not of bro — so probe instead of
       # assuming. With a Vulkan device the full suite runs exactly as on
-      # Linux. Without one there is nothing GPU-shaped to test: the step says
-      # so as a warning annotation and in the job summary, and runs no tests,
-      # rather than reporting a green suite that never touched the renderer
-      # (the CPU-raster fallback is not the shipped path, and the suite is not
-      # written to pass on it). Run under Homebrew's bash explicitly: `shell:
-      # bash` may resolve to /bin/bash 3.2.
+      # Linux. Without one, emit a prominent warning and summary noting that
+      # Vulkan/MoltenVK GPU tests were NOT run, and still run the non-Vulkan
+      # native unit tests and --no-gpu headless runtime/worker smoke tests so
+      # macOS binaries are actively exercised rather than completely untested.
+      # Run under Homebrew's bash explicitly: `shell: bash` may resolve to
+      # /bin/bash 3.2.
       - name: Test (headless Vulkan / MoltenVK)
         if: matrix.test && inputs.test && runner.os == 'macOS'
         shell: bash
@@ -357,10 +357,28 @@ jobs:
             "$(brew --prefix)/bin/bash" ./tests/run_tests.sh
           else
             grep -iE "vulkan|metal|moltenvk" <<<"$PROBE" | head -20 || true
-            MSG="No Vulkan device on this runner (MoltenVK found no Metal device): the macOS test suite was NOT run."
-            echo "::warning title=macOS tests not run::$MSG"
-            echo "### macOS: tests not run" >> "$GITHUB_STEP_SUMMARY"
+            MSG="No Vulkan device on this runner (MoltenVK found no Metal device): GPU/Vulkan tests were NOT run; running non-Vulkan native & --no-gpu fallback tests."
+            echo "::warning title=macOS Vulkan tests not run::$MSG"
+            echo "### macOS: Vulkan/MoltenVK tests not run (fallback only)" >> "$GITHUB_STEP_SUMMARY"
             echo "$MSG" >> "$GITHUB_STEP_SUMMARY"
+            for t in bro_bind_test bro_host_class_realm_test bro_host_context_test \
+                     bro_eye_test bro_tile_test bro_mediaclocktest bro_a11y_test \
+                     bro_crash_reports_test bro_source_preflight_test \
+                     bro_net_capsule_test bro_match_promises bro_state_model_test \
+                     bro_window_fit_test bro_clipboard_html_test bro_webgl_ring_test; do
+              if [ -x "./build/$t" ]; then
+                echo "=== macOS fallback: $t ==="
+                if [ "$t" = bro_webgl_ring_test ]; then "./build/$t" --no-gpu; else "./build/$t"; fi
+              fi
+            done
+            for js in \
+              tests/timers/test_promises.js \
+              tests/security/test_handle_forgery.js \
+              tests/workers/test_basic.js \
+              tests/workers/test_worker_confined.js; do
+              echo "=== macOS fallback (--no-gpu): $js ==="
+              ./build/bro-headless --no-gpu --grant files,net,spawn,env tests/test_app "$js"
+            done
           fi
 
       # Windows runners have no Vulkan driver; run non-Vulkan native unit tests
@@ -370,7 +388,7 @@ jobs:
         if: matrix.test && inputs.test && runner.os == 'Windows'
         shell: bash
         run: |
-          for t in bro_bind_test bro_host_class_realm_test bro_eye_test bro_tile_test \
+          for t in bro_bind_test bro_host_class_realm_test bro_host_context_test bro_eye_test bro_tile_test \
                    bro_mediaclocktest bro_a11y_test bro_crash_reports_test \
                    bro_source_preflight_test \
                    bro_net_capsule_test bro_match_promises bro_state_model_test \

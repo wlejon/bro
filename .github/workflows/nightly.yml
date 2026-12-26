@@ -273,7 +273,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          for t in bro_bind_test bro_host_class_realm_test bro_eye_test bro_tile_test \
+          for t in bro_bind_test bro_host_class_realm_test bro_host_context_test bro_eye_test bro_tile_test \
                    bro_mediaclocktest bro_a11y_test bro_crash_reports_test \
                    bro_source_preflight_test bro_webgl_ring_test \
                    bro_net_capsule_test bro_match_promises bro_state_model_test \
@@ -629,8 +629,10 @@ jobs:
             -DBRO_COMPILE_JOBS=4 \
             -DBRO_LINK_JOBS=2
           cmake --build build-asan --target \
+            bro-headless \
             bro_bind_test \
             bro_host_class_realm_test \
+            bro_host_context_test \
             bro_eye_test \
             bro_tile_test \
             bro_window_fit_test \
@@ -660,10 +662,13 @@ jobs:
       - name: Run ASan+UBSan native tests & fuzz smoke
         shell: bash
         env:
+          # LSan is disabled because intentional process-lifetime singletons
+          # (e.g. Host::get() and engine static registries holding JS handles)
+          # outlive main(); ASan still checks all heap/stack/global UAF & OOB.
           ASAN_OPTIONS: "detect_leaks=0:halt_on_error=1:print_stacktrace=1"
           UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
         run: |
-          for t in bro_bind_test bro_host_class_realm_test bro_eye_test bro_tile_test \
+          for t in bro_bind_test bro_host_class_realm_test bro_host_context_test bro_eye_test bro_tile_test \
                    bro_window_fit_test bro_clipboard_html_test bro_state_model_test \
                    bro_a11y_test bro_mediaclocktest \
                    bro_tilecache_test bro_frame_damage_test bro_crash_reports_test \
@@ -672,7 +677,7 @@ jobs:
             echo "=== $t ==="
             "./build-asan/$t"
           done
-          for t in bro_bind_test bro_host_class_realm_test; do
+          for t in bro_bind_test bro_host_class_realm_test bro_host_context_test; do
             echo "=== $t (Bronze verify + GC stress/poison/heap-verify under ASan) ==="
             BRONZE_VERIFY=1 BRASS_VERIFY_LIR=1 BRONZE_GC_STRESS=1 BRONZE_GC_POISON=1 BRONZE_HEAP_VERIFY=1 \
               "./build-asan/$t"
@@ -695,6 +700,33 @@ jobs:
           fuzz bro_fuzz_bronze_json_lower 2000
           fuzz bro_fuzz_audio_video 2000
           fuzz bro_fuzz_table_box3d 2000
+
+      - name: Run ASan+UBSan headless JS security & runtime tests
+        shell: bash
+        env:
+          ASAN_OPTIONS: "detect_leaks=0:halt_on_error=1:print_stacktrace=1"
+          UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
+          LP_NATIVE_VECTOR_WIDTH: 128
+        run: |
+          for js in \
+            tests/security/test_handle_forgery.js \
+            tests/security/test_compartment_churn.js \
+            tests/security/test_confined_worker_isolation.js \
+            tests/security/test_hardening_regressions.js \
+            tests/security/test_import_and_grants.js \
+            tests/permissions/test_permissions_fs.js \
+            tests/appview/test_appview_grants.js \
+            tests/cdp/test_cdp_endpoint.js \
+            tests/workers/test_basic.js \
+            tests/workers/test_worker_confined.js \
+            tests/audio/test_audio_worklet.js \
+            tests/audio/test_ear.js \
+            tests/timers/test_promises.js \
+            tests/brokit/test_structured_clone.js \
+            tests/table/test_table.js; do
+            echo "=== ASan+UBSan: $js ==="
+            timeout -k 10 240 ./build-asan/bro-headless --no-gpu --grant files,net,spawn,env tests/test_app "$js"
+          done
 
   tsan:
     name: Sanitizers (Linux TSan)
@@ -797,13 +829,16 @@ jobs:
           done
           for js in \
             tests/workers/test_basic.js \
+            tests/workers/test_blob_worker.js \
             tests/workers/test_shared_array_buffer.js \
             tests/workers/test_worker_confined.js \
             tests/workers/test_worker_preempt_and_wake.js \
             tests/security/test_confined_worker_isolation.js \
             tests/security/test_compartment_churn.js \
+            tests/security/test_handle_forgery.js \
             tests/brokit/test_websocket_server.js \
             tests/kernel/test_kernel_async.js \
+            tests/audio/test_audio_worklet.js \
             tests/audio/test_offline_context.js; do
             echo "=== TSan: $js ==="
             ./build-tsan/bro-headless --no-gpu --grant files,net,spawn,env tests/test_app "$js"
