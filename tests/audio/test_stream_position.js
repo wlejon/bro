@@ -108,7 +108,8 @@ assert(ctx.saveWav(wavPath, tone, 1, sr), 'wrote the position fixture WAV');
     assert(ctx.isClipPlaying(id), 'still playing halfway');
 
     playFed(id, 400, false);
-    const fin = waitForStats(id, s => s.finished);
+    // Playing on: the worker may tell of the end only now, with the last of it still to be played.
+    const fin = waitUntil(() => { const s = ctx.getStreamStats(id); return s && s.finished ? s : false; });
     assert(fin && fin.finished, 'stream finished');
     assert(!ctx.isClipPlaying(id), 'isClipPlaying is false once a non-looping stream finished');
     const endSec = ctx.getPlaybackPositionSeconds(id);

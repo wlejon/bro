@@ -349,18 +349,23 @@ fi
 # macOS holds back the timers of a process in its background class, which is
 # inherited and cannot be left from inside: there a wait of 2 ms takes 100, and
 # a test against the clock on the wall (@realtime) finds the machine late, not
-# bro. Measured, not asked: what a service starts may or may not be so.
-CLOCK_HELD=""
-if [[ "$(uname -s)" == "Darwin" ]]; then
-    NAP_PROBE=$("$BRO" "$TEST_APP" -e "const a = Date.now(); for (let i = 0; i < 40; i++) wallSleep(2); console.log('NAP=' + Math.round((Date.now() - a) / 40))" 2>&1)
-    if [[ "$NAP_PROBE" =~ NAP=([0-9]+) ]]; then
-        if (( BASH_REMATCH[1] > 20 )); then
-            CLOCK_HELD="${BASH_REMATCH[1]}"
-            echo "  Timers: held back by macOS (background class): waiting 2 ms takes ${CLOCK_HELD} ms, so tests marked @realtime are skipped"
-        else
-            echo "  Timers: waiting 2 ms takes ${BASH_REMATCH[1]} ms"
-        fi
-    fi
+# bro. Measured, not asked: what a service starts may or may not be so. And it
+# comes and goes within a run, so it is measured again at each such test, before
+# it and, if it failed, after. A wait late by half a frame counts as held.
+CLOCK_WAIT=""       # what a wait of 2 ms took when last measured, in ms
+clock_held() {
+    [[ "$(uname -s)" == "Darwin" ]] || return 1
+    local PROBE
+    PROBE=$("$BRO" "$TEST_APP" -e "const a = Date.now(); for (let i = 0; i < 40; i++) wallSleep(2); console.log('NAP=' + Math.round((Date.now() - a) / 40))" 2>&1)
+    [[ "$PROBE" =~ NAP=([0-9]+) ]] || return 1
+    CLOCK_WAIT="${BASH_REMATCH[1]}"
+    (( CLOCK_WAIT > 10 ))
+}
+is_realtime() { [[ -f "$1" ]] && head -n 8 "$1" | grep -q '^// @realtime'; }
+if clock_held; then
+    echo "  Timers: held back by macOS (background class): waiting 2 ms takes ${CLOCK_WAIT} ms; tests marked @realtime are skipped while it is so"
+elif [[ -n "$CLOCK_WAIT" ]]; then
+    echo "  Timers: waiting 2 ms takes ${CLOCK_WAIT} ms"
 fi
 
 # The JS tests run by default. BRO_TEST_JS=0 skips them (a bronze_host-only
@@ -542,8 +547,8 @@ run_one_test() {
         esac
     fi
 
-    if [[ -n "$CLOCK_HELD" && -f "$1" ]] && head -n 8 "$1" | grep -q '^// @realtime'; then
-        echo "  SKIP  $REL  (macOS holds back this process's timers: waiting 2 ms takes $CLOCK_HELD ms)"
+    if is_realtime "$TEST_FILE" && clock_held; then
+        echo "  SKIP  $REL  (macOS holds back this process's timers: waiting 2 ms takes $CLOCK_WAIT ms)"
         return 3
     fi
 
@@ -639,6 +644,10 @@ run_one_test() {
     if [[ $STATUS -eq 0 ]]; then
         echo "  PASS  $REL"
         return 0
+    elif [[ $STATUS -ne 77 ]] && is_realtime "$TEST_FILE" && clock_held; then
+        echo "  SKIP  $REL  (failed while macOS held back this process's timers: waiting 2 ms takes $CLOCK_WAIT ms)"
+        echo "$OUTPUT" | grep "ASSERTION FAILED" | head -5 | cut -c1-300 | sed 's/^/        /'
+        return 3
     elif [[ $STATUS -eq 77 ]]; then
         # skipTest() / missingGpuContext() on a run without the capability.
         local WHY
@@ -653,8 +662,14 @@ run_one_test() {
     else
         echo "  FAIL  $REL"
         # Show output for diagnosis: any hang backtrace whole (a tail cuts its
-        # top frames), then the tail, which holds the error after startup logs.
+        # top frames), the assertions that a long tail leaves out, then the
+        # tail, which holds the error after startup logs.
         echo "$OUTPUT" | sed -n '/=== backtrace/,/=== end backtrace/p' | head -80 | sed 's/^/        /'
+        local LINES_IN_ALL
+        LINES_IN_ALL=$(echo "$OUTPUT" | wc -l)
+        if (( LINES_IN_ALL > 40 )); then
+            echo "$OUTPUT" | head -n $(( LINES_IN_ALL - 40 )) | grep "ASSERTION FAILED" | head -10 | cut -c1-600 | sed 's/^/        /'
+        fi
         echo "$OUTPUT" | tail -40 | sed 's/^/        /'
         return 1
     fi

@@ -28,7 +28,12 @@ try { bro.profiler.compare({}, {}); } catch (e) { threw = e instanceof TypeError
 assert(threw, 'compare() refuses what is no report');
 
 if (supported) {
-    const light = bro.profiler.hotspots(() => burnForReport(250), { hz: 2000, label: 'light' });
+    // (A loaded machine takes fewer samples a second than are asked for, so it is given longer.)
+    let light = null;
+    for (const ms of [250, 1000, 4000]) {
+        light = bro.profiler.hotspots(() => burnForReport(ms), { hz: 2000, label: 'light' });
+        if (light.samples > 30) break;
+    }
     assert(light.broProfile === 1 && light.label === 'light' && light.about === 'main', 'a report of the main thread');
     assert(light.samples > 30 && light.busyMs > 60, 'sampled: ' + light.samples + ', busy ' + light.busyMs);
     const spin = light.functions.find((f) => f.kind === 'js' && f.name.indexOf('spinForReport') >= 0);

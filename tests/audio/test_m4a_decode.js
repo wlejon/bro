@@ -121,7 +121,8 @@ function waitForStats(id, pred) {
             if (st && st.finished) return st;
             sleep(100);
         }
-        return waitForStats(id, s => s.finished);
+        // Playing on: the decoder's thread may tell of the end only now, and what it left is still to be played.
+        return waitUntil(() => { const st = ctx.getStreamStats(id); return st && st.finished ? st : false; }) || null;
     })();
     assert(fin && fin.finished, 'the M4A stream played to the end');
     assert(Math.abs(fin.decodedFrames - 2 * sr) < 64, 'streamed 2 s of frames, got ' + fin.decodedFrames);

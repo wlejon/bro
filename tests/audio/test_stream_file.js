@@ -82,7 +82,8 @@ assert(ctx.saveWav(wavPath, tone, 1, sr), 'wrote streaming fixture WAV');
            'whole file played, played=' + st.playedFrames);
     assert(st.underrunFrames === 0,
            'paced playback never starved, underruns=' + st.underrunFrames);
-    const fin = waitForStats(id, s => s.finished);
+    // Playing on: the worker may tell of the end only now, with the last of it still to be played.
+    const fin = waitUntil(() => { const s = ctx.getStreamStats(id); return s && s.finished ? s : false; });
     assert(fin && fin.finished, 'stream reports finished after EOF + drain');
 
     // Audio actually flowed, and stopped after the file ended.
