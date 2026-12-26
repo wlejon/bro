@@ -1144,6 +1144,7 @@ declare namespace bro {
     [key: string]: any;
   };
   export const settings: {
+    openPreferences: any;
     set: any;
     [key: string]: any;
   };

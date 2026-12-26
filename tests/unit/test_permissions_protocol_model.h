@@ -82,7 +82,10 @@ inline void modelDecide(CapState& s, bool allow, const PermissionsFaults& faults
     if (s.kind == CapKind::Unknown) return;
     if (!faults.allow_decide_on_shell && (s.kind == CapKind::Shell || !s.declared)) return;
     const bool wasGranted = (modelJudge(s, faults) == GrantState::Granted);
-    s.memDecision = allow ? Decision::Allow : Decision::Deny;
+    // A no takes back an allow and keeps nothing: the app may ask again. A
+    // denial made in Preferences stays one.
+    if (allow) s.memDecision = Decision::Allow;
+    else if (s.memDecision == Decision::Allow) s.memDecision = Decision::Undecided;
     s.diskDecision = s.memDecision;
     if (!allow && wasGranted) s.everGranted = true;
     if (s.kind == CapKind::Shell || !s.declared) s.persistedIllegalEntry = true;
@@ -247,6 +250,13 @@ inline ModelCheckResult explorePermissionsProtocolModel(const PermissionsFaults&
                                 dec == Decision::Allow && !allow && !s2.everGranted) {
                                 res.safe = false;
                                 res.violation = "decide(false) revoking Allow did not record everGranted";
+                                return res;
+                            }
+                            if (kind == CapKind::Ask && declared && !hostGranted && !devMode && !allow &&
+                                modelJudge(s2, faults) !=
+                                    (dec == Decision::Deny ? GrantState::Denied : GrantState::Undecided)) {
+                                res.safe = false;
+                                res.violation = "decide(false) left something other than a capability to ask for again";
                                 return res;
                             }
                         }

@@ -457,7 +457,7 @@ void decorateAppViewProto(ObjectBuilder& b) {
                },
                nullptr);
     // The user's answer about one of the app's capabilities, from a prompt
-    // the page drew itself: kept as bro's own dialog's answer is.
+    // the page drew itself: taken as bro's own dialog's answer is.
     b.def("decide", 2, [](Value self, std::span<const Value> a) -> Value {
         Compartment* c = viewCompartment(hostElementOf(self));
         if (!c || !c->permissions) return ev::throwTypeError("appview.decide: the app is not running");

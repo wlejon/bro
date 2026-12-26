@@ -145,6 +145,9 @@ GrantStoreData loadGrantStore(bool* readOk) {
     }
     if (const util::JsonValue* d = root.find("devMode"); d && d->type == util::JsonValue::Type::Bool)
         out.devMode = d->boolean;
+    // Without the mark, a "deny" may be no more than a no to one question.
+    const util::JsonValue* mark = root.find("deniesForGood");
+    const bool deniesForGood = mark && mark->type == util::JsonValue::Type::Bool && mark->boolean;
     if (const util::JsonValue* apps = root.find("apps"); apps && apps->isObject()) {
         for (const auto& [identity, entry] : apps->object) {
             if (!entry.isObject()) continue;
@@ -153,8 +156,11 @@ GrantStoreData loadGrantStore(bool* readOk) {
             rec.dir = entry.get("dir").string;
             rec.installHash = entry.get("installHash").string;
             if (const util::JsonValue* caps = entry.find("capabilities"); caps && caps->isObject())
-                for (const auto& [cap, v] : caps->object)
-                    if (v.isString()) rec.decisions[cap] = parseDecision(v.string);
+                for (const auto& [cap, v] : caps->object) {
+                    if (!v.isString()) continue;
+                    const Decision d = parseDecision(v.string);
+                    rec.decisions[cap] = d == Decision::Deny && !deniesForGood ? Decision::Undecided : d;
+                }
             if (const util::JsonValue* picked = entry.find("picked"); picked && picked->isArray())
                 for (const util::JsonValue& p : picked->array)
                     if (p.isString() && !p.string.empty()) rec.picked.push_back(p.string);
@@ -170,6 +176,7 @@ std::string serialize(const GrantStoreData& data) {
     util::JsonOut j;
     j.beginObject();
     j.key("devMode").boolean(data.devMode);
+    j.key("deniesForGood").boolean(true);
     j.key("apps").beginObject();
     for (const auto& [identity, rec] : data.apps) {
         j.key(identity).beginObject();

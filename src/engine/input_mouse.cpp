@@ -1,4 +1,5 @@
 #include "layout/svg_hit.h"
+#include "engine/app_permissions.h"
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
 #include "engine/host_runtime_bridge.h"
@@ -133,6 +134,7 @@ bool Engine::Impl::iframeHandleMouseUp(dom::Element* frameEl, float docX, float 
 
 void Engine::handleMouseDown(float x, float y, int button) {
     noteUserActivity();
+    notePersonActed();
     if (impl_->input_.inputAssist.swapButtons && (button == 1 || button == 3)) button = 4 - button;
     impl_->pressTitleTooltip();
     dom::Document::noteInputModality(false);   // a click does not show :focus-visible

@@ -175,8 +175,8 @@ is parked in it and runs nothing, so every command fails at once with `a
 native save dialog is open in this window…` instead of waiting for it to
 close, save `pick --cancel`, which cancels it: the page's call answers as a
 Cancel (no paths, `confirm` false) and the page runs again. A permission
-question is refused until the app is launched again, and not kept as the
-user's answer. On macOS the panel
+question is refused, and asked again at the app's next try after a press.
+On macOS the panel
 or alert sheet is closed as its Cancel button would; elsewhere a file dialog
 stops being waited on (the system's window may stay until it is closed, its
 answer dropped) and a message box holds until it is closed. `pick` before the

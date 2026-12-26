@@ -1,3 +1,4 @@
+#include "engine/app_permissions.h"
 #include "engine/focus_order.h"
 #include "engine/base_select_input.h"
 #include "engine/engine.h"
@@ -240,6 +241,7 @@ bool stepClosedSelect(dom::Element* el, int keycode) {
 
 void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
     noteUserActivity();
+    if (!repeat) notePersonActed();
     // The viewer's keyboard settings hold back, drop or pass the key; what
     // passes comes back here (input_assist_engine.cpp).
     if (impl_->assistTakesKeys()) {

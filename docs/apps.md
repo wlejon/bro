@@ -326,8 +326,12 @@ Declaring grants nothing; a capability the app did not declare is denied
 without anyone being asked; a name that is not a capability fails the launch.
 
 **Asking.** An *ask* capability the app declared and the user has not decided
-is asked for the first time it is used: a prompt names the
-app and what it tried, and the answer is kept. Who shows the prompt: an app
+is asked for when it is used: a prompt names the app and what it tried. A yes
+is kept. A no is for that try only: the capability stays undecided, and the
+next use after the person has pressed a key, a button or the screen asks
+again (until then the app's own retries are refused unasked). Only a denial
+the user makes in Preferences, in the shell's settings or with
+`bro --revoke-app` refuses without asking. Who shows the prompt: an app
 running inline in a host page (an `<appview>`) asks its host page
 (`permissionrequest`); otherwise, when a desktop shell serves the session's
 prompts, the shell does (below); otherwise a native dialog. A Worker's first
@@ -363,7 +367,7 @@ to ask connects there; if nobody listens it falls back to the dialog, as on
 any other desktop. Otherwise it sends its name, id, identity and folder, the
 capability and what it was trying to do, and waits on its main thread as
 the modal dialog does (its window's events pumped; a quit ends the wait).
-The shell answers only allow or deny, and the asking app keeps the decision
+The shell answers only allow or deny, and the asking app keeps an allow
 for its own identity, exactly as with the dialog's answer: the shell never
 writes a grant on a requester's say-so, so a process claiming to be another
 app can only ever grant itself. A request the shell drops, a shell that

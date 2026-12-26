@@ -2,6 +2,7 @@
 // (touch_input.h).
 
 #include "engine/touch_input.h"
+#include "engine/app_permissions.h"
 #include "engine/engine.h"
 #include "engine/replaced_elements.h"
 
@@ -278,6 +279,7 @@ void TouchInput::gestureEndIfFounder(uint64_t endedFinger) {
 
 void TouchInput::down(uint64_t fingerId, float x, float y, float pressure) {
     engine_.noteUserActivity();
+    notePersonActed();
     dom::Document::noteInputModality(false);   // a tap does not show :focus-visible
     dom::Document* doc = document();
     if (!doc) return;

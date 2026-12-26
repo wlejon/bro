@@ -381,12 +381,13 @@ void exploreLockstepAppPermissionsAndWebGLRing() {
             perms.decide("net", true); refNet.st = engine::GrantState::Granted; checkSync();
             perms.decide("shell", true); checkSync(); // undeclared must stay Denied!
             perms.decide("files", true); refFiles.st = engine::GrantState::Granted; checkSync();
-            perms.decide("net", false); refNet.st = engine::GrantState::Denied; checkSync();
+            // A no takes back the allow and leaves the capability to be asked for again.
+            perms.decide("net", false); refNet.st = engine::GrantState::Undecided; checkSync();
             perms.installChanged("hash-v2");
             refNet.st = engine::GrantState::Undecided;
             refFiles.st = engine::GrantState::Undecided;
             checkSync();
-            perms.decide("files", false); refFiles.st = engine::GrantState::Denied; checkSync();
+            perms.decide("files", false); refFiles.st = engine::GrantState::Undecided; checkSync();
         }
         // Clean up our sandbox AND any cached test grant-store dir under temp_directory_path().
         fs::remove_all(sandbox, ec);
