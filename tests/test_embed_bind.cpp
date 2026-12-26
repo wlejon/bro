@@ -104,6 +104,9 @@ struct Widget : BaseItem {
         return ev::fromUtf8(s);
     }
 
+    // As gl.uniform4fv is: a handle, and an array read where it lies.
+    void takeList(Value, ev::Float32List list) noexcept { scale = static_cast<double>(list.count); }
+
     std::optional<Value> optNoexcept(Value opt) const noexcept {
         ev::Persistent keep(opt);
         if (ev::isObject(keep.get())) (void)ev::getProperty(keep.get(), "usedOpt");
@@ -189,6 +192,7 @@ void installBindings() {
         .requiredMethod<&Widget::requiredAdd>("requiredAdd")
         .method<&Widget::failJs>("failJs")
         .method<&Widget::allocNoexcept>("allocNoexcept")
+        .method<&Widget::takeList>("takeList")
         .method<&Widget::optNoexcept>("optNoexcept")
         .method<&Widget::checkConstValueRef>("checkConstValueRef")
         .rawMethod("poly", 1, [](Value self, std::span<const Value> args) -> Value {
@@ -429,6 +433,12 @@ int main() {
         bronze::abi::HostFastDesc optDesc{};
         CHECK(ev::lookupHostFastDesc("host:BindWidget.optNoexcept#method", optDesc));
         CHECK(optDesc.isNoexceptLeaf == false);
+
+        // One handed an array of the heap never collects, whatever else it
+        // takes: called fast, as a leaf.
+        bronze::abi::HostFastDesc listDesc{};
+        CHECK(ev::lookupHostFastDesc("host:BindWidget.takeList#method", listDesc));
+        CHECK(listDesc.isNoexceptLeaf == true);
 
         bronze::abi::HostFastDesc constRefDesc{};
         CHECK(!ev::lookupHostFastDesc("host:BindWidget.checkConstValueRef#method", constRefDesc));
