@@ -1,6 +1,7 @@
 #pragma once
 
 #include "canvas/canvas2d.h"
+#include "canvas/canvas_gradient.h"
 #include "render/font_fallback.h"
 #include "render/renderer.h"
 #include "render/shaped_run.h"
@@ -203,20 +204,14 @@ public:
     void setStrokeColor(uint8_t r, uint8_t g, uint8_t b, uint8_t a) { setStrokeColor(gfx::Color::rgba8(r, g, b, a)); }
     void getStrokeColor(uint8_t& r, uint8_t& g, uint8_t& b, uint8_t& a) const;
 
-    // Gradient / pattern shaders. Pass nullptr to clear back to solid color.
-    // Setting a solid color via setFillColor/setStrokeColor also clears
-    // any shader (matches the Canvas 2D spec — fillStyle = "red" replaces
-    // the previous gradient).
-    void setFillShader(gfx::ShaderRef shader);
-    void setStrokeShader(gfx::ShaderRef shader);
-
-    // CanvasPattern styles. The shader is built per draw from the pattern's
-    // current transform and the current image-smoothing state, so neither is
-    // frozen at assignment time. Setting a color or a gradient clears it.
+    // CanvasGradient and CanvasPattern styles. The shader is found per draw,
+    // from the gradient's stops, the pattern's transform and the
+    // image-smoothing state as they are then: none is frozen at assignment.
+    // Setting a color, or the other of the two, clears it.
+    void setFillGradient(std::shared_ptr<CanvasGradientData> gradient);
+    void setStrokeGradient(std::shared_ptr<CanvasGradientData> gradient);
     void setFillPattern(std::shared_ptr<CanvasPatternData> pattern);
     void setStrokePattern(std::shared_ptr<CanvasPatternData> pattern);
-    bool hasFillShader() const   { return static_cast<bool>(state_.fillPaint.shader); }
-    bool hasStrokeShader() const { return static_cast<bool>(state_.strokePaint.shader); }
 
     void setLineWidth(float w);
     float lineWidth() const;
@@ -577,6 +572,7 @@ private:
     // imageSmoothingEnabled + imageSmoothingQuality.
     gfx::Sampling imageSampling() const;
     void applyPattern(gfx::Paint& p, const std::shared_ptr<CanvasPatternData>& pat) const;
+    void applyGradient(gfx::Paint& p, const std::shared_ptr<CanvasGradientData>& gradient) const;
     // Every drawing command funnels through here: stamps the current filter
     // onto the command and marks the canvas dirty.
     void recordDraw(CanvasCmd&& cmd);
@@ -705,6 +701,7 @@ private:
         float lineDashOffset = 0;
         std::shared_ptr<CanvasPatternData> fillPattern;
         std::shared_ptr<CanvasPatternData> strokePattern;
+        std::shared_ptr<CanvasGradientData> fillGradient, strokeGradient;
         std::string filterStr = "none";
         gfx::FilterRef filter;
     };

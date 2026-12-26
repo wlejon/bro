@@ -87,7 +87,7 @@ bool parseStyleColorFor(const canvas::CanvasScene& cs, dom::Element* el, const s
 
 // A gradient made by a context of `cs`.
 Value gradientFor(const canvas::CanvasScene* cs, Value gradient) {
-    if (auto* g = hostCanvasGradientOf(gradient)) g->unclipped = cs && !cs->format().plain();
+    if (const auto g = hostCanvasGradientOf(gradient)) g->unclipped = cs && !cs->format().plain();
     return gradient;
 }
 
@@ -149,10 +149,9 @@ Value setCanvasStyle(HostCanvas2DCell* cell, bool fill, std::span<const Value> a
     if (!cs || a.empty() || !cell->styles) return ev::undefined();
     ev::Persistent& custom = fill ? cell->styles->fill : cell->styles->stroke;
     if (ev::isObject(a[0])) {
-        if (auto* grad = hostCanvasGradientOf(a[0])) {
-            const bool plain = cs->format().plain();
-            if (fill) cs->setFillShader(grad->buildShader(plain));
-            else cs->setStrokeShader(grad->buildShader(plain));
+        if (const auto grad = hostCanvasGradientOf(a[0])) {
+            if (fill) cs->setFillGradient(grad);
+            else cs->setStrokeGradient(grad);
             custom.set(a[0]);
         } else if (auto* pat = hostCanvasPatternOf(a[0])) {
             if (fill) cs->setFillPattern(pat->data);
