@@ -213,6 +213,20 @@ route_changed_file() {
                         add_extra_bk_shader "$BRO_DIR/$rel"
                         targets+=(extra-bk)
                     fi ;;
+                src/gfx/shaders/*.bk)
+                    SEL_BROKERNEL=1
+                    targets=(brokernel)
+                    if [[ "$rel" == "src/gfx/shaders/color.bk" ]]; then
+                        for gfx_dep in color.bk draw.bk filter.bk; do
+                            if [[ -f "$BRO_DIR/src/gfx/shaders/$gfx_dep" ]]; then
+                                add_extra_bk_shader "$BRO_DIR/src/gfx/shaders/$gfx_dep"
+                            fi
+                        done
+                        targets+=(extra-bk)
+                    elif [[ -f "$BRO_DIR/$rel" ]] && ! is_virtual_module_bk "$BRO_DIR/$rel"; then
+                        add_extra_bk_shader "$BRO_DIR/$rel"
+                        targets+=(extra-bk)
+                    fi ;;
                 src/render/shaders/*.bk|src/scene/vulkan/shaders/*.bk)
                     SEL_BROKERNEL=1
                     targets=(brokernel)
@@ -377,12 +391,28 @@ verify_extra_bk_shader() {
     if command -v spirv-val >/dev/null 2>&1; then
         val_args+=(--spirv-val)
     fi
-    "$BROKERNEL_BUILD/brokernel-check" "${inc_args[@]}" "${val_args[@]}" "$bk_path" >/dev/null
+    # src/gfx/gpu.cpp appends color.bk after draw.bk and filter.bk at compile time
+    # so draw.bk/filter.bk preserve their original line numbers in diagnostics.
+    local chk_bin
+    chk_bin="$(exe_in "$BROKERNEL_BUILD" "brokernel-check")"
+    local gfx_color="$BRO_DIR/src/gfx/shaders/color.bk"
+    if [[ ( "$bk_path" == "$BRO_DIR/src/gfx/shaders/draw.bk" || "$bk_path" == "$BRO_DIR/src/gfx/shaders/filter.bk" ) && -f "$gfx_color" ]]; then
+        local rc=0
+        CURRENT_TMPDIR="$(mktemp -d)"
+        local tmp_bk="$CURRENT_TMPDIR/$(basename "$bk_path")"
+        cat "$bk_path" "$gfx_color" >"$tmp_bk"
+        "$chk_bin" "${inc_args[@]}" "${val_args[@]}" "$tmp_bk" >/dev/null || rc=$?
+        rm -rf "$CURRENT_TMPDIR"
+        CURRENT_TMPDIR=""
+        return "$rc"
+    fi
+    "$chk_bin" "${inc_args[@]}" "${val_args[@]}" "$bk_path" >/dev/null
 }
 
 run_extra_bk_shaders() {
     [[ "${#EXTRA_BK_SHADERS[@]}" -gt 0 ]] || return 0
-    local chk_bin="$BROKERNEL_BUILD/brokernel-check"
+    local chk_bin
+    chk_bin="$(exe_in "$BROKERNEL_BUILD" "brokernel-check")"
     ensure_targets "brokernel/build" "$BROKERNEL_BUILD" \
         "configure brokernel with: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release" \
         "brokernel-check:$chk_bin" || return 0
@@ -395,7 +425,8 @@ run_extra_bk_shaders() {
 
 run_docs_catalog_check() {
     log_info "=== bro docs catalog check ($BRO_BUILD) ==="
-    local bronze_bin="$BRO_BUILD/bronze"
+    local bronze_bin
+    bronze_bin="$(exe_in "$BRO_BUILD" "bronze")"
     ensure_targets "bro/build (docs-catalog)" "$BRO_BUILD" \
         "configure bro with: cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release" \
         "bronze:$bronze_bin" || return 0

@@ -631,6 +631,20 @@ verify_bro_production_graphics_shaders() {
         -- "$d1" "$d2" "$d3" || return 1
 }
 
+verify_bro_production_gfx_shaders() {
+    local tmp_dir="$1"
+    local gfx_dir="$BRO_DIR/src/gfx/shaders"
+    local val_args=(--each-entry)
+    if command -v spirv-val >/dev/null 2>&1; then
+        val_args+=(--spirv-val)
+    fi
+    cat "$gfx_dir/draw.bk" "$gfx_dir/color.bk" >"$tmp_dir/draw.bk"
+    cat "$gfx_dir/filter.bk" "$gfx_dir/color.bk" >"$tmp_dir/filter.bk"
+    "$(exe_in "$BROKERNEL_BUILD" "brokernel-check")" -I "$gfx_dir" "${val_args[@]}" \
+        "$gfx_dir/color.bk" "$gfx_dir/smaller.bk" "$gfx_dir/video.bk" \
+        "$tmp_dir/draw.bk" "$tmp_dir/filter.bk" >/dev/null || return 1
+}
+
 run_brokernel() {
     log_info "=== brokernel formal gates ($BROKERNEL_BUILD) ==="
     local spv_bin="$(exe_in "$BROKERNEL_BUILD" tests/test_formal_spirv_proof_bundle)"
@@ -657,6 +671,9 @@ run_brokernel() {
         verify_bro_production_scene_shaders "$CURRENT_TMPDIR/scene_bundle"
     run_step "brokernel/bro production graphics shaders (23 vert/frag) + C11 & bro TCB" \
         verify_bro_production_graphics_shaders "$CURRENT_TMPDIR/gfx_bundle"
+    mkdir -p "$CURRENT_TMPDIR/gfx_2d"
+    run_step "brokernel/bro production 2D gfx shaders (5 .bk)" \
+        verify_bro_production_gfx_shaders "$CURRENT_TMPDIR/gfx_2d"
     rm -rf "$CURRENT_TMPDIR"
     CURRENT_TMPDIR=""
 }

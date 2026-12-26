@@ -129,6 +129,27 @@ out="$("$VF" --changed --repo bro --dry-run --json)"
 check_json "$out" "same(d.selectedRepos, ['bro']) && d.runDocsCheck === true && d.extraBkShaders.length === 2"
 rm -rf "$TMP_ROOT/bro/docs" "$TMP_ROOT/bro/src"
 
+# 6c. src/gfx/shaders/*.bk routing (draw.bk routes to brokernel+extraBk; color.bk pulls draw.bk & filter.bk too).
+mkdir -p "$TMP_ROOT/bro/src/gfx/shaders"
+echo "// color" > "$TMP_ROOT/bro/src/gfx/shaders/color.bk"
+echo "// draw" > "$TMP_ROOT/bro/src/gfx/shaders/draw.bk"
+echo "// filter" > "$TMP_ROOT/bro/src/gfx/shaders/filter.bk"
+git -C "$TMP_ROOT/bro" add src/gfx/shaders/color.bk src/gfx/shaders/draw.bk src/gfx/shaders/filter.bk
+git -C "$TMP_ROOT/bro" commit -q -m "add gfx shaders"
+echo "// edit draw" >> "$TMP_ROOT/bro/src/gfx/shaders/draw.bk"
+out="$("$VF" --changed --dry-run --json)"
+check_json "$out" "same(d.selectedRepos, ['brokernel']) && d.extraBkShaders.length === 1" \
+    "d.extraBkShaders[0].endsWith('src/gfx/shaders/draw.bk')"
+git -C "$TMP_ROOT/bro" checkout -- src/gfx/shaders/draw.bk
+echo "// edit color" >> "$TMP_ROOT/bro/src/gfx/shaders/color.bk"
+out="$("$VF" --changed --dry-run --json)"
+check_json "$out" "same(d.selectedRepos, ['brokernel']) && d.extraBkShaders.length === 3" \
+    "d.extraBkShaders.some((p) => p.endsWith('src/gfx/shaders/color.bk'))" \
+    "d.extraBkShaders.some((p) => p.endsWith('src/gfx/shaders/draw.bk'))" \
+    "d.extraBkShaders.some((p) => p.endsWith('src/gfx/shaders/filter.bk'))"
+git -C "$TMP_ROOT/bro" reset --hard -q HEAD~1
+rm -rf "$TMP_ROOT/bro/src"
+
 # 7. Rename out of gated dir (--no-renames), nested CMakeLists.txt, capabilities/host_permissions, spaces & non-ASCII paths.
 mkdir -p "$TMP_ROOT/bro/src/render" "$TMP_ROOT/bro/src/engine" "$TMP_ROOT/bro/src/bronze_host" "$TMP_ROOT/bro/notes"
 echo "// r" > "$TMP_ROOT/bro/src/render/café file.cpp"
@@ -306,4 +327,38 @@ SH
 run_gate 1
 check_json "$out" "d.counterexamples.length === 1 && d.counterexamples[0].summary === ''"
 
-echo "PASS test_verify_formal_changed.sh (16/16 checks)"
+# 17. verify_extra_bk_shader appends color.bk AFTER draw.bk (matching src/gfx/gpu.cpp),
+#     preserves the draw.bk basename without GNU mktemp extensions, and leaks no temp files.
+rm -rf "$TMP_ROOT/bro/docs"
+FAKE_BK_BUILD="$TMP_ROOT/fake_bk_build"
+mkdir -p "$FAKE_BK_BUILD" "$TMP_ROOT/bro/src/gfx/shaders"
+cat > "$FAKE_BK_BUILD/brokernel-check" <<'SH'
+#!/usr/bin/env bash
+last="${@: -1}"
+if [[ "$(basename "$last")" != "draw.bk" ]]; then
+    echo "expected basename draw.bk, got $last" >&2
+    exit 1
+fi
+first_line="$(head -n 1 "$last")"
+second_line="$(sed -n '2p' "$last")"
+if [[ "$first_line" != "// DRAW_FIRST" || "$second_line" != "// COLOR_SECOND" ]]; then
+    echo "wrong concatenation order: '$first_line' / '$second_line'" >&2
+    exit 1
+fi
+exit 0
+SH
+chmod +x "$FAKE_BK_BUILD/brokernel-check"
+printf '// COLOR_SECOND\n' > "$TMP_ROOT/bro/src/gfx/shaders/color.bk"
+printf '// DRAW_FIRST\n' > "$TMP_ROOT/bro/src/gfx/shaders/draw.bk"
+git -C "$TMP_ROOT/bro" add src/gfx/shaders/color.bk
+git -C "$TMP_ROOT/bro" commit -q -m "add color.bk"
+out="$(TMPDIR="$ISO_TMP" "$VF" --changed --brokernel-build "$FAKE_BK_BUILD" --json 2>/dev/null)" || true
+if [[ -n "$(ls -A "$ISO_TMP")" ]]; then
+    echo "FAIL: verify_extra_bk_shader left behind in TMPDIR: $(ls -A "$ISO_TMP")" >&2
+    exit 1
+fi
+check_json "$out" \
+    "d.extraBkShaders.length === 1" \
+    "d.results.some((r) => r.name === 'brokernel/changed shader src/gfx/shaders/draw.bk' && r.status === 'pass')"
+
+echo "PASS test_verify_formal_changed.sh (17/17 checks)"
