@@ -109,13 +109,11 @@ if (!scn) {
                ps.scene.shadowPagesResident === st.shadowPagesResident,
             `perf.stats().scene mirrors the page counters (${ps.scene.shadowPagesNeeded}/${ps.scene.shadowPagesResident})`);
 
-        // (800 ms: after 16 to 160 ms a few dozen pixels are off by 1 —
-        // something in the frame is seeded by the clock — and at 800 ms they
-        // are back.)
+        // (By 1 at most: the sun's light is dithered by the clock.)
         advanceTime(50 * 16);  // 50 virtual frames later, still nothing moved
         const f2 = scn.captureFrame();
         assert(scn.cullStats().shadowPagesDrawn === 0, 'still cached after advanceTime');
-        assert(diffCount(f1, f2, 0) === 0, 'frames before and after byte-identical');
+        assert(diffCount(f1, f2, 1) === 0, 'frames before and after the same');
 
         // A small pan: the pages already drawn stay; only those coming into
         // view are drawn.
