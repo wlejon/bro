@@ -1,6 +1,7 @@
 // A looping <video> goes from its last picture to its first as from any picture
 // to the next: each is on the screen at its own moment, up to the last of a round
 // and from the first of the one after it. Each picture says which it is by its grey.
+// @realtime
 
 const os = require('os');
 const path = require('path');

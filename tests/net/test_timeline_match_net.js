@@ -1,6 +1,7 @@
 // timeline.createMatch over bro.net: two players on real UDP with losses and jitter. The other
 // joins a game under way, comes to play a slightly different one, and is restored; and both
 // have the same world, to the bit, in every settled frame that is compared.
+// @realtime
 import { makeArena, pressed } from "./match_arena.js";
 
 const PORT = 28900 + (Date.now() % 400);
@@ -15,7 +16,8 @@ let next = performance.now(), answer = null;
 const worker = new Worker('../net/match_worker.js');
 worker.onmessage = (e) => { answer = e.data; };
 
-function play(until, what, seconds = 12) {
+// (The seconds only end a game that hangs: a small machine takes three times as long for each frame.)
+function play(until, what, seconds = 40) {
     const end = Date.now() + seconds * 1000 * SCALE;
     while (!until()) {
         assert(Date.now() < end, `never: ${what}; host ${JSON.stringify(match.stats())}, other ${JSON.stringify(answer)}`);
