@@ -21,6 +21,7 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -92,6 +93,7 @@ struct VerifyIssue {
     std::vector<std::string> minimalTrace;
     std::string reproducerCtl;
     std::string reproducerJs;
+    std::optional<bool> reproduced;  // its trace run again from the start; none: not run again
 
     bool hasRect = false;
     eye::EyeRect rect{};
@@ -202,6 +204,16 @@ struct VerifyConfig {
     bool checkThemes = true;
     bool checkEar = true;
     bool checkRuntime = true;
+    bool checkInvariants = true;
+
+    // The same reading of the app's state, with nothing judged: what putting
+    // the app back in a state it has been in needs.
+    VerifyConfig stateOnly() const {
+        VerifyConfig c = *this;
+        c.checkEye = c.checkScene = c.checkA11y = c.checkThemes = false;
+        c.checkEar = c.checkRuntime = c.checkInvariants = false;
+        return c;
+    }
 
     double minContrast = 4.5;
     double minApca = 45.0;

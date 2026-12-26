@@ -522,6 +522,7 @@ StateAuditOutput auditCurrentState(engine::Engine& engine,
         eopts.minApca = cfg.minApca;
         eopts.minHitTarget = cfg.minHitTarget;
         eopts.checkFrame = true;
+        eopts.frameDefectsOnly = true;
         out.eyeAudit = eye::auditDocument(engine, eopts);
         out.hasEyeAudit = true;
         out.state.eyeScore = out.eyeAudit.score;
@@ -716,7 +717,7 @@ StateAuditOutput auditCurrentState(engine::Engine& engine,
     out.state.stateHash = hex64(h);
 
     // Evaluate concrete JS state/transition invariants
-    if (!callbacks.invariants.empty()) {
+    if (cfg.checkInvariants && !callbacks.invariants.empty()) {
         ev::Persistent curJs(buildVerifyStateJs(out.state));
         ev::Persistent prevJs(prevState ? buildVerifyStateJs(*prevState) : ev::null());
         ev::Persistent actJs(ev::fromUtf8(actionLabel));

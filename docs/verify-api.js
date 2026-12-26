@@ -27,8 +27,11 @@
  *                  counterexamples into live UI controls**, and concrete
  *                  state/transition invariant evaluation
  *
- * When a `reset` or `snapshot`/`restore` hook is supplied, multi-step counter-
- * example traces are automatically shrunk via delta-debugging (`ddmin`) into
+ * When a `reset` or `snapshot`/`restore` hook is supplied, every issue's trace
+ * is run again from the start and `reproduced` says whether the issue came
+ * back. A `reset` is called before the first state too, so that is where every
+ * trace starts. Multi-step traces of errors that came back are then
+ * automatically shrunk via delta-debugging (`ddmin`) into
  * minimal reproducers (`bro-ctl batch` + headless JS), with optional annotated
  * failure contact sheets (`sheetPath`) and audio spectrograms
  * (`audioSpectrogramPath`).
@@ -127,6 +130,8 @@
  * @property {string[]} trace
  * @property {string[]} minimalTrace
  * @property {{ctlBatch: string, headlessJs: string}} [reproducer]
+ * @property {boolean} [reproduced]                whether running the trace again from the start showed the issue again;
+ *                                                 absent when it was not run: no reset or restore hook, or no time left
  * @property {DOMRect} [rect]
  * @property {number} [wcag]
  * @property {number} [apca]
@@ -155,7 +160,8 @@
  * @property {number} [seed=0xC0FFEE]
  * @property {number} [stepMs=32]
  * @property {number} [maxSettleFrames=8]
- * @property {number} [budgetMs=15000]
+ * @property {number} [budgetMs=15000]            time for the whole run; with a reset or restore hook, a quarter of it
+ *                                                is kept for running the traces again and shrinking them
  * @property {boolean} [stopOnFirstError=false]
  * @property {boolean} [shrink=true]
  * @property {number} [maxShrinkTrials=24]

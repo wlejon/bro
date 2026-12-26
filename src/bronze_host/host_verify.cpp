@@ -363,6 +363,7 @@ Value verifyIssueToJs(const VerifyIssue& iss) {
         rep.set("headlessJs", jsS.get());
         b.set("reproducer", rep.get());
     }
+    if (iss.reproduced) b.set("reproduced", ev::fromBool(*iss.reproduced));
     if (iss.hasRect) {
         b.set("rect", makeHostRectValue(iss.rect.x, iss.rect.y, iss.rect.w, iss.rect.h));
     }

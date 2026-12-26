@@ -61,6 +61,7 @@ struct ExplorerContext {
     bool canSnapshot = false;
     bool canReset = false;
     bool stopRequested = false;
+    VerifyConfig stateCfg = cfg.stateOnly();
 
     uint64_t rngState = 0xC0FFEEULL;
     uint64_t nextRand() {
@@ -74,7 +75,24 @@ struct ExplorerContext {
         if (stopRequested) return false;
         if (transitionsRun >= cfg.maxSteps) return false;
         if (static_cast<int>(visitedStates.size()) >= cfg.maxStates) return false;
-        return (util::currentTimeMs() - startWallMs) < cfg.budgetMs;
+        // A quarter of the time is kept for running the traces again.
+        return (util::currentTimeMs() - startWallMs) < cfg.budgetMs * (canReplay() ? 0.75 : 1.0);
+    }
+
+    bool canReplay() const { return canSnapshot || canReset; }
+    bool outOfTime() const { return (util::currentTimeMs() - startWallMs) >= cfg.budgetMs; }
+
+    void settle() {
+        const double frameDt = std::max(8.0, cfg.stepMs * 0.5);
+        const int settleN = std::clamp(cfg.maxSettleFrames, 2, 12);
+        for (int f = 0; f < settleN; ++f) {
+            engine.advanceTime(frameDt);
+            if (f >= 2 && engine.scenePendingWork().empty()) break;
+        }
+    }
+
+    VerifyStateSummary readState(const std::string& actionLabel) {
+        return auditCurrentState(engine, docView, stateCfg, callbacks, nullptr, nullptr, {}, nullptr, actionLabel, 0).state;
     }
 
     std::vector<VerifyAction> discoverLegal(const VerifyStateSummary& st) {
@@ -95,12 +113,7 @@ struct ExplorerContext {
         const VerifyStateSummary prev = currentState;
         const bool okAct = applyVerifyRawAction(engine, docView, act, prev, callbacks, formalProofs);
 
-        const double frameDt = std::max(8.0, cfg.stepMs * 0.5);
-        const int settleN = std::clamp(cfg.maxSettleFrames, 2, 12);
-        for (int f = 0; f < settleN; ++f) {
-            engine.advanceTime(frameDt);
-            if (f >= 2 && engine.scenePendingWork().empty()) break;
-        }
+        settle();
 
         broaudio::MonitorCapture cap;
         broaudio::LimiterStats lim{};
@@ -231,14 +244,14 @@ struct ExplorerContext {
 
     struct EnvSnapshot {
         std::shared_ptr<ev::Persistent> jsSnap;
+        size_t snapDepth = 0;              // how many of `prefix` had been done when jsSnap was taken
         std::vector<VerifyAction> prefix;
-        VerifyStateSummary state;
     };
 
     EnvSnapshot takeEnvSnapshot() {
         EnvSnapshot s;
         s.prefix = currentTrace;
-        s.state = currentState;
+        s.snapDepth = currentTrace.size();
         if (canSnapshot) {
             auto r = ev::call(callbacks.snapshotFn.get(), ev::undefined(), {});
             if (!r.thrown) s.jsSnap = std::make_shared<ev::Persistent>(r.value);
@@ -247,30 +260,62 @@ struct ExplorerContext {
     }
 
     void restoreEnvSnapshot(const EnvSnapshot& s) {
+        size_t done = 0;
         if (canSnapshot && s.jsSnap) {
             Value arg = s.jsSnap->get();
             ev::call(callbacks.restoreFn.get(), ev::undefined(), std::span<const Value>(&arg, 1));
-            engine.advanceTime(8.0);
-            engine.flush();
-            currentTrace = s.prefix;
-            currentState = s.state;
+            done = s.snapDepth;
+        } else if (canReset) {
+            ev::call(callbacks.resetFn.get(), ev::undefined(), {});
+        } else {
             return;
         }
-        if (canReset) {
-            ev::call(callbacks.resetFn.get(), ev::undefined(), {});
-            engine.advanceTime(16.0);
-            engine.flush();
-            currentTrace.clear();
-            auto initAud = auditCurrentState(engine, docView, cfg, callbacks, nullptr, nullptr, {}, nullptr, "", 0);
-            currentState = initAud.state;
-            for (const VerifyAction& a : s.prefix) {
-                applyVerifyRawAction(engine, docView, a, currentState, callbacks, formalProofs);
-                engine.advanceTime(16.0);
-                engine.advanceTime(16.0);
-                auto stepAud = auditCurrentState(engine, docView, cfg, callbacks, nullptr, nullptr, {}, &currentState,
-                                                 a.label, 0);
-                currentState = stepAud.state;
-                currentTrace.push_back(a);
+        engine.advanceTime(16.0);
+        engine.flush();
+        currentTrace.assign(s.prefix.begin(), s.prefix.begin() + static_cast<std::ptrdiff_t>(done));
+        currentState = readState("");
+        for (; done < s.prefix.size(); ++done) {
+            const VerifyAction& a = s.prefix[done];
+            applyVerifyRawAction(engine, docView, a, currentState, callbacks, formalProofs);
+            settle();
+            currentState = readState(a.label);
+            currentTrace.push_back(a);
+        }
+    }
+
+    // Runs every issue's trace again from the start and says whether the issue
+    // came back. Issues found along one trace share its run.
+    void replayTraces(const EnvSnapshot& initialSnap) {
+        struct Replay {
+            std::unordered_set<std::string> seen;
+            bool finished = false;
+        };
+        std::map<std::string, Replay> byTrace;
+        for (const bool errors : {true, false}) {
+            for (auto& [id, issue] : issuesById) {
+                const auto tit = issueTraces.find(id);
+                if (tit == issueTraces.end() || (issue.severity == "error") != errors) continue;
+                if (tit->second.empty()) {
+                    issue.reproduced = true;  // seen in the starting state itself
+                    continue;
+                }
+                std::string key;
+                for (const VerifyAction& a : tit->second) key += a.signature + "\x1f" + a.label + "\x1e";
+                auto rit = byTrace.find(key);
+                if (rit == byTrace.end()) {
+                    if (outOfTime()) continue;
+                    rit = byTrace.emplace(std::move(key), Replay{}).first;
+                    restoreEnvSnapshot(initialSnap);
+                    size_t i = 0;
+                    for (; i < tit->second.size() && !outOfTime(); ++i) {
+                        for (const auto& iss : executeAndAudit(tit->second[i], /*recordGlobal=*/false).issues) {
+                            rit->second.seen.insert(iss.id);
+                        }
+                    }
+                    rit->second.finished = i == tit->second.size();
+                }
+                if (rit->second.seen.count(id)) issue.reproduced = true;
+                else if (rit->second.finished) issue.reproduced = false;
             }
         }
     }
@@ -278,8 +323,9 @@ struct ExplorerContext {
     bool reproducesIssue(const EnvSnapshot& initialSnap,
                          const std::vector<VerifyAction>& cand,
                          const std::string& targetIssueId) {
+        if (outOfTime()) return false;
         restoreEnvSnapshot(initialSnap);
-        for (size_t i = 0; i < cand.size(); ++i) {
+        for (size_t i = 0; i < cand.size() && !outOfTime(); ++i) {
             StateAuditOutput aud = executeAndAudit(cand[i], /*recordGlobal=*/false);
             for (const auto& iss : aud.issues) {
                 if (iss.id == targetIssueId) return true;
@@ -295,7 +341,7 @@ struct ExplorerContext {
             if (tit == issueTraces.end()) continue;
             std::vector<VerifyAction> best = tit->second;
 
-            if (issue.severity == "error" && (canSnapshot || canReset) && cfg.shrink && best.size() >= 2 &&
+            if (issue.severity == "error" && issue.reproduced.value_or(false) && cfg.shrink && best.size() >= 2 &&
                 trialsUsed < cfg.maxShrinkTrials) {
                 if (trialsUsed < cfg.maxShrinkTrials) {
                     ++trialsUsed;
@@ -550,7 +596,6 @@ struct ExplorerContext {
                     if (countUntriedAt(vit->second, discoverLegal(vit->second)) > 0) {
                         EnvSnapshot targetSnap = initialSnap;
                         targetSnap.prefix = shortestTrace[sh];
-                        targetSnap.state = vit->second;
                         restoreEnvSnapshot(targetSnap);
                         mcts.reset();
                         episodeDepth = 0;
@@ -628,9 +673,11 @@ VerifyReport runVerifyApp(engine::Engine& engine,
 
     for (auto& fiss : formalIssues) ctx.issuesById[fiss.id] = std::move(fiss);
 
-    // Phase 1: Settle & audit initial State 0
+    // Phase 1: Settle & audit initial State 0, which is where every trace starts:
+    // with a reset, the state it leaves, not whatever the app was in.
     {
         VerifierErrorCaptureScope initFaultScope;
+        if (ctx.canReset) ev::call(callbacks.resetFn.get(), ev::undefined(), {});
         engine.advanceTime(16.0);
         engine.flush();
         StateAuditOutput initAud = auditCurrentState(
@@ -665,7 +712,8 @@ VerifyReport runVerifyApp(engine::Engine& engine,
         }
     }
 
-    // Phase 3: Delta-Debugging Counterexample Trace Shrinking
+    // Phase 3: Each trace run again, and the errors' that hold shrunk (delta-debugging)
+    if (ctx.canReplay()) ctx.replayTraces(initialSnap);
     if (!ctx.issuesById.empty()) ctx.shrinkTraces(initialSnap);
     if (cfg.restoreInitialOnExit && (ctx.canSnapshot || ctx.canReset)) {
         ctx.restoreEnvSnapshot(initialSnap);
