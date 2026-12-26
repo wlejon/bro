@@ -77,6 +77,8 @@ private:
     struct Conn;
 
     void run();
+    // What the engine's thread left to be sent, to the connections it is for.
+    void handOut();
     void wakeThread();
     void acceptOne();
     bool readFrom(Conn& c);   // false: the connection is over

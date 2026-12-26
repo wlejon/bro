@@ -41,16 +41,19 @@ function launch() {
     fs.rmSync(stop, { force: true });
     const run = cp.spawn(process.execPath, [app, '-e', inner], { env });
     run.said = '';
+    latest = run;
     run.stdout.on('data', (d) => { run.said += d; });
     run.stderr.on('data', (d) => { run.said += d; });
     run.on('exit', (code) => { run.left = true; run.code = code; });
     return run;
 }
 
-function until(what, pred) {
-    const end = Date.now() + 90000;
+// (Building takes a second here and minutes on a small machine that is also busy: the time only ends a wait for what never comes.)
+let latest = null;
+function until(what, pred, seconds = 90) {
+    const end = Date.now() + seconds * 1000;
     while (!pred()) {
-        if (Date.now() > end) throw new Error('not in time: ' + what);
+        if (Date.now() > end) throw new Error(`not in ${seconds} s: ${what}; building: ${builds()}; ${fs.existsSync(cacheDir) ? fs.readdirSync(cacheDir) : 'no cache'}; the app said ${latest?.said.slice(-600)}`);
         advanceTime(16);
         wallSleep(20);
     }
@@ -111,7 +114,7 @@ until('the build ends with a killed app', () => gone(b.pid));
 
 // Left alone it is finished, and the next launch runs it.
 b = building();
-until('the module is built', () => modules() === 1);
+until('the module is built', () => modules() === 1, 170);
 until('its process ends', () => gone(b.pid));
 finish(b.run);
 run = launch();

@@ -332,22 +332,7 @@ void Server::run() {
             else if ((ev & (POLLIN | POLLHUP)) && !conns_[i]->closing) over[i] = !readFrom(*conns_[i]);
             else if (ev & POLLHUP) over[i] = true;
         }
-        std::deque<std::pair<uint64_t, std::string>> out;
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            out.swap(out_);
-        }
-        for (auto& [id, bytes] : out) {
-            for (auto& c : conns_) {
-                if (c->id != id || c->closing) continue;
-                if (bytes.empty()) {
-                    c->out += frame(0x8, std::string_view("\x03\xe8", 2));  // 1000, a normal end
-                    c->closing = true;
-                } else {
-                    c->out += bytes;
-                }
-            }
-        }
+        handOut();
         for (size_t i = 0; i < conns_.size(); ++i) {
             if (over[i]) continue;
             if (!writeTo(*conns_[i])) over[i] = true;
@@ -365,11 +350,32 @@ void Server::run() {
         conns_.swap(keep);
         if (ready > 0 && fds[0].revents) acceptOne();
     }
+    // The reply to Browser.close may have been sent the moment before the stop.
+    handOut();
     for (auto& c : conns_) {
-        writeTo(*c);  // what fits: the reply to Browser.close
+        writeTo(*c);  // what fits
         closeSock(c->sock);
     }
     conns_.clear();
+}
+
+void Server::handOut() {
+    std::deque<std::pair<uint64_t, std::string>> out;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        out.swap(out_);
+    }
+    for (auto& [id, bytes] : out) {
+        for (auto& c : conns_) {
+            if (c->id != id || c->closing) continue;
+            if (bytes.empty()) {
+                c->out += frame(0x8, std::string_view("\x03\xe8", 2));  // 1000, a normal end
+                c->closing = true;
+            } else {
+                c->out += bytes;
+            }
+        }
+    }
 }
 
 void Server::acceptOne() {
