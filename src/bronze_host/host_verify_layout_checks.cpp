@@ -762,6 +762,16 @@ void proveSingleContainerModel(ContainerModel& cm, const LayoutProveConfig& cfg,
         }
         it.derivedWMin = std::max(0.0, it.derivedWMin);
         it.derivedWMax = std::max(it.derivedWMin, it.derivedWMax);
+        // (Forms of the item itself, so where one meets the bound is a critical point.)
+        it.derivedFloors.clear();
+        if (!fFixed && lower[i]) {
+            for (const Lin& l : {it.minContent, it.minSpec, it.base, it.pbXLin}) {
+                if (std::abs(l.w) > 1e-12 || std::abs(l.f) < 1e-12) continue;
+                if (x.maxOver([&](double W, double F) { return l.at(W, F) - lower[i](W, F); }).first <= 1e-6) {
+                    it.derivedFloors.push_back(l);
+                }
+            }
+        }
     }
 }
 
