@@ -137,9 +137,18 @@ void Engine::shutdown() {
 
 bool Engine::workerLeftRunning() const { return impl_->workerLeftRunning_; }
 
+Engine::Impl::HostClaim::HostClaim(HostRuntimeBridge& b, const Engine& e, bool ends)
+    : bridge(b), engine(e), endsWithProcess(ends) {
+    bridge.beginEngine(engine);
+    util::endShutdown();
+}
+
+Engine::Impl::HostClaim::~HostClaim() { bridge.endEngine(engine, endsWithProcess); }
+
 Engine::Impl::Impl(Engine& engine, const EngineConfig& config)
     : engine_(engine)
     , hostBridge_(config.hostBridge)
+    , hostClaim_(hostBridge(), engine, config.endsWithProcess)
     , graphicsConfig_(config.graphics)
     , displayMode_(config.displayMode)
     , desktopShell_(config.desktopShell)

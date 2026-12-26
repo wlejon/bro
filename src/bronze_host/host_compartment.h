@@ -329,6 +329,10 @@ bool isDeadCompartmentJobError(Value v);
 /// Make the app's compartment: the current (default) realm and the engine's
 /// document. installWebHostGlobals calls it before anything else.
 void initAppCompartment(engine::Engine& engine);
+
+// The app's end, in a process that goes on: every sub-document's compartment
+// goes, and what the host keeps for the app's realm.
+void endAppCompartment();
 /// The host's per-realm globals, installed into the current realm for `c`
 /// (dom_globals.cpp): everything a document's code sees that is its own.
 void installRealmHostGlobals(engine::Engine& engine, Compartment& c);

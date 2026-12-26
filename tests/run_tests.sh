@@ -396,7 +396,7 @@ NATIVE_TESTS=(bro_vulkan_test bro_gfx_test bro_coverage_test bro_woff_test bro_v
               bro_software_cursor_test bro_window_fit_test bro_clipboard_html_test
               bro_cocoa_window_test bro_desktop_mac_test
               bro_linux_services_test bro_title_bar_test bro_wgsl_test bro_wgsl_spirv_test
-              bro_webgpu_core_test bro_linalg_test)
+              bro_webgpu_core_test bro_linalg_test bro_two_engines_test)
 BRO_DIR="$(dirname "$BRO")"
 EXE_SUFFIX=""
 [[ "$BRO" == *.exe ]] && EXE_SUFFIX=".exe"

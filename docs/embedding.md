@@ -362,6 +362,10 @@ int main(int argc, char* argv[]) {
 - **`process.cwd()` is where the user ran the binary**, not where the app lives,
   and `__dirname` is undefined in app scripts. Use `bro.appDir` and
   `bro.resolvePath()`.
+- **One Engine at a time**: making a second while one lives throws
+  `std::logic_error`. Destroy the first and the next has a realm, a page and
+  timers of its own. A scratch profile (`BRO_APP_HOME`) is the process's, for
+  all of them. Several apps on screen together are `<appview>`s in one Engine.
 - **Teardown**: Let `~Engine()` do the teardown; don't destroy subsystems early.
   It waits for every Worker's thread, however long the native call one is in. A
   host whose process ends with the engine sets `EngineConfig::endsWithProcess`:

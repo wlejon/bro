@@ -69,6 +69,13 @@ public:
     virtual void clearClassicScriptMarker() {}
     virtual int takeClassicScriptMarker() { return -1; }
 
+    // An Engine is made, before any of it exists: throws when another lives, as
+    // the JavaScript half serves one at a time. endEngine is that Engine's last
+    // word, once all of it is gone: its realm and all kept for it go with it,
+    // unless the process does (EngineConfig::endsWithProcess).
+    virtual void beginEngine(const Engine&) {}
+    virtual void endEngine(const Engine&, bool /*endsWithProcess*/) {}
+
     // Globals, realm, reload & sub-document script lifecycle
     virtual void installAccessPolicy() {}
     // The page is not to be read ahead of the launch: a service worker, whose

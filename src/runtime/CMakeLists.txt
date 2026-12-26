@@ -478,3 +478,11 @@ if(BRO_BUILD_EXECUTABLES)
         target_sources(bro-app-stub PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/bro.manifest)
     endif()
 endif()
+
+if(BRO_BUILD_TESTS)
+    # Two Engines on one thread, each with an app of its own. Built over the
+    # engine's static libraries, as an embedder's own program is.
+    add_executable(bro_two_engines_test ${bro_SOURCE_DIR}/tests/unit/test_two_engines.cpp)
+    target_link_libraries(bro_two_engines_test PRIVATE bro_runtime_usage bronze::runtime_shared)
+    target_compile_features(bro_two_engines_test PRIVATE cxx_std_20)
+endif()
