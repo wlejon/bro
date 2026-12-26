@@ -1,8 +1,9 @@
 // Borders: the border-collapse table grid, the <fieldset> legend gap, and the
-// separated-border painters (uniform rects, rounded strokes, per-side colour
-// wedges, trapezoids, and the dashed / dotted / double / 3D styles).
+// separated-border painters (uniform rects, rounded strokes and rings, per-side
+// colour wedges, trapezoids, and the dashed / dotted / double / 3D styles).
 // border-image is in draw_traversal_border_image.cpp.
 
+#include "layout/css_shape.h"
 #include "layout/draw_traversal_internal.h"
 #include "dom/node.h"
 
@@ -502,7 +503,7 @@ void DrawTraversal::drawBorders(const PaintBox& pb, float x, float y, float w, f
     if (!anyVisible) return;
 
     if (rounded && allSameColor && allSameWidth && allFourVisible && !anyNonSolid &&
-        !fieldsetGapActive_) {
+        !fieldsetGapActive_ && !hasCornerShape(style, radii)) {
         // Draw a single rounded rect outline. Inset by half the (averaged)
         // border width so the centerline of the stroke lies on the border box
         // edge, matching CSS border placement.
@@ -527,21 +528,85 @@ void DrawTraversal::drawBorders(const PaintBox& pb, float x, float y, float w, f
     float T = box.border.top;
     float B = box.border.bottom;
 
-    // Rounded borders whose sides differ only in COLOR (uniform width, all four
-    // visible, all solid): stroke the full rounded rect once per side, clipped
-    // to that side's outer-corner→inner-corner wedge. Each side shows its own
-    // color and the corners split along the diagonal — matching CSS. (The
-    // all-same-color rounded fast path above already returned; this handles the
-    // per-side-colored ring, e.g. a CSS loading spinner.)
-    if (rounded && allSameWidth && allFourVisible && !anyNonSolid &&
-        !fieldsetGapActive_) {
-        float avgWidth = firstWidth;
-        float half = avgWidth / 2;
-        render::Radii inner = radii;
-        for (int i = 0; i < 4; ++i) {
-            inner.x[i] = std::max(0.0f, radii.x[i] - half);
-            inner.y[i] = std::max(0.0f, radii.y[i] - half);
+    // Every other rounded border: the ring between the rounded border box and the
+    // padding box, whose corners are rounded by what the sides leave of the radii
+    // (so a side alone tapers off round its corners). `ringStyle` is the one style
+    // all the sides have: solid and double follow any widths, dashed and dotted
+    // run along the middle of an even border.
+    std::string ringStyle;
+    bool oneStyle = true;
+    for (int i = 0; i < 4; ++i) {
+        if (!(sides[i] > 0 && isBorderVisible(styleProps[i]))) continue;
+        std::string s = getBorderStyle(styleProps[i]);
+        if (s.empty()) s = "solid";
+        if (ringStyle.empty()) ringStyle = std::move(s);
+        else if (ringStyle != s) oneStyle = false;
+    }
+    const bool even = allSameWidth && allFourVisible;
+    if (rounded && oneStyle && !fieldsetGapActive_ &&
+        (ringStyle == "solid" || ringStyle == "double" ||
+         (even && (ringStyle == "dashed" || ringStyle == "dotted")))) {
+        for (int i = 0; i < 4; ++i)
+            if (!isBorderVisible(styleProps[i])) (i == 0 ? T : i == 1 ? R : i == 2 ? B : L) = 0;
+
+        // The box `part` of each side's width in from the border box.
+        auto insetRadii = [&](float part) {
+            const float dx[4] = {L, R, R, L}, dy[4] = {T, T, B, B};  // TL, TR, BR, BL
+            render::Radii r;
+            for (int i = 0; i < 4; ++i) {
+                r.x[i] = std::max(0.0f, radii.x[i] - dx[i] * part);
+                r.y[i] = std::max(0.0f, radii.y[i] - dy[i] * part);
+            }
+            return r;
+        };
+        auto contour = [&](float part) {
+            const float cw = w - (L + R) * part, ch = h - (T + B) * part;
+            if (cw <= 0 || ch <= 0) return std::string();
+            return cornerShapePath(style, x + L * part, y + T * part, cw, ch, insetRadii(part));
+        };
+        const float half = firstWidth / 2;
+        std::string path;
+        std::vector<float> dash;
+        render::StrokeStyle line;
+        if (ringStyle == "solid") {
+            if (!even || hasCornerShape(style, radii)) path = contour(0) + contour(1);
+        } else if (ringStyle == "double") {
+            path = contour(0) + contour(1.0f / 3) + contour(2.0f / 3) + contour(1);
+        } else {
+            // Whole periods round the ring: dashes of two widths and gaps of
+            // about one, or round dots about two widths apart.
+            const render::Radii mid = insetRadii(0.5f);
+            float around = 2 * (w - firstWidth + h - firstWidth);
+            for (int i = 0; i < 4; ++i) {
+                const float a = mid.x[i], b = mid.y[i];
+                around += 0.7853982f * (3 * (a + b) - std::sqrt((3 * a + b) * (a + 3 * b))) - (a + b);
+            }
+            const bool dots = ringStyle == "dotted";
+            const float period = (dots ? 2.0f : 3.0f) * firstWidth;
+            const float step = around / std::max(1.0f, std::round(around / period));
+            path = contour(0.5f);
+            dash = {dots ? 0.0f : 2 * firstWidth, dots ? step : std::max(0.0f, step - 2 * firstWidth)};
+            line.width = firstWidth;
+            line.cap = dots ? render::StrokeStyle::Cap::Round : render::StrokeStyle::Cap::Butt;
         }
+        auto paintRing = [&](bromath::Color c) {
+            if (path.empty()) {
+                renderer_->drawRoundRectRadii(x + half, y + half, w - firstWidth, h - firstWidth,
+                                              insetRadii(0.5f), firstWidth, c);
+                return;
+            }
+            render::GradientPaint paint, none;
+            paint.color = c;
+            none.kind = render::GradientPaint::Kind::None;
+            const bool stroked = !dash.empty();
+            renderer_->drawSvgPath(path, render::PathFillRule::EvenOdd, stroked ? none : paint, {},
+                                   stroked ? paint : none, {}, line, dash);
+        };
+        if (allSameColor) { paintRing(firstColor); return; }
+
+        // Sides of several colours: the ring once for each, clipped to that
+        // side's outer-corner→inner-corner wedge, so that the corners split
+        // along the diagonal (a CSS loading spinner).
         float ox0 = x,         oy0 = y;
         float ox1 = x + w,     oy1 = y + h;
 
@@ -559,47 +624,45 @@ void DrawTraversal::drawBorders(const PaintBox& pb, float x, float y, float w, f
         // bowtie and the clip means nothing. On a circle the crossing IS the
         // centre and the wedge is the exact quadrant, which is the whole point.
         // depth = the side's own width (how far in the split line travels per
-        // unit); along = the adjacent side's width (how far sideways).
-        auto wedgeK = [](float rxA, float ryA, float alongA,
-                         float rxB, float ryB, float alongB,
+        // unit); along = the adjacent side's width (how far sideways): where that
+        // side has none, all of the corner is this side's. Radii are given along
+        // the side first, then into the box.
+        auto wedgeK = [](float alongRA, float depthRA, float alongA,
+                         float alongRB, float depthRB, float alongB,
                          float depth, float extent) {
-            auto exitAt = [](float rx, float ry, float alongW, float depthW) -> float {
-                if (alongW <= 0.0f || depthW <= 0.0f) return 0.0f;
-                return std::min(rx / alongW, ry / depthW);
+            if (depth <= 0.0f) return 1.0f;
+            auto exitAt = [depth](float alongR, float depthR, float alongW) {
+                return alongW > 0.0f ? std::min(alongR / alongW, depthR / depth) : depthR / depth;
             };
-            float needed = std::max(exitAt(rxA, ryA, alongA, depth),
-                                    exitAt(rxB, ryB, alongB, depth));
-            float cross = (alongA + alongB) > 0.0f ? extent / (alongA + alongB)
-                                                   : 1.0f;
-            return std::min(cross, std::max(1.0f, needed));
+            float needed = std::max({1.0f, exitAt(alongRA, depthRA, alongA), exitAt(alongRB, depthRB, alongB)});
+            return alongA + alongB > 0.0f ? std::min(extent / (alongA + alongB), needed) : needed;
         };
         // radii index order is TL, TR, BR, BL.
         float kT = wedgeK(radii.x[0], radii.y[0], L, radii.x[1], radii.y[1], R, T, w);
-        float kR = wedgeK(radii.x[1], radii.y[1], T, radii.x[2], radii.y[2], B, R, h);
+        float kR = wedgeK(radii.y[1], radii.x[1], T, radii.y[2], radii.x[2], B, R, h);
         float kB = wedgeK(radii.x[3], radii.y[3], L, radii.x[2], radii.y[2], R, B, w);
-        float kL = wedgeK(radii.x[0], radii.y[0], T, radii.x[3], radii.y[3], B, L, h);
+        float kL = wedgeK(radii.y[0], radii.x[0], T, radii.y[3], radii.x[3], B, L, h);
 
-        struct Wedge { const char* colorProp; render::PointF p[4]; };
+        struct Wedge { const char* colorProp; float width; render::PointF p[4]; };
         Wedge wedges[4] = {
-            {"border-top-color",    {{ox0, oy0}, {ox1, oy0},
+            {"border-top-color", T, {{ox0, oy0}, {ox1, oy0},
                                      {ox1 - R * kT, oy0 + T * kT},
                                      {ox0 + L * kT, oy0 + T * kT}}},
-            {"border-right-color",  {{ox1, oy0}, {ox1, oy1},
+            {"border-right-color", R, {{ox1, oy0}, {ox1, oy1},
                                      {ox1 - R * kR, oy1 - B * kR},
                                      {ox1 - R * kR, oy0 + T * kR}}},
-            {"border-bottom-color", {{ox1, oy1}, {ox0, oy1},
+            {"border-bottom-color", B, {{ox1, oy1}, {ox0, oy1},
                                      {ox0 + L * kB, oy1 - B * kB},
                                      {ox1 - R * kB, oy1 - B * kB}}},
-            {"border-left-color",   {{ox0, oy1}, {ox0, oy0},
+            {"border-left-color", L, {{ox0, oy1}, {ox0, oy0},
                                      {ox0 + L * kL, oy0 + T * kL},
                                      {ox0 + L * kL, oy1 - B * kL}}},
         };
         for (auto& wd : wedges) {
-            auto c = getBorderColor(wd.colorProp);
+            if (wd.width <= 0) continue;
             renderer_->save();
             renderer_->setClipPolygon(std::span<const render::PointF>(wd.p, 4));
-            renderer_->drawRoundRectRadii(x + half, y + half, w - avgWidth, h - avgWidth,
-                                          inner, avgWidth, c);
+            paintRing(getBorderColor(wd.colorProp));
             renderer_->restore();
         }
         return;
