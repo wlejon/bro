@@ -130,6 +130,9 @@ void DrawTraversal::paintBoxDecorations(const PaintBox& pb, float bx, float by, 
     auto& style = pb.style;
     const PaintFont font(style);
     dom::Element* elem = pb.elem;  // null for a pseudo-element
+    // A table's go around its grid, not its captions.
+    by += pb.box.captionsAbove;
+    bh -= pb.box.captionsAbove + pb.box.captionsBelow;
 
     // Box shadows. CSS paint order:
     //   1. outset shadows (drawn before background, behind the element)

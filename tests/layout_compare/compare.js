@@ -4,7 +4,7 @@
 //   bro-headless --no-gpu --grant files,spawn tests/test_app tests/layout_compare/compare.js -- [options]
 //     --count N     pages of each kind (500)
 //     --from N      the first seed (1)
-//     --kind K      flow, flex, grid or mix; all four without it
+//     --kind K      flow, flex, grid, mix or table; all five without it
 //     --show N      how many to cut down and show (20)
 //     --write N     write what Chrome gives for the first N seeds of each kind
 //                   that agree to tests/layout/chromium_layouts.json, which
@@ -20,7 +20,7 @@ const { makeLayout, measureLayouts } = new Function(source + '; return { makeLay
 const args = scriptArgs;
 const option = (name, otherwise) => { const i = args.indexOf('--' + name); return i < 0 ? otherwise : args[i + 1]; };
 const count = +option('count', 500), from = +option('from', 1), show = +option('show', 20), write = +option('write', 0);
-const kinds = option('kind', '') ? [option('kind', '')] : ['flow', 'flex', 'grid', 'mix'];
+const kinds = option('kind', '') ? [option('kind', '')] : ['flow', 'flex', 'grid', 'mix', 'table'];
 
 const chrome = process.env.CHROME || [
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -53,18 +53,19 @@ const size = (tree) => tree.kids.reduce((n, kid) => n + size(kid), 1);
 const text = (tree) => '<' + Object.entries(tree.s).map(([k, v]) => k + ':' + v).join('; ') +
   (tree.kids.length ? '>[' + tree.kids.map(text).join(' ') + ']' : '>');
 
-// What a tree is with one thing less.
+// What a tree is with one thing less. The parts of a table stay in one.
+const isPart = (tree) => tree.s.display.startsWith('table-');
 function smaller(tree) {
   const out = [], paths = [];
   (function walk(node, at) { paths.push(at); node.kids.forEach((kid, i) => walk(kid, [...at, i])); })(tree, []);
   const find = (root, at) => at.reduce((node, i) => node.kids[i], root);
   const change = (at, f) => { const c = copy(tree); f(find(c, at)); out.push(c); };
   for (const at of paths) if (at.length) change(at.slice(0, -1), (node) => node.kids.splice(at.at(-1), 1));
-  if (tree.kids.length === 1) out.push(copy(tree.kids[0]));
+  if (tree.kids.length === 1 && !isPart(tree.kids[0])) out.push(copy(tree.kids[0]));
   for (const at of paths) for (const [key, value] of Object.entries(find(tree, at).s)) {
     if (key === 'box-sizing') continue;
     if (key !== 'display') change(at, (node) => { delete node.s[key]; });
-    else if (value !== 'block') change(at, (node) => { node.s.display = 'block'; });
+    else if (value !== 'block' && !isPart(find(tree, at)) && !find(tree, at).kids.some(isPart)) change(at, (node) => { node.s.display = 'block'; });
     if (key === 'margin' || key === 'padding') value.split(' ').forEach((v, i, all) => {
       if (v !== '0') change(at, (node) => { node.s[key] = all.map((side, j) => (j === i ? '0' : side)).join(' '); });
     });

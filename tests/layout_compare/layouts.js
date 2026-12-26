@@ -1,5 +1,5 @@
-// Random small layouts, the same for a seed in any engine: flow, flex, grid, or
-// all of them mixed. No text, so no font has a say.
+// Random small layouts, the same for a seed in any engine: flow, flex, grid,
+// those three mixed, or tables. No text, so no font has a say.
 //   makeLayout(seed, kind)    { s: styles, kids: [...] }
 //   buildLayout(tree)         its element
 //   measureLayouts(trees)     for each, [x, y, width, height] of every element,
@@ -8,7 +8,44 @@ function rng(seed) {
   let s = (seed * 2654435761) >>> 0 || 1;
   return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
 }
+// A table of rows, groups, columns and captions, now and then with one of them
+// missing or a box loose among them.
+function makeTable(seed) {
+  const r = rng(seed), int = (a, b) => a + Math.floor(r() * (b - a + 1)), pick = (...a) => a[int(0, a.length - 1)], maybe = (p, f) => { if (r() < p) f(); };
+  const len = (a, b) => int(a / 5, b / 5) * 5 + 'px', sides = (p, a, b) => [0, 0, 0, 0].map(() => r() < p ? '0' : len(a, b)).join(' ');
+  const part = (display, kids = [], s = {}) => ({ s: { 'box-sizing': pick('content-box', 'border-box'), display, ...s }, kids });
+  const size = (s, w, h) => { maybe(w, () => s.width = r() < 0.25 ? pick('25%', '50%', '100%') : len(10, 120)); maybe(h, () => s.height = r() < 0.2 ? pick('50%', '100%') : len(10, 70)); return s; };
+  const box = () => { const b = part(pick('block', 'block', 'block', 'inline-block')); size(b.s, 0.8, 0.8); maybe(0.15, () => b.s.margin = sides(0.5, 5, 20)); maybe(0.1, () => b.s.padding = sides(0.5, 5, 10)); return b; };
+  const boxes = (n) => Array.from({ length: n }, box);
+  const cell = () => {
+    const c = part('table-cell', r() < 0.08 ? [table(1)] : boxes(pick(0, 1, 1, 1, 2)));
+    size(c.s, 0.3, 0.2); maybe(0.3, () => c.s.padding = sides(0.4, 5, 15)); maybe(0.25, () => c.s.border = pick(1, 3, 6) + 'px solid');
+    maybe(0.5, () => c.s['vertical-align'] = pick('top', 'middle', 'bottom', 'baseline'));
+    maybe(0.08, () => c.s['min-width'] = len(20, 80)); maybe(0.08, () => c.s['max-width'] = len(20, 80));
+    return c;
+  };
+  const row = () => { const t = part('table-row', Array.from({ length: int(1, 3) }, () => r() < 0.06 ? box() : cell())); maybe(0.2, () => t.s.height = r() < 0.2 ? '50%' : len(10, 60)); return t; };
+  function table(depth) {
+    const t = part(pick('table', 'table', 'inline-table')), s = size(t.s, 0.45, 0.25);
+    maybe(0.6, () => s['border-spacing'] = pick('5px', '10px 3px', '0')); maybe(0.25, () => s['border-collapse'] = 'collapse'); maybe(0.3, () => s.border = pick(1, 4, 5) + 'px solid');
+    maybe(0.2, () => s.padding = sides(0.4, 5, 10)); maybe(0.2, () => s.margin = pick('0 auto', '5px', '0 0 0 auto', '10px 0 5px 15px'));
+    maybe(0.12, () => s['table-layout'] = 'fixed'); maybe(0.08, () => s['min-width'] = len(20, 200)); maybe(0.08, () => s['max-width'] = len(30, 140)); maybe(0.08, () => s.direction = 'rtl');
+    if (!depth) { maybe(0.15, () => { const c = part('table-caption', boxes(1)); maybe(0.4, () => c.s['caption-side'] = 'bottom'); t.kids.push(c); }); maybe(0.15, () => { for (let n = int(1, 3); n; n--) t.kids.push(part('table-column', [], r() < 0.7 ? { width: pick('20px', '60px', '30%') } : {})); }); }
+    for (let n = depth ? 1 : int(1, 3); n; n--) {
+      const k = r();
+      if (k < 0.65) t.kids.push(row());
+      else if (k < 0.85) t.kids.push(part(pick('table-row-group', 'table-row-group', 'table-header-group', 'table-footer-group'), Array.from({ length: int(1, 2) }, row), r() < 0.15 ? { height: len(20, 90) } : {}));
+      else if (k < 0.93) t.kids.push(cell());
+      else t.kids.push(box());
+    }
+    return t;
+  }
+  const around = part(pick('block', 'block', 'flex', 'grid', 'inline-block'), [table(0)]);
+  maybe(0.2, () => around.kids.push(box()));
+  return around;
+}
 function makeLayout(seed, kind) {
+  if (kind === 'table') return makeTable(seed);
   const r = rng(seed), int = (a, b) => a + Math.floor(r() * (b - a + 1)), pick = (...a) => a[int(0, a.length - 1)], maybe = (p, f) => { if (r() < p) f(); };
   const len = (a, b) => int(a / 5, b / 5) * 5 + 'px';
   let count = 0;
