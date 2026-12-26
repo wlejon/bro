@@ -154,6 +154,7 @@ first match's centre).
 | `wait <selector> [--gone] [--timeout=5000]` | until a match has a box (or none does) |
 | `wait-idle [--timeout=5000] [--frames=3]` | until N frames in a row lay out, animate and render nothing |
 | `mem [--detail] [--trim]` | what the process costs: see below |
+| `heap [--limit=20]`, `heap --mark`, `heap --since` | what is on the JavaScript heap and what keeps it: see below |
 | `compartments [--json]` | live child compartments (`<appview>` / `<iframe>`): `id`, `kind`, `name`, `responding`, `overruns`, `longestOverrunMs`, `longestOverrunSite` |
 | `verify [--steps=24] [--strategy=mcts\|bfs\|coverage\|random] [--min-contrast=4.5] [--min-apca=45] [--min-ui-contrast=3.0] [--no-scene] [--no-audio] [--json] [--sheet=PATH]` | autonomous perceptual (`eye`, `a11y`, `themes`, `ear`), runtime, and formal app verifier (docs/verify-api.js) |
 | `prove-layout [selector=body] [--min-width=320] [--max-width=1440] [--min-font-scale=1] [--max-font-scale=1] [--min-item-width=0] [--min-wcag=0] [--min-apca=0] [--no-media] [--no-recursive]` | formal CSS layout proof (`bro.verify.proveLayout`) as JSON |
@@ -258,6 +259,17 @@ and every megabyte named:
 `--trim` first releases the idle MIR bodies and returns the C heap's free
 pages to the system (`malloc_trim`)
 and says how much that was, which separates fragmentation from live data.
+
+## heap
+
+What is on the page's JavaScript heap after a full collection, by kind of
+object, each with the way one of them is reached (`globalThis > .app (Obj{…})
+> .cache (Map) > .get("talk") (Track)`), and the objects that would free the
+most if they went.
+
+To find a leak, let the app do the thing once, `heap --mark`, do it some more
+times, and `heap --since`: only what there is more of than at the mark, with
+the way to a new one. The mark holds nothing alive and stays until the next.
 
 ## record
 

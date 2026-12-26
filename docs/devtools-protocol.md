@@ -119,7 +119,7 @@ While a client has `Page` enabled, `alert()`, `confirm()` and `prompt()` open no
 - **An expression with `throwOnSideEffect` answers an error**, since bro cannot tell. DevTools' console shows no preview while one types.
 - **Precise coverage says whether a function ran**, not how often, and never by block. It covers what was compiled while a client had it on or had `Debugger` enabled, so start it and then reload. A page's classic scripts are counted as the one script they are compiled as.
 - **A trace is bro's own profile** as Chrome trace events (sampled calls and the parts of the frame), whatever categories were asked for.
-- **A heap snapshot's references have no names**, only what kind they are: bronze's heap does not say which property holds one.
+- **A heap snapshot's captured variables have no names**, and an object's storage (slots past the first few, an array's elements, a Map's entries) is a node of its own, behind an internal edge named `storage`. An object has the same id in later snapshots of the run, unless it is freed and another takes its place.
 - **Cookies are the app's own**, of the domain `app`, or a browser context's. One for another site, or an HttpOnly one, is refused, and requests carry none.
 - **`Page.printToPDF` prints every page at scale 1, backgrounds included.** Page ranges, another scale, and header and footer templates answer an error; `@page` margin boxes make headers and footers.
 - **A screencast sends a frame when the picture has changed**, 20 a second at most, and waits once two are unacknowledged.

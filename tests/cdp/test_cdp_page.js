@@ -263,9 +263,24 @@ const pngSize = (base64) => {
     c.call('Storage.clearCookies');
     assert(c.value('document.cookie') === '', 'and all');
 
-    c.call('HeapProfiler.takeHeapSnapshot',{ reportProgress: false });
-    const snapshot = JSON.parse(c.events.filter((e) => e.method === 'HeapProfiler.addHeapSnapshotChunk')
-        .map((e) => e.params.chunk).join(''));
+    const takeHeap = () => {
+        c.events.length = 0;
+        c.call('HeapProfiler.takeHeapSnapshot', { reportProgress: false });
+        return JSON.parse(c.events.filter((e) => e.method === 'HeapProfiler.addHeapSnapshotChunk').map((e) => e.params.chunk).join(''));
+    };
+    c.value('class HeapNamed {}; window.heapKept = { far: [0, new HeapNamed()], map: new Map([["k", new HeapNamed()]]) }, 0');
+    // Every HeapNamed's id, by what holds it.
+    const held = (s) => {
+        const out = {}, { nodes, edges, strings } = s;
+        for (let i = 0; i < edges.length; i += 3) {
+            const to = edges[i + 2];
+            if (/^HeapNamed/.test(strings[nodes[to + 1]])) out[edges[i] === 1 ? edges[i + 1] : strings[edges[i + 1]]] = nodes[to + 2];
+        }
+        return out;
+    };
+    const snapshot = takeHeap(), first = held(snapshot), again = held(takeHeap());
+    assert(first[1] && first['get("k")'], 'an element and a Map\'s value: ' + JSON.stringify(first));
+    assert(first[1] === again[1] && first['get("k")'] === again['get("k")'], 'the same objects have the same ids');
     const fields = snapshot.snapshot.meta.node_fields.length;
     assert(snapshot.nodes.length === snapshot.snapshot.node_count * fields, 'every node');
     assert(snapshot.edges.length === snapshot.snapshot.edge_count * 3, 'and every edge');

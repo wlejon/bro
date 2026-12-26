@@ -61,7 +61,8 @@ bool startHeadlessProfile(const engine::HeadlessProfile& asked);
 bool finishHeadlessProfile();
 int compareProfileFiles(const std::string& before, const std::string& after);
 
-/// The agent-control command `profile` (docs/agent-control.md).
+/// The agent-control commands `profile` and `heap` (docs/agent-control.md).
 void registerProfileControlCommand(engine::Engine& engine);
+void registerHeapControlCommand(engine::Engine& engine);
 
 } // namespace bro::bronze_host

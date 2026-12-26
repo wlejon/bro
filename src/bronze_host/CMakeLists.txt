@@ -304,6 +304,7 @@ set(BRO_BRONZE_HOST_SOURCES
     profile_analyze.cpp
     profile_capture.cpp
     profile_command.cpp
+    heap_command.cpp
     profile_compare.cpp
     profile_json.cpp
     profile_text.cpp
