@@ -48,6 +48,10 @@ struct LayoutProveConfig {
     bool recursive = true;        // prove nested flex/grid containers
     bool checkMedia = true;       // partition [widthMin, widthMax] across @media breakpoints
     std::vector<double> extraBreakpoints;
+    // A nested container is no narrower than each of these at a font scale: its
+    // text needs more room as it grows, so a width the range has may be one it
+    // never has at that scale. (No width in them: w is 0.)
+    std::vector<Lin> widthFloors;
 };
 
 struct LayoutViolation {
@@ -108,6 +112,7 @@ struct FlexItemModel {
     // Width bounds over the proved box, for nested containers
     double derivedWMin = 0.0;
     double derivedWMax = 0.0;
+    std::vector<Lin> derivedFloors; // and what it is no narrower than, by font scale
     // For repair: the values at W = the current width, F = 1
     double basis = 0.0;
     double minW = 0.0;

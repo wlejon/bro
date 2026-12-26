@@ -559,7 +559,11 @@ std::vector<std::pair<double, double>> criticalPoints(const std::vector<std::vec
             }
         }
     }
+    for (const Lin& floor : cfg.widthFloors) lines.push_back(Lin{0.0, 1.0, 0.0} - floor);
     auto inBox = [&](double W, double F) {
+        for (const Lin& floor : cfg.widthFloors) {
+            if (W < floor.at(W, F) - 1e-6) return false;
+        }
         return W >= W0 - 1e-9 && W <= W1 + 1e-9 && F >= F0 - 1e-9 && F <= F1 + 1e-9;
     };
     auto add = [&](double W, double F) {
@@ -567,6 +571,8 @@ std::vector<std::pair<double, double>> criticalPoints(const std::vector<std::vec
             pts.push_back({std::clamp(W, W0, W1), std::clamp(F, F0, F1)});
         }
     };
+    const auto corners = pts;
+    std::erase_if(pts, [&](const auto& p) { return !inBox(p.first, p.second); });
     for (const Lin& l : lines) {
         // Where it crosses the box's edges.
         for (double F : {F0, F1}) {
@@ -592,6 +598,7 @@ std::vector<std::pair<double, double>> criticalPoints(const std::vector<std::vec
             }
         }
     }
+    if (pts.empty()) pts = corners;  // all of the range is below a floor: too much is checked, not nothing
     std::sort(pts.begin(), pts.end());
     pts.erase(std::unique(pts.begin(), pts.end(), [](const auto& a, const auto& b) {
         return std::abs(a.first - b.first) < 1e-9 && std::abs(a.second - b.second) < 1e-9;

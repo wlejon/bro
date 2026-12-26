@@ -189,4 +189,25 @@ function makeEl(tag, styles, text) {
     console.log('  [PASS] em and rem lengths');
 }
 
+// ---- 7. A nested container at the widths its text leaves it --------------------
+{
+    const fonts = { fontScaleRange: [1, 1.5] };
+    const row = makeEl('div', { display: 'flex', gap: '8px', width: '900px', font: '16px sans-serif' });
+    const buttons = ['Save', 'Open file', 'Export', 'Close'].map((words) =>
+        makeEl('div', { display: 'inline-flex', padding: '4px 8px', boxSizing: 'content-box' }, words));
+    buttons.forEach((b) => row.appendChild(b));
+    document.body.appendChild(row);
+
+    // At 1.5 times the size a button is as much wider, never the width it has at 1.
+    const wide = bro.verify.proveLayout(row, { widthRange: [600, 900], ...fonts });
+    assert(wide.status === 'PROVEN' && wide.checkedContainers === 5, JSON.stringify(wide));
+    // One that can be narrower than its text still is.
+    buttons[1].style.minWidth = '0';
+    const squeezed = bro.verify.proveLayout(row, { widthRange: [100, 900], ...fonts });
+    const inside = squeezed.violations.filter((v) => v.depth === 1);
+    assert(squeezed.status === 'COUNTEREXAMPLE' && inside.length > 0, JSON.stringify(squeezed));
+    document.body.removeChild(row);
+    console.log('  [PASS] nested containers and the font scale');
+}
+
 console.log('test_verify_prove_repair_layout OK');

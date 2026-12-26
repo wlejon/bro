@@ -264,7 +264,8 @@ bool childWidthRange(const dom::Element* parent, const dom::Element* el,
     return false;
 }
 
-void walkNestedContainers(dom::Element* el, double wMin, double wMax, const LayoutProveConfig& cfg,
+void walkNestedContainers(dom::Element* el, double wMin, double wMax, const std::vector<Lin>& floors,
+                          const LayoutProveConfig& cfg,
                           int depth, LayoutProveReport& rep) {
     if (!el || compStyle(el, "display") == "none") return;
     if (depth > kMaxDepth) {
@@ -277,6 +278,7 @@ void walkNestedContainers(dom::Element* el, double wMin, double wMax, const Layo
         LayoutProveConfig subCfg = cfg;
         subCfg.widthMin = std::max(1.0, wMin);
         subCfg.widthMax = std::max(subCfg.widthMin, wMax);
+        subCfg.widthFloors = floors;
         subCfg.checkMedia = false;  // the media viewport is the outer regime's
         subCfg.minApca = 0.0;       // contrast was checked over the whole subtree once
         subCfg.minWcag = 0.0;
@@ -310,7 +312,7 @@ void walkNestedContainers(dom::Element* el, double wMin, double wMax, const Layo
                                        "a nested flex/grid container whose width does not follow its parent's in a way the prover models"});
             continue;
         }
-        walkNestedContainers(cel, lo, hi, cfg, depth, rep);
+        walkNestedContainers(cel, lo, hi, {}, cfg, depth, rep);
     }
 }
 
@@ -352,7 +354,7 @@ LayoutProveReport proveOneRegime(dom::Element* root, const LayoutProveConfig& cf
             rep.unsupported.push_back({buildVerifySelector(root), "container",
                                        "root element is not a constant-padded block, flex, or grid container"});
         } else {
-            walkNestedContainers(root, cfg.widthMin, cfg.widthMax, cfg, 0, rep);
+            walkNestedContainers(root, cfg.widthMin, cfg.widthMax, {}, cfg, 0, rep);
             if (rep.checkedContainers == 0 && rep.unsupported.empty() && rep.violations.empty()) {
                 rep.unsupported.push_back({buildVerifySelector(root), "container",
                                            "no flex or grid containers found under non-flex/grid root"});
@@ -561,7 +563,7 @@ void proveNestedContainers(const ContainerModel& cm, const LayoutProveConfig& cf
     for (const auto& it : cm.items) {
         if (!it.el) continue;
         if (isFlexOrGrid(it.el)) {
-            walkNestedContainers(it.el, it.derivedWMin, it.derivedWMax, cfg, depth + 1, rep);
+            walkNestedContainers(it.el, it.derivedWMin, it.derivedWMax, it.derivedFloors, cfg, depth + 1, rep);
             continue;
         }
         if (!containsFlexOrGrid(it.el)) continue;
@@ -586,7 +588,7 @@ void proveNestedContainers(const ContainerModel& cm, const LayoutProveConfig& cf
                                            "a nested flex/grid container whose width does not follow its parent's in a way the prover models"});
                 continue;
             }
-            walkNestedContainers(cel, lo, hi, cfg, depth + 1, rep);
+            walkNestedContainers(cel, lo, hi, {}, cfg, depth + 1, rep);
         }
     }
 }
