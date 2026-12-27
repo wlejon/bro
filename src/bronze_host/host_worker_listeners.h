@@ -13,6 +13,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace bro::bronze_host {
@@ -42,6 +43,11 @@ public:
         if (it == list_.end()) return;
         (*it)->removed = true;
         list_.erase(it);
+    }
+
+    // Whether anybody is told of an event of `type` besides the on* attribute.
+    bool listening(std::string_view type) const {
+        return std::any_of(list_.begin(), list_.end(), [&](const auto& l) { return l->type == type && !l->removed; });
     }
 
     void clear() {

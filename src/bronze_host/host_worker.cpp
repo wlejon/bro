@@ -248,6 +248,10 @@ void WorkerInstance::drainMessagesToMain() {
         // (An earlier one's handler may have ended the worker.)
         if (gcFreed_ || cutOff_.load(std::memory_order_relaxed)) break;
         if (msg->isError) {
+            // Nobody hears it: then it is in the log, as an uncaught error of the page is.
+            if (!ev::isFunction(page().onerror.get()) && !page().events.listening("error"))
+                LOG_ERROR("[bronze:worker] uncaught %s (%s:%d)", msg->errorMessage.c_str(), msg->errorFilename.c_str(),
+                          msg->errorLineno);
             tell(makeWorkerErrorEvent(msg->errorMessage, msg->errorFilename, msg->errorLineno), "error",
                  page().onerror.get());
         } else {
