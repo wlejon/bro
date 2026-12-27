@@ -137,7 +137,7 @@ void DrawTraversal::paintBoxDecorations(const PaintBox& pb, float bx, float by, 
     // Box shadows. CSS paint order:
     //   1. outset shadows (drawn before background, behind the element)
     //   2. background
-    //   3. inset shadows (drawn over background, under content/border)
+    //   3. inset shadows (drawn over background, under content, inside the border)
     // Within outset/inset groups, the first shadow in the list paints on
     // top of later ones, so we draw in reverse list order.
     auto bsIt = style.find("box-shadow");
@@ -151,12 +151,27 @@ void DrawTraversal::paintBoxDecorations(const PaintBox& pb, float bx, float by, 
                                      shadowLengthContext(pb.host, style, viewportW_, viewportH_));
     }
 
+    // An inset shadow is cast by the inside of the border, and stays there.
+    const auto& edge = pb.box.border;
+    render::Radii innerRadii = shadowRadii;
+    const float cutX[4] = {edge.left, edge.right, edge.right, edge.left};  // TL, TR, BR, BL
+    const float cutY[4] = {edge.top, edge.top, edge.bottom, edge.bottom};
+    for (int i = 0; i < 4; ++i) {
+        innerRadii.x[i] = std::max(0.0f, shadowRadii.x[i] - cutX[i]);
+        innerRadii.y[i] = std::max(0.0f, shadowRadii.y[i] - cutY[i]);
+    }
+
     auto drawShadows = [&](bool wantInset) {
         for (int si = static_cast<int>(shadows.size()) - 1; si >= 0; --si) {
             const CssShadow& s = shadows[si];
             if (s.inset != wantInset) continue;
-            renderer_->drawBoxShadowRadii(bx, by, bw, bh, shadowRadii,
-                                          s.dx, s.dy, s.blur, s.spread, s.color, s.inset);
+            if (wantInset)
+                renderer_->drawBoxShadowRadii(bx + edge.left, by + edge.top, std::max(0.0f, bw - edge.left - edge.right),
+                                              std::max(0.0f, bh - edge.top - edge.bottom), innerRadii,
+                                              s.dx, s.dy, s.blur, s.spread, s.color, true);
+            else
+                renderer_->drawBoxShadowRadii(bx, by, bw, bh, shadowRadii,
+                                              s.dx, s.dy, s.blur, s.spread, s.color, false);
         }
     };
 
