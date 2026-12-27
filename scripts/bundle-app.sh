@@ -156,6 +156,32 @@ while [[ -n "$WANTED" ]]; do
     [[ -n "$WANTED" ]] && WANTED="$NEXT"
 done
 
+# Skies are megabytes each. Of the .hdr files in lib/ those stay whose name (without
+# its _2k) stands in a script or page the apps reach by the names of modules.
+if [[ -d "$DEST/lib" && -n "$(find "$DEST/lib" -name '*.hdr' -print -quit)" ]]; then
+    declare -A REACHED=()
+    QUEUE=()
+    while IFS= read -r f; do QUEUE+=("$f"); done < <(for app in "$REL" ${WITH[@]+"${WITH[@]}"}; do find "$DEST/$app" -type f \( -name '*.js' -o -name '*.html' -o -name '*.json' \); done)
+    while (( ${#QUEUE[@]} )); do
+        f="${QUEUE[0]}"
+        QUEUE=("${QUEUE[@]:1}")
+        [[ -z "${REACHED[$f]:-}" ]] || continue
+        REACHED[$f]=1
+        while IFS= read -r to; do
+            case "$to" in
+                /lib/*) to="$DEST$to" ;;
+                ./* | ../*) to="$(dirname "$f")/$to" ;;
+                *) continue ;;
+            esac
+            [[ -f "$to" ]] && QUEUE+=("$(realpath "$to")")
+        done < <(grep -ohE "[\"'\`](/lib/|\.\.?/)[A-Za-z0-9_./-]+\.js" "$f" | cut -c2- | sort -u)
+    done
+    while IFS= read -r sky; do
+        name="$(basename "$sky" .hdr | sed -E 's/_[0-9]+k$//')"
+        grep -qF -- "$name" "${!REACHED[@]}" || rm "$sky"
+    done < <(find "$DEST/lib" -name '*.hdr')
+fi
+
 UPDATE=""
 if [[ -n "$URL" ]]; then
     ID="$(grep -m1 -oE '"id" *: *"[^"]+"' "$APP/bro.json" | cut -d'"' -f4)" || fail "the app has no id"
