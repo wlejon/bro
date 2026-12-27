@@ -32,6 +32,15 @@ struct System {
     };
     std::mutex facesMutex;
     std::vector<Made> faces;   // one Face for each that was matched
+    // What matchFamily answered. The fonts are those there were at the start
+    // (config is read once), so an answer stays right, "none" too.
+    struct Answer {
+        std::string family;
+        FontStyle style;
+        FaceRef face;
+    };
+    std::mutex answersMutex;
+    std::vector<Answer> answers;
 };
 System& sys() {
     static System* s = [] {
@@ -462,9 +471,9 @@ Pattern best(FcPattern* p) {
     return Pattern(FcFontMatch(sys().config, p, &result));
 }
 
-// Whether `found` is of a family asked for, and not one that is only there so
-// that something is found: those have a weak binding and come last.
-bool sameFamily(const FcPattern* asked, const FcPattern* found) {
+// The families asked for, without those that are only there so that something
+// is found: these have a weak binding and come last.
+std::vector<const FcChar8*> familiesAsked(const FcPattern* asked) {
     std::vector<const FcChar8*> names;
     size_t strong = 0;
     FcValue v;
@@ -475,10 +484,27 @@ bool sameFamily(const FcPattern* asked, const FcPattern* found) {
         if (binding != FcValueBindingWeak) strong = names.size();
     }
     if (strong) names.resize(strong);
+    return names;
+}
+
+// Whether `found` is of one of them.
+bool ofFamily(const std::vector<const FcChar8*>& names, const FcPattern* found) {
     FcChar8* name = nullptr;
     for (int k = 0; FcPatternGetString(found, FC_FAMILY, k, &name) == FcResultMatch; ++k) {
         for (const FcChar8* n : names) {
             if (!FcStrCmpIgnoreCase(n, name)) return true;
+        }
+    }
+    return false;
+}
+
+// Whether any font there is is: a match weighs each of them, thousands on some
+// machines, and finds another family's when none is.
+bool anyOfFamily(const std::vector<const FcChar8*>& names) {
+    for (const FcSetName set : {FcSetSystem, FcSetApplication}) {
+        const FcFontSet* fonts = FcConfigGetFonts(sys().config, set);
+        for (int k = 0; fonts && k < fonts->nfont; ++k) {
+            if (ofFamily(names, fonts->fonts[k])) return true;
         }
     }
     return false;
@@ -524,11 +550,25 @@ FaceRef faceOf(const Pattern& found) {
 } // namespace
 
 FaceRef matchFamily(const std::string& family, FontStyle style) {
+    {
+        std::lock_guard lock(sys().answersMutex);
+        for (const System::Answer& a : sys().answers) {
+            if (a.style == style && a.family == family) return a.face;
+        }
+    }
     const Pattern p = asked(style);
     FcPatternAddString(p.get(), FC_FAMILY, text(family));
     complete(p.get());
-    const Pattern found = best(p.get());
-    return found && sameFamily(p.get(), found.get()) ? faceOf(found) : nullptr;
+    const std::vector<const FcChar8*> names = familiesAsked(p.get());
+    FaceRef face;
+    if (anyOfFamily(names)) {
+        const Pattern found = best(p.get());
+        if (found && ofFamily(names, found.get())) face = faceOf(found);
+    }
+    std::lock_guard lock(sys().answersMutex);
+    if (sys().answers.size() >= 256) sys().answers.clear();
+    sys().answers.push_back({family, style, face});
+    return face;
 }
 
 FaceRef matchDefault(FontStyle style) {

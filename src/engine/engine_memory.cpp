@@ -409,7 +409,10 @@ void Engine::configureHeap() {
     static bool done = false;
     if (done) return;
     done = true;
-    mallopt(M_ARENA_MAX, 4);
+    // Few, so that what is freed is used again. More than the threads that
+    // compile while an app starts: with four, those shared the page thread's
+    // and a start was a fifth longer, waiting for it.
+    mallopt(M_ARENA_MAX, 8);
 #endif
 }
 
