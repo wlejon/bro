@@ -126,7 +126,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size()));
     const fs::path root = fs::path(self.data()).parent_path(), versions = root / kUpdateVersionsDir;
     UpdateState state;
-    if (!readUpdateState(versions, state))
+    if (!readUpdateState(versions, state) || state.exe.empty())
         return say(L"The folder \"versions\" beside this program is missing or damaged. Please unpack the program again.");
 
     // Not beside a running copy: a second one may be handed on to the first

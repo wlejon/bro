@@ -28,5 +28,10 @@ var way = grown.payload.split('\n')[line + 1];
 assert(/\.player/.test(way) && /\.cache \(Map\)/.test(way) && /\.get\("track \d+"\) \(LeakedTrack\)/.test(way), 'and the way to one: ' + way);
 
 player.cache.clear();
-assert(!/LeakedTrack/.test(run('heap', '--since').payload), 'gone once nothing holds them');
+// The last one made may still be in a stack slot: the report then says so.
+var after = run('heap', '--since').payload, lines = after.split('\n');
+lines.forEach(function (l, i) {
+    if (/^ +\+.* LeakedTrack$/.test(l)) assert(/\+1 /.test(l) && /kept by the stack/.test(lines[i + 1]), 'one at most, on the stack:\n' + after);
+});
+assert(!/\.player.*LeakedTrack/.test(after), 'gone once nothing holds them:\n' + after);
 console.log('PASS test_heap_command');

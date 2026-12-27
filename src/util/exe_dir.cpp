@@ -81,6 +81,8 @@ std::string dirOf(const std::string& path) {
 }
 }  // namespace
 
+std::string executablePath() { return processExecutable(); }
+
 std::string engineDir() { return dirOf(engineImagePath()); }
 
 std::string executableDir() {

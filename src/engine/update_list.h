@@ -42,6 +42,9 @@ struct UpdateSource {
     std::string key;  // the public key: base64 of its SubjectPublicKeyInfo
 };
 
+/// Whether the source can be used, its address given the '/' at its end. False with why.
+bool checkUpdateSource(UpdateSource& source, std::string& error);
+
 /// The source a bundle's bro.json names, or its default app's. False when
 /// neither does, or it is not usable (`error` says why; empty for none).
 bool readUpdateSource(const std::filesystem::path& bundle, UpdateSource& out, std::string& error);

@@ -29,6 +29,10 @@ struct AppUpdateStatus {
     std::string error;
 };
 
+/// Whether this executable is a launcher's version of an app: all of its
+/// arguments are the app's then.
+bool isLauncherVersion();
+
 /// Called once at a windowed launch: when the executable is a launcher's
 /// version, holds its running.lock and starts the thread, which first looks
 /// a few seconds after the first frame.

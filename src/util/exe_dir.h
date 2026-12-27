@@ -17,6 +17,10 @@ std::string engineImagePath();
 /// this is still bro's.
 std::string engineDir();
 
+/// The running executable's own file, absolute and UTF-8; empty if the platform
+/// query fails.
+std::string executablePath();
+
 /// Absolute path of the directory containing the running executable. Falls
 /// back to "." if the platform query fails.
 std::string executableDir();

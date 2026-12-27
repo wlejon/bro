@@ -47,6 +47,7 @@ declare namespace bro {
     spawn: any;
     unschedule: any;
     update: any;
+    versions: any;
     [key: string]: any;
   };
   export const apps: {

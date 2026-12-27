@@ -1,9 +1,7 @@
 #include "engine/app_update.h"
 
-#include "api/download_core.h"
 #include "engine/app_runtime.h"
-#include "engine/update_layout.h"
-#include "engine/update_list.h"
+#include "engine/update_fetch.h"
 #include "util/exe_dir.h"
 #include "util/log.h"
 #include "util/process_spawn.h"
@@ -12,8 +10,9 @@
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
+#include <fstream>
+#include <memory>
 #include <mutex>
-#include <sstream>
 #include <thread>
 
 #ifdef _WIN32
@@ -39,36 +38,6 @@ std::string u8str(const fs::path& p) {
     const std::u8string u = p.u8string();
     return {u.begin(), u.end()};
 }
-
-// A file held open: running.lock by every running copy, shared, and
-// fetching.lock by the one that fetches, alone. The system lets go of it
-// however the process ends.
-class HeldFile {
-public:
-    bool hold(const fs::path& path, bool alone) {
-#ifdef _WIN32
-        h_ = CreateFileW(path.c_str(), GENERIC_READ, alone ? 0 : FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
-                         FILE_ATTRIBUTE_NORMAL, nullptr);
-        return h_ != INVALID_HANDLE_VALUE;
-#else
-        (void)path, (void)alone;
-        return false;  // no launcher there
-#endif
-    }
-    ~HeldFile() {
-#ifdef _WIN32
-        if (h_ != INVALID_HANDLE_VALUE) CloseHandle(h_);
-#endif
-    }
-    HeldFile() = default;
-    HeldFile(const HeldFile&) = delete;
-    HeldFile& operator=(const HeldFile&) = delete;
-
-private:
-#ifdef _WIN32
-    HANDLE h_ = INVALID_HANDLE_VALUE;
-#endif
-};
 
 struct Updater {
     fs::path versions;  // <root>/versions
@@ -96,10 +65,6 @@ struct Updater {
     }
     void run();
     void look();
-    bool fetch(const std::string& url, const fs::path& to, uint64_t size, const std::string& sha256, uint64_t before,
-               std::string& error);
-    bool bring(const UpdateList& list, const fs::path& part, std::string& error);
-    void sweep(const UpdateState& state);
 };
 
 // Made at launch and kept to the process's end.
@@ -110,110 +75,6 @@ Updater*& updater() {
 
 bool isNumberDir(const fs::path& dir) {
     return dir.parent_path().filename() == kUpdateVersionsDir && updateNumberOf(u8str(dir.filename())) != 0;
-}
-
-bool Updater::fetch(const std::string& url, const fs::path& to, uint64_t size, const std::string& sha256, uint64_t before,
-                    std::string& error) {
-    brokit::api::DownloadSpec spec;
-    spec.url = url;
-    spec.dest = u8str(to);
-    spec.sha256 = sha256;
-    if (!sha256.empty()) spec.size = static_cast<int64_t>(size);
-    else spec.resume = false;
-    spec.retries = 2;
-    spec.userAgent = "bro-update";
-    brokit::api::FileDownload d(spec);
-    while (!d.waitFor(200)) {
-        if (stopping) return false;
-        if (!sha256.empty()) {
-            const uint64_t done = before + d.snapshot().done;
-            set([&](AppUpdateStatus& s) { s.done = done; });
-        }
-    }
-    const auto end = d.snapshot();
-    if (end.state == brokit::api::FileDownload::State::Done) return true;
-    error = end.error.empty() ? "the download ended" : end.error;
-    return false;
-}
-
-// Puts the version together in `part`. A file that is there already and right
-// (an earlier try's) stays, one this version has the same is linked or copied,
-// and the rest is fetched.
-bool Updater::bring(const UpdateList& list, const fs::path& part, std::string& error) {
-    std::error_code ec;
-    auto same = [&](const fs::path& p, const UpdateFile& f) {
-        std::error_code e;
-        return fs::is_regular_file(p, e) && fs::file_size(p, e) == f.size && !e && hashFile(p) == f.sha256;
-    };
-    std::vector<const UpdateFile*> wanted;
-    uint64_t total = 0;
-    for (const UpdateFile& f : list.files) {
-        if (stopping) return false;
-        const fs::path to = part / u8path(f.path);
-        if (same(to, f)) continue;
-        fs::create_directories(to.parent_path(), ec);
-        fs::remove(to, ec);
-        const fs::path have = mine / u8path(f.path);
-        if (same(have, f)) {
-            fs::create_hard_link(have, to, ec);
-            if (ec) fs::copy_file(have, to, ec);
-            if (!ec) continue;
-        }
-        wanted.push_back(&f);
-        total += f.packedSize;
-    }
-    set([&](AppUpdateStatus& s) {
-        s.state = "downloading";
-        s.done = 0;
-        s.total = total;
-    });
-    LOG_INFO("update: fetching %zu of %zu files, %.1f MB", wanted.size(), list.files.size(), static_cast<double>(total) / 1e6);
-    uint64_t done = 0;
-    fs::path packs = part;
-    packs.replace_extension(".packed");
-    fs::create_directories(packs, ec);
-    for (const UpdateFile* f : wanted) {
-        const fs::path to = part / u8path(f->path), packed = packs / u8path(f->sha256 + ".z");
-        if (!fetch(source.url + "files/" + f->sha256 + ".z", packed, f->packedSize, f->packedSha256, done, error)) return false;
-        const bool good = unpackFile(packed, to, *f, [this] { return stopping.load(); }, error);
-        fs::remove(packed, ec);
-        if (!good) return false;
-        done += f->packedSize;
-    }
-    fs::remove_all(packs, ec);
-    // What an earlier try for this number left that the list does not name.
-    UpdateList there;
-    if (!listUpdateFiles(part, there, error)) return false;
-    if (there.files.size() != list.files.size()) {
-        error = "the fetched folder holds other files than the list names";
-        fs::remove_all(part, ec);
-        return false;
-    }
-    return true;
-}
-
-// Versions that nothing goes back to, and half-fetched ones. One a program
-// still runs from does not go, and is tried again another time.
-void Updater::sweep(const UpdateState& state) {
-    const uint64_t self = updateNumberOf(u8str(mine.filename()));
-    uint64_t before = 0;
-    std::vector<fs::path> dirs;
-    std::error_code ec;
-    for (const auto& e : fs::directory_iterator(versions, ec)) {
-        if (!e.is_directory(ec)) continue;
-        dirs.push_back(e.path());
-        const uint64_t n = updateNumberOf(u8str(e.path().filename()));
-        if (n < self && n > before) before = n;
-    }
-    for (const fs::path& d : dirs) {
-        const std::string name = u8str(d.filename());
-        const uint64_t n = updateNumberOf(name);
-        const uint64_t half = name.ends_with(".part") || name.ends_with(".packed") ? updateNumberOf(name.substr(0, name.find('.'))) : 0;
-        if (half ? half > self
-                 : !n || n == self || n == before || n == state.ready || n == state.current)
-            continue;
-        fs::remove_all(d, ec);
-    }
 }
 
 void Updater::look() {
@@ -231,7 +92,7 @@ void Updater::look() {
     const uint64_t self = updateNumberOf(u8str(mine.filename()));
     if (!readUpdateState(versions, state) || state.current != self)
         return fail("another version has been chosen");  // or the launcher still watches this one start
-    sweep(state);
+    sweepVersions(versions, self, state);
     if (state.ready > self) {
         set([&](AppUpdateStatus& s) {
             s.state = "ready";
@@ -246,18 +107,20 @@ void Updater::look() {
         s.error.clear();
     });
     std::string error;
-    const fs::path listFile = versions / "update.json";
-    if (!fetch(source.url + "update.json", listFile, 0, {}, 0, error)) return stopping ? void() : fail(error);
-    std::string text;
-    {
-        std::ifstream f(listFile, std::ios::binary);
-        std::ostringstream ss;
-        ss << f.rdbuf();
-        text = ss.str();
-    }
-    fs::remove(listFile, ec);
+    UpdateFetch fetch;
+    fetch.source = source;
+    fetch.versions = versions;
+    fetch.have = mine;
+    fetch.stopped = [this] { return stopping.load(); };
+    fetch.progress = [this](uint64_t done, uint64_t total) {
+        set([&](AppUpdateStatus& s) {
+            s.state = "downloading";
+            s.done = done;
+            s.total = total;
+        });
+    };
     UpdateList list;
-    if (!openUpdateList(text, source, list, error)) return fail(error);
+    if (!fetch.list(list, error)) return stopping ? void() : fail(error);
     // An older list may be an old one sent again: it is no news.
     if (list.number <= self || list.number <= state.refused) {
         LOG_INFO("update: nothing newer than %llu", static_cast<unsigned long long>(self));
@@ -267,18 +130,11 @@ void Updater::look() {
         s.newNumber = list.number;
         s.newVersion = list.version;
     });
-    const std::string name = std::to_string(list.number);
-    const fs::path part = versions / (name + ".part");
-    fs::create_directories(part, ec);
-    if (ec) return fail("cannot write beside the app: " + ec.message());
-    if (!bring(list, part, error)) return stopping ? void() : fail(error);
-    if (!fs::is_regular_file(part / u8path(exe), ec)) return fail("the newer version has no " + exe);
-    fs::rename(part, versions / name, ec);
-    if (ec) return fail("cannot name the newer version: " + ec.message());
+    if (!fetch.version(list, exe, error)) return stopping ? void() : fail(error);
     state.ready = list.number;
     state.tries = 0;
     if (!writeUpdateState(versions, state)) return fail("cannot write which version is ready");
-    LOG_INFO("update: version %s is ready", name.c_str());
+    LOG_INFO("update: version %llu is ready", static_cast<unsigned long long>(list.number));
     set([](AppUpdateStatus& s) { s.state = "ready"; });
 }
 
@@ -309,13 +165,25 @@ void Updater::run() {
     }
 }
 
+// The state of the folder of versions this executable is the app of. Another
+// executable in a version's folder, as a plain bro, is not.
+bool launchedVersion(UpdateState& state) {
+    const fs::path exe = u8path(util::executablePath()).lexically_normal();
+    return isNumberDir(exe.parent_path()) && readUpdateState(exe.parent_path().parent_path(), state) &&
+           u8str(exe.filename()) == state.exe;
+}
+
 }  // namespace
 
-void startAppUpdates() {
-    const fs::path mine = u8path(util::executableDir()).lexically_normal();
-    if (updater() || !isNumberDir(mine)) return;
+bool isLauncherVersion() {
     UpdateState state;
-    if (!readUpdateState(mine.parent_path(), state)) return;
+    return launchedVersion(state);
+}
+
+void startAppUpdates() {
+    UpdateState state;
+    if (updater() || !launchedVersion(state)) return;
+    const fs::path mine = u8path(util::executablePath()).lexically_normal().parent_path();
     auto u = std::make_unique<Updater>();
     u->mine = mine;
     u->versions = mine.parent_path();
