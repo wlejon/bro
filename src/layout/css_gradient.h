@@ -20,6 +20,9 @@ public:
     /// Lengths resolve against the PaintFont in scope.
     void fill(render::Renderer& renderer, float x, float y, float w, float h) const;
 
+    /// Every colour of it is opaque, so what is under the box is not seen.
+    bool opaque() const;
+
 private:
     enum class Kind { Linear, Radial, Conic };
     struct Item {

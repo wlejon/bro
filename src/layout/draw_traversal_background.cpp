@@ -49,6 +49,27 @@ TileRun runOf(const std::string& repeat, float size, float position, float areaF
     return {first, size, step, std::isfinite(n) ? static_cast<int>(std::clamp(n, 0.0f, 4096.0f)) : 0};
 }
 
+// Whether an opaque border goes all the way round the box, with no gaps in it.
+bool borderCovers(const htmlayout::css::ComputedStyle& style, const htmlayout::layout::Edges& widths) {
+    const auto value = [&](const std::string& name) {
+        const auto it = style.find(name);
+        return it == style.end() ? std::string() : it->second;
+    };
+    if (const std::string image = value("border-image-source"); !image.empty() && image != "none") return false;
+    const std::pair<const char*, float> sides[] = {
+        {"top", widths.top}, {"right", widths.right}, {"bottom", widths.bottom}, {"left", widths.left}};
+    for (const auto& [side, width] : sides) {
+        const std::string name = std::string("border-") + side, line = value(name + "-style");
+        if (!(width > 0) || (line != "solid" && line != "groove" && line != "ridge" && line != "inset" && line != "outset"))
+            return false;
+        std::string color = value(name + "-color");
+        if (color.empty()) color = "currentcolor";
+        bromath::Color c;
+        if (!DrawTraversal::tryParseColor(withCurrentColor(color, style), c) || c.a < 1.0f) return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 std::string withCurrentColor(std::string value, const htmlayout::css::ComputedStyle& style) {
@@ -88,6 +109,22 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float bx, float by, float
         a.w = std::max(0.0f, a.w - l - rt); a.h = std::max(0.0f, a.h - t - bt);
         const float dx[4] = {l, rt, rt, l}, dy[4] = {t, t, bt, bt};  // TL, TR, BR, BL
         for (int i = 0; i < 4; ++i) { a.radii.x[i] = std::max(0.0f, radii.x[i] - dx[i]); a.radii.y[i] = std::max(0.0f, radii.y[i] - dy[i]); }
+        return a;
+    };
+    // The part background-clip leaves to paint. Under a rounded border that
+    // hides it, it ends beneath the border and not at its very edge, where it
+    // would show through the softened pixels.
+    const bool under = rounded && !viewport && tag != "fieldset" && tag != "FIELDSET" && borderCovers(style, pb.box.border);
+    const auto paintedArea = [&](const std::string& box) {
+        Area a = area(box);
+        if (!under || box == "padding-box" || box == "content-box" || box == "border-area") return a;
+        const auto& b = pb.box.border;
+        const float l = std::min(1.0f, b.left / 2), t = std::min(1.0f, b.top / 2);
+        const float r = std::min(1.0f, b.right / 2), bt = std::min(1.0f, b.bottom / 2);
+        a.x += l; a.y += t;
+        a.w = std::max(0.0f, a.w - l - r); a.h = std::max(0.0f, a.h - t - bt);
+        const float dx[4] = {l, r, r, l}, dy[4] = {t, t, bt, bt};
+        for (int i = 0; i < 4; ++i) { a.radii.x[i] = std::max(0.0f, a.radii.x[i] - dx[i]); a.radii.y[i] = std::max(0.0f, a.radii.y[i] - dy[i]); }
         return a;
     };
     // Clip to what background-clip leaves of the box (between save and restore).
@@ -141,31 +178,26 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float bx, float by, float
 
     // The colour, in the box of the last layer.
     auto bgIt = style.find("background-color");
-    if (bromath::Color c; bgIt != style.end() && !bgIt->second.empty() && tryParseColor(bgIt->second, c) && c.a > 0) {
-        const std::string& clip = clips[(images.empty() ? 0 : images.size() - 1) % clips.size()];
-        const Area a = area(clip);
-        throughText(clip == "text", [&] {
-            if (shaped || (clip == "border-area" && !viewport)) {
-                renderer_->save();
-                clipTo(clip, a);
-                renderer_->fillRect(a.x, a.y, a.w, a.h, c);
-                renderer_->restore();
-            } else if (rounded) {
-                renderer_->fillRoundRectRadii(a.x, a.y, a.w, a.h, a.radii, c);
-            } else {
-                renderer_->fillRect(a.x, a.y, a.w, a.h, c);
-            }
-        });
-    }
-    if (images.empty()) return;
+    bromath::Color color;
+    bool colored = bgIt != style.end() && !bgIt->second.empty() && tryParseColor(bgIt->second, color) && color.a > 0;
+    const std::string& colorClip = clips[(images.empty() ? 0 : images.size() - 1) % clips.size()];
 
+    // The images to paint, from last to first: the first listed is on top.
+    struct Layer {
+        std::function<void(float, float, float, float)> draw;
+        float w, h;
+        TileRun across, down;
+        const std::string* clip;
+        Area painted;
+        render::BlendMode blend;
+    };
+    std::vector<Layer> layers;
     const auto origins = layered("background-origin", "padding-box");
     const auto positions = layered("background-position", "0% 0%");
     const auto sizes = layered("background-size", "auto");
     const auto repeats = layered("background-repeat", "repeat");
     const auto blends = layered("background-blend-mode", "normal");
 
-    // From last to first: the first listed is on top.
     for (size_t li = images.size(); li-- > 0;) {
         const std::string& image = images[li];
 
@@ -173,7 +205,7 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float bx, float by, float
         // has none, a gradient's always.
         std::function<void(float, float, float, float)> draw;
         float ownW = 0, ownH = 0;
-        CssGradient gradient;
+        bool opaque = false;
         if (image.compare(0, 4, "url(") == 0) {
             const size_t end = image.rfind(')');
             if (end == std::string::npos || end <= 4) continue;
@@ -195,15 +227,16 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float bx, float by, float
                                            x, y, w, h, sampling);
                 };
             }
-        } else if (CssGradient::parse(withCurrentColor(image, style), gradient)) {
-            draw = [this, &gradient](float x, float y, float w, float h) { gradient.fill(*renderer_, x, y, w, h); };
         } else {
-            continue;
+            CssGradient gradient;
+            if (!CssGradient::parse(withCurrentColor(image, style), gradient)) continue;
+            opaque = gradient.opaque();
+            draw = [this, gradient = std::move(gradient)](float x, float y, float w, float h) { gradient.fill(*renderer_, x, y, w, h); };
         }
 
         // Painted into one box, placed and sized against the other.
         const std::string& clip = clips[li % clips.size()];
-        const Area painted = area(clip), placed = area(origins[li % origins.size()]);
+        const Area painted = paintedArea(clip), placed = area(origins[li % origins.size()]);
         if (!(painted.w > 0) || !(painted.h > 0)) continue;
 
         float w = ownW > 0 ? ownW : placed.w, h = ownH > 0 ? ownH : placed.h;
@@ -246,27 +279,72 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float bx, float by, float
         }
 
         const render::PointF at = cssPosition(partsOf(positions[li % positions.size()], ' '), placed.w - w, placed.h - h);
-        const TileRun across =runOf(repeat[0], w, placed.x + at.x, placed.x, placed.w, painted.x, painted.w);
-        const TileRun down =runOf(repeat[1], h, placed.y + at.y, placed.y, placed.h, painted.y, painted.h);
+        const TileRun across = runOf(repeat[0], w, placed.x + at.x, placed.x, placed.w, painted.x, painted.w);
+        const TileRun down = runOf(repeat[1], h, placed.y + at.y, placed.y, placed.h, painted.y, painted.h);
 
+        const render::BlendMode blend = parseBlendMode(blends[li % blends.size()]);
+        // Nothing under one opaque tile over all that is painted shows.
+        const bool covers = opaque && clip != "text" && blend == render::BlendMode::Normal &&
+                            across.count == 1 && down.count == 1 && across.first <= painted.x && down.first <= painted.y &&
+                            across.first + w >= painted.x + painted.w && down.first + h >= painted.y + painted.h;
+        if (covers) {
+            const auto under = [&](const std::string& box) { return box == clip || clip == "border-box"; };
+            std::erase_if(layers, [&](const Layer& l) { return under(*l.clip); });
+            if (under(colorClip)) colored = false;
+        }
+        layers.push_back({std::move(draw), w, h, across, down, &clip, painted, blend});
+    }
+
+    // Where a clip has soft edges, what shares it is clipped as one: layer by
+    // layer each would let some of the one under it through along the edge.
+    bool together = layers.size() + (colored ? 1 : 0) > 1;
+    const std::string& shared = layers.empty() ? colorClip : *layers.front().clip;
+    together = together && (rounded || shared == "border-area") && shared != "text" && (!colored || colorClip == shared) &&
+               std::all_of(layers.begin(), layers.end(), [&](const Layer& l) { return *l.clip == shared; });
+    if (together) {
+        renderer_->save();
+        clipTo(shared, paintedArea(shared));
+        renderer_->saveLayerAlpha(255);
+    }
+
+    if (colored) {
+        const Area a = paintedArea(colorClip);
+        throughText(colorClip == "text", [&] {
+            if (!together && (shaped || (colorClip == "border-area" && !viewport))) {
+                renderer_->save();
+                clipTo(colorClip, a);
+                renderer_->fillRect(a.x, a.y, a.w, a.h, color);
+                renderer_->restore();
+            } else if (!together && rounded) {
+                renderer_->fillRoundRectRadii(a.x, a.y, a.w, a.h, a.radii, color);
+            } else {
+                renderer_->fillRect(a.x, a.y, a.w, a.h, color);
+            }
+        });
+    }
+    for (const Layer& l : layers) {
         // A mode other than normal mixes the layer with those under it and the
         // colour: its paint is a group.
-        const render::BlendMode blend = parseBlendMode(blends[li % blends.size()]);
-        const bool inside = across.count == 1 && down.count == 1 && across.first >= painted.x - 1e-3f &&
-                            down.first >= painted.y - 1e-3f && across.first + w <= painted.x + painted.w + 1e-3f &&
-                            down.first + h <= painted.y + painted.h + 1e-3f;
-        throughText(clip == "text", [&] {
-            if (blend != render::BlendMode::Normal) renderer_->saveLayerWithBlend(blend);
-            const bool clipped = rounded || !inside || clip == "border-area";
-            if (clipped) { renderer_->save(); clipTo(clip, painted); }
+        const Area& in = l.painted;
+        const bool inside = l.across.count == 1 && l.down.count == 1 && l.across.first >= in.x - 1e-3f &&
+                            l.down.first >= in.y - 1e-3f && l.across.first + l.w <= in.x + in.w + 1e-3f &&
+                            l.down.first + l.h <= in.y + in.h + 1e-3f;
+        throughText(*l.clip == "text", [&] {
+            if (l.blend != render::BlendMode::Normal) renderer_->saveLayerWithBlend(l.blend);
+            const bool clipped = !together && (rounded || !inside || *l.clip == "border-area");
+            if (clipped) { renderer_->save(); clipTo(*l.clip, in); }
             int drawn = 0;
-            for (int row = 0; row < down.count && drawn < 4096; ++row)
-                for (int column = 0; column < across.count && drawn < 4096; ++column, ++drawn)
-                    draw(across.first + static_cast<float>(column) * across.step,
-                         down.first + static_cast<float>(row) * down.step, w, h);
+            for (int row = 0; row < l.down.count && drawn < 4096; ++row)
+                for (int column = 0; column < l.across.count && drawn < 4096; ++column, ++drawn)
+                    l.draw(l.across.first + static_cast<float>(column) * l.across.step,
+                           l.down.first + static_cast<float>(row) * l.down.step, l.w, l.h);
             if (clipped) renderer_->restore();
-            if (blend != render::BlendMode::Normal) renderer_->restore();
+            if (l.blend != render::BlendMode::Normal) renderer_->restore();
         });
+    }
+    if (together) {
+        renderer_->restore();
+        renderer_->restore();
     }
 }
 

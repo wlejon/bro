@@ -170,6 +170,13 @@ bool CssGradient::parse(const std::string& value, CssGradient& out) {
 }
 
 // The colours along a line `length` long, positions as fractions of it.
+bool CssGradient::opaque() const {
+    return std::all_of(items_.begin(), items_.end(), [](const Item& item) {
+        bromath::Color c;
+        return item.color.empty() || (DrawTraversal::tryParseColor(item.color, c) && c.a >= 1.0f);
+    });
+}
+
 std::vector<render::ColorStop> CssGradient::stops(float length) const {
     struct Place { const Item* item; float at; bool set; bromath::Color color; };
     std::vector<Place> places;
