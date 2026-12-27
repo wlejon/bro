@@ -4,8 +4,11 @@
 #
 # Usage:
 #   scripts/bundle-app.sh <app dir in a project> [--bin build/Release] [--out dist] [--name Name] [--readme file]
+#                         [--with <app in the project>]... [--headless] [--no-zip]
 #
 # Output: <out>/<Name>/ and <out>/<Name>.zip. Neither may be there already.
+# --with adds another app of the project, as demos/orrery, for the first to run;
+# --headless adds bro-headless.exe; --no-zip leaves the folder to be signed first.
 #
 # In the folder: bro.exe under the app's name; the DLLs it needs, found by
 # following imports from it through the build's folder and Visual C++'s
@@ -18,13 +21,19 @@ OUT="dist"
 NAME=""
 README=""
 APP=""
+WITH=()
+HEADLESS=""
+ZIP=1
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --bin) BIN="$2"; shift 2 ;;
         --out) OUT="$2"; shift 2 ;;
         --name) NAME="$2"; shift 2 ;;
         --readme) README="$2"; shift 2 ;;
-        -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+        --with) WITH+=("$2"); shift 2 ;;
+        --headless) HEADLESS=1; shift ;;
+        --no-zip) ZIP=""; shift ;;
+        -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
         *) APP="$1"; shift ;;
     esac
 done
@@ -46,6 +55,9 @@ while [[ ! -d "$PROJECT/lib" ]]; do
     PROJECT="$(dirname "$PROJECT")"
 done
 REL="${APP#"$PROJECT"/}"
+for app in ${WITH[@]+"${WITH[@]}"}; do
+    [[ -f "$PROJECT/$app/bro.json" ]] || fail "no app '$app' in $PROJECT"
+done
 
 DEST="$OUT/$NAME"
 [[ ! -e "$DEST" && ! -e "$DEST.zip" ]] || fail "$DEST or $DEST.zip is there already"
@@ -53,6 +65,7 @@ mkdir -p "$DEST"
 
 # --- The engine -------------------------------------------------------------
 cp "$BIN/bro.exe" "$DEST/$NAME.exe"
+[[ -z "$HEADLESS" ]] || cp "$BIN/bro-headless.exe" "$DEST/"
 cp -r "$BIN/system" "$DEST/system"
 [[ -f LICENSE ]] && cp LICENSE "$DEST/"
 
@@ -64,7 +77,7 @@ done
 shopt -u nullglob
 [[ ${#REDIST[@]} -gt 0 ]] || fail "Visual C++'s redistributable DLLs were not found"
 
-QUEUE=("$DEST/$NAME.exe")
+QUEUE=("$DEST"/*.exe)
 while [[ ${#QUEUE[@]} -gt 0 ]]; do
     file="${QUEUE[0]}"
     QUEUE=("${QUEUE[@]:1}")
@@ -83,9 +96,11 @@ while [[ ${#QUEUE[@]} -gt 0 ]]; do
 done
 [[ -f "$DEST/libbro.dll" && -f "$DEST/vcruntime140.dll" ]] || fail "the DLLs were not all found"
 
-# --- The app and the libraries it names -------------------------------------
-mkdir -p "$DEST/$REL"
-tar -C "$APP" --exclude=./tests -cf - . | tar -C "$DEST/$REL" -xf -
+# --- The apps and the libraries they name -------------------------------------
+for app in "$REL" ${WITH[@]+"${WITH[@]}"}; do
+    mkdir -p "$DEST/$app"
+    tar -C "$PROJECT/$app" --exclude=./tests -cf - . | tar -C "$DEST/$app" -xf -
+done
 
 # What is named of lib/: its folders and the files beside them, as "/lib/kit/x.js"
 # or "/lib/where.js" anywhere, and from inside lib/ as "../where.js" too.
@@ -95,7 +110,7 @@ libs_named_in() {
 libs_beside() {
     grep -rhoE "[\"'](\.\./)+[A-Za-z0-9_-]+(/|\.[a-z]+)" "$1" --include=*.js --include=*.html --include=*.css | sed -E "s#.*\.\./##; s#/\$##" | sort -u || true
 }
-WANTED="$(libs_named_in "$DEST/$REL")"
+WANTED="$(for app in "$REL" ${WITH[@]+"${WITH[@]}"}; do libs_named_in "$DEST/$app"; done | sort -u)"
 while [[ -n "$WANTED" ]]; do
     NEXT=""
     for lib in $WANTED; do
@@ -117,5 +132,5 @@ printf '{ "title": "%s", "default_app": "%s", "lib": "lib" }\n' "$NAME" "$REL" >
 [[ -n "$README" ]] && cp "$README" "$DEST/README.txt"
 
 # --- The zip ----------------------------------------------------------------
-(cd "$OUT" && /c/Windows/System32/tar.exe -a -cf "$NAME.zip" "$NAME")
-du -sh "$DEST" "$DEST.zip"
+[[ -z "$ZIP" ]] || (cd "$OUT" && /c/Windows/System32/tar.exe -a -cf "$NAME.zip" "$NAME")
+du -sh "$DEST"*
