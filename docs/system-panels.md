@@ -53,15 +53,18 @@ launch. That work is shown, for every app, with no code of its own
   | `#bro-elapsed` | the time since launch |
   | `bro-progress` attribute and `--bro-progress` on `<html>` | the compile's estimate, 0 to 1, while the page's script compiles |
   | `bro-dismiss` attribute on `<html>` | set when the splash starts to go; the page fades out on it |
-- **Dismissal** waits for all of: 0.7 s on screen, the page's compile done,
-  the run loop running, and then frames coming steadily (each within 150 ms of
-  the last, for 0.75 s) with nothing in `#bro-work`. An app whose first frames
+- **What it says** comes after 0.6 s (a delay in the stock page's CSS): an app
+  that is there by then shows over the plain ground, with no splash flashing by.
+- **Dismissal** waits for all of: the page's compile done, the run loop
+  running, and then frames coming steadily (each within 150 ms of the last,
+  for 0.2 s) with nothing in `#bro-work`. An app that shows its own making as it goes
+  sets `"splash": false` in `bro.json`. An app whose first frames
   each run seconds of script keeps the splash over them, drawn and moving,
   where the app's own loading screen would stand still. It waits at most
-  20 s, counted from the first frame boundary after the first three hold (a
+  20 s, counted from the first frame boundary after the first two hold (a
   frame that runs for seconds starts the count late), then goes regardless.
   Going, it sets `bro-dismiss` (the stock page fades out on it), calls
-  `window.__onDismiss` on the panel, and hides the panel 0.45 s later. An
+  `window.__onDismiss` on the panel, and hides the panel 0.25 s later. An
   app's own `system/splash.html` with a fade of its own may hide it sooner by
   calling `__bro.splash.dismiss()`.
 - **After the splash**, while anything is still building for
@@ -187,7 +190,7 @@ The preferences-modal chrome, distinct from `bro.settings.*` (the settings *valu
 | `__bro.privacy.state()` | `{app, id, identity, install, devMode, capabilities, picked}`: this app's permissions for the Privacy panel. `capabilities` is each ask capability it declares, `{name, summary, decision ('allow', 'deny' or 'ask'), lastUsed}` (ms since the epoch, 0 never), and `picked` the files and folders picked for it (docs/apps.md, Permissions) |
 | `__bro.privacy.set(capability, decision)` / `forget(path)` / `reset()` | Answer one capability for this app, take back a picked path, or forget every answer, in the grant store (the running app sees it at once). Taken only while the engine dispatches the viewer's own click or key to a system panel (`Engine::panelGesture`); called any other way (an app's own script reaches `__bro` too) it throws |
 | `__bro.captions.state()` | `{generation, lines, indicators}`: the captions showing now (`{id, text, speaker, sound, placed, yaw, pitch, distance}`, past ones dropped; a placed one's direction from the audio listener in degrees, yaw positive to the right) and the sound indicators (`{yaw, pitch, distance, level, label}`: placed sound captions and the loudest world audio emitters, merged within 20 degrees) |
-| `__bro.splash.dismiss()` | Hides the splash panel now. The stock `splash.html` never calls it (the engine hides it 0.45 s after `bro-dismiss`); an app's own splash page may, when its fade ends sooner |
+| `__bro.splash.dismiss()` | Hides the splash panel now. The stock `splash.html` never calls it (the engine hides it 0.25 s after `bro-dismiss`); an app's own splash page may, when its fade ends sooner |
 
 ### `__bro.inspector`
 

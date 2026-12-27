@@ -26,19 +26,17 @@ namespace bro::engine {
 
 namespace {
 
-// The least the splash shows for, so a warm launch does not flash it.
-constexpr double kMinDisplayMs = 700.0;
 // Past the compile, the splash waits for frames to come steadily and for the
 // work the first frames asked for, at most this long; what is left then shows
 // in the status panel.
 constexpr double kWaitCapMs = 20000.0;
 // A frame that begins within this of the last one is steady, and steady
-// frames for this long are frames coming steadily: an app's boot goes on
-// over its first frames, often with a breath between its long steps.
+// frames for this long are frames coming steadily: an app's boot may go on
+// over its first frames. Not longer: every app waits this long to be seen.
 constexpr double kSteadyFrameMs = 150.0;
-constexpr double kSteadyForMs = 750.0;
+constexpr double kSteadyForMs = 200.0;
 // The splash's fade (splash.html, html[bro-dismiss]) and a margin.
-constexpr double kDismissFadeMs = 450.0;
+constexpr double kDismissFadeMs = 250.0;
 // A stretch of script longer than this is said on the splash, with its time.
 constexpr double kBusyShownMs = 400.0;
 
@@ -241,9 +239,8 @@ void SplashStatus::tickSplash(double nowMs) {
             engine_.hostBridge().clearHostAnimationFramesForDocument(splash->document.get());
         return;
     }
-    const double elapsed = nowMs - startMs_;
     bool ready = false;
-    if (!appCompiling_ && elapsed >= kMinDisplayMs && !dismissTriggered_ && engine_.runLoopRunning()) {
+    if (!appCompiling_ && !dismissTriggered_ && engine_.runLoopRunning()) {
         if (readyMs_ < 0.0) {
             readyMs_ = nowMs;
             util::bootMark("splash may go", "once frames come steadily and nothing is building");
