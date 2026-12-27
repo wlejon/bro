@@ -10,7 +10,7 @@
 # In the folder: bro.exe under the app's name; the DLLs it needs, found by
 # following imports from it through the build's folder and Visual C++'s
 # redistributable ones; system/; the app where it was in its project, without
-# its tests; and the lib/ folders its scripts and pages name.
+# its tests; and what its scripts and pages name of lib/.
 set -euo pipefail
 
 BIN="build/Release"
@@ -87,19 +87,30 @@ done
 mkdir -p "$DEST/$REL"
 tar -C "$APP" --exclude=./tests -cf - . | tar -C "$DEST/$REL" -xf -
 
+# What is named of lib/: its folders and the files beside them, as "/lib/kit/x.js"
+# or "/lib/where.js" anywhere, and from inside lib/ as "../where.js" too.
 libs_named_in() {
-    grep -rhoE "/lib/[A-Za-z0-9_-]+/" "$1" --include=*.js --include=*.html --include=*.css --include=*.json | cut -d/ -f3 | sort -u || true
+    grep -rhoE "/lib/[A-Za-z0-9_-]+(/|\.[a-z]+)" "$1" --include=*.js --include=*.html --include=*.css --include=*.json | cut -d/ -f3 | sort -u || true
+}
+libs_beside() {
+    grep -rhoE "[\"'](\.\./)+[A-Za-z0-9_-]+(/|\.[a-z]+)" "$1" --include=*.js --include=*.html --include=*.css | sed -E "s#.*\.\./##; s#/\$##" | sort -u || true
 }
 WANTED="$(libs_named_in "$DEST/$REL")"
 while [[ -n "$WANTED" ]]; do
     NEXT=""
     for lib in $WANTED; do
-        [[ -d "$PROJECT/lib/$lib" && ! -e "$DEST/lib/$lib" ]] || continue
-        mkdir -p "$DEST/lib/$lib"
-        tar -C "$PROJECT/lib/$lib" --exclude=./tests -cf - . | tar -C "$DEST/lib/$lib" -xf -
-        NEXT="$NEXT $(libs_named_in "$DEST/lib/$lib")"
+        [[ -e "$PROJECT/lib/$lib" && ! -e "$DEST/lib/$lib" ]] || continue
+        mkdir -p "$DEST/lib"
+        if [[ -d "$PROJECT/lib/$lib" ]]; then
+            mkdir "$DEST/lib/$lib"
+            tar -C "$PROJECT/lib/$lib" --exclude=./tests -cf - . | tar -C "$DEST/lib/$lib" -xf -
+        else
+            cp "$PROJECT/lib/$lib" "$DEST/lib/$lib"
+        fi
+        NEXT="$NEXT $(libs_named_in "$DEST/lib/$lib") $(libs_beside "$DEST/lib/$lib")"
     done
-    WANTED="$NEXT"
+    WANTED="${NEXT// /}"
+    [[ -n "$WANTED" ]] && WANTED="$NEXT"
 done
 
 printf '{ "title": "%s", "default_app": "%s", "lib": "lib" }\n' "$NAME" "$REL" > "$DEST/bro.json"
