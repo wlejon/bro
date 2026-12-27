@@ -78,6 +78,16 @@ const trySpawn = '(() => { try { require("child_process").spawnSync(' +
     }
 }
 
+// ---- starting a program: its name is seen, however long the way to it -----------
+{
+    const app = makeApp('starter', { id: 'org.bro.test.PermStarter', name: 'Starter', permissions: ['spawn'] });
+    const folder = path.join(scratch, 'a folder with a long name '.repeat(3).trim(), 'and another');
+    const r = run(app, path.join(scratch, 'home-starter'),
+        'try { require("child_process").spawnSync(' + JSON.stringify(path.join(folder, 'the-program.exe')) + ', ["--first", "x"]); } catch (e) {}\n' + report('{}'));
+    assert(/Now: start the-program\.exe --first x\r?\nfrom /.test(r.out), 'the program and what it is given: ' + r.out.slice(-1500));
+    assert(r.out.indexOf('from ' + folder.slice(0, 60)) >= 0, 'and its folder, as it is written: ' + r.out.slice(-1500));
+}
+
 // ---- declared: asked until allowed, then never again ---------------------------
 {
     const app = makeApp('declared', { id: 'org.bro.test.PermDeclared', name: 'Declared', permissions: ['spawn'] });

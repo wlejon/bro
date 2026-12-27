@@ -241,6 +241,29 @@ Value makeGatedNamespace(const std::string& cap, Value live, const std::string& 
     return makeHostProxy(std::move(traps));
 }
 
+// A command line for the person asked about it: the program's name and what it
+// is given, and then the folder it is in, which is long and would leave no room
+// for the name.
+std::string startOf(const std::string& command) {
+    std::string program;
+    size_t at = 0;
+    if (!command.empty() && command[0] == '"') {
+        for (at = 1; at < command.size() && command[at] != '"'; ++at) {
+            if (command[at] == '\\' && at + 1 < command.size() && (command[at + 1] == '\\' || command[at + 1] == '"')) ++at;
+            program += command[at];
+        }
+        if (at < command.size()) ++at;
+    } else {
+        at = std::min(command.find(' '), command.size());
+        program = command.substr(0, at);
+    }
+    const size_t slash = program.find_last_of("/\\");
+    if (slash == std::string::npos || slash + 1 == program.size())
+        return "start " + engine::view::truncateUtf8(command, 60);
+    return "start " + engine::view::truncateUtf8(program.substr(slash + 1) + command.substr(at), 60) + "\nfrom " +
+           engine::view::truncateUtf8(program.substr(0, slash == 0 ? 1 : slash), 120);
+}
+
 // Whether the host grants all there is in `cap`'s namespace.
 bool hostGrantsAll(const std::string& cap) {
     return appPermissions().hostGranted(cap) && (cap != "remote" || appPermissions().hostGranted("remote.view"));
@@ -514,7 +537,7 @@ void installAccessPolicy() {
             case AccessKind::Write: return appPermissions().checkFs(subject, true, mayAsk);
             // (A person reads it: the program and how it begins, not every option.)
             case AccessKind::Spawn:
-                return appPermissions().use("spawn", "start " + engine::view::truncateUtf8(subject, 60), mayAsk);
+                return appPermissions().use("spawn", startOf(subject), mayAsk);
             case AccessKind::Net: return appPermissions().use("net", "connect to " + subject, mayAsk);
             case AccessKind::Capture: return appPermissions().use("mic", subject, mayAsk);
             case AccessKind::Camera: return appPermissions().use("camera", subject, mayAsk);
