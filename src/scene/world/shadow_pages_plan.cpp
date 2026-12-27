@@ -262,19 +262,26 @@ void ShadowPages::plan(ShadowPlan& out) {
     std::vector<int> drawPages;
     std::vector<uint8_t> chosen(entries_.size(), 0);   // 1 + its ShadowPart
     int mip = 0;
-    // A stale needed page is redrawn now too, while staleNow allows (finest
-    // first): it shows a caster where it no longer is, not merely a coarser
-    // texel. (The clipmap built shows nothing: its pages wait for grants.)
-    std::vector<uint64_t> keys;
-    int staleNow = 0;
+    // A stale needed page is redrawn now too, while staleNow allows (what
+    // waited longest first, then the finest): it shows a caster where it no
+    // longer is, not merely a coarser texel. (The clipmap built shows
+    // nothing: its pages wait for grants.)
+    std::vector<uint64_t> keys, staleKeys;
     for (size_t i = 0; i < static_cast<size_t>(clipFirst(true)); ++i) {
         const Entry& e = entries_[i];
         if (e.base == serial_ && (!e.drawn || stale(e))) keys.push_back(i);
-        else if (e.drawn && stale(e) && neededNow(e) && staleNow < config_.staleNow) {
-            keys.push_back(i);
-            ++staleNow;
-        }
+        else if (e.drawn && stale(e) && neededNow(e)) staleKeys.push_back(i);
     }
+    if (const size_t most = static_cast<size_t>(std::max(config_.staleNow, 0)); staleKeys.size() > most) {
+        std::stable_sort(staleKeys.begin(), staleKeys.end(), [this](uint64_t a, uint64_t b) {
+            return entries_[a].waited > entries_[b].waited;
+        });
+        for (size_t k = most; k < staleKeys.size(); ++k)
+            if (Entry& e = entries_[staleKeys[k]]; e.waited < UINT16_MAX) ++e.waited;
+        staleKeys.resize(most);
+    }
+    keys.insert(keys.end(), staleKeys.begin(), staleKeys.end());
+    std::sort(keys.begin(), keys.end());   // drawn finest first
     // (A frame that granted all that was wanted could have drawn more.)
     if (const double granted = static_cast<double>(granted_.size()); granted > drawRate_ || wants_.size() > granted_.size())
         drawRate_ += 0.1 * (granted - drawRate_);
@@ -290,7 +297,10 @@ void ShadowPages::plan(ShadowPlan& out) {
         if (chosen[key] || !e.occupied || mapOfEntry(i, mip) < 0 || !neededNow(e) || (e.drawn && !stale(e))) continue;
         // (Only what moves over it changed: that alone is drawn.)
         ShadowPart part = ShadowPart::All;
-        if (e.drawn && !e.dirty && !overPart(i, part)) continue;
+        if (e.drawn && !e.dirty && !overPart(i, part)) {
+            e.waited = 0;
+            continue;
+        }
         if (part == ShadowPart::All) freePage(e.still);
         if (e.physical < 0) {
             e.physical = allocateFor(i);

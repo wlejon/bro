@@ -1,17 +1,15 @@
 // ShadowPages (scene/world/shadow_pages.h), the cached shadow pages' paging
-// policy, and ShadowCasters (scene/world/shadow_casters.h): page addressing
-// and the clipmap's snapping, the requests a marking pass reads back (late,
+// policy: page addressing and the clipmap's snapping, the requests a marking pass reads back (late,
 // across a window's move), the jobs it offers and what a grant draws, the
 // levels a want's error and the guard's requirement come from, the pool's
 // least-recently-needed reuse, invalidation by bounds and by a light's move,
 // the sun's next clipmap (begun by a turn or an outgrown depth range, built
 // under the shown one's wants, shown when drawn or after buildFrames,
 // requests read late across the show), the sun's moving maps (snapped about
-// the eye, what each view takes), a moving caster's local pages, the rect
-// covers, the casters' still and moving states, and the loads that price a
-// plants page.
+// the eye, what each view takes), a moving caster's local pages, and
+// the rect covers.
 
-#include "scene/world/shadow_casters.h"
+#include "scene/tests/shadow_check.h"
 #include "scene/world/shadow_pages.h"
 
 #include <cmath>
@@ -23,52 +21,6 @@ using namespace bro::scene;
 using bromath::Vec3;
 
 namespace {
-
-int g_checks = 0, g_failures = 0;
-
-void check(bool ok, const std::string& what) {
-    ++g_checks;
-    if (ok) return;
-    if (++g_failures <= 40) std::fprintf(stderr, "FAIL: %s\n", what.c_str());
-}
-
-ShadowSun downSun(Vec3 dir = {0.0f, -1.0f, 0.0f}) {
-    ShadowSun s;
-    s.lightId = 7;
-    s.direction = dir;
-    s.casters = {{-50.0f, -5.0f, -50.0f}, {50.0f, 30.0f, 50.0f}};
-    return s;
-}
-
-/// The requests that name `entries` (a bit an entry).
-std::vector<uint32_t> bitsOf(const ShadowPages& p, const std::vector<int>& entries) {
-    std::vector<uint32_t> bits(static_cast<size_t>(p.entryCount() + 31) / 32, 0u);
-    for (int e : entries) bits[static_cast<size_t>(e) / 32] |= 1u << (e % 32);
-    return bits;
-}
-
-/// The level-`level` entry under `p` (the sun's).
-int entryAt(const ShadowPages& pages, const Vec3& p, int level) {
-    double a, b, c;
-    pages.sunCoordinates(p, a, b, c);
-    const double size = pages.pageSize(level);
-    return pages.clipmapEntry(level, ShadowPages::pageOf(a, size), ShadowPages::pageOf(b, size));
-}
-
-/// One frame under the sun at `eye`: the requests (for this frame's own
-/// plan) name `need`; every want is granted for the next frame.
-void frame(ShadowPages& p, ShadowPlan& plan, const Vec3& eye, const std::vector<int>& need,
-           const ShadowSun& sun = downSun(), bool grantAll = true) {
-    p.beginFrame(eye);
-    p.setSun(sun);
-    p.endLights();
-    if (!need.empty()) p.request(p.serial(), bitsOf(p, need));
-    p.plan(plan);
-    std::vector<uint64_t> keys;
-    if (grantAll)
-        for (const ShadowPageWant& w : p.wants()) keys.push_back(w.key);
-    p.grant(keys);
-}
 
 bool hasWant(const ShadowPages& p, int entry, ShadowPageWant* out = nullptr) {
     for (const ShadowPageWant& w : p.wants())
@@ -753,7 +705,9 @@ void testPointLightsInTurn() {
     ShadowPages p;
     ShadowPlan plan;
     std::vector<int> need;
-    // Every page of every face needed; `movers` move.
+    // Every page of every face needed; `movers` move. A world service with
+    // nothing to spare grants nothing.
+    bool spare = true;
     const auto run = [&](int lights, const std::vector<bromath::AABB3>& movers) {
         p.beginFrame({0.0f, 0.0f, 0.0f});
         for (int l = 0; l < lights; ++l)
@@ -764,7 +718,8 @@ void testPointLightsInTurn() {
         if (!need.empty()) p.request(p.serial(), bitsOf(p, need));
         p.plan(plan);
         std::vector<uint64_t> keys;
-        for (const ShadowPageWant& w : p.wants()) keys.push_back(w.key);
+        for (const ShadowPageWant& w : p.wants())
+            if (spare) keys.push_back(w.key);
         p.grant(keys);
     };
     run(kRoom + 1, {});
@@ -781,7 +736,7 @@ void testPointLightsInTurn() {
     run(1, {mover});
     const uint32_t touched = p.stats().drawn + p.stats().wanted;
     check(touched > 0 && touched < need.size() / 3, "a box beside a light touches some pages of it, not whole faces it is behind");
-    // More at once than views: round every light something that moves.
+    // More at once than a frame draws: round every light something that moves.
     need.clear();
     std::vector<bromath::AABB3> crowd;
     run(4, {});
@@ -789,6 +744,7 @@ void testPointLightsInTurn() {
         for (int i = 0; i < SP_LOCAL_ENTRIES; ++i) need.push_back(plan.maps[m].firstEntry + i);
     for (int f = 0; f < 80; ++f) run(4, {});
     for (int l = 0; l < 4; ++l) crowd.push_back({{4.0f * l - 1.0f, 1.0f, -1.0f}, {4.0f * l + 1.0f, 3.0f, 1.0f}});
+    spare = false;
     std::vector<int> last(need.size(), 0);
     int longest = 0;
     for (int f = 1; f <= 120; ++f) {
@@ -801,8 +757,8 @@ void testPointLightsInTurn() {
         if (f > 30)
             for (const int l : last) longest = std::max(longest, f - l);
     }
-    check(plan.viewCount == SP_MAX_VIEWS && longest <= 24,
-          "with more to draw than a frame's views, every page gets its turn: the longest wait was " + std::to_string(longest));
+    check(p.stats().wanted > 0 && longest <= 24,
+          "with more to draw than a frame draws, every page gets its turn: the longest wait was " + std::to_string(longest));
 }
 
 void testStaleNow() {
@@ -873,148 +829,6 @@ void testBaseCapped() {
     p.plan(plan);
     check(p.stats().needed > 0 && p.stats().needed <= 36, "a base wider than the coarsest level's is its base's pages");
     check(p.wants().empty() && p.entry(entryAt(p, eye, 2)).drawn, "drawn at once about the eye, none waiting");
-}
-
-void testCasters() {
-    ShadowPagesConfig c;
-    c.staleNow = 0;   // (the redraws left to the world service, so they show)
-    ShadowPages p;
-    p.configure(c);
-    ShadowPlan plan;
-    ShadowCasters casters;
-    const Vec3 eye{0.0f, 1.0f, 0.0f};
-    frame(p, plan, eye, {});
-    const int e = entryAt(p, eye, 3);
-    frame(p, plan, eye, {e});
-    frame(p, plan, eye, {e});
-    const bromath::AABB3 box{{-0.3f, 0.0f, -0.3f}, {0.3f, 1.0f, 0.3f}};
-    uint64_t edits = 0;
-    const auto step = [&](uint64_t gen, bool always) {
-        p.beginFrame(eye);
-        p.setSun(downSun());
-        p.endLights();
-        casters.begin();
-        const bool moving = casters.caster(5, gen, edits, box, always, p);
-        casters.end(p);
-        p.request(p.serial(), bitsOf(p, {e}));
-        p.plan(plan);
-        std::vector<uint64_t> keys;
-        for (const ShadowPageWant& x : p.wants()) keys.push_back(x.key);
-        p.grant(keys);
-        return moving;
-    };
-    check(!step(1, false) && p.entry(e).dirty, "a still caster that appears redraws the pages it touches");
-    // (A good while at rest: its next rest waits kSettleFrames again.)
-    for (int i = 0; i < 4 * ShadowCasters::kSettleFrames + 1; ++i) step(1, false);
-    check(!p.entry(e).dirty, "and they are redrawn");
-    check(step(2, false) && p.entry(e).dirty, "a change moves it: out of the cached depth");
-    bool moving = true;
-    int frames = 0;
-    while (moving && frames < 20) {
-        moving = step(2, false);
-        ++frames;
-    }
-    check(frames == ShadowCasters::kSettleFrames && p.entry(e).dirty, "still for a while, it rests: back in the depth");
-    check(!p.settled(5), "and in the moving cascades still while its page is stale (its shadow in neither would wink out)");
-    {
-        ShadowViewPlan cached, cascade;
-        cached.sun = true;
-        cascade.kind = ShadowViewKind::Moving;
-        check(casters.settling(5) && shadowCastsInto(cached, ShadowMotion::Settling, ShadowRange::All) &&
-                  shadowCastsInto(cascade, ShadowMotion::Settling, ShadowRange::All),
-              "settling, it is drawn into the cached pages and the cascades both");
-    }
-    step(2, false);
-    check(!p.entry(e).dirty, "and its pages are redrawn with it");
-    step(2, false);
-    step(2, false);
-    check(casters.settling(5), "in the cascades until the lit surfaces have eased into them");
-    for (int i = 0; i < ShadowCasters::kFadeFrames; ++i) step(2, false);
-    check(p.settled(5) && !casters.settling(5), "out of the cascades once they have");
-    // An edit (a still hook's buffer bound again) redraws in place.
-    ++edits;
-    check(!step(2, false) && p.entry(e).dirty, "an edit is not a move: its pages are redrawn with it in them");
-    step(2, false);
-    check(!p.entry(e).dirty, "and they are redrawn");
-    bool moved = false;
-    for (int i = 0; i < ShadowCasters::kEditRun; ++i) {
-        ++edits;
-        moved = step(2, false);
-    }
-    check(moved, "edits every frame are a move");
-    for (int i = 0; i < ShadowCasters::kMaxSettleFrames + 1 && casters.moving(5); ++i) step(2, false);
-    for (int i = 0; i < 4; ++i) step(2, false);
-    // Edits that say where they changed it redraw only the pages there, and
-    // every frame are not a move.
-    {
-        const bromath::AABB3 far{{50.0f, 0.0f, 50.0f}, {51.0f, 1.0f, 51.0f}};
-        const auto boxedStep = [&](const bromath::AABB3& at) {
-            ++edits;
-            p.beginFrame(eye);
-            p.setSun(downSun());
-            p.endLights();
-            casters.begin();
-            const bool mv = casters.caster(5, 2, edits, box, false, p, false, std::span<const bromath::AABB3>(&at, 1));
-            casters.end(p);
-            p.request(p.serial(), bitsOf(p, {e}));
-            p.plan(plan);
-            std::vector<uint64_t> keys;
-            for (const ShadowPageWant& x : p.wants()) keys.push_back(x.key);
-            p.grant(keys);
-            return mv;
-        };
-        check(!casters.moving(5) && !p.entry(e).dirty, "(at rest, its pages drawn)");
-        bool anyMove = false, anyDirty = false;
-        for (int i = 0; i < 2 * ShadowCasters::kEditRun; ++i) {
-            anyMove |= boxedStep(far);
-            anyDirty |= p.entry(e).dirty;
-        }
-        check(!anyMove && !anyDirty, "edits bounded away from a page leave it, and every frame are not a move");
-        check(!boxedStep(box) && p.entry(e).dirty, "an edit bounded over a page redraws it");
-    }
-    for (int i = 0; i < ShadowCasters::kMaxSettleFrames + 1 && casters.moving(5); ++i) step(2, false);
-    check(!casters.moving(5), "and it rests again when they stop");
-    check(step(2, true), "a caster told to move moves");
-    // Gone: a still caster's pages are redrawn without it.
-    for (int i = 0; i < ShadowCasters::kMaxSettleFrames + 2 && (casters.moving(5) || casters.settling(5)); ++i)
-        step(2, false);
-    p.beginFrame(eye);
-    p.setSun(downSun());
-    p.endLights();
-    casters.begin();
-    casters.end(p);
-    check(p.entry(e).dirty && !casters.moving(5), "a still caster gone redraws its pages");
-    // Moved in bursts with pauses past kSettleFrames (a worker's instances):
-    // each rest that ends soon waits twice as long next time, so the pauses
-    // stop putting it back into the cached depth.
-    uint64_t g = 100;
-    int rests = 0;
-    for (int burst = 0; burst < 6; ++burst) {
-        step(++g, false);
-        for (int i = 0; i < ShadowCasters::kSettleFrames + 2; ++i)
-            if (!step(g, false) && casters.settling(5)) {
-                ++rests;
-                break;
-            }
-    }
-    check(rests <= 1, "a caster moved in bursts rests once, not at every pause (" + std::to_string(rests) + ")");
-    // Moving, gone a few frames (its instances empty), and back: still
-    // moving, no page redrawn into or out of the cached depth.
-    step(++g, false);
-    check(casters.moving(5), "(moving)");
-    for (int i = 0; i < 3; ++i) {
-        p.beginFrame(eye);
-        p.setSun(downSun());
-        p.endLights();
-        casters.begin();
-        casters.end(p);
-        p.request(p.serial(), bitsOf(p, {e}));
-        p.plan(plan);
-    }
-    step(g, false);
-    step(g, false);
-    check(!p.entry(e).dirty && casters.moving(5) && casters.redrawn().empty(),
-          "a moving caster gone a few frames comes back moving, redrawing nothing");
 }
 
 }  // namespace

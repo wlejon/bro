@@ -298,7 +298,7 @@ private:
         bool drawn = false;
         bool dirty = false;
         bool fresh = false;      // first drawn this frame
-        uint16_t waited = 0;     // frames running it was to be drawn and found no view
+        uint16_t waited = 0;     // frames running it was to be drawn and was not
     };
     struct Map {
         int kind = SP_KIND_CLIPMAP;

@@ -270,8 +270,8 @@ if(BRO_BUILD_TESTS)
     # The cached shadow pages' paging policy (addressing, snapping, requests,
     # wants and grants, the pool's reuse, invalidation, composites) and the
     # casters' still and moving states, CPU only: its sources and bromath.
-    add_executable(bro_shadow_pages_test tests/test_shadow_pages.cpp world/shadow_pages.cpp
-                   world/shadow_pages_plan.cpp)
+    add_executable(bro_shadow_pages_test tests/test_shadow_pages.cpp tests/test_shadow_casters.cpp
+                   world/shadow_pages.cpp world/shadow_pages_plan.cpp)
     target_link_libraries(bro_shadow_pages_test PRIVATE bromath)
     target_include_directories(bro_shadow_pages_test PRIVATE ${bro_SOURCE_DIR}/src)
 
