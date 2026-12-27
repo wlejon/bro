@@ -351,7 +351,7 @@ private:
         }
         render::FontRef ref{
             family.empty() ? std::string_view{"Arial"} : family,
-            size > 0 ? size : 16.0f, w, false};
+            size >= 0 ? size : 16.0f, w, false};
         // The features layout set for this box's text (FontFeatureScope), so a
         // tabular run measures as the tabular run DrawTraversal paints.
         ref.features = fontFeatures;

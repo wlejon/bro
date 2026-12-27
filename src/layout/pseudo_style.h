@@ -48,7 +48,7 @@ inline void applyPseudoFont(const htmlayout::css::ComputedStyle& style,
     if (sz != style.end()) {
         char* end = nullptr;
         float v = std::strtof(sz->second.c_str(), &end);
-        if (end != sz->second.c_str() && v > 0) font.size = v;
+        if (end != sz->second.c_str() && v >= 0) font.size = v;
     }
 
     auto wt = style.find("font-weight");

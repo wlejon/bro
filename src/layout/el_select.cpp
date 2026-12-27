@@ -49,7 +49,7 @@ render::FontRef ElSelect::getFontRef() const {
     if (sit != style.end()) {
         char* end = nullptr;
         float v = std::strtof(sit->second.c_str(), &end);
-        if (end != sit->second.c_str() && v > 0) size = v;
+        if (end != sit->second.c_str() && v >= 0) size = v;
     }
     return render::FontRef{family, size, 400, false};
 }

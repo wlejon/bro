@@ -90,7 +90,7 @@ static float styleFontSizePx(const htmlayout::css::ComputedStyle& style) {
     if (it == style.end()) return 16.0f;
     char* end = nullptr;
     const float v = std::strtof(it->second.c_str(), &end);
-    return (end != it->second.c_str() && v > 0) ? v : 16.0f;
+    return (end != it->second.c_str() && v >= 0) ? v : 16.0f;
 }
 
 // What a shadow's em/rem/vw lengths resolve against for `elem`.

@@ -567,7 +567,7 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
                     auto fsIt = style.find("font-size");
                     if (fsIt != style.end()) {
                         float v = parseLengthPx(fsIt->second);
-                        if (v > 0) fs = v;
+                        if (v >= 0) fs = v;
                     }
                     float s = 0.66f * fs;
                     float x0 = outside ? (bx - 0.4f * fs - s) : bx;

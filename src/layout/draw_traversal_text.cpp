@@ -185,7 +185,7 @@ void DrawTraversal::drawText(dom::Node* textNode, dom::Element* parent,
         if (fsIt != style.end()) {
             char* end = nullptr;
             float v = std::strtof(fsIt->second.c_str(), &end);
-            if (end != fsIt->second.c_str() && v > 0) fs = v;
+            if (end != fsIt->second.c_str() && v >= 0) fs = v;
         }
         auto resolveSpacing = [&](const char* prop) -> float {
             auto it = style.find(prop);
@@ -400,7 +400,7 @@ void DrawTraversal::drawPseudo(dom::Element* host, const std::string& which,
     if (sizeIt != style.end()) {
         char* end = nullptr;
         float v = std::strtof(sizeIt->second.c_str(), &end);
-        if (end != sizeIt->second.c_str() && v > 0) size = v;
+        if (end != sizeIt->second.c_str() && v >= 0) size = v;
     }
     int weight = 400;
     auto weightIt = style.find("font-weight");
@@ -565,7 +565,7 @@ render::FontRef DrawTraversal::styleFontRef(const htmlayout::css::ComputedStyle&
     if (sizeIt != style.end()) {
         char* end = nullptr;
         float v = std::strtof(sizeIt->second.c_str(), &end);
-        if (end != sizeIt->second.c_str() && v > 0) size = v;
+        if (end != sizeIt->second.c_str() && v >= 0) size = v;
     }
 
     int weight = 400;
