@@ -1,8 +1,9 @@
 // Borders: the border-collapse table grid, the <fieldset> legend gap, and the
-// separated-border painters (uniform rects, rounded strokes and rings, per-side
-// colour wedges, trapezoids, and the dashed / dotted / double / 3D styles).
+// separated border: uniform rects and rounded strokes, dashes and dots; what
+// else the sides are is painted by border_sides.cpp.
 // border-image is in draw_traversal_border_image.cpp.
 
+#include "layout/border_sides.h"
 #include "layout/css_shape.h"
 #include "layout/draw_traversal_internal.h"
 #include "dom/node.h"
@@ -528,11 +529,8 @@ void DrawTraversal::drawBorders(const PaintBox& pb, float x, float y, float w, f
     float T = box.border.top;
     float B = box.border.bottom;
 
-    // Every other rounded border: the ring between the rounded border box and the
-    // padding box, whose corners are rounded by what the sides leave of the radii
-    // (so a side alone tapers off round its corners). `ringStyle` is the one style
-    // all the sides have: solid and double follow any widths, dashed and dotted
-    // run along the middle of an even border.
+    // An even rounded border of dashes or dots, which run along its middle.
+    // `ringStyle` is the one style all the sides have.
     std::string ringStyle;
     bool oneStyle = true;
     for (int i = 0; i < 4; ++i) {
@@ -543,39 +541,17 @@ void DrawTraversal::drawBorders(const PaintBox& pb, float x, float y, float w, f
         else if (ringStyle != s) oneStyle = false;
     }
     const bool even = allSameWidth && allFourVisible;
-    if (rounded && oneStyle && !fieldsetGapActive_ &&
-        (ringStyle == "solid" || ringStyle == "double" ||
-         (even && (ringStyle == "dashed" || ringStyle == "dotted")))) {
-        for (int i = 0; i < 4; ++i)
-            if (!isBorderVisible(styleProps[i])) (i == 0 ? T : i == 1 ? R : i == 2 ? B : L) = 0;
-
-        // The box `part` of each side's width in from the border box.
-        auto insetRadii = [&](float part) {
-            const float dx[4] = {L, R, R, L}, dy[4] = {T, T, B, B};  // TL, TR, BR, BL
-            render::Radii r;
-            for (int i = 0; i < 4; ++i) {
-                r.x[i] = std::max(0.0f, radii.x[i] - dx[i] * part);
-                r.y[i] = std::max(0.0f, radii.y[i] - dy[i] * part);
-            }
-            return r;
-        };
-        auto contour = [&](float part) {
-            const float cw = w - (L + R) * part, ch = h - (T + B) * part;
-            if (cw <= 0 || ch <= 0) return std::string();
-            return cornerShapePath(style, x + L * part, y + T * part, cw, ch, insetRadii(part));
-        };
+    if (rounded && oneStyle && even && allSameColor && !fieldsetGapActive_ &&
+        (ringStyle == "dashed" || ringStyle == "dotted")) {
         const float half = firstWidth / 2;
-        std::string path;
-        std::vector<float> dash;
-        render::StrokeStyle line;
-        if (ringStyle == "solid") {
-            if (!even || hasCornerShape(style, radii)) path = contour(0) + contour(1);
-        } else if (ringStyle == "double") {
-            path = contour(0) + contour(1.0f / 3) + contour(2.0f / 3) + contour(1);
-        } else {
+        render::Radii mid;
+        for (int i = 0; i < 4; ++i) {
+            mid.x[i] = std::max(0.0f, radii.x[i] - half);
+            mid.y[i] = std::max(0.0f, radii.y[i] - half);
+        }
+        if (w > firstWidth && h > firstWidth) {
             // Whole periods round the ring: dashes of two widths and gaps of
             // about one, or round dots about two widths apart.
-            const render::Radii mid = insetRadii(0.5f);
             float around = 2 * (w - firstWidth + h - firstWidth);
             for (int i = 0; i < 4; ++i) {
                 const float a = mid.x[i], b = mid.y[i];
@@ -584,94 +560,20 @@ void DrawTraversal::drawBorders(const PaintBox& pb, float x, float y, float w, f
             const bool dots = ringStyle == "dotted";
             const float period = (dots ? 2.0f : 3.0f) * firstWidth;
             const float step = around / std::max(1.0f, std::round(around / period));
-            path = contour(0.5f);
-            dash = {dots ? 0.0f : 2 * firstWidth, dots ? step : std::max(0.0f, step - 2 * firstWidth)};
+            const float dash[2] = {dots ? 0.0f : 2 * firstWidth, dots ? step : std::max(0.0f, step - 2 * firstWidth)};
+            render::StrokeStyle line;
             line.width = firstWidth;
             line.cap = dots ? render::StrokeStyle::Cap::Round : render::StrokeStyle::Cap::Butt;
-        }
-        auto paintRing = [&](bromath::Color c) {
-            if (path.empty()) {
-                renderer_->drawRoundRectRadii(x + half, y + half, w - firstWidth, h - firstWidth,
-                                              insetRadii(0.5f), firstWidth, c);
-                return;
-            }
             render::GradientPaint paint, none;
-            paint.color = c;
+            paint.color = firstColor;
             none.kind = render::GradientPaint::Kind::None;
-            const bool stroked = !dash.empty();
-            renderer_->drawSvgPath(path, render::PathFillRule::EvenOdd, stroked ? none : paint, {},
-                                   stroked ? paint : none, {}, line, dash);
-        };
-        if (allSameColor) { paintRing(firstColor); return; }
-
-        // Sides of several colours: the ring once for each, clipped to that
-        // side's outer-corner→inner-corner wedge, so that the corners split
-        // along the diagonal (a CSS loading spinner).
-        float ox0 = x,         oy0 = y;
-        float ox1 = x + w,     oy1 = y + h;
-
-        // How far each side's wedge reaches INWARD along the two corner split
-        // lines, as a multiple of the border width. A square box needs exactly
-        // 1 — the wedge is then the familiar outer-corner→inner-corner
-        // trapezoid. A rounded corner needs more: its split line stays inside
-        // the corner's rx×ry box for `min(rx/w, ry/w)` widths, and everything
-        // the side owns of that arc lies along it. Clipping to the flat
-        // trapezoid instead is what turned a spinner into four disconnected
-        // chords with the corners missing — the arcs sweep a full radius deep
-        // while the trapezoid is only one border-width tall.
-        //
-        // Never past where the two split lines cross, or the quad folds into a
-        // bowtie and the clip means nothing. On a circle the crossing IS the
-        // centre and the wedge is the exact quadrant, which is the whole point.
-        // depth = the side's own width (how far in the split line travels per
-        // unit); along = the adjacent side's width (how far sideways): where that
-        // side has none, all of the corner is this side's. Radii are given along
-        // the side first, then into the box.
-        auto wedgeK = [](float alongRA, float depthRA, float alongA,
-                         float alongRB, float depthRB, float alongB,
-                         float depth, float extent) {
-            if (depth <= 0.0f) return 1.0f;
-            auto exitAt = [depth](float alongR, float depthR, float alongW) {
-                return alongW > 0.0f ? std::min(alongR / alongW, depthR / depth) : depthR / depth;
-            };
-            float needed = std::max({1.0f, exitAt(alongRA, depthRA, alongA), exitAt(alongRB, depthRB, alongB)});
-            return alongA + alongB > 0.0f ? std::min(extent / (alongA + alongB), needed) : needed;
-        };
-        // radii index order is TL, TR, BR, BL.
-        float kT = wedgeK(radii.x[0], radii.y[0], L, radii.x[1], radii.y[1], R, T, w);
-        float kR = wedgeK(radii.y[1], radii.x[1], T, radii.y[2], radii.x[2], B, R, h);
-        float kB = wedgeK(radii.x[3], radii.y[3], L, radii.x[2], radii.y[2], R, B, w);
-        float kL = wedgeK(radii.y[0], radii.x[0], T, radii.y[3], radii.x[3], B, L, h);
-
-        struct Wedge { const char* colorProp; float width; render::PointF p[4]; };
-        Wedge wedges[4] = {
-            {"border-top-color", T, {{ox0, oy0}, {ox1, oy0},
-                                     {ox1 - R * kT, oy0 + T * kT},
-                                     {ox0 + L * kT, oy0 + T * kT}}},
-            {"border-right-color", R, {{ox1, oy0}, {ox1, oy1},
-                                     {ox1 - R * kR, oy1 - B * kR},
-                                     {ox1 - R * kR, oy0 + T * kR}}},
-            {"border-bottom-color", B, {{ox1, oy1}, {ox0, oy1},
-                                     {ox0 + L * kB, oy1 - B * kB},
-                                     {ox1 - R * kB, oy1 - B * kB}}},
-            {"border-left-color", L, {{ox0, oy1}, {ox0, oy0},
-                                     {ox0 + L * kL, oy0 + T * kL},
-                                     {ox0 + L * kL, oy1 - B * kL}}},
-        };
-        for (auto& wd : wedges) {
-            if (wd.width <= 0) continue;
-            renderer_->save();
-            renderer_->setClipPolygon(std::span<const render::PointF>(wd.p, 4));
-            paintRing(getBorderColor(wd.colorProp));
-            renderer_->restore();
+            renderer_->drawSvgPath(cornerShapePath(style, x + half, y + half, w - firstWidth, h - firstWidth, mid),
+                                   render::PathFillRule::EvenOdd, none, {}, paint, {}, line, dash);
         }
         return;
     }
 
-    // Uniform non-rounded borders (all four sides same color, same width):
-    // emit axis-aligned rects to match prior antialiasing exactly. Trapezoid
-    // edges along the corner diagonals would otherwise produce subtle AA
-    // seams across the table/box-grid corpus.
+    // Even, square and of one colour: four rects.
     if (!rounded && allSameColor && allSameWidth && allFourVisible && !anyNonSolid &&
         !fieldsetGapActive_) {
         if (T > 0) renderer_->fillRect(x, y, w, T, firstColor);
@@ -681,159 +583,48 @@ void DrawTraversal::drawBorders(const PaintBox& pb, float x, float y, float w, f
         return;
     }
 
-    // General case: draw each border as a trapezoid quad spanning from the two
-    // outer corners of the border-box edge to the corresponding two inner
-    // corners (i.e., padding-box corners). This matches CSS spec: when
-    // adjacent sides have different colors/widths the seam runs diagonally
-    // from outer corner to inner corner. With width/height collapsed to 0
-    // (the classic CSS triangle trick) this yields the expected triangles.
-    float ox0 = x,       oy0 = y;
-    float ox1 = x + w,   oy1 = y + h;
-    float ix0 = x + L,   iy0 = y + T;
-    float ix1 = x + w - R, iy1 = y + h - B;
+    // The legend's place in the top side: nothing is drawn there.
+    if (fieldsetGapActive_) {
+        char around[256];
+        std::snprintf(around, sizeof around, "M%.3f %.3fh%.3fv%.3fh%.3fZM%.3f %.3fh%.3fv%.3fh%.3fZ", x, y, w, h, -w,
+                      fieldsetGapX0_, y, fieldsetGapX1_ - fieldsetGapX0_, T, fieldsetGapX0_ - fieldsetGapX1_);
+        renderer_->save();
+        renderer_->clipSvgPath(around, render::PathFillRule::EvenOdd);
+    }
 
-    // For non-solid styles we draw axis-aligned stamps along the side's
-    // bounding rect (between outer and inner edges). Side index: 0=top,
-    // 1=right, 2=bottom, 3=left. The trapezoid corners are still passed for
-    // the solid path. Adjacent sides will overlap on the diagonal, but for
-    // matching colors/widths this is invisible; for the styles tested in
-    // conformance (uniform per-side style) this produces correct dashes/
-    // dots/doubles.
-    auto drawSide = [&](const char* colorProp, const char* styleProp,
-                        int sideIndex, float w0,
-                        render::PointF p0, render::PointF p1,
-                        render::PointF p2, render::PointF p3) {
-        if (w0 <= 0 || !isBorderVisible(styleProp)) return;
-        auto c = getBorderColor(colorProp);
-        std::string st = getBorderStyle(styleProp);
+    BorderSide side[4];
+    std::string dashes[4];
+    for (int i = 0; i < 4; ++i) {
+        if (!(sides[i] > 0 && isBorderVisible(styleProps[i]))) continue;
+        std::string st = getBorderStyle(styleProps[i]);
+        if (st == "dashed" || st == "dotted") { dashes[i] = std::move(st); continue; }
+        side[i] = {sides[i], std::move(st), getBorderColor(colorProps[i])};
+    }
+    paintBorderSides(*renderer_, style, x, y, w, h, radii, side);
 
-        // Axis-aligned stamp rect for this side (outer extent).
-        float sx, sy, sw, sh;
-        bool horizontal = (sideIndex == 0 || sideIndex == 2);
-        if (sideIndex == 0)      { sx = x;          sy = y;          sw = w;  sh = w0; }
-        else if (sideIndex == 2) { sx = x;          sy = y + h - w0; sw = w;  sh = w0; }
-        else if (sideIndex == 3) { sx = x;          sy = y;          sw = w0; sh = h;  }
-        else                     { sx = x + w - w0; sy = y;          sw = w0; sh = h;  }
-
-        // Fill helper that skips the fieldset legend gap on the top side.
-        auto stampRect = [&](float rx, float ry, float rw, float rh,
-                             bromath::Color cc) {
-            if (sideIndex == 0 && fieldsetGapActive_) {
-                float gx0 = std::max(rx, fieldsetGapX0_);
-                float gx1 = std::min(rx + rw, fieldsetGapX1_);
-                if (gx1 > gx0) {
-                    if (gx0 > rx) renderer_->fillRect(rx, ry, gx0 - rx, rh, cc);
-                    if (rx + rw > gx1)
-                        renderer_->fillRect(gx1, ry, rx + rw - gx1, rh, cc);
-                    return;
-                }
-            }
-            renderer_->fillRect(rx, ry, rw, rh, cc);
-        };
-
-        if (st == "solid" || st.empty()) {
-            if (sideIndex == 0 && fieldsetGapActive_) {
-                stampRect(sx, sy, sw, sh, c);
-                return;
-            }
-            render::PointF pts[4] = {p0, p1, p2, p3};
-            renderer_->drawPolygon(std::span<const render::PointF>(pts, 4),
-                                   c, cfromColor8({0, 0, 0, 0}), 0.0f);
-            return;
-        }
-
-        // 3D shaded styles. WebKit/Blink shading: the "dark" variant scales
-        // the sRGB-encoded channels by ~2/3 (Color values here are linear, so
-        // encode/scale/decode). inset: top/left dark, bottom/right base;
-        // outset is the inverse. groove carves (outer half inset-shaded,
-        // inner half outset-shaded); ridge embosses (the inverse).
-        if (st == "groove" || st == "ridge" || st == "inset" || st == "outset") {
-            auto darken = [](bromath::Color cc) {
-                cc.r = bromath::csrgbToLinear(bromath::clinearToSrgb(cc.r) * 2.0f / 3.0f);
-                cc.g = bromath::csrgbToLinear(bromath::clinearToSrgb(cc.g) * 2.0f / 3.0f);
-                cc.b = bromath::csrgbToLinear(bromath::clinearToSrgb(cc.b) * 2.0f / 3.0f);
-                return cc;
-            };
-            bool topLeft = (sideIndex == 0 || sideIndex == 3);
-            if (st == "inset" || st == "outset") {
-                bool dark = (topLeft == (st == "inset"));
-                stampRect(sx, sy, sw, sh, dark ? darken(c) : c);
-                return;
-            }
-            bool outerDark = (topLeft == (st == "groove"));
-            bromath::Color oc = outerDark ? darken(c) : c;
-            bromath::Color ic = outerDark ? c : darken(c);
-            float t = w0 * 0.5f;
-            switch (sideIndex) {
-            case 0: stampRect(sx, sy, sw, t, oc);
-                    stampRect(sx, sy + t, sw, sh - t, ic); break;
-            case 2: stampRect(sx, sy + sh - t, sw, t, oc);
-                    stampRect(sx, sy, sw, sh - t, ic); break;
-            case 3: stampRect(sx, sy, t, sh, oc);
-                    stampRect(sx + t, sy, sw - t, sh, ic); break;
-            default: stampRect(sx + sw - t, sy, t, sh, oc);
-                     stampRect(sx, sy, sw - t, sh, ic); break;
-            }
-            return;
-        }
-
-        if (st == "double") {
-            // Two strokes each ~floor(width/3), separated by a gap.
-            float t = std::max(1.0f, std::floor(w0 / 3.0f));
-            if (horizontal) {
-                renderer_->fillRect(sx, sy, sw, t, c);
-                renderer_->fillRect(sx, sy + sh - t, sw, t, c);
+    // Dashes are two widths long and one apart; dots are round and a width
+    // apart: a row of whole ones, centred along the side.
+    for (int i = 0; i < 4; ++i) {
+        if (dashes[i].empty()) continue;
+        const bromath::Color c = getBorderColor(colorProps[i]);
+        const bool across = i % 2 == 0, dotted = dashes[i] == "dotted";
+        const float thick = sides[i], length = across ? w : h;
+        const float left = i == 1 ? x + w - thick : x, top = i == 2 ? y + h - thick : y;
+        const float stamp = dotted ? thick : 2 * thick, period = stamp + thick;
+        const int count = std::max(1, static_cast<int>(std::round((length + thick) / period)));
+        const float start = (length - (static_cast<float>(count) * period - thick)) / 2;
+        for (int k = 0; k < count; ++k) {
+            const float at = start + static_cast<float>(k) * period;
+            if (dotted) {
+                renderer_->drawCircle(across ? left + at + thick / 2 : left + thick / 2, across ? top + thick / 2 : top + at + thick / 2,
+                                      thick / 2, c, cfromColor8({0, 0, 0, 0}), 0.0f);
             } else {
-                renderer_->fillRect(sx, sy, t, sh, c);
-                renderer_->fillRect(sx + sw - t, sy, t, sh, c);
+                renderer_->fillRect(across ? left + at : left, across ? top : top + at, across ? stamp : thick,
+                                    across ? thick : stamp, c);
             }
-            return;
         }
-
-        if (st == "dashed" || st == "dotted") {
-            // Chromium dashed: stamp = 2*w, period = 3*w. Dotted: round dot,
-            // diameter = w, period = 2*w. Center the row of stamps.
-            float length = horizontal ? sw : sh;
-            if (length <= 0) return;
-            bool dotted = (st == "dotted");
-            float stamp = dotted ? w0 : 2.0f * w0;
-            float period = dotted ? 2.0f * w0 : 3.0f * w0;
-            int count = std::max(1, (int)std::round((length + (period - stamp)) / period));
-            float totalStamps = count * stamp + (count - 1) * (period - stamp);
-            float startOffset = (length - totalStamps) * 0.5f;
-            for (int i = 0; i < count; ++i) {
-                float off = startOffset + i * period;
-                if (dotted) {
-                    float cx, cy;
-                    if (horizontal) { cx = sx + off + stamp * 0.5f; cy = sy + sh * 0.5f; }
-                    else            { cx = sx + sw * 0.5f;          cy = sy + off + stamp * 0.5f; }
-                    renderer_->drawCircle(cx, cy, w0 * 0.5f, c, cfromColor8({0, 0, 0, 0}), 0.0f);
-                } else {
-                    if (horizontal) renderer_->fillRect(sx + off, sy, stamp, sh, c);
-                    else            renderer_->fillRect(sx, sy + off, sw, stamp, c);
-                }
-            }
-            return;
-        }
-
-        // Unknown style — fall back to solid trapezoid.
-        render::PointF pts[4] = {p0, p1, p2, p3};
-        renderer_->drawPolygon(std::span<const render::PointF>(pts, 4),
-                               c, cfromColor8({0, 0, 0, 0}), 0.0f);
-    };
-
-    // Top: outer TL, outer TR, inner TR, inner TL
-    drawSide("border-top-color", "border-top-style", 0, T,
-             {ox0, oy0}, {ox1, oy0}, {ix1, iy0}, {ix0, iy0});
-    // Right: outer TR, outer BR, inner BR, inner TR
-    drawSide("border-right-color", "border-right-style", 1, R,
-             {ox1, oy0}, {ox1, oy1}, {ix1, iy1}, {ix1, iy0});
-    // Bottom: outer BR, outer BL, inner BL, inner BR
-    drawSide("border-bottom-color", "border-bottom-style", 2, B,
-             {ox1, oy1}, {ox0, oy1}, {ix0, iy1}, {ix1, iy1});
-    // Left: outer BL, outer TL, inner TL, inner BL
-    drawSide("border-left-color", "border-left-style", 3, L,
-             {ox0, oy1}, {ox0, oy0}, {ix0, iy0}, {ix0, iy1});
+    }
+    if (fieldsetGapActive_) renderer_->restore();
     fieldsetGapActive_ = false;
 }
 
