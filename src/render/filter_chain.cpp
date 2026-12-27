@@ -51,8 +51,8 @@ gfx::FilterRef cssFilter(std::span<const CssFilterParams> filters, gfx::FilterRe
         const float v = f.a;
         switch (f.kind) {
             case CssFilterParams::Blur: {
-                // blur()'s radius is the Gaussian's deviation (Filter Effects),
-                // unlike box-shadow's and drop-shadow()'s, which is two of them.
+                // blur()'s length is the Gaussian's deviation (Filter Effects), and
+                // drop-shadow()'s, unlike box-shadow's, which is two of them.
                 Node n(Kind::Blur, {std::move(out)});
                 n->p = {v, v};
                 out = n;
@@ -102,7 +102,7 @@ gfx::FilterRef cssFilter(std::span<const CssFilterParams> filters, gfx::FilterRe
                 out = colorMatrix({1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, v, 0}, std::move(out));
                 break;
             case CssFilterParams::DropShadow:
-                out = shadow(f.dx, f.dy, f.blur / 2.0f, f.blur / 2.0f, f.shadowColor, std::move(out));
+                out = shadow(f.dx, f.dy, f.blur, f.blur, f.shadowColor, std::move(out));
                 break;
         }
     }
