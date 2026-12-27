@@ -1345,6 +1345,18 @@ class AudioContext {
   /** @param {number} busId @returns {number} */
   getBusConvolutionMix(busId) {}
   /**
+   * How much of each side of what reaches the bus is heard by the impulse
+   * response's other channel, 0 (default) to 1. At 0 a source at the left
+   * echoes at the left alone, and an ear turned away from it hears no echo;
+   * at 1 the echo reaches both ears, as a room's or a valley's does wherever
+   * its source is. Use 1 for the return of spatial playbacks, with a stereo
+   * impulse response whose channels differ.
+   * @param {number} busId @param {number} spread
+   */
+  setBusConvolutionSpread(busId, spread) {}
+  /** @param {number} busId @returns {number} */
+  getBusConvolutionSpread(busId) {}
+  /**
    * Default off. While on, the bus runs the interpreted effect chain (its
    * JIT pipeline, if any, stands aside).
    * @param {number} busId @param {boolean} enabled

@@ -1725,6 +1725,7 @@ declare class AudioContext {
   getBusConvolutionEnabled(...args: any[]): any;
   getBusConvolutionImpulse(...args: any[]): any;
   getBusConvolutionMix(...args: any[]): any;
+  getBusConvolutionSpread(...args: any[]): any;
   getBusDelayEnabled(...args: any[]): any;
   getBusDelayFeedback(...args: any[]): any;
   getBusDelayMix(...args: any[]): any;
@@ -1818,6 +1819,7 @@ declare class AudioContext {
   setBusConvolutionEnabled(...args: any[]): any;
   setBusConvolutionImpulse(...args: any[]): any;
   setBusConvolutionMix(...args: any[]): any;
+  setBusConvolutionSpread(...args: any[]): any;
   setBusDelayEnabled(...args: any[]): any;
   setBusDelayFeedback(...args: any[]): any;
   setBusDelayMix(...args: any[]): any;
