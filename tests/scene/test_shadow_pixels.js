@@ -209,6 +209,29 @@ if (!scn) {
         drop(nearBox, farBox, sun);
     }
 
+    // ---- A point light's faces: one shadow across the edge of two -----------
+    // The lamp is 1 m up, so its face downwards ends at x = 1 on the floor. A
+    // slab beside it shades the floor on both sides of that.
+    {
+        scn.setShadowQuality({ pcfTaps: 1, contactShadows: 0 });
+        scn.setCamera({ fov: 40, near: 0.05, far: 80, position: [1.2, 1.2, 0.5], target: [1.1, 0, 0] });
+        const slab = scn.createMesh({ mesh: 'box', halfW: 0.2, halfH: 0.02, halfD: 0.6, color: 'white', x: 0.6, y: 0.5 });
+        const lamp = scn.createLight({ type: 'point', position: [0, 1, 0], range: 30, intensity: 6 });
+        lamp.castsShadow = true;
+        settle();
+        const img = scn.captureFrame(), lit = (() => { slab.castsShadow = false; settle(); return scn.captureFrame(); })();
+        let bright = 0, seen = 0;
+        for (let x = 0.94; x <= 1.1; x += 0.004) for (let z = -0.3; z <= 0.3; z += 0.05) {
+            const p = scn.projectLocal(x, 0, z);
+            const px = Math.round(p.x), py = Math.round(p.y);
+            if (p.behind || px < 0 || py < 0 || px >= SIZE || py >= SIZE) continue;
+            seen++;
+            if (patchBrightness(img, px, py, 0) > patchBrightness(lit, px, py, 0) * 0.35) bright++;
+        }
+        assert(seen > 300 && bright === 0, `a shadow across two faces of a point light is whole (${bright} of ${seen} places lit)`);
+        drop(slab, lamp);
+    }
+
     // ---- Quality: the PCF grid changes the edges ----------------------------
     {
         overview();

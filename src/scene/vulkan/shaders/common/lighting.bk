@@ -295,11 +295,18 @@ fn shadow_locate(m: i32, mip: i32, pos: vec3<f32>) -> ShadowHit {
     let ndc = sc.xyz / sc.w;
     let clipmap = (map.info.y as i32) == SP_KIND_CLIPMAP;
     let n = select(clipmap, SP_WINDOW, SP_LOCAL >> mip);
-    let pc = ndc.xy * (n as f32);
-    if pc.x < 0.0 || pc.y < 0.0 || pc.x >= (n as f32) || pc.y >= (n as f32) {
+    var pc = ndc.xy * (n as f32);
+    // A local map's edge: a surface there is looked up a little off itself
+    // (its normal's bias), which may be past the edge, where the next face of
+    // a point light goes on. The page's border holds that; lit, it would be a
+    // line of light through every shadow that crosses two faces.
+    if !clipmap {
+        let over = ((SP_BORDER - 1) as f32) / (SP_PAGE as f32);
+        pc = clamp(pc, vec2<f32>(-over), vec2<f32>((n as f32) + over));
+    } else if pc.x < 0.0 || pc.y < 0.0 || pc.x >= (n as f32) || pc.y >= (n as f32) {
         return no_shadow_hit();
     }
-    let p = min(vec2<i32>(floor(pc)), vec2<i32>(n - 1, n - 1));
+    let p = clamp(vec2<i32>(floor(pc)), vec2<i32>(0, 0), vec2<i32>(n - 1, n - 1));
     let e = select(clipmap, shadow_clipmap_entry(map, p), shadow_local_entry(map, mip, p));
     return ShadowHit {
         valid: true,
