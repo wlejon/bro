@@ -10,6 +10,10 @@
 # --with adds another app of the project, as demos/orrery, for the first to run;
 # --headless adds bro-headless.exe; --no-zip leaves the folder to be signed first.
 #
+# An app whose bro.json has an `update` (docs/apps.md, "Updates") gets a folder
+# that updates itself: <Name>.exe is the launcher, and all that is listed below
+# lies in versions/<number>/, the number being the time.
+#
 # In the folder: bro.exe under the app's name; the DLLs it needs, found by
 # following imports from it through the build's folder and Visual C++'s
 # redistributable ones; system/; the app where it was in its project, without
@@ -59,9 +63,18 @@ for app in ${WITH[@]+"${WITH[@]}"}; do
     [[ -f "$PROJECT/$app/bro.json" ]] || fail "no app '$app' in $PROJECT"
 done
 
-DEST="$OUT/$NAME"
-[[ ! -e "$DEST" && ! -e "$DEST.zip" ]] || fail "$DEST or $DEST.zip is there already"
+TOP="$OUT/$NAME"
+[[ ! -e "$TOP" && ! -e "$TOP.zip" ]] || fail "$TOP or $TOP.zip is there already"
+DEST="$TOP"
+if grep -q '"update" *: *{' "$APP/bro.json"; then
+    NUMBER="$(date +%s)"
+    DEST="$TOP/versions/$NUMBER"
+fi
 mkdir -p "$DEST"
+if [[ "$DEST" != "$TOP" ]]; then
+    cp "$BIN/bro-launcher.exe" "$TOP/$NAME.exe"
+    printf 'exe=%s\ncurrent=%s\n' "$NAME.exe" "$NUMBER" > "$TOP/versions/state.txt"
+fi
 
 # --- The engine -------------------------------------------------------------
 cp "$BIN/bro.exe" "$DEST/$NAME.exe"
@@ -129,8 +142,8 @@ while [[ -n "$WANTED" ]]; do
 done
 
 printf '{ "title": "%s", "default_app": "%s", "lib": "lib" }\n' "$NAME" "$REL" > "$DEST/bro.json"
-[[ -n "$README" ]] && cp "$README" "$DEST/README.txt"
+[[ -n "$README" ]] && cp "$README" "$TOP/README.txt"
 
 # --- The zip ----------------------------------------------------------------
 [[ -z "$ZIP" ]] || (cd "$OUT" && /c/Windows/System32/tar.exe -a -cf "$NAME.zip" "$NAME")
-du -sh "$DEST"*
+du -sh "$TOP"*

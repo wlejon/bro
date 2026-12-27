@@ -11,6 +11,7 @@
 #include "engine/app_runtime.h"
 #include "engine/app_exe.h"
 #include "engine/app_schedule.h"
+#include "engine/app_update.h"
 #include "engine/capabilities.h"
 #include "engine/grant_store.h"
 #include "embed/embed_profiler.h"
@@ -27,6 +28,7 @@
 #include "cdp/cdp.h"
 #include "render/vulkan_debug.h"
 #include "platform/desktop_notifications.h"
+#include "platform/relaunch_command.h"
 #include <memory>
 #include <optional>
 
@@ -220,6 +222,8 @@ static void printUsage() {
         "       bro --uninstall <app-id> [--system]\n"
         "       bro --list-apps\n"
         "       bro --desktop-entry <app-directory>\n"
+        "       bro --update-key <file>\n"
+        "       bro --publish-update <bundle folder> --key <file> --to <folder to serve>\n"
         "       bro --permissions [<app-id | app-directory>]\n"
         "       bro --grant-app <app-id | app-directory> <capability>\n"
         "       bro --revoke-app <app-id | app-directory> <capability>\n"
@@ -326,11 +330,14 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
 
     // App management (`bro --install <dir>`, docs/apps.md) prints and exits,
     // and never starts an engine. An app's own executable is never a bro
-    // command line: all of its arguments are the app's.
-    if (!exe)
+    // command line: all of its arguments are the app's. So it is with a version
+    // a launcher started (engine/update_layout.h), whose bro.json names the app.
+    const std::string exeDir = bro::util::executableDir();
+    const bool ownExe = exe || bro::engine::withoutUpdateVersion(exeDir) != exeDir;
+    if (!ownExe)
         if (int status = bro::engine::runAppCommand(args, hooks.defaultExecPath); status >= 0) return status;
 
-    if (!exe && !args.empty() && (args[0] == "--help" || args[0] == "-h")) {
+    if (!ownExe && !args.empty() && (args[0] == "--help" || args[0] == "-h")) {
         attachParentConsole();
         printUsage();
         return 0;
@@ -360,7 +367,7 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
     // toast's activator command names after --notification-activated (it is
     // the same command line for both kinds of launcher), which is dropped.
     std::string target = exe ? exe->appDir : std::string();
-    bool haveTarget = exe != nullptr;
+    bool haveTarget = ownExe;
     bool dropActivatorFolder = false;
     std::vector<std::string> appArgs;
     // `--grant <cap>[,<cap>...]`: what this run's host (the person at the
@@ -385,7 +392,7 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
             dropActivatorFolder = false;
             if (a.empty() || a[0] != '-') continue;
         }
-        if (exe && !dashDash && a == "--notification-activated") {
+        if (ownExe && !dashDash && a == "--notification-activated") {
             cliNotificationCom = true;
             dropActivatorFolder = true;
             continue;
@@ -397,8 +404,8 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
             if (a == "--new-instance") { cliNewInstance = true; continue; }
             if (a == "--notification") { expectNotificationArgs = true; continue; }
             if (a == "--scheduled") { expectScheduled = true; continue; }
-            if (!exe && a == "--grant") { expectGrant = true; continue; }
-            if (!exe && a.rfind(kDevToolsOption, 0) == 0) {
+            if (!ownExe && a == "--grant") { expectGrant = true; continue; }
+            if (!ownExe && a.rfind(kDevToolsOption, 0) == 0) {
                 if (!bro::cdp::parsePort(a.substr(kDevToolsOption.size()), devToolsPort)) {
                     attachParentConsole();
                     fprintf(stderr, "bro: %s takes a port from 0 to 65535\n", a.c_str());
@@ -605,6 +612,12 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
         }
     });
 
+    // One of a launcher's versions: it looks for newer ones, and a pinned
+    // button of its window starts the launcher.
+    bro::engine::startAppUpdates();
+    bro::platform::relaunchCommand() = {bro::engine::appLauncherPath(),
+                                        config.manifest.name.empty() ? config.title : config.manifest.name};
+
     int exitCode = 0;
     bool fatal = false;
     bool workerLeft = false;  // in a native call: Engine::workerLeftRunning
@@ -631,6 +644,7 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
         exitCode = 1;
         fatal = true;
     }
+    bro::engine::stopAppUpdates();
     // Before static destruction: the channel's server thread is a static
     // std::thread, and destroying it still joinable would terminate().
     bro::engine::releaseSingleInstance();

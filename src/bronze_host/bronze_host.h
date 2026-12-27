@@ -131,6 +131,7 @@ void clearMenuHandlers();
 /// the reload called into it. A launch arriving before the new page listens is
 /// held for it, as at startup.
 void clearAppInstanceListeners();
+void clearAppUpdateHandler();  // bro.app.update.onchange
 
 /// Cancel and drain in-flight async sibling jobs and per-realm listeners of
 /// the core and loaded packs on app reload (host_extensions.cpp).

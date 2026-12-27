@@ -3,6 +3,7 @@
 #include "platform/win32/win32_window.h"
 
 #include "platform/desktop_platform.h"
+#include "platform/relaunch_command.h"
 #include "platform/window_fit.h"
 #include "util/log.h"
 
@@ -10,6 +11,9 @@
 
 #include <dwmapi.h>
 #include <dxgi1_2.h>
+#include <propkey.h>
+#include <propvarutil.h>
+#include <shellapi.h>
 #include <shobjidl.h>
 #include <vulkan/vulkan_core.h>
 // After windows.h and the core header: the Win32 surface.
@@ -48,6 +52,26 @@ void applyAppId(const std::string& appId) {
     if (appId.empty() || applied) return;
     applied = true;
     SetCurrentProcessExplicitAppUserModelID(desktop::utf8ToWide(appId).c_str());
+}
+
+// What a button pinned from this window starts. The system reads the command
+// only from a window that names its id too.
+void applyRelaunchCommand(HWND hwnd, const std::string& appId) {
+    const RelaunchCommand& c = relaunchCommand();
+    if (c.executable.empty() || appId.empty()) return;
+    IPropertyStore* store = nullptr;
+    if (FAILED(SHGetPropertyStoreForWindow(hwnd, IID_PPV_ARGS(&store)))) return;
+    auto set = [&](const PROPERTYKEY& key, const std::string& value) {
+        PROPVARIANT v;
+        if (FAILED(InitPropVariantFromString(desktop::utf8ToWide(value).c_str(), &v))) return;
+        store->SetValue(key, v);
+        PropVariantClear(&v);
+    };
+    set(PKEY_AppUserModel_RelaunchCommand, '"' + c.executable + '"');
+    set(PKEY_AppUserModel_RelaunchDisplayNameResource, c.name);
+    set(PKEY_AppUserModel_RelaunchIconResource, c.executable + ",0");
+    set(PKEY_AppUserModel_ID, appId);
+    store->Release();
 }
 
 RECT frameRect(DWORD style, UINT dpi) {
@@ -151,6 +175,7 @@ Win32Window::Win32Window(const WindowConfig& cfg)
     applyTheme();
     ImmAssociateContextEx(m_hwnd, nullptr, 0);  // no IME until text input starts
     win32::registerDropTarget(m_hwnd);
+    applyRelaunchCommand(m_hwnd, cfg.appId);
     m_creating = false;
     if (!cfg.hidden) show();
 

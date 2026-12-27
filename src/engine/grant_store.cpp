@@ -1,4 +1,5 @@
 #include "engine/grant_store.h"
+#include "engine/app_update.h"
 
 #include "engine/app_manifest.h"
 #include "engine/capabilities.h"
@@ -368,7 +369,8 @@ std::string appIdentityFor(const std::string& appDir) {
         }
     }
     fs::path canon = fs::weakly_canonical(abs, ec);
-    return "path:" + u8str((ec ? abs : canon).lexically_normal());
+    // (An app that updates itself has a folder for each version, and is one app.)
+    return "path:" + withoutUpdateVersion(u8str((ec ? abs : canon).lexically_normal()));
 }
 
 std::string resolveIdentityArg(const std::string& idOrDir, const GrantStoreData& store) {

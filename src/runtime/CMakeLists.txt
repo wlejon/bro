@@ -477,6 +477,21 @@ if(BRO_BUILD_EXECUTABLES)
         target_link_options(bro-app-stub PRIVATE /STACK:8388608 /ENTRY:mainCRTStartup)
         target_sources(bro-app-stub PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/bro.manifest)
     endif()
+
+    # bro-launcher: what a person starts of an app that updates itself; it
+    # picks the version to run (update_launcher.cpp). It links nothing of
+    # bro's, and its runtime is its own: it lies outside every version's DLLs.
+    if(WIN32)
+        add_executable(bro-launcher WIN32 update_launcher.cpp)
+        target_include_directories(bro-launcher PRIVATE ${bro_SOURCE_DIR}/src)
+        target_compile_features(bro-launcher PRIVATE cxx_std_20)
+        set_property(TARGET bro-launcher PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        target_link_libraries(bro-launcher PRIVATE shell32 user32)
+        add_dependencies(bro-launcher libbro)
+        if(MSVC)
+            target_sources(bro-launcher PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/bro.manifest)
+        endif()
+    endif()
 endif()
 
 if(BRO_BUILD_TESTS)

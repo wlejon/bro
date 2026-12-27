@@ -163,6 +163,7 @@ public:
         bro::bronze_host::clearDynamicModules();
         bro::bronze_host::clearMenuHandlers();
         bro::bronze_host::clearAppInstanceListeners();
+        bro::bronze_host::clearAppUpdateHandler();
         bro::bronze_host::shutdownCameraForReload();
         bro::bronze_host::shutdownPackApisForReload();
     }

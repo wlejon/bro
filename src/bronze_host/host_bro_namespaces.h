@@ -62,6 +62,8 @@ void clearAppOpenRecords();
 // bro.app.releaseInstance / claimInstance / revealPath (host_app_instance.cpp),
 // installed on bro.app by makeBroAppValue; revealPath's headless record.
 void installAppInstanceDefs(bronze::embed::ObjectBuilder& o);
+// bro.app.update (host_app_update.cpp).
+void installAppUpdate(bronze::embed::ObjectBuilder& app);
 Value revealRecordsValue();
 void clearRevealRecords();
 

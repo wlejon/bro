@@ -114,6 +114,9 @@ add_library(bro_engine STATIC
     app_manifest.cpp
     app_runtime.cpp
     app_schedule.cpp
+    app_update.cpp
+    app_update_publish.cpp
+    update_list.cpp
     config_loader.cpp
     capabilities.cpp
     grant_store.cpp
@@ -172,6 +175,8 @@ target_link_libraries(bro_engine PUBLIC bro_platform bro_render bro_dom bro_layo
 # The source watcher behind the edit loop (source_watcher.cpp) is brokit's
 # FsWatcher, the same one behind fs.watch.
 target_link_libraries(bro_engine PRIVATE brokit_api)
+# The files of an update are packed with zlib (update_list.cpp).
+target_link_libraries(bro_engine PRIVATE miniz)
 # brotensor's workers are joined as the engine ends (engine_lifecycle.cpp).
 target_link_libraries(bro_engine PRIVATE brotensor_core)
 bro_pch(bro_engine)

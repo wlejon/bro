@@ -108,6 +108,9 @@ BRO_SERVER_EXE="$(bin_path bro-server)"
 # (docs/apps.md, "The app's executable"); the engine itself is libbro, which
 # the shared-library glob below picks up beside the executables.
 BRO_APP_STUB_EXE="$(bin_path bro-app-stub)"
+# What a person starts of an app that updates itself (Windows; docs/apps.md, "Updates").
+BRO_LAUNCHER_EXE=""
+[[ "$PLATFORM" == "win" ]] && BRO_LAUNCHER_EXE="$(bin_path bro-launcher)"
 BRO_CTL_EXE="$(bin_path bro-ctl)"
 BROMUX_EXE="$(bin_path bromux)"
 BRONZE_EXE=""
@@ -132,7 +135,7 @@ rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR"
 
 # --- Executables -----------------------------------------------------------
-for src in "$BRO_EXE" "$BRO_HEADLESS_EXE" "$BRO_SERVER_EXE" "$BRO_APP_STUB_EXE" "$BRO_CTL_EXE" "$BROMUX_EXE" "$BRONZE_EXE"; do
+for src in "$BRO_EXE" "$BRO_HEADLESS_EXE" "$BRO_SERVER_EXE" "$BRO_APP_STUB_EXE" "$BRO_LAUNCHER_EXE" "$BRO_CTL_EXE" "$BROMUX_EXE" "$BRONZE_EXE"; do
     if [[ -n "$src" && -x "$src" ]]; then
         cp "$src" "$OUT_DIR/"
     elif [[ -n "$src" ]]; then

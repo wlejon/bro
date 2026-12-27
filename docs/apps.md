@@ -616,6 +616,60 @@ app's identity stamped into it, and on Windows its icon and version
 resources written with the system's own resource updater. BUILDING.md has how
 and why.
 
+## Updates
+
+A bundled app (`scripts/bundle-app.sh`) can fetch newer versions of itself,
+bro included, from any web server that serves files. Windows only: elsewhere
+an `update` in bro.json does nothing. The app's bro.json says where from, and
+whose:
+
+```json
+"update": { "url": "https://example.org/notes/", "key": "MFkwEwYHKoZI..." }
+```
+
+`app` in it names the app in the list, when that is not the `id`.
+
+```
+bro --update-key <file>                # makes a key pair there (or reads it); prints the public key
+scripts/bundle-app.sh <app>            # <Name>/, a version with the time as its number
+bro --publish-update <Name>/ --key <file> --to <folder to serve>
+```
+
+The first bundle is given out by hand; every later one is published. Whoever
+has the key file can put a program on every computer that has the app, and
+without it no copy given out can be updated: keep it off the server, and keep
+a second copy of it. Sign the executables, if they are to be, before
+publishing: the list holds each file's hash.
+
+**The folder.** `<Name>.exe` is a small launcher (`bro-launcher`), and each
+version is a whole folder beside it, `versions/<number>/`, that is not changed
+once it is there. `versions/state.txt` says which one to start. The app's
+identity for permissions leaves the version out, so what it was allowed holds
+for the next one too, and a pinned taskbar button starts the launcher. The
+launcher hands its arguments on, and all of them are the app's.
+
+**Fetching.** A few seconds after the first frame, and every six hours, a
+thread of the running app reads `<url>/update.json`: the list of a version's
+files with their sizes and SHA-256, signed (ECDSA P-256). Nothing in it is used
+before the signature is found good. A list that is not newer than the running
+version, or than one that was refused, is no news, so an old list sent again
+changes nothing. The version is put together beside the others: a file the
+running one has the same is linked, the rest is fetched packed and checked
+against the list. A download cut off is taken up again the next time. If two
+copies run, one fetches. The server needs no https for this to be safe, though
+over http others on the way see what is fetched.
+
+**Starting it.** The next launch with no other copy running starts the new
+version, and the launcher stays until that has shown its first frame. If it
+ends with an error before, it is refused for good and the one before is started
+in its place. The version before is kept; older ones are deleted. A
+folder that cannot be written keeps the version it has.
+
+`bro.app.update` ([app-api.js](app-api.js)) tells the app how it goes and
+restarts it into the new version. `--publish-update` writes every file once, by
+its hash, the list last, and deletes what neither this list nor the one before
+names.
+
 ## Ahead-of-time scripts
 
 Beside the executable sits its AOT directory, `<executable>.aot`

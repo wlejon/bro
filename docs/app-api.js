@@ -457,3 +457,51 @@ bro.app.scheduled = function() {};
  * @type {ScheduledLaunch|null}
  */
 bro.app.scheduledLaunch;
+
+/**
+ * @typedef {Object} AppUpdateStatus
+ * @property {'none'|'idle'|'checking'|'downloading'|'current'|'ready'|'failed'} state
+ *   'none': this copy does not update itself (`error` says why, when it was
+ *   meant to). 'idle': has not looked yet. 'current': nothing newer. 'ready': a
+ *   newer version is here and starts the next time. 'failed': `error` says
+ *   why; it looks again later.
+ * @property {number} number This version's number (0 with state 'none').
+ * @property {number} newNumber The newer version's, 0 without one.
+ * @property {string} newVersion Its bro.json's `version`, while known.
+ * @property {number} done Bytes fetched of `total`.
+ * @property {number} total
+ * @property {string} error
+ */
+
+/**
+ * The app updating itself (docs/apps.md, "Updates"). bro does all of it for an
+ * app bundled with an `update` in its bro.json; these calls are for one that
+ * wants to show it. No capability is needed.
+ * @namespace
+ */
+bro.app.update = {};
+
+/** @returns {AppUpdateStatus} */
+bro.app.update.status = function() {};
+
+/**
+ * Look for a newer version now, and fetch it if there is one. bro does so by
+ * itself a few seconds after the first frame and every six hours. False when
+ * this copy does not update itself.
+ * @returns {boolean}
+ */
+bro.app.update.check = function() {};
+
+/**
+ * End the app as bro.quit() does and start it again through its launcher, with
+ * the same arguments: the version that is ready, if one is. False, and the app
+ * goes on, when it was not started by a launcher.
+ * @returns {boolean}
+ * @example
+ *   bro.app.update.onchange = () => { button.hidden = bro.app.update.status().state !== 'ready'; };
+ *   button.onclick = () => bro.app.update.restart();
+ */
+bro.app.update.restart = function() {};
+
+/** Called when status() has changed. @type {?function(): void} */
+bro.app.update.onchange;

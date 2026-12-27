@@ -24,6 +24,7 @@
 
 #include "engine/app_exe.h"
 #include "engine/app_manifest.h"
+#include "engine/app_update.h"
 #include "engine/config_loader.h"
 #include "engine/install_record.h"
 #include "engine/launcher.h"
@@ -358,6 +359,10 @@ std::string installExe(const std::string& appDir, const AppDescriptor& m, bool s
 int runAppCommand(const std::vector<std::string>& args, const std::string& defaultExecPath) {
     if (args.empty()) return -1;
     const std::string& cmd = args[0];
+    if (cmd == "--update-key" || cmd == "--publish-update") {
+        attachConsole();
+        return runUpdateCommand(args);
+    }
     if (cmd == "--init" || cmd == "--list-templates" || cmd == "--version" || cmd == "-v") {
         attachConsole();
         return runInitCommand(args);

@@ -1,4 +1,5 @@
 #include "engine/app_runtime.h"
+#include "engine/app_update.h"
 
 #include "layout/svg_image.h"
 #include "platform/desktop_notifications.h"
@@ -251,6 +252,7 @@ void noteFramePresented() {
     double expected = -1.0;
     if (!gFirstFrameMs.compare_exchange_strong(expected, ms)) return;
     const std::string& id = info().id;
+    noteUpdateStarted();
     util::stopPumpWatch();
     util::bootMark("first frame");
     const util::PumpGap gap = util::longestPumpGap();

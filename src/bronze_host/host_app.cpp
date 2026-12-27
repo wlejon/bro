@@ -15,6 +15,7 @@
 //   bro.app.schedule(id, when, {args,wake}) the OS starts the app then (engine/app_schedule.h)
 //   bro.app.unschedule(id) / scheduled() / scheduledLaunch
 //   bro.app.releaseInstance / claimInstance / revealPath   host_app_instance.cpp
+//   bro.app.update                          host_app_update.cpp
 //   instance events                         oninstance, addEventListener / removeEventListener
 //
 // Everything here is the same for a page compiled at boot and one run from
@@ -869,6 +870,7 @@ Value makeBroAppValue() {
         return ev::undefined();
     });
     installAppInstanceDefs(o);
+    installAppUpdate(o);
     // A headless test's stand-in for a second launch: delivered as a real one is.
     // Never exposed in windowed production runs or child compartments.
     if (!inChildCompartment()) {
