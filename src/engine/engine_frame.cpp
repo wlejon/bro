@@ -102,7 +102,10 @@ void Engine::run() {
                         std::chrono::microseconds(static_cast<int64_t>(sleepMs * 1000.0)));
                 }
             } else {
-                double waitMs = 60000.0;
+                // The frame pumps' work lands on threads that wake nobody (a
+                // model loading, speech being made), as in an idle window
+                // (idleWait), so it is looked for as often as there.
+                double waitMs = Impl::kIdlePollMs;
                 if (!impl_->clock_.paused()) {
                     const double scale = impl_->clock_.effectiveScale();
                     if (scale > 0.0) {

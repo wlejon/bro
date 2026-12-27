@@ -16,7 +16,7 @@ Some keys are each app's own whatever the scope. These are the window's size, fu
 
 | Function | Description |
 |----------|-------------|
-| `bro.settings.get(key)` | Get a single setting value (typed: boolean, number, or string) |
+| `bro.settings.get(key)` | Get a single setting value, typed: a boolean, number, string, list or object. A string that reads as one of the others comes back as that: `"1.5"` as a number, JSON text (`"[1,2]"`, `"{}"`) as the list or object, so store the object itself. `undefined` when unset or an empty string |
 | `bro.settings.getAll()` | Get all settings as `{graphics: {...}, audio: {...}, input: {...}, appearance: {...}}` |
 | `bro.settings.getAll(category)` | Get all settings in a category (`"graphics"`, `"audio"`, `"input"`, or `"appearance"`) |
 | `bro.settings.getDefaults()` | `{graphics: {...}}`: the graphics settings without the user's overrides (the engine and `bro.json` layers) |
