@@ -39,7 +39,7 @@
 #define SP_LOCAL                8                       // a local map's finest mip, pages a side
 #define SP_LOCAL_MIPS           4                       // 8, 4, 2, 1 pages a side
 #define SP_LOCAL_ENTRIES        85                      // 64 + 16 + 4 + 1
-#define SP_MAX_MAPS             32                      // the lighting block's maps: the sun's levels, local faces
+#define SP_MAX_MAPS             64                      // the lighting block's maps: the sun's levels, local faces
 #define SP_MARK_MAPS            (SP_MAX_MAPS + SP_MAX_LEVELS)   // the marking pass's: those, the next clipmap's levels
 #define SP_MAX_VIEWS            32                      // a frame's drawn rects of pages
 #define SP_MOVING_MAPS          5                       // the sun's moving maps: the swaying one, the fitted one, then three cascades

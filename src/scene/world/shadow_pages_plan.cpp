@@ -185,6 +185,7 @@ void ShadowPages::cropView(const Map& m, int mip, double tx0, double ty0, double
 
 void ShadowPages::plan(ShadowPlan& out) {
     stats_ = {};
+    stats_.leftOut = leftOut_;
     drawnNow_.clear();
     out.origin = eye_;
     out.serial = serial_;
@@ -369,12 +370,27 @@ void ShadowPages::plan(ShadowPlan& out) {
     // Packed into the scratch target in shelves, a class at a time, tallest
     // first: the required pages, then the grants; a rect that does not fit
     // waits (its pages stay wanted).
+    // Those that waited longest come first: with more to draw than a frame
+    // has views, each gets its turn, and none keeps what has long moved on.
+    const auto entryAt = [&](int map, int mip, int x, int y) {
+        const Map& m = maps_[static_cast<size_t>(map)];
+        if (m.kind != SP_KIND_CLIPMAP) return m.first + SP_LOCAL_MIP_FIRST(mip) + y * (SP_LOCAL >> mip) + x;
+        const Sun& sun = sunOf(m.next);
+        return m.first + static_cast<int>(wrap(sun.oy[m.level] + y) * SP_WINDOW + wrap(sun.ox[m.level] + x));
+    };
     std::vector<Rect> rects[2];
     for (const Group& g : groups)
         for (size_t k = 0; k + 3 < g.rects.size(); k += 4)
-            rects[g.cls].push_back({g.map, g.mip, g.rects[k], g.rects[k + 1], g.rects[k + 2], g.rects[k + 3], g.part});
-    const auto tallFirst = [](const Rect& a, const Rect& b) { return a.h > b.h; };
-    for (auto& rs : rects) std::stable_sort(rs.begin(), rs.end(), tallFirst);
+            {
+            Rect r{g.map, g.mip, g.rects[k], g.rects[k + 1], g.rects[k + 2], g.rects[k + 3], g.part};
+            for (int y = r.y; y < r.y + r.h; ++y)
+                for (int x = r.x; x < r.x + r.w; ++x)
+                    if (g.grid[static_cast<size_t>(y) * g.n + x])
+                        r.waited = std::max(r.waited, entries_[static_cast<size_t>(entryAt(r.map, r.mip, x, y))].waited);
+            rects[g.cls].push_back(r);
+        }
+    const auto first = [](const Rect& a, const Rect& b) { return a.waited != b.waited ? a.waited > b.waited : a.h > b.h; };
+    for (auto& rs : rects) std::stable_sort(rs.begin(), rs.end(), first);
     std::vector<uint8_t> inView(entries_.size(), 0);
     int shelfX = 0, shelfY = 0, shelfH = 0;
     const int scratch = config_.scratchSize;
@@ -413,16 +429,10 @@ void ShadowPages::plan(ShadowPlan& out) {
         shelfX += tw;
         shelfH = std::max(shelfH, th);
         // Its pages: the group's cells inside it.
-        const int n = m.kind == SP_KIND_CLIPMAP ? SP_WINDOW : SP_LOCAL >> r.mip;
         int pages = 0;
         for (int y = r.y; y < r.y + r.h; ++y)
             for (int x = r.x; x < r.x + r.w; ++x) {
-                int i;
-                if (m.kind == SP_KIND_CLIPMAP)
-                    i = m.first + static_cast<int>(wrap(sunOf(m.next).oy[m.level] + y) * SP_WINDOW +
-                                                   wrap(sunOf(m.next).ox[m.level] + x));
-                else
-                    i = m.first + SP_LOCAL_MIP_FIRST(r.mip) + y * n + x;
+                const int i = entryAt(r.map, r.mip, x, y);
                 Entry& e = entries_[static_cast<size_t>(i)];
                 if (chosen[static_cast<size_t>(i)] != 1 + static_cast<int>(r.part) || inView[static_cast<size_t>(i)]) continue;
                 inView[static_cast<size_t>(i)] = 1;
@@ -448,7 +458,11 @@ void ShadowPages::plan(ShadowPlan& out) {
     // nothing in it, and the one it was to have its still depth in.
     for (const int i : drawPages) {
         Entry& e = entries_[static_cast<size_t>(i)];
-        if (inView[static_cast<size_t>(i)]) continue;
+        if (inView[static_cast<size_t>(i)]) {
+            e.waited = 0;
+            continue;
+        }
+        if (e.waited < UINT16_MAX) ++e.waited;
         e.fresh = false;
         if (chosen[static_cast<size_t>(i)] == 1 + static_cast<int>(ShadowPart::Still)) {
             freePage(e.still);

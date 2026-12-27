@@ -153,6 +153,7 @@ void ShadowPages::beginFrame(const bromath::Vec3& eye, const std::array<double, 
     dynamic_.clear();
     settling_.clear();
     lightsSet_ = false;
+    leftOut_ = 0;
     invalid_.clear();
     sun_.on = false;
     for (LocalSlot& s : locals_) s.seen = false;
@@ -440,7 +441,10 @@ bool ShadowPages::addLocal(const ShadowLocal& local) {
         }
         if (slots[f] >= 0) ++found;
     }
-    if (found < local.faces || static_cast<int>(maps_.size()) + local.faces > SP_MAX_MAPS) return false;
+    if (found < local.faces || static_cast<int>(maps_.size()) + local.faces > SP_MAX_MAPS) {
+        ++leftOut_;
+        return false;
+    }
     for (int f = 0; f < local.faces; ++f) {
         LocalSlot& slot = locals_[slots[f]];
         const int first = localFirst(slots[f]);
@@ -591,30 +595,34 @@ void ShadowPages::forPageRects(const bromath::AABB3& box, int minLevel, int maxL
             if (m.level >= minLevel && m.level <= maxLevel && levelRect(m, m.next ? nextRect : rect, r))
                 f(static_cast<int>(mi), 0, r);
         } else {
-            // The box's corners in the face's (u, v); a corner behind the
-            // light covers the face.
+            // The box in the face's (u, v): of one that reaches behind the
+            // light, the part before it (its corners there, and where its
+            // edges pass a plane just before the light).
+            constexpr double kBefore = 1e-4;
             double u0 = 1e300, u1 = -1e300, v0 = 1e300, v1 = -1e300;
-            bool whole = false;
-            int left = 0, right = 0, below = 0, above = 0;
-            for (auto& p : cs) {
-                double c[4];
-                clipOf(m.viewProj, p, c);
-                if (c[3] <= 1e-6) {
-                    whole = true;
-                    break;
-                }
-                const double u = 0.5 * c[0] / c[3] + 0.5, v = 0.5 - 0.5 * c[1] / c[3];
+            const auto take = [&](const double c[4]) {
+                const double u = std::clamp(0.5 * c[0] / c[3] + 0.5, -1.0, 2.0);
+                const double v = std::clamp(0.5 - 0.5 * c[1] / c[3], -1.0, 2.0);
                 u0 = std::min(u0, u);
                 u1 = std::max(u1, u);
                 v0 = std::min(v0, v);
                 v1 = std::max(v1, v);
-                left += u < 0.0;
-                right += u > 1.0;
-                below += v < 0.0;
-                above += v > 1.0;
+            };
+            double clip[8][4];
+            for (int k = 0; k < 8; ++k) {
+                clipOf(m.viewProj, cs[k], clip[k]);
+                if (clip[k][3] >= kBefore) take(clip[k]);
             }
-            if (!whole && (left == 8 || right == 8 || below == 8 || above == 8)) continue;
-            if (whole) u0 = v0 = 0.0, u1 = v1 = 1.0;
+            for (int k = 0; k < 8; ++k)
+                for (int bit = 1; bit < 8; bit <<= 1) {
+                    const double *a = clip[k], *b = clip[k | bit];
+                    if ((k & bit) || (a[3] >= kBefore) == (b[3] >= kBefore)) continue;
+                    const double t = (kBefore - a[3]) / (b[3] - a[3]);
+                    const double c[4] = {a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 0.0, kBefore};
+                    take(c);
+                }
+            constexpr double kEdge = static_cast<double>(SP_BORDER) / SP_PAGE;   // the coarsest mip's border
+            if (u0 > 1.0 + kEdge || u1 < -kEdge || v0 > 1.0 + kEdge || v1 < -kEdge) continue;
             for (int mip = 0; mip < SP_LOCAL_MIPS; ++mip) {
                 const int n = SP_LOCAL >> mip;
                 const double border = static_cast<double>(SP_BORDER) / (n * SP_PAGE);

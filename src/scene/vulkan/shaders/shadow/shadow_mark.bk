@@ -23,7 +23,7 @@ const SP_WINDOW: i32 = 64;
 const SP_LOCAL: i32 = 8;
 const SP_LOCAL_MIPS: i32 = 4;
 const SP_GUARD_LEVELS: i32 = 5;
-const SP_MARK_MAPS: i32 = 48;
+const SP_MARK_MAPS: i32 = 80;
 
 struct ShadowMapGpu {
     matrix: mat4f,
@@ -40,7 +40,7 @@ struct ShadowMarkUBO {
     sway_map: vec4<f32>,
     lights: array<vec4<f32>, 32>,
     light_pos: array<vec4<f32>, 32>,
-    maps: array<ShadowMapGpu, 48>,
+    maps: array<ShadowMapGpu, 80>,
 }
 
 @binding(0, 0) var u: uniform<ShadowMarkUBO>;

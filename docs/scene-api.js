@@ -133,6 +133,8 @@ along the motion.
  *   about 0.1 degree), its needed pages not drawn yet (coarser ones than asked for while the sun
  *   turns fast); it is shown when this reaches 0
  * @property {number} [shadowViews]          the views (page rects) the shadow pass drew into the cache
+ * @property {number} [shadowLightsLeftOut] lights with `castsShadow` that cast none this frame: the maps hold
+ *   the sun and 48 more, a spot light one and a point light six (eight point lights)
  * @property {number} [shadowFootprintBias] levels coarser than a texel a pixel the sun's shadow is taken
  *   because the view needs more pages than the pool holds (0 normally; it steps back once the view needs few)
  * @property {Array<string>} [shadowMoving]  the names of the casters drawn this frame as moving: into

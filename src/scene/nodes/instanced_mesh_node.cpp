@@ -191,8 +191,19 @@ void InstancedMeshNode::setInstancesFromPosQuatScale(const float* data, size_t c
 
 void InstancedMeshNode::updateInstance(size_t i, const float* data16) {
     if (i >= instanceCount_) return;
-    std::memcpy(instanceData_.data() + i * 16, data16, sizeof(float) * 16);
-    instancesChanged();
+    float* row = instanceData_.data() + i * 16;
+    const bool placed = std::memcmp(row, data16, sizeof(float) * 12) != 0;
+    std::memcpy(row, data16, sizeof(float) * 16);
+    // Its colour alone: what it casts is as it was, unless the colour's alpha
+    // cuts it or a hook places it by that.
+    if (placed || customShader_ && customShader_->hasVertexPos || !lods_.empty() || alphaCutoff_ > 0.0f) {
+        instancesChanged();
+        return;
+    }
+    ++instanceGeneration_;
+    batchDirty_ = true;
+    addEditBox(bromath::aempty3());
+    bumpEditGeneration();
 }
 
 void InstancedMeshNode::setScatterSegments(const float* segData, size_t segCount,

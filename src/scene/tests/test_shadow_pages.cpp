@@ -729,6 +729,82 @@ void testLocalMaps() {
     check(!p.entry(fine).drawn && p.entry(fine).physical < 0, "a light gone gives its pages back");
 }
 
+/// Point lights with something moving by them: a box touches the pages it is
+/// before, not every face it reaches behind; more to draw than a frame has
+/// views is drawn in turn; and as many lights cast as there are maps for.
+void testPointLightsInTurn() {
+    static const Vec3 kForward[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    static const Vec3 kUp[6] = {{0, -1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}, {0, -1, 0}};
+    const auto lamp = [&](uint32_t id, Vec3 at) {
+        ShadowLocal l;
+        l.lightId = id;
+        l.lightIndex = static_cast<int>(id);
+        l.faces = 6;
+        l.zNear = 0.05f;
+        l.zFar = 12.0f;
+        l.texelPerMetre = 0.002f;
+        const bromath::Mat4 proj = bromath::mperspective(1.5708f, 1.0f, 0.05f, 12.0f);
+        for (int f = 0; f < 6; ++f)
+            l.viewProj[f] = l.relViewProj[f] = l.rotProj[f] =
+                bromath::mmul(proj, bromath::mlookAt(at, at + kForward[f], kUp[f]));
+        return l;
+    };
+    constexpr int kRoom = (SP_MAX_MAPS - SP_MAX_LEVELS) / 6;
+    ShadowPages p;
+    ShadowPlan plan;
+    std::vector<int> need;
+    // Every page of every face needed; `movers` move.
+    const auto run = [&](int lights, const std::vector<bromath::AABB3>& movers) {
+        p.beginFrame({0.0f, 0.0f, 0.0f});
+        for (int l = 0; l < lights; ++l)
+            check(p.addLocal(lamp(static_cast<uint32_t>(l + 1), {4.0f * static_cast<float>(l), 2.0f, 0.0f})) == (l < kRoom),
+                  "a point light casts while there are maps for its faces");
+        for (const bromath::AABB3& b : movers) p.addDynamic(b);
+        p.endLights();
+        if (!need.empty()) p.request(p.serial(), bitsOf(p, need));
+        p.plan(plan);
+        std::vector<uint64_t> keys;
+        for (const ShadowPageWant& w : p.wants()) keys.push_back(w.key);
+        p.grant(keys);
+    };
+    run(kRoom + 1, {});
+    check(kRoom == 8 && p.stats().leftOut == 1, "eight point lights cast, and one left out is counted");
+    run(1, {});
+    for (int m = 0; m < plan.mapCount; ++m)
+        for (int i = 0; i < SP_LOCAL_ENTRIES; ++i) need.push_back(plan.maps[m].firstEntry + i);
+    for (int f = 0; f < 40; ++f) run(1, {});
+    bool all = true;
+    for (const int e : need) all = all && p.entry(e).drawn;
+    check(all && p.stats().drawn == 0, "a point light's pages are drawn, and hold");
+    // Below and to the side of it, reaching behind five of its faces.
+    const bromath::AABB3 mover{{0.3f, 0.0f, -0.2f}, {0.7f, 1.6f, 0.2f}};
+    run(1, {mover});
+    const uint32_t touched = p.stats().drawn + p.stats().wanted;
+    check(touched > 0 && touched < need.size() / 3, "a box beside a light touches some pages of it, not whole faces it is behind");
+    // More at once than views: round every light something that moves.
+    need.clear();
+    std::vector<bromath::AABB3> crowd;
+    run(4, {});
+    for (int m = 0; m < plan.mapCount; ++m)
+        for (int i = 0; i < SP_LOCAL_ENTRIES; ++i) need.push_back(plan.maps[m].firstEntry + i);
+    for (int f = 0; f < 80; ++f) run(4, {});
+    for (int l = 0; l < 4; ++l) crowd.push_back({{4.0f * l - 1.0f, 1.0f, -1.0f}, {4.0f * l + 1.0f, 3.0f, 1.0f}});
+    std::vector<int> last(need.size(), 0);
+    int longest = 0;
+    for (int f = 1; f <= 120; ++f) {
+        run(4, crowd);
+        for (int v = 0; v < plan.viewCount; ++v)
+            for (int y = plan.views[v].y; y < plan.views[v].y + plan.views[v].h; ++y)
+                for (int x = plan.views[v].x; x < plan.views[v].x + plan.views[v].w; ++x)
+                    last[static_cast<size_t>(plan.views[v].map * SP_LOCAL_ENTRIES + SP_LOCAL_MIP_FIRST(plan.views[v].mip) +
+                                             y * (SP_LOCAL >> plan.views[v].mip) + x)] = f;
+        if (f > 30)
+            for (const int l : last) longest = std::max(longest, f - l);
+    }
+    check(plan.viewCount == SP_MAX_VIEWS && longest <= 24,
+          "with more to draw than a frame's views, every page gets its turn: the longest wait was " + std::to_string(longest));
+}
+
 void testStaleNow() {
     // By default a stale needed page is redrawn the frame it goes stale; a
     // stale page no one needs is not sampled.
@@ -960,6 +1036,7 @@ int main() {
     testMovingMaps();
     testCoverRects();
     testLocalMaps();
+    testPointLightsInTurn();
     testCasters();
     std::printf("bro_shadow_pages_test: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

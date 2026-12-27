@@ -68,6 +68,7 @@ struct CullStats {
     // others, and the views (rects of pages) drawn.
     int shadowPagesNeeded = 0, shadowPagesResident = 0, shadowPagesDrawn = 0;
     int shadowPagesWanted = 0, shadowPagesEvicted = 0, shadowViews = 0, shadowPagesBuilding = 0;
+    int shadowLightsLeftOut = 0;     // lights that were to cast and found no maps left
     int shadowFootprintBias = 0;     // levels the sun's footprint is taken coarser while the pool is short
     // The casters this frame drew as moving (node ids), into the sun's
     // moving cascades, out of its cached depth.

@@ -91,6 +91,7 @@ bool hashNodes(const SceneNode& n, bool calm, Hash& hash) {
     if (!n.renderVisible()) return true;
     if (movesByItself(n, calm)) return false;
     hash.word(n.changeGeneration());
+    hash.word(n.editGeneration());
     for (const SceneNode* c : n.children())
         if (!hashNodes(*c, calm, hash)) return false;
     return true;

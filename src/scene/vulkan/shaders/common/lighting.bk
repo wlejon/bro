@@ -10,7 +10,7 @@ import lighting_helpers;
 from scene import camera;
 
 pub const MAX_LIGHTS: i32 = 32;
-const MAX_SHADOW_MAPS: i32 = 32;   // shadow_pages_layout.h SP_MAX_MAPS
+const MAX_SHADOW_MAPS: i32 = 64;   // shadow_pages_layout.h SP_MAX_MAPS
 
 pub struct Light {
     position: vec4<f32>,      // xyz camera-relative position, w type (0 directional)
@@ -37,7 +37,7 @@ pub struct Lighting {
     shadow_soft: vec4<f32>,    // x the sun's angular diameter (radians; 0: a point, no penumbra search), z the sway level while something sways (-1: nothing does)
     shadow_moving: array<vec4<f32>, 5>,   // the sun's moving maps: level (-1 none), first texel in its window, side
     lights: array<Light, 32>,
-    shadow_maps: array<ShadowMap, 32>,
+    shadow_maps: array<ShadowMap, 64>,   // MAX_SHADOW_MAPS
     probe_world_to_local: mat4f,
     probe_local_to_world: mat4f,
     probe_pos: vec4<f32>,

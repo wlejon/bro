@@ -295,6 +295,7 @@ void SceneRenderer::prepareShadows(const std::vector<LightNode*>& lights) {
     cullStats_.shadowPagesEvicted = static_cast<int>(s.evicted);
     cullStats_.shadowPagesBuilding = static_cast<int>(s.building);
     cullStats_.shadowViews = static_cast<int>(s.views);
+    cullStats_.shadowLightsLeftOut = static_cast<int>(s.leftOut);
     cullStats_.shadowFootprintBias = static_cast<int>(std::lround(std::log2(pages.footprintScale())));
     cullStats_.shadowRedrawn = shadowCasterStates_.redrawn();
     cullStats_.shadowMoving.clear();

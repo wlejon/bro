@@ -180,6 +180,7 @@ struct ShadowPagesStats {
     uint32_t evicted = 0;       // pages taken from another this frame
     uint32_t views = 0;         // views of pages
     uint32_t building = 0;      // the next clipmap's needed pages not drawn yet
+    uint32_t leftOut = 0;       // lights that were to cast and found no maps left
 };
 
 class ShadowPages {
@@ -297,6 +298,7 @@ private:
         bool drawn = false;
         bool dirty = false;
         bool fresh = false;      // first drawn this frame
+        uint16_t waited = 0;     // frames running it was to be drawn and found no view
     };
     struct Map {
         int kind = SP_KIND_CLIPMAP;
@@ -349,6 +351,7 @@ private:
     struct Rect {
         int map, mip, x, y, w, h;
         ShadowPart part = ShadowPart::All;
+        uint16_t waited = 0;     // its pages' longest wait
     };
 
     int localFirst(int slot) const { return config_.levels * SP_LEVEL_ENTRIES + slot * SP_LOCAL_ENTRIES; }
@@ -432,6 +435,7 @@ private:
     uint64_t begun_ = 0;              // the serial it was begun in
     uint64_t shown_ = 0;              // the clipmaps shown so far
     LocalSlot locals_[kLocalSlots];
+    uint32_t leftOut_ = 0;      // this frame's lights addLocal had no maps for
     std::vector<Map> maps_;           // this frame's: the sun's levels, then local faces
     std::vector<ShadowWorldBox> dynamic_;   // this frame's moving bounds (addDynamic)
     std::vector<ShadowWorldBox> dynamicWas_;   // and last frame's: the pages it left
