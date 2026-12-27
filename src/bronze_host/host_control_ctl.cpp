@@ -73,11 +73,16 @@ bool isFullEndpointPath(const std::string& ep) {
     return ep.find('/') != std::string::npos || ep.find('\\') != std::string::npos;
 }
 
-std::string resolveCtlAddress(engine::Engine& engine, const std::string& endpoint) {
+// The address of `endpoint`, or empty for this process. An endpoint that is
+// named and has no address (a bad name, or a socket path longer than the
+// system allows) is not this process: `why` then says what is wrong with it.
+std::string resolveCtlAddress(engine::Engine& engine, const std::string& endpoint, std::string* why = nullptr) {
     if (endpoint == "self") return {};
     if (!endpoint.empty() && isFullEndpointPath(endpoint)) return endpoint;
     const std::string name = endpoint.empty() ? std::string("display") : endpoint;
-    const std::string addr = brolink::local_address(ctlproto::kApp, name);
+    std::string err;
+    const std::string addr = brolink::local_address(ctlproto::kApp, name, &err);
+    if (!endpoint.empty() && addr.empty() && why) *why = err.empty() ? "no address for '" + name + "'" : err;
     if (endpoint.empty()) {
         if (engine.displayMode() == engine::DisplayMode::Headless) return {};
         if (!engine::controlDisplayServes()) return {};
@@ -449,9 +454,11 @@ void installCtlNamespace(engine::Engine& engine) {
             });
             nat.def("connect", 1, [&engine](Value, std::span<const Value> a) -> Value {
                 if (a.empty() || !ev::isString(a[0])) return ev::throwTypeError("bro.ctl.connect(endpointOrPath)");
-                const std::string addr = resolveCtlAddress(engine, ev::toUtf8(a[0]));
+                const std::string ep = ev::toUtf8(a[0]);
+                std::string why;
+                const std::string addr = resolveCtlAddress(engine, ep, &why);
+                if (!addr.empty() || !why.empty()) requireCtlAccess(addr.empty() ? ep : addr);
                 if (addr.empty()) return ev::null();
-                requireCtlAccess(addr);
                 std::string err;
                 auto stream = brolink::connect_local(addr, &err);
                 if (!stream) return ev::null();
@@ -466,7 +473,12 @@ void installCtlNamespace(engine::Engine& engine) {
                     return ev::throwTypeError("bro.ctl.call(argv, opts)");
                 auto argv = toArgv(a[0]);
                 const std::string ep = ev::isString(a[1]) ? ev::toUtf8(a[1]) : std::string();
-                const std::string addr = resolveCtlAddress(engine, ep);
+                std::string why;
+                const std::string addr = resolveCtlAddress(engine, ep, &why);
+                if (!why.empty()) {
+                    requireCtlAccess(ep);
+                    return ev::throwError("bro.ctl: cannot reach '" + ep + "': " + why);
+                }
                 if (!addr.empty()) {
                     requireCtlAccess(addr);
                 } else {

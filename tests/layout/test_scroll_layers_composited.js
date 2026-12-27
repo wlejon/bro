@@ -98,6 +98,26 @@ sc.scrollLeft = 30;
 settle('scrolled left by 30');
 checkPresented('scrolled left by 30');
 
+// One that rests at its bottom and scrolls up from there, its offset negative.
+{
+    const log = document.createElement('div');
+    log.style.cssText = 'position: absolute; left: 320px; top: 100px; width: 120px; height: 100px; overflow: auto; ' +
+                        'display: flex; flex-direction: column-reverse; font-size: 12px';
+    for (let i = 0; i < 40; ++i) {
+        const row = document.createElement('div');
+        row.style.cssText = `flex: none; height: 20px; background: ${colours[i % 5]}`;
+        row.textContent = 'line ' + i;
+        log.appendChild(row);
+    }
+    document.body.appendChild(log);
+    settle('a log');
+    checkPresented('a log at rest');
+    for (const y of [-40, -101]) scrollTo(log, y, `a log scrolled to ${y}`, false);
+    scrollTo(log, -700, 'a log scrolled to its start', true);
+    log.remove();
+    settle('the log gone');
+}
+
 // The wheel, as a window gets it: a notch up from 237, which the window
 // recorded at scroll 0 (its view and 256 px round it) holds whatever a
 // notch is on this platform (3 lines: 48 px on Windows).

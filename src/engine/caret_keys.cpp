@@ -95,7 +95,7 @@ void Engine::Impl::showCaret() {
     edit::CaretBox box;
     constexpr float kRoom = 4.0f;
     for (dom::Element* el = host; el; el = el->parentElement()) {
-        if (!dom::elementClipsOverflow(el) || dom::maxScrollTopOf(el) <= 0.0f || el == document_->documentElement() || el == document_->body())
+        if (!dom::elementClipsOverflow(el) || !dom::scrollRangeOf(el, false).any() || el == document_->documentElement() || el == document_->body())
             continue;
         if (!edit::caretBox(document_.get(), *textMetrics_, host, {sel->focusNode(), sel->focusOffset()}, box)) return;
         const auto view = dom::absoluteBorderBox(el);

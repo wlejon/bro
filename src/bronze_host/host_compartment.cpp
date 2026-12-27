@@ -411,6 +411,22 @@ void revokeCompartmentAccess(Compartment* c, const std::string& why) {
     for (Compartment* child : children) revokeCompartmentAccess(child, why);
 }
 
+// The host's tables keyed by compartment.
+static void dropHostTables(uint64_t id) {
+    dropRealmHooks(id);
+    dropBrokitPumpsForCompartment(id);
+    clearDynamicFunctionsForCompartment(id);
+    clearWindowName(id);
+    clearParsedDocumentsForCompartment(id);
+    clearWindowProxies(id);
+    clearCustomElementsForCompartment(id);
+    dropScheduledTasks(id);
+    dropObserverState(id);
+    if (auto* eng = hostEngine(); eng && eng->onDropCompartment()) eng->onDropCompartment()(id);
+    dropModuleGroups(id);
+    for (PerCompartment* slot : perCompartmentSlots()) slot->drop(id);
+}
+
 void destroyCompartment(Compartment* c, const std::string& why) {
     if (!c || c->kind == CompartmentKind::App || c->tornDown) return;
     auto& st = compState();
@@ -433,26 +449,12 @@ void destroyCompartment(Compartment* c, const std::string& why) {
         c->teardownHooks.clear();
         // Its ports, locks, shared workers and place as a service worker's client.
         endRealmSharing();
-        dropRealmHooks(c->id);
         if (!c->aotDir.empty()) {
             bronze::embed::writeInlineCacheHarvests();
             settleAotHarvestsForDir(c->aotDir);
         }
     }
-    // The host's tables keyed by compartment.
-    dropBrokitPumpsForCompartment(c->id);
-    clearDynamicFunctionsForCompartment(c->id);
-    clearWindowName(c->id);
-    clearParsedDocumentsForCompartment(c->id);
-    clearWindowProxies(c->id);
-    clearCustomElementsForCompartment(c->id);
-    dropScheduledTasks(c->id);
-    dropObserverState(c->id);
-    if (auto* eng = hostEngine(); eng && eng->onDropCompartment()) {
-        eng->onDropCompartment()(c->id);
-    }
-    dropModuleGroups(c->id);
-    for (PerCompartment* slot : perCompartmentSlots()) slot->drop(c->id);
+    dropHostTables(c->id);
     for (auto d = st.byDocument.begin(); d != st.byDocument.end();)
         d = d->second == c ? st.byDocument.erase(d) : std::next(d);
     if (c->document) st.deadDocuments.insert(c->document);
@@ -491,6 +493,20 @@ void destroyChildCompartments(const std::string& why) {
     for (auto& c : compState().live) all.push_back(c.get());
     for (Compartment* c : all) destroyCompartment(c, why);
     reapDeadCompartments();
+}
+
+void endAppCompartment() {
+    auto& st = compState();
+    destroyChildCompartments("the app ended");
+    Compartment& app = st.app;
+    if (!app.realm) return;
+    for (auto h = app.teardownHooks.rbegin(); h != app.teardownHooks.rend(); ++h)
+        if (*h) (*h)();
+    app.teardownHooks.clear();
+    endRealmSharing();
+    dropHostTables(app.id);
+    forgetRealmKeys(app.realm);
+    clearReloadedModulesForRealm(app.realm);
 }
 
 void reapDeadCompartments() {

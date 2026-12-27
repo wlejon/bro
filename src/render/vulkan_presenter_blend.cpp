@@ -12,8 +12,26 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 
 namespace bro::render {
+
+namespace {
+
+// present.bk's PresentPush: the draw's transfer, the part of the layer drawn
+// and the rounded corners it is cut to. As large as push constants may be
+// everywhere.
+struct OverlayPush {
+    int32_t transfer;
+    float alpha;
+    int32_t roundCount;
+    int32_t pad;
+    float uvRect[4];
+    RoundedClip rounds[LayerQuad::kRounds];
+};
+static_assert(sizeof(OverlayPush) == 128);
+
+} // namespace
 
 bool VulkanPresenter::initBlendResources() {
     VkDevice device = context_.device();
@@ -53,8 +71,7 @@ bool VulkanPresenter::initBlendResources() {
         return false;
     }
 
-    // present.bk's PresentPush: the draw's transfer, and the part of the layer drawn.
-    const VkPushConstantRange push{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 8 * sizeof(int32_t)};
+    const VkPushConstantRange push{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(OverlayPush)};
     VkPipelineLayoutCreateInfo pipeLayoutInfo{};
     pipeLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     pipeLayoutInfo.setLayoutCount = 1;
@@ -300,6 +317,8 @@ bool VulkanPresenter::describeInPlace(const PresentImage& image, const Target& t
     placeImage(image, target.width, target.height, out.dst, out.scissor);
     out.transfer = transferOnto(image.pq, target);
     out.alpha = image.alpha;
+    std::copy(std::begin(image.rounds), std::end(image.rounds), out.rounds);
+    out.roundCount = image.roundCount;
     return true;
 }
 
@@ -315,6 +334,8 @@ bool VulkanPresenter::copyImageTexture(VkCommandBuffer cmd, const PresentImage& 
     placeImage(image, target.width, target.height, out.dst, out.scissor);
     out.transfer = transferOnto(image.pq, target);
     out.alpha = image.alpha;
+    std::copy(std::begin(image.rounds), std::end(image.rounds), out.rounds);
+    out.roundCount = image.roundCount;
 
     const bool toSrc = image.layout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     if (toSrc)
@@ -380,12 +401,8 @@ void VulkanPresenter::recordBlendDraws(VkCommandBuffer cmd, const Target& target
         }
         vkCmdSetViewport(cmd, 0, 1, &vp);
         vkCmdSetScissor(cmd, 0, 1, &d.scissor);
-        struct {
-            int32_t transfer;
-            float alpha;
-            int32_t pad[2];
-            float uvRect[4];
-        } push{d.transfer, d.alpha, {0, 0}, {uv[0], uv[1], uv[2], uv[3]}};
+        OverlayPush push{d.transfer, d.alpha, d.roundCount, 0, {uv[0], uv[1], uv[2], uv[3]}, {}};
+        std::copy(std::begin(d.rounds), std::end(d.rounds), push.rounds);
         vkCmdPushConstants(cmd, blendPipelineLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
         vkCmdDraw(cmd, 3, 1, 0, 0);
     }

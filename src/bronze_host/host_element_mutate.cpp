@@ -178,9 +178,8 @@ void decorateElementMutate(ObjectBuilder& b) {
         std::vector<Journey> journeys;
         const Value how = a.empty() ? ev::undefined() : a[0];
         for (auto* anc = st->el->parentElement(); anc; anc = anc->parentElement()) {
-            const float maxTop = dom::elementClipsOverflow(anc) ? dom::maxScrollTopOf(anc) : 0.0f;
-            const float maxLeft = dom::maxScrollLeftOf(anc);   // 0 unless it scrolls on x
-            if (maxTop <= 0.0f && maxLeft <= 0.0f) continue;
+            const dom::ScrollRange ranges[2] = {dom::scrollRangeOf(anc, true), dom::scrollRangeOf(anc, false)};
+            if (!ranges[0].any() && !ranges[1].any()) continue;
 
             // Shown in the scroller's view narrowed by its scroll-padding
             // (a sticky header's height, a fading foot).
@@ -191,18 +190,14 @@ void decorateElementMutate(ObjectBuilder& b) {
                                          std::max(0.0f, box.height - pad.t - pad.b)};
             bool moved = false;
             const float wasX = anc->scrollLeftValue(), wasY = anc->scrollTopValue();
-            if (maxTop > 0.0f) {
+            if (ranges[1].any()) {
                 const float prev = anc->scrollTopValue();
-                const float next = std::clamp(
-                    prev + alignDelta(align, target.y, target.height, view.y, view.height),
-                    0.0f, maxTop);
+                const float next = ranges[1].clamp(prev + alignDelta(align, target.y, target.height, view.y, view.height));
                 if (next != prev) { anc->setScrollTopValue(next); moved = true; }
             }
-            if (maxLeft > 0.0f) {
+            if (ranges[0].any()) {
                 const float prev = anc->scrollLeftValue();
-                const float next = std::clamp(
-                    prev + alignDelta(alignInline, target.x, target.width, view.x, view.width),
-                    0.0f, maxLeft);
+                const float next = ranges[0].clamp(prev + alignDelta(alignInline, target.x, target.width, view.x, view.width));
                 if (next != prev) { anc->setScrollLeftValue(next); moved = true; }
             }
             if (moved && scrollIsSmooth(how, anc)) {

@@ -25,6 +25,28 @@ DrawTraversal::DrawTraversal(render::Renderer* renderer)
     recorder_ = dynamic_cast<render::RecordingRenderer*>(renderer);
 }
 
+static render::RoundedClip roundedClip(float x, float y, float w, float h, const render::Radii& radii) {
+    render::RoundedClip out{x, y, w, h};
+    std::copy_n(radii.x, 4, out.rx);
+    std::copy_n(radii.y, 4, out.ry);
+    return out;
+}
+
+// Whether a corner of `r` takes anything off what is shown at `q`: one of the
+// quad's own corners is outside its curve.
+static bool cutsCorner(const render::RoundedClip& r, const render::LayerQuad& q) {
+    for (int i = 0; i < 4; ++i) {
+        if (r.rx[i] <= 0.0f || r.ry[i] <= 0.0f) continue;
+        const bool right = i == 1 || i == 2, below = i >= 2;
+        // How far into the corner's square the quad reaches, from its centre.
+        const float dx = right ? q.x + q.w - (r.x + r.w - r.rx[i]) : r.x + r.rx[i] - q.x;
+        const float dy = below ? q.y + q.h - (r.y + r.h - r.ry[i]) : r.y + r.ry[i] - q.y;
+        if (dx <= 0.0f || dy <= 0.0f) continue;
+        if ((dx * dx) / (r.rx[i] * r.rx[i]) + (dy * dy) / (r.ry[i] * r.ry[i]) > 1.0f) return true;
+    }
+    return false;
+}
+
 void DrawTraversal::snapClip(float& x, float& y, float& w, float& h) const {
     if (snapScale_ <= 0.0f || transformDepth_ > 0) return;
     const float s = snapScale_;
@@ -37,7 +59,9 @@ void DrawTraversal::snapClip(float& x, float& y, float& w, float& h) const {
     spanSnapped_ = true;
 }
 
-void DrawTraversal::pushClipRect(float x, float y, float w, float h) {
+void DrawTraversal::pushClipRect(float x, float y, float w, float h, const render::Radii& radii) {
+    render::RoundedClip round;
+    if (!radii.isZero()) round = roundedClip(x, y, w, h, radii);
     // Intersect with the current effective clip so the new top stays the
     // running intersection (empty intersections collapse to zero area). A clip
     // from outside a transform is in other coordinates than one inside it.
@@ -51,7 +75,7 @@ void DrawTraversal::pushClipRect(float x, float y, float w, float h) {
         h = std::max(0.0f, nb - ny);
         x = nx; y = ny;
     }
-    clipRectStack_.push_back({x, y, w, h, transformDepth_});
+    clipRectStack_.push_back({x, y, w, h, transformDepth_, round});
 }
 
 bool DrawTraversal::currentClipRect(float& x, float& y, float& w, float& h) const {
@@ -103,7 +127,59 @@ render::LayerQuad DrawTraversal::quadOf(const dom::Element* elem) const {
     q.h = box.height;
     if (!quadClipRect(elem, q.clipX, q.clipY, q.clipW, q.clipH)) q.clipW = q.clipH = -1.0f;
     q.alpha = layerAlpha_;
+    addRounds(elem, q);
     return q;
+}
+
+void DrawTraversal::addRounds(const dom::Element* elem, render::LayerQuad& q) const {
+    const auto add = [&](const render::RoundedClip& r) {
+        if (q.roundCount < render::LayerQuad::kRounds && cutsCorner(r, q) &&
+            (q.roundCount == 0 || !(q.rounds[q.roundCount - 1] == r)))
+            q.rounds[q.roundCount++] = r;
+    };
+    // A box as laid out, and where it is seen: its radii are scaled as it is.
+    const auto placed = [](float x, float y, float w, float h, float laidW, float laidH, render::Radii radii) {
+        const float sx = laidW > 0.0f ? w / laidW : 1.0f, sy = laidH > 0.0f ? h / laidH : 1.0f;
+        for (float& v : radii.x) v *= sx;
+        for (float& v : radii.y) v *= sy;
+        return roundedClip(x, y, w, h, radii);
+    };
+    const auto& box = elem->layoutBox();
+    if (const render::Radii own = contentRadii(elem->computedStyle(), box); !own.isZero())
+        add(placed(q.x, q.y, q.w, q.h, box.contentRect.width, box.contentRect.height, own));
+    if (transformDepth_ == 0) {
+        for (auto it = clipRectStack_.rbegin(); it != clipRectStack_.rend(); ++it)
+            if (it->round.w > 0.0f) add(it->round);
+        return;
+    }
+    // (As quadClipRect finds the clips.)
+    for (const dom::Element* a = elem->layoutParent(); a; a = a->layoutParent()) {
+        if (!dom::elementClipsOverflow(a) && !dom::elementClipsOverflowX(a)) continue;
+        const auto& lb = a->layoutBox();
+        const render::Radii radii = getRadii(a->computedStyle(), lb.fullWidth(), lb.fullHeight());
+        if (radii.isZero()) continue;
+        const dom::AbsoluteRect b = dom::absoluteBorderBox(a);
+        add(placed(b.x + rootOffsetX_, b.y + rootOffsetY_, b.width, b.height, lb.fullWidth(), lb.fullHeight(), radii));
+    }
+}
+
+void DrawTraversal::breakLayer(dom::Element* elem, const htmlayout::layout::Rect& content,
+                               const render::LayerSource& source) {
+    if (!layerBreakCb_) return;
+    LayerBreak lb;
+    lb.element = elem;
+    lb.source = source;
+    lb.localX = content.x, lb.localY = content.y, lb.localW = content.width, lb.localH = content.height;
+    lb.quad = quadOf(elem);
+    const render::Radii radii = contentRadii(elem->computedStyle(), elem->layoutBox());
+    if (radii.isZero()) {
+        layerBreakCb_(lb);
+        return;
+    }
+    renderer_->save();
+    renderer_->setClipRRect(content.x, content.y, content.width, content.height, radii);
+    layerBreakCb_(lb);
+    renderer_->restore();
 }
 
 void DrawTraversal::draw(dom::Element* root, float scrollX, float scrollY,

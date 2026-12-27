@@ -913,6 +913,9 @@ public:
     /// when the point lands on no box at all. Public because JS asks the same
     /// question through document.elementFromPoint().
     dom::Element* hitTest(float x, float y);
+    /// The topmost element painted at such a point that `accept` says yes to,
+    /// whatever its pointer-events; null for none.
+    dom::Element* topmostAt(float x, float y, const std::function<bool(const dom::Element*)>& accept);
 
     /// DRM shell-host routing rules, read from the document's markup and
     /// style (shell_input_rules.cpp): whether the pointer at (x, y) belongs

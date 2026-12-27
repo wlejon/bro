@@ -1,5 +1,6 @@
 #pragma once
 
+#include "render/layer_source.h"
 #include "render/vulkan_context.h"
 #include "render/vulkan_swapchain.h"
 
@@ -49,6 +50,9 @@ struct PresentImage {
     bool pq = false;
     /// Drawn at this opacity (a placed promoted element's).
     float alpha = 1.0f;
+    /// The rounded corners that cut it (target pixels).
+    RoundedClip rounds[LayerQuad::kRounds];
+    int roundCount = 0;
 
     PresentPixels above;
 
@@ -288,6 +292,8 @@ private:
         VkRect2D scissor{};
         int32_t transfer = 0;
         float alpha = 1.0f;
+        RoundedClip rounds[LayerQuad::kRounds];
+        int32_t roundCount = 0;
     };
     // present.bk's transfer for a layer that `pq` or not onto `target`.
     static int32_t transferOnto(bool pq, const Target& target) {

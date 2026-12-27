@@ -236,10 +236,10 @@ bool repairOneContainer(dom::Element* container, const LayoutProveConfig& cfg,
             if (v.kind == "min-width") hasMinW = true;
         }
         if (hasOverflow || hasMinW) {
-            const double availMin = std::max(1.0, cfg.widthMin - cm.padL - cm.padR - cm.borderL - cm.borderR);
+            const double availMin = std::max(1.0, cm.avail().at(cfg.widthMin, cfg.fontScaleMax));
             double sumMargins = 0.0;
             for (const auto& it : cm.items) sumMargins += std::max(0.0, it.mLeft) + std::max(0.0, it.mRight);
-            double curGap = cm.colGap;
+            double curGap = cm.colGap.at(cfg.widthMin, cfg.fontScaleMax);
             double totalGap = (N > 1) ? curGap * (N - 1) : 0.0;
             const double minNeeded = (cfg.minItemWidth > 0.0 ? (cfg.minItemWidth + 1.0) : 20.0) * N;
             if (!cm.flexWrap && availMin - sumMargins - totalGap < minNeeded && N > 1 && curGap > 0.0) {
@@ -304,7 +304,7 @@ bool repairOneContainer(dom::Element* container, const LayoutProveConfig& cfg,
             if (v.kind == "overflow" || v.kind == "min-width") hasGridIssue = true;
         }
         if (hasGridIssue) {
-            const double availMin = std::max(1.0, cfg.widthMin - cm.padL - cm.padR - cm.borderL - cm.borderR);
+            const double availMin = std::max(1.0, cm.avail().at(cfg.widthMin, cfg.fontScaleMax));
             std::vector<double> maxMarginCol(C, 0.0);
             for (int i = 0; i < N; ++i) {
                 maxMarginCol[i % C] = std::max(maxMarginCol[i % C],
@@ -316,8 +316,9 @@ bool repairOneContainer(dom::Element* container, const LayoutProveConfig& cfg,
                 reqTrack[c] = (cfg.minItemWidth > 0.0 ? (cfg.minItemWidth + 1.0) : 1.0) + maxMarginCol[c];
                 reqTrackSum += reqTrack[c];
             }
-            double totalGap = (C > 1) ? cm.colGap * (C - 1) : 0.0;
-            if (availMin - totalGap < reqTrackSum && C > 1 && cm.colGap > 0.0) {
+            const double curGap = cm.colGap.at(cfg.widthMin, cfg.fontScaleMax);
+            double totalGap = (C > 1) ? curGap * (C - 1) : 0.0;
+            if (availMin - totalGap < reqTrackSum && C > 1 && curGap > 0.0) {
                 const double ng = std::max(0.0, (availMin - reqTrackSum) / (C - 1));
                 applyInlineEdit(container, "column-gap", fmtPx(ng), edits);
                 totalGap = ng * (C - 1);

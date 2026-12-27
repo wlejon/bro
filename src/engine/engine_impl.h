@@ -81,6 +81,17 @@ struct Engine::Impl {
     HostRuntimeBridge& hostBridge() const {
         return hostBridge_ ? *hostBridge_ : hostRuntimeBridge();
     }
+    // Holds the JavaScript half for this Engine: taken before the members below
+    // are made and given up once they are gone.
+    struct HostClaim {
+        HostClaim(HostRuntimeBridge& bridge, const Engine& engine, bool endsWithProcess);
+        ~HostClaim();
+        HostClaim(const HostClaim&) = delete;
+        HostClaim& operator=(const HostClaim&) = delete;
+        HostRuntimeBridge& bridge;
+        const Engine& engine;
+        bool endsWithProcess;
+    } hostClaim_;
     GraphicsConfig graphicsConfig_;
     std::shared_ptr<TerminalLayers> terminalLayers_;  // (terminal_layers.h)
     mutable ClassicScripts classicScripts_;  // the page's, as pageScriptUnits last read them

@@ -162,7 +162,11 @@ const remoteProbe =
         'attempt("ctlConnect", () => bro.ctl.connect("display"));\n' +
         'attempt("hostConnect", () => __host.connectControl(bro.ctl.resolve("display")));\n' +
         'settle("ctlRemote", bro.ctl.call(["info"], { endpoint: "display" }));\n' +
-        'settle("ctlSelfShot", bro.ctl.call(["screenshot", path.join(D, "shot.png")], { endpoint: "self" }));\n' +
+        // (A name without an address, here one longer than a socket path may be, is not this process.)
+        'const far = "d".repeat(120);\n' +
+        'attempt("ctlFarConnect", () => bro.ctl.connect(far));\n' +
+        'settle("ctlFar", bro.ctl.call(["info"], { endpoint: far }));\n' +
+        'settle("ctlSelfShot",bro.ctl.call(["screenshot", path.join(D, "shot.png")], { endpoint: "self" }));\n' +
         'settle("ctlSelfRecDash", bro.ctl.call(["record", "--", path.join(D, "recdir")], { endpoint: "self" }));\n' +
         'settle("ctlSelfVerifySheet", bro.ctl.call(["verify", "--sheet=" + path.join(D, "sheet.png")], { endpoint: "self" }));\n' +
         'settle("ctlSelfBareSheet", bro.ctl.call(["verify", "--steps=1", "--sheet"], { endpoint: "self" }));\n' +
@@ -202,7 +206,7 @@ const remoteProbe =
     // Even with --grant net, bro.ctl / __host.connectControl cross-process IPC and pick require spawn,
     // self file writes (including bare --sheet/--against) require files, and in-process bro.inbox works with cwd under HOME.
     const r = runCtl(['--grant', 'net']);
-    for (const k of ['ctlList', 'ctlConnect', 'hostConnect', 'ctlRemote', 'ctlSelfLaunch'])
+    for (const k of ['ctlList', 'ctlConnect', 'hostConnect', 'ctlRemote', 'ctlFarConnect', 'ctlFar', 'ctlSelfLaunch'])
         assert(refused(r[k], 'spawn'), k + ' refused without spawn even with net: ' + r[k]);
     for (const k of ['ctlSelfShot', 'ctlSelfRecDash', 'ctlSelfVerifySheet', 'ctlSelfBareSheet', 'ctlSelfBareAgainst', 'ctlSelfPick'])
         assert(refused(r[k], 'files'), k + ' refused without files: ' + r[k]);
@@ -216,6 +220,7 @@ const remoteProbe =
     const g = runCtl(['--grant', 'spawn']);
     assert(!refused(g.ctlList, 'spawn') && !refused(g.ctlConnect, 'spawn') && !refused(g.hostConnect, 'spawn') && !refused(g.ctlRemote, 'spawn'),
            'bro.ctl IPC allowed with spawn: ' + JSON.stringify(g));
+    assert(/cannot reach/.test(g.ctlFar), 'a name without an address fails and is not answered by this process: ' + g.ctlFar);
 }
 
 try { fs.rmSync(scratch, { recursive: true, force: true }); } catch (e) { /* best effort */ }

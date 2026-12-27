@@ -18,8 +18,8 @@ namespace bro::canvas {
 void CanvasScene::setFillColor(const gfx::Color& c) {
     state_.fillPaint.color = c;
     // Canvas 2D spec: assigning a solid color to fillStyle replaces any
-    // gradient/pattern shader that was previously there.
-    state_.fillPaint.shader = nullptr;
+    // gradient or pattern that was previously there.
+    state_.fillGradient.reset();
     state_.fillPattern.reset();
 }
 
@@ -34,7 +34,7 @@ void CanvasScene::getFillColor(uint8_t& r, uint8_t& g, uint8_t& b, uint8_t& a) c
 
 void CanvasScene::setStrokeColor(const gfx::Color& c) {
     state_.strokePaint.color = c;
-    state_.strokePaint.shader = nullptr;
+    state_.strokeGradient.reset();
     state_.strokePattern.reset();
 }
 
@@ -42,23 +42,23 @@ void CanvasScene::getStrokeColor(uint8_t& r, uint8_t& g, uint8_t& b, uint8_t& a)
     bytesOf(state_.strokePaint.color, r, g, b, a);
 }
 
-void CanvasScene::setFillShader(gfx::ShaderRef shader) {
-    state_.fillPaint.shader = std::move(shader);
+void CanvasScene::setFillGradient(std::shared_ptr<CanvasGradientData> gradient) {
+    state_.fillGradient = std::move(gradient);
     state_.fillPattern.reset();
 }
 
-void CanvasScene::setStrokeShader(gfx::ShaderRef shader) {
-    state_.strokePaint.shader = std::move(shader);
+void CanvasScene::setStrokeGradient(std::shared_ptr<CanvasGradientData> gradient) {
+    state_.strokeGradient = std::move(gradient);
     state_.strokePattern.reset();
 }
 
 void CanvasScene::setFillPattern(std::shared_ptr<CanvasPatternData> pattern) {
-    state_.fillPaint.shader = nullptr;
+    state_.fillGradient.reset();
     state_.fillPattern = std::move(pattern);
 }
 
 void CanvasScene::setStrokePattern(std::shared_ptr<CanvasPatternData> pattern) {
-    state_.strokePaint.shader = nullptr;
+    state_.strokeGradient.reset();
     state_.strokePattern = std::move(pattern);
 }
 
@@ -340,9 +340,16 @@ void CanvasScene::applyPattern(gfx::Paint& p, const std::shared_ptr<CanvasPatter
     p.shader = gfx::Shader::picture(pat->image, pat->tileX, pat->tileY, imageSampling(), pat->transform);
 }
 
+void CanvasScene::applyGradient(gfx::Paint& p, const std::shared_ptr<CanvasGradientData>& gradient) const {
+    if (!gradient) return;
+    p.shader = gradient->shader(format().plain());
+    if (!p.shader) p.color = {0, 0, 0, 0};   // it paints transparent black
+}
+
 gfx::Paint CanvasScene::makeFillPaint() const {
     gfx::Paint p = state_.fillPaint;
     applyPattern(p, state_.fillPattern);
+    applyGradient(p, state_.fillGradient);
     // A gradient or pattern has colors of its own, which only globalAlpha
     // changes: not the alpha of the fillStyle before it.
     p.color.a = (p.shader ? 1.0f : p.color.a) * drawAlpha();
@@ -379,6 +386,7 @@ void CanvasScene::recordDraw(CanvasCmd&& cmd) {
 gfx::Paint CanvasScene::makeStrokePaint() const {
     gfx::Paint p = state_.strokePaint;
     applyPattern(p, state_.strokePattern);
+    applyGradient(p, state_.strokeGradient);
     p.color.a = (p.shader ? 1.0f : p.color.a) * drawAlpha();
     p.blend = drawBlend();
     float length = 0;

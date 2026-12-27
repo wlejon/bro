@@ -23,6 +23,10 @@ void requestInterrupt();
 /// the flag). Engine teardown calls this before joining worker threads.
 void beginShutdown();
 
+/// The next Engine of this process starts: what the last one's shutdown stopped
+/// may run again. An interrupt stays one.
+void endShutdown();
+
 /// Ends the process now with `code`, whatever its other threads are doing: the
 /// standard streams are flushed, and no exit handler, static destructor or
 /// library's detach code runs, which could wait for one of them.

@@ -137,6 +137,7 @@ void installHostImagePump(engine::Engine& engine) {
     g_imageMainThread = std::this_thread::get_id();
     if (g_imagePumpInstalled) return;
     g_imagePumpInstalled = true;
+    engine.addShutdownHook([] { g_imagePumpInstalled = false; });
     // An engine frame pump, not the pause-gated frame seam: a picture that
     // finished decoding lands (and repaints) while bro.time is paused too.
     // Its load events and decode() settles are tasks and promise jobs; the

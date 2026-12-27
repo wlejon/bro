@@ -106,6 +106,11 @@ public:
     void clearClassicScriptMarker() override { bro::bronze_host::clearClassicScriptMarker(); }
     int takeClassicScriptMarker() override { return bro::bronze_host::takeClassicScriptMarker(); }
 
+    void beginEngine(const engine::Engine& engine) override { bro::bronze_host::beginEngine(engine); }
+    void endEngine(const engine::Engine& engine, bool endsWithProcess) override {
+        bro::bronze_host::endEngine(engine, endsWithProcess);
+    }
+
     void installAccessPolicy() override { bro::bronze_host::installAccessPolicy(); }
     bool pageWaitsForRealm(engine::Engine& engine) override {
         return bro::bronze_host::hasServiceWorkers(engine);

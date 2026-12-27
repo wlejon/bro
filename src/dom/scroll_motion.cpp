@@ -197,23 +197,28 @@ AbsolutePoint ScrollMotion::snapped(const Scroll& s, float x, float y, const Scr
     const AbsolutePoint now = offsetOf(doc_, s.el);
     const AbsoluteRect view = s.el ? absoluteContentBox(s.el)
                                    : AbsoluteRect{0.0f, now.y, doc_.layoutViewportWidth(), frame.viewportH};
-    const float maxX = s.el ? maxScrollLeftOf(s.el) : 0.0f;
-    const float maxY = s.el ? maxScrollTopOf(s.el) : frame.viewportMaxY;
+    const ScrollRange rangeX = s.el ? scrollRangeOf(s.el, true) : ScrollRange{};
+    const ScrollRange rangeY = s.el ? scrollRangeOf(s.el, false) : ScrollRange{0.0f, frame.viewportMaxY};
     const ScrollInsets pad = scrollInsets(scroller, "scroll-padding-", view.width, view.height);
 
     std::vector<Snap> xs, ys;
     const Element *coveredX = nullptr, *coveredY = nullptr;
     const auto offer = [](std::vector<Snap>& into, const Element*& covered, const Element* el, const std::string& align, bool stop,
-                          float from, float len, float viewLen, float padStart, float padEnd, float max, float rest) {
+                          float from, float len, float viewLen, float padStart, float padEnd, const ScrollRange& range, float rest) {
         if (align == "none" || align.empty()) return;
         const float room = viewLen - padStart - padEnd;
         float at = from - padStart;
         if (align == "center") at = from + len * 0.5f - padStart - room * 0.5f;
         else if (align == "end") at = from + len - padStart - room;
         at = std::round(at * 64.0f) / 64.0f;   // not the last bits of the boxes' sums
-        into.push_back({std::clamp(at, 0.0f, max), stop, el});
+        into.push_back({range.clamp(at), stop, el});
         // One larger than the view may rest anywhere it fills it.
         if (len > room && rest >= from - padStart && rest <= from + len - padStart - room) covered = el;
+    };
+    // From right to left it starts at the right.
+    const bool rtl = styleOf(scroller, "direction") == "rtl";
+    const auto sideX = [rtl](const std::string& align) {
+        return !rtl ? align : align == "start" ? std::string("end") : align == "end" ? std::string("start") : align;
     };
     const auto visit = [&](auto&& self, const Element* parent) -> void {
         for (const Node* n : parent->childNodes()) {
@@ -224,8 +229,8 @@ AbsolutePoint ScrollMotion::snapped(const Scroll& s, float x, float y, const Scr
                 const AbsoluteRect r = absoluteBorderBox(el);
                 const ScrollInsets m = scrollInsets(el, "scroll-margin-", 0.0f, 0.0f);
                 const bool stop = styleOf(el, "scroll-snap-stop") == "always";
-                if (onY) offer(ys, coveredY, el, align[0], stop, r.y - view.y + now.y - m.t, r.height + m.t + m.b, view.height, pad.t, pad.b, maxY, y);
-                if (onX) offer(xs, coveredX, el, align.back(), stop, r.x - view.x + now.x - m.l, r.width + m.l + m.r, view.width, pad.l, pad.r, maxX, x);
+                if (onY) offer(ys, coveredY, el, align[0], stop, r.y - view.y + now.y - m.t, r.height + m.t + m.b, view.height, pad.t, pad.b, rangeY, y);
+                if (onX) offer(xs, coveredX, el, sideX(align.back()), stop, r.x - view.x + now.x - m.l, r.width + m.l + m.r, view.width, pad.l, pad.r, rangeX, x);
             }
             // What is inside another scroller snaps in that one.
             if (!elementClipsOverflow(el)) self(self, el);

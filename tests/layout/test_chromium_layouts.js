@@ -1,4 +1,4 @@
-// Small layouts of blocks, floats, flex and grid come out as they do in
+// Small layouts of blocks, floats, flex, grid and tables come out as they do in
 // Chromium, whose boxes are in chromium_layouts.json (written by
 // tests/layout_compare/compare.js, which also looks for others that do not).
 const fs = require('fs'), path = require('path');

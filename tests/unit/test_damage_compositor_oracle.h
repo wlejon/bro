@@ -619,6 +619,21 @@ void checkIncrementalDamageParity() {
                "identical Cmd_LayerBreak emits empty damage");
         expect(render::diffDamage(lb1, lb3).full, "differing Cmd_LayerBreak forces full damage");
 
+        // In the recorded paint of one element put in place of another's.
+        const auto holding = [&](uint64_t owner, float x) {
+            auto span = std::make_shared<render::CommandBuffer>();
+            render::RecordingRenderer inner(span.get(), nullptr);
+            render::LayerQuad at{};
+            at.x = x;
+            inner.recordLayerBreak(render::CanvasLayerSource{1}, at);
+            span->setOwnerId(owner);
+            render::CommandBuffer page;
+            render::RecordingRenderer(&page, nullptr).recordSpan(span);
+            return page;
+        };
+        expect(render::diffDamage(holding(1, 0), holding(1, 0)).empty, "one element's same layer break is no damage");
+        expect(render::diffDamage(holding(1, 0), holding(2, 30)).full, "a layer break in another element's span forces full damage");
+
         render::CommandBuffer sb1, sb2;
         sb1.append(render::Cmd_FillRect{0, 0, 10, 10, rgba(255, 0, 0)});
         sb2.append(render::Cmd_FillRect{0, 0, 10, 10, rgba(255, 0, 0)});

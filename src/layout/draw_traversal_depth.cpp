@@ -60,7 +60,7 @@ void DrawTraversal::pushClips(const std::vector<ClipRect>& clips) {
         // Mirror onto the layer-break clip stack so a canvas/WebGL break in
         // an out-of-line (positioned / nested-SC) subtree still scissors to
         // the ancestor overflow clip the compositor would otherwise ignore.
-        pushClipRect(x, y, w, h);
+        pushClipRect(x, y, w, h, c.radii);
     }
 }
 

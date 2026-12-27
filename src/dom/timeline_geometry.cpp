@@ -53,7 +53,7 @@ bool scrollsViewport(const Element* el) {
     if (!doc || el == doc->documentElement()) return true;
     const std::string& tag = el->tagName();
     return el->parentElement() == doc->documentElement() && (tag == "BODY" || tag == "body") &&
-           maxScrollTopOf(el) <= 0.0f && maxScrollLeftOf(el) <= 0.0f;
+           !scrollRangeOf(el, false).any() && !scrollRangeOf(el, true).any();
 }
 
 Element* nearestScrollerOf(const Element* el, TimelineAxis axis) {
@@ -78,12 +78,14 @@ SubjectTrack::SubjectTrack(const Element* subject, const Element* scroller, bool
         const htmlayout::layout::LayoutBox& in = p->layoutBox();
         start_ += vertical ? in.contentRect.y : in.contentRect.x;
         sticky_ = sticky_ || isStickyPosition(p);
-        reach_ += vertical ? std::max(in.fullHeight(), in.naturalHeight) : std::max(in.fullWidth(), in.naturalWidth);
+        reach_ += vertical ? std::max(in.fullHeight(), in.naturalHeight) + in.naturalTop
+                           : std::max(in.fullWidth(), in.naturalWidth) + in.naturalLeft;
     }
     if (scroller) {
         const htmlayout::layout::LayoutBox& in = scroller->layoutBox();
         start_ += vertical ? in.padding.top : in.padding.left;
-        reach_ += vertical ? in.naturalHeight + in.contentRect.height : in.naturalWidth + in.contentRect.width;
+        reach_ += vertical ? in.naturalHeight + in.naturalTop + in.contentRect.height
+                           : in.naturalWidth + in.naturalLeft + in.contentRect.width;
     }
 }
 

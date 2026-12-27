@@ -4,6 +4,7 @@
 //   host_verify_layout_model.cpp   the container model (sizes read from computed style and
 //                                  htmlayout's intrinsic widths) and CSS flex / grid sizing
 //                                  evaluated at one (width, font scale)
+//   host_verify_layout_content.cpp the items' content widths by font scale
 //   host_verify_layout_checks.cpp  each check decided over the whole width x font-scale box
 //   host_verify_layout_tree.cpp    text metrics, nested containers, @media regimes
 //   host_verify_layout.cpp         contrast, repair, and the JS surface
@@ -18,6 +19,8 @@
 #include <limits>
 #include <string>
 #include <vector>
+
+namespace htmlayout::layout { struct LayoutNode; }
 
 namespace bro::bronze_host::verify_layout_detail {
 
@@ -82,8 +85,7 @@ struct FlexItemModel {
     bool isAnonymousText = false;
     double liveWidth = -1.0;        // laid-out border-box width for anonymous text items
     std::string selector;
-    // Border-box sizes as functions of (W, F). Content widths scale with F when the item holds
-    // text; padding and border do not.
+    // Border-box sizes as functions of (W, F).
     Lin base;                       // flex base size (a grid item: its preferred width when definite)
     bool widthAuto = true;
     Lin widthSpec;                  // the definite `width`, when not auto
@@ -104,11 +106,9 @@ struct FlexItemModel {
     Lin pbXLin;
     double mLeft = 0.0, mRight = 0.0, mTop = 0.0, mBottom = 0.0;
     Lin mLeftLin, mRightLin;
-    // HarfBuzz longest unbreakable run at fontScaleMin and fontScaleMax (when the text can overflow)
+    // HarfBuzz longest unbreakable run, by font scale (when the text can overflow)
     bool hasWordMetrics = false;
-    double wordWAtFMin = 0.0;
-    double wordWAtFMax = 0.0;
-    Lin word;                       // the same, linear in F
+    Lin word;
     // Width bounds over the proved box, for nested containers
     double derivedWMin = 0.0;
     double derivedWMax = 0.0;
@@ -133,9 +133,10 @@ struct ContainerModel {
     bool isReverse = false;
     bool flexWrap = false;
     std::string justifyContent;
-    double inset = 0.0;   // horizontal padding + border
-    double padL = 0.0, padR = 0.0, borderL = 0.0, borderR = 0.0;
-    double colGap = 0.0, rowGap = 0.0;
+    Lin inset;            // horizontal padding + border
+    Lin padL, padR;
+    double borderL = 0.0, borderR = 0.0;
+    Lin colGap, rowGap;
     bool hasPercent = false;  // some size depends on W other than through the available width
     std::vector<FlexItemModel> items;   // in visual order (CSS `order`)
     std::vector<GridTrackSpec> colTracks;
@@ -143,7 +144,7 @@ struct ContainerModel {
     bool autoRepeatFit = false;         // true = auto-fit (collapses empty tracks)
     GridTrackSpec autoRepeatTrack;
     std::string unsupported;  // why the container is outside the model ("" when inside it)
-    Lin avail() const { return {-inset, 1.0, 0.0}; }
+    Lin avail() const { return Lin{0.0, 1.0, 0.0} - inset; }
 };
 
 struct MediaRegimeSummary {
@@ -183,6 +184,21 @@ std::string fmtPx(double v);
 // ---- CSS track parsing (host_verify_layout_tree.cpp) -------------------------
 bool parseGridTracks(const std::string& raw, ContainerModel& cm, std::string& why);
 
+// ---- content widths by font scale (host_verify_layout_content.cpp) -------------
+bool isFontUnit(const std::string& unit);   // em, rem, ch...
+htmlayout::layout::LayoutNode* layoutNodeOf(const dom::Element* el);
+// The min- and max-content of the element's content box as functions of F, over the range and 1.
+// False with the reason when they are not linear, or not known to be.
+bool contentWidths(dom::Element* el, const LayoutProveConfig& cfg, Lin& minC, Lin& maxC, std::string& why);
+// The same of a text that is an item of its own: its widest word, and all of it on one line.
+bool textItemWidths(dom::Element* container, const htmlayout::layout::LayoutNode* text, const LayoutProveConfig& cfg,
+                    Lin& word, Lin& line, std::string& why);
+// The element's own property along the line that is in ch, ex and the like ("" for none):
+// computed style has it as px that do not say they go with the font.
+std::string metricLengthOf(dom::Element* el);
+// letter-spacing or word-spacing: px, or a share of the font. Sets `why` when it is neither.
+Lin spacingOf(dom::Element* el, const char* prop, std::string& why);
+
 // ---- the model at one point (host_verify_layout_model.cpp) -------------------
 ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig& cfg);
 double loAt(const FlexItemModel& it, bool mainAxis, double W, double F);
@@ -212,7 +228,7 @@ void proveSingleContainer(dom::Element* root, const LayoutProveConfig& cfg, int 
                           ContainerModel& outCm, LayoutProveReport& rep);
 
 // ---- text, nesting, media (host_verify_layout_tree.cpp) ----------------------
-void measureElementWordBounds(dom::Element* el, const LayoutProveConfig& cfg, FlexItemModel& it);
+void measureElementWordBounds(dom::Element* el, const LayoutProveConfig& cfg, FlexItemModel& it, std::string& why);
 void proveNestedContainers(const ContainerModel& cm, const LayoutProveConfig& cfg,
                            int depth, LayoutProveReport& rep);
 LayoutProveReport runProveLayoutFull(dom::Element* root, const LayoutProveConfig& cfg);

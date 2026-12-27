@@ -22,6 +22,7 @@ inline bool paintGeometryDiffers(const htmlayout::layout::LayoutBox& a,
         edgesNe(a.border, b.border) || edgesNe(a.margin, b.margin))
         return true;
     if (a.naturalWidth != b.naturalWidth || a.naturalHeight != b.naturalHeight ||
+        a.naturalLeft != b.naturalLeft || a.naturalTop != b.naturalTop ||
         a.textTruncated != b.textTruncated || a.clampHidden != b.clampHidden ||
         a.baselineOffset != b.baselineOffset)
         return true;

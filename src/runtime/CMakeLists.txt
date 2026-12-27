@@ -478,3 +478,14 @@ if(BRO_BUILD_EXECUTABLES)
         target_sources(bro-app-stub PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/bro.manifest)
     endif()
 endif()
+
+if(BRO_BUILD_TESTS)
+    # Engines one after another on one thread, without a GPU and with one. Built over the
+    # engine's static libraries, as an embedder's own program is.
+    add_executable(bro_two_engines_test ${bro_SOURCE_DIR}/tests/unit/test_two_engines.cpp)
+    add_executable(bro_engines_with_gpu_test ${bro_SOURCE_DIR}/tests/unit/test_engines_with_gpu.cpp)
+    foreach(test bro_two_engines_test bro_engines_with_gpu_test)
+        target_link_libraries(${test} PRIVATE bro_runtime_usage bronze::runtime_shared)
+        target_compile_features(${test} PRIVATE cxx_std_20)
+    endforeach()
+endif()

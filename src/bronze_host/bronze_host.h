@@ -37,13 +37,15 @@ namespace bro::bronze_host {
 ///
 /// Call AFTER the Engine exists and BEFORE bronze::embed::runMain(): the
 /// program's top level runs inside runMain, and a global it reads must
-/// already be registered. Once per process — the engine pointer and the
-/// frame hook live for the process, matching Engine::onFrame's
-/// register-once convention.
+/// already be registered. Once per Engine, in a realm of that Engine's own.
 void installWebHostGlobals(engine::Engine& engine);
 
-/// Whether installWebHostGlobals has already been called on this process.
+/// Whether installWebHostGlobals has been called for the Engine there is.
 bool isWebHostGlobalsInstalled();
+
+/// ScriptHostBridge's (engine/host_runtime_bridge.h): one Engine at a time.
+void beginEngine(const engine::Engine& engine);
+void endEngine(const engine::Engine& engine, bool endsWithProcess);
 
 /// Every host global registered on the CALLING thread, in registration
 /// order — bronze's registry is per-thread, so on the main thread this is

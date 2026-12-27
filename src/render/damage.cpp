@@ -436,6 +436,8 @@ bool spanBounds(const CommandBuffer& buf, gfx::Rect& out) {
 void damageCommand(const CommandBuffer& buf, const DrawCommand& cmd, const Walker& w, Damage& d) {
     if (d.full) return;
     if (isBreak(cmd)) { d.setFull(); return; }
+    if (const auto* s = std::get_if<Cmd_ReplaySpan>(&cmd))
+        if (const CommandBuffer* span = buf.spanAt(s->index); span && span->hasBreak()) { d.setFull(); return; }
     gfx::Rect local, dev;
     if (!commandBounds(buf, cmd, local) || !mapped(w, local, dev)) { d.setFull(); return; }
     if (dev.empty()) return;

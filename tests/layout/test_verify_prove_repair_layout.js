@@ -183,8 +183,8 @@ function makeEl(tag, styles, text) {
     // The row's own gap counts whole, not as its number in px.
     row.style.columnGap = '3rem';
     assert(prove([300, 800]).status === 'COUNTEREXAMPLE' && prove([313, 800]).status === 'PROVEN', 'a gap of 48 px');
-    const moving = prove([700, 800], big);
-    assert(moving.status === 'UNSUPPORTED' && /column-gap/.test(JSON.stringify(moving.unsupported)), JSON.stringify(moving));
+    // 2 x 264 px and 96 px at twice the size.
+    assert(prove([625, 800], big).status === 'PROVEN' && prove([615, 800], big).status === 'COUNTEREXAMPLE', 'a gap of 96 px');
     document.body.removeChild(row);
     console.log('  [PASS] em and rem lengths');
 }

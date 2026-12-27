@@ -196,12 +196,17 @@ const ProgressTimeline::Sample& ProgressTimeline::sample() {
     const bool vertical = isVerticalAxis(f.axis, f.scroller, f.doc);
 
     Sample s;
+    bool back = false;
     if (f.scroller) {
         // One named by script or by CSS may not scroll, or have no box.
         if (!scrollsOnAxis(f.scroller, vertical) || inDisplayNoneSubtree(f.scroller)) return last_;
         const htmlayout::layout::LayoutBox& b = f.scroller->layoutBox();
         s.scroll = vertical ? clampedScrollTopOf(f.scroller) : clampedScrollLeftOf(f.scroller);
-        s.max = vertical ? maxScrollTopOf(f.scroller) : maxScrollLeftOf(f.scroller);
+        // Where it scrolls back from 0, all below is measured that way too.
+        const ScrollRange range = scrollRangeOf(f.scroller, !vertical);
+        back = range.min < 0.0f;
+        s.max = range.length();
+        if (back) s.scroll = -s.scroll;
         s.port = vertical ? b.contentRect.height + b.padding.top + b.padding.bottom
                           : b.contentRect.width + b.padding.left + b.padding.right;
     } else {
@@ -230,14 +235,21 @@ const ProgressTimeline::Sample& ProgressTimeline::sample() {
             if (v == "auto") v = styleValue(padded, padding);
             return v.empty() || v == "auto" ? 0.0f : htmlayout::layout::resolveLength(v, s.port, s.fontSize);
         };
-        const double nearEdge = insetOf(0, vertical ? "scroll-padding-top" : "scroll-padding-left");
-        const double farEdge = s.port - insetOf(1, vertical ? "scroll-padding-bottom" : "scroll-padding-right");
+        const double nearEdge = insetOf(0, vertical != back ? (vertical ? "scroll-padding-top" : "scroll-padding-right")
+                                                         : (vertical ? "scroll-padding-bottom" : "scroll-padding-left"));
+        const double farEdge = s.port - insetOf(1, vertical != back ? (vertical ? "scroll-padding-bottom" : "scroll-padding-left")
+                                                                  : (vertical ? "scroll-padding-top" : "scroll-padding-right"));
 
         const SubjectTrack track(f.subject, f.scroller, vertical);
-        const SubjectTrack::Meeting inEnd = track.meets(track.size(), farEdge), outStart = track.meets(0, nearEdge);
+        const auto meets = [&](double along, double place) {
+            if (!back) return track.meets(along, place);
+            const SubjectTrack::Meeting m = track.meets(track.size() - along, s.port - place);
+            return SubjectTrack::Meeting{-m.latest, -m.earliest};
+        };
+        const SubjectTrack::Meeting inEnd = meets(track.size(), farEdge), outStart = meets(0, nearEdge);
         s.view = true;
-        s.start = static_cast<float>(track.meets(0, farEdge).latest);
-        s.end = static_cast<float>(track.meets(track.size(), nearEdge).earliest);
+        s.start = static_cast<float>(meets(0, farEdge).latest);
+        s.end = static_cast<float>(meets(track.size(), nearEdge).earliest);
         s.inEndFirst = inEnd.earliest;
         s.inEndLast = inEnd.latest;
         s.outStartFirst = outStart.earliest;

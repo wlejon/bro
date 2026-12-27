@@ -297,6 +297,7 @@ for (const tc of cases) {
 // The font-scale axis: fontScale F lays the text out at F times its font size, which the live
 // layout gets by scaling the container's font-size (the items inherit it).
 {
+    const icon = '<span style="display:inline-block;width:16px;height:16px;margin-right:4px"></span>';
     const fontCases = [
         { name: 'text row under font scaling', items: [{ flex: '1 1 0', text: 'Configuration' }, { flex: '1 1 0', text: 'Preferences' }],
           range: [200, 700], fonts: [0.8, 1.6], opts: { minItemWidth: 90 } },
@@ -304,15 +305,58 @@ for (const tc of cases) {
           range: [200, 700], fonts: [0.8, 1.6], opts: { minItemWidth: 60 } },
         { name: 'text grid under font scaling', grid: true, items: [{ text: 'Notifications' }, { text: 'Profile' }, { text: 'Accessibility' }],
           range: [200, 800], fonts: [1, 1.5], opts: {} },
+        // The container's own gaps and padding, in units of its font and of its width.
+        { name: 'an em gap that fits', style: { gap: '1em' }, items: [{ flex: '0 0 100px' }, { flex: '0 0 100px' }],
+          range: [225, 700], fonts: [1, 1.5], want: 'PROVEN' },
+        { name: 'an em gap that grows too wide', style: { gap: '1em' }, items: [{ flex: '0 0 100px' }, { flex: '0 0 100px' }],
+          range: [218, 700], fonts: [1, 1.5], want: 'COUNTEREXAMPLE' },
+        { name: 'em padding that fits', style: { padding: '0 1em' }, items: [{ flex: '0 0 200px' }],
+          range: [249, 700], fonts: [1, 1.5], want: 'PROVEN' },
+        { name: 'em padding that grows too wide', style: { padding: '0 calc(1em + 2px)' }, items: [{ flex: '0 0 200px' }],
+          range: [246, 700], fonts: [1, 1.5], want: 'COUNTEREXAMPLE' },
+        { name: 'a percentage gap that fits', style: { gap: '2%' }, items: [{ flex: '0 0 147px' }, { flex: '0 0 147px' }],
+          range: [301, 900], fonts: [1, 1], want: 'PROVEN' },
+        { name: 'a percentage gap that does not', style: { gap: '2%' }, items: [{ flex: '0 0 149px' }, { flex: '0 0 149px' }],
+          range: [301, 900], fonts: [1, 1], want: 'COUNTEREXAMPLE' },
+        { name: 'a percentage gap of a padded grid', style: { display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '5%', padding: '0 20px' },
+          items: [{}, {}, {}], range: [200, 900], fonts: [1, 1.5], opts: { minItemWidth: 47 }, want: 'PROVEN' },
+        { name: 'a percentage gap that leaves columns too narrow', style: { display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '5%', padding: '0 20px' },
+          items: [{}, {}, {}], range: [200, 900], fonts: [1, 1.5], opts: { minItemWidth: 50 }, want: 'COUNTEREXAMPLE' },
+        { name: 'auto-fill beside a percentage gap', style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(100px, 1fr))', gap: '4%' },
+          items: [{}, {}, {}, {}], range: [120, 900], fonts: [1, 1], opts: { minItemWidth: 100 }, want: 'PROVEN' },
+        // Items whose content is not text alone.
+        { name: 'icon buttons that fit', items: [0, 1].map(() => ({ flex: 'none', padding: '0 8px', html: icon + 'Save' })),
+          range: [190, 700], fonts: [1, 1.5], want: 'PROVEN' },
+        { name: 'icon buttons that do not', items: [0, 1].map(() => ({ flex: 'none', padding: '0 8px', html: icon + 'Save' })),
+          range: [160, 700], fonts: [1, 1.5], want: 'COUNTEREXAMPLE' },
+        { name: 'letter-spacing in px', items: [0, 1].map(() => ({ flex: 'none', letterSpacing: '3px', text: 'Export' })),
+          range: [190, 700], fonts: [1, 1.5], want: 'PROVEN' },
+        { name: 'letter-spacing in em', items: [0, 1].map(() => ({ flex: 'none', letterSpacing: '0.2em', text: 'Export' })),
+          range: [190, 700], fonts: [1, 1.5], want: 'COUNTEREXAMPLE' },
+        { name: 'letter-spacing in em from the container', style: { letterSpacing: '0.2em' },
+          items: [0, 1].map(() => ({ flex: 'none', text: 'Export' })), range: [190, 700], fonts: [1, 1.5], want: 'COUNTEREXAMPLE' },
+        { name: 'flex buttons with letter-spacing', items: [0, 1].map(() => ({ flex: 'none', display: 'inline-flex', letterSpacing: '3px', text: 'Export' })),
+          range: [190, 700], fonts: [1, 1.5], want: 'PROVEN' },
+        { name: 'flex buttons with letter-spacing in em', items: [0, 1].map(() => ({ flex: 'none', display: 'inline-flex', letterSpacing: '0.2em', text: 'Export' })),
+          range: [190, 700], fonts: [1, 1.5], want: 'COUNTEREXAMPLE' },
+        { name: 'boxes in em inside the items', items: [0, 1].map(() => ({ flex: 'none', html: '<div style="padding:0 1em;margin-left:0.5em">Go</div>' })),
+          range: [150, 700], fonts: [1, 2], want: 'COUNTEREXAMPLE' },
+        { name: 'nested flex rows', items: [0, 1].map(() => ({ flex: 'none', html: '<div style="display:flex;gap:0.5em">' + icon + '<span>Open</span></div>' })),
+          range: [215, 700], fonts: [1, 1.5], want: 'PROVEN' },
+        { name: 'words that wrap around an icon', items: [{ flex: '1 1 0', html: icon + ' Accessibility and more' }, { flex: '1 1 0', text: 'b' }],
+          range: [100, 700], fonts: [1, 1.5], want: 'COUNTEREXAMPLE' },
     ];
     for (const tc of fontCases) {
         const c = makeEl('div', tc.grid ? { display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', columnGap: '6px' }
                                         : { display: 'flex', gap: '6px' });
         c.style.boxSizing = 'border-box';
         c.style.fontSize = '16px';
+        Object.assign(c.style, tc.style || {});
         for (const it of tc.items) {
-            const { text, ...style } = it;
-            c.appendChild(makeEl('div', Object.assign({ height: '20px' }, style), text));
+            const { text, html, ...style } = it;
+            const item = makeEl('div', Object.assign({ height: '20px' }, style), text);
+            if (html) item.innerHTML = html;
+            c.appendChild(item);
         }
         document.body.appendChild(c);
         const opts = Object.assign({ widthRange: tc.range, fontScaleRange: tc.fonts, checkTextOverflow: false, checkOverlap: false }, tc.opts);
@@ -357,6 +401,7 @@ for (const tc of cases) {
             ++unsupported;
         }
         if (sampled.length > 0) assert(rep.status !== 'PROVEN', `${tc.name}: live layout fails but the prover says PROVEN`);
+        if (tc.want) assert(rep.status === tc.want, `${tc.name}: ${rep.status}, not ${tc.want}: ${JSON.stringify([rep.unsupported, rep.violations])}`);
         console.log(`  [${rep.status}] ${tc.name}: ${rep.violations.length} violation(s), live failures at ${sampled.length}/85 points`);
         document.body.removeChild(c);
     }
@@ -386,14 +431,21 @@ expectUnsupported('grid span', () =>
 expectUnsupported('percent container padding', () => withChildren({ display: 'flex', padding: '0 5%' }, [{ flex: '0 0 100px' }]));
 expectUnsupported('multi-track auto-fill tracks', () =>
     withChildren({ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, 100px 50px)' }, [{}, {}]));
-expectUnsupported('mixed content under font scaling', () => {
+function item(style, html) {
     const c = makeEl('div', { display: 'flex' });
-    const item = makeEl('div', { flex: '1 1 0' }, 'Label');
-    item.appendChild(makeEl('div', { display: 'inline-block', width: '80px', height: '10px' }));
-    c.appendChild(item);
+    const kid = makeEl('div', Object.assign({ flex: '1 1 0' }, style));
+    kid.innerHTML = html;
+    c.appendChild(kid);
     c.appendChild(makeEl('div', { flex: '0 0 100px' }));
     return c;
-}, { fontScaleRange: [0.8, 1.5] });
+}
+const scaled = { fontScaleRange: [0.8, 1.5] };
+expectUnsupported('a content width held to a maximum under font scaling', () => item({}, '<div style="max-width:60px">Label here</div>'), scaled);
+expectUnsupported('a text field under font scaling', () => item({}, '<input>'), scaled);
+expectUnsupported('another widest word as the font grows', () => item({ letterSpacing: '6px' }, 'WWWW iiiiiiiii'), scaled);
+expectUnsupported('padding in ch under font scaling', () => item({ padding: '0 2ch' }, 'Label'), scaled);
+expectUnsupported('percentage row-gap under overlapping column items', () =>
+    withChildren({ display: 'flex', flexDirection: 'column', rowGap: '5%' }, [{}, { marginTop: '-4px' }]));
 
 // @media and @container rules are found in every sheet of the cascade, not only <style> text:
 // here a constructed sheet, which has none.

@@ -216,6 +216,9 @@ inline float parseLengthPx(const std::string& val, float ref = 0) {
 }
 
 // Per-corner border radii for a box of (boxW, boxH), overlap-scaled.
+// Those of the content box within it: what is left of each corner's beside the
+// border and the padding.
+render::Radii contentRadii(const htmlayout::css::ComputedStyle& style, const htmlayout::layout::LayoutBox& box);
 render::Radii getRadii(const htmlayout::css::ComputedStyle& style,
                        float boxW, float boxH);
 

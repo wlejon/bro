@@ -278,7 +278,7 @@ static bool isFirstImageBase(const PresentFrame& frame, bool targetPq) {
                                     frame.clearColor[2] == 0.0f && frame.clearColor[3] == 0.0f;
     if (!clearIsTransparent) return false;
     const PresentImage& first = frame.images.front();
-    return first && !first.clipped && first.alpha == 1.0f && first.pq == targetPq &&
+    return first && !first.clipped && first.roundCount == 0 && first.alpha == 1.0f && first.pq == targetPq &&
            first.dstX == 0.0f && first.dstY == 0.0f &&
            first.dstW == static_cast<float>(first.width) &&
            first.dstH == static_cast<float>(first.height);

@@ -131,6 +131,20 @@ dom::Element* Engine::hitTest(float x, float y) {
     return hit;
 }
 
+dom::Element* Engine::topmostAt(float x, float y, const std::function<bool(const dom::Element*)>& accept) {
+    auto* root = impl_->document_ ? impl_->document_->layoutRoot() : nullptr;
+    if (!root) return nullptr;
+    if (auto top = layout::hitTestTopLayer(impl_->document_.get(), root, x, y, impl_->scrollY_, impl_->renderer_.get()); top.handled)
+        return top.element;
+    const auto elementOf = [](const htmlayout::layout::LayoutNode* n) {
+        return n ? static_cast<const layout::LayoutNodeAdapter*>(n)->element() : nullptr;
+    };
+    return elementOf(htmlayout::layout::hitTest(root, x, y, 0.0f, impl_->scrollY_, [&](const htmlayout::layout::LayoutNode* n) {
+        const dom::Element* el = elementOf(n);
+        return el && accept(el);
+    }));
+}
+
 // ---------------------------------------------------------------------------
 // Event dispatch
 // ---------------------------------------------------------------------------
@@ -544,15 +558,13 @@ void Engine::Impl::drawWithElementScrollbars(layout::DrawTraversal& traversal, r
             return;
         }
         // Its scroll range and thumb travel as Scrollbar::layout has them.
-        const auto& lbox = b.elem->layoutBox();
         for (int a = 0; a < 2; ++a) {
             const ScrollbarMetrics& m = a == 0 ? bars.v : bars.h;
             if (!m.visible) continue;
             elementScrollbar_.drawTrack(renderer, m, colors);
-            const float view = a == 0 ? lbox.contentRect.height : lbox.contentRect.width;
-            const float content = view + (a == 0 ? dom::maxScrollTopOf(b.elem) : dom::maxScrollLeftOf(b.elem));
+            const dom::ScrollRange range = dom::scrollRangeOf(b.elem, a == 1);
             const float thumbRange = a == 0 ? m.trackH - m.thumbH : m.trackW - m.thumbW;
-            layers->setThumb(id, a, m.thumbW, m.thumbH, a == 0 ? m.thumbX : m.thumbY, content - view, thumbRange,
+            layers->setThumb(id, a, m.thumbW, m.thumbH, a == 0 ? m.thumbX : m.thumbY, range, thumbRange,
                              elementScrollbar_.thumbColor(colors));
             // The compositor's thumb: a layer break over its track, its quad the thumb at scroll 0.
             render::LayerQuad quad;

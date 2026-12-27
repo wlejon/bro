@@ -28,14 +28,15 @@ bool overflowScrollable(const std::string& ov) {
 
 bool setScrollOffsetClamped(dom::Element* el, bool horizontal, float offset) {
     if (!el) return false;
+    offset = dom::scrollRangeOf(el, horizontal).clamp(offset);
     if (horizontal) {
         const float prev = el->scrollLeftValue();
-        const float next = std::clamp(offset, 0.0f, dom::maxScrollLeftOf(el));
+        const float next = offset;
         el->setScrollLeftValue(next);
         return next != prev;
     }
     const float prev = el->scrollTopValue();
-    const float next = std::clamp(offset, 0.0f, dom::maxScrollTopOf(el));
+    const float next = offset;
     el->setScrollTopValue(next);
     return next != prev;
 }
@@ -48,11 +49,11 @@ dom::Element* wheelScrollChain(dom::Element* target, bool horizontal, float delt
         const auto& style = el->computedStyle();
         if (!overflowScrollable(horizontal ? getOverflowX(style) : getOverflowY(style)))
             continue;
-        const float max = horizontal ? dom::maxScrollLeftOf(el) : dom::maxScrollTopOf(el);
+        const dom::ScrollRange range = dom::scrollRangeOf(el, horizontal);
         const float prev = horizontal ? el->scrollLeftValue() : el->scrollTopValue();
         // Pinned at the edge the delta pushes toward: chain to the next one,
         // unless overscroll-behavior keeps it here.
-        const bool canScroll = max > 0.0f && ((delta < 0.0f) ? (prev > 0.5f) : (prev < max - 0.5f));
+        const bool canScroll = range.any() && ((delta < 0.0f) ? (prev > range.min + 0.5f) : (prev < range.max - 0.5f));
         if (!canScroll) {
             const auto it = style.find(horizontal ? "overscroll-behavior-x" : "overscroll-behavior-y");
             if (it != style.end() && (it->second == "contain" || it->second == "none")) return el;
@@ -85,7 +86,7 @@ bool clampOne(dom::Element* el) {
         }
     }
     if (el->scrollLeftValue() != 0.0f) {
-        // maxScrollLeftOf is 0 for a box that does not scroll horizontally,
+        // The range is nothing for a box that does not scroll horizontally,
         // so a stale offset on a box that stopped being a scroller resets too.
         float clamped = dom::clampedScrollLeftOf(el);
         if (clamped != el->scrollLeftValue()) {
@@ -139,9 +140,9 @@ ElementScrollbarLayout layoutElementScrollbars(dom::Element* elem,
     const auto& style = elem->computedStyle();
     const auto& lbox = elem->layoutBox();
 
-    const float maxST = overflowScrollable(getOverflowY(style)) ? dom::maxScrollTopOf(elem) : 0.0f;
-    const float maxSL = overflowScrollable(getOverflowX(style)) ? dom::maxScrollLeftOf(elem) : 0.0f;
-    if (maxST <= 0.0f && maxSL <= 0.0f) return out;
+    const dom::ScrollRange ry = overflowScrollable(getOverflowY(style)) ? dom::scrollRangeOf(elem, false) : dom::ScrollRange{};
+    const dom::ScrollRange rx = overflowScrollable(getOverflowX(style)) ? dom::scrollRangeOf(elem, true) : dom::ScrollRange{};
+    if (!ry.any() && !rx.any()) return out;
 
     const float bx = contentX - lbox.padding.left - lbox.border.left;
     const float by = contentY - lbox.padding.top - lbox.border.top;
@@ -152,28 +153,31 @@ ElementScrollbarLayout layoutElementScrollbars(dom::Element* elem,
     const float t = Scrollbar::thicknessFor(style, es.width);
     if (t <= 0.0f) return out;
     // When both bars show, each leaves the other its corner.
-    const float corner = (maxST > 0.0f && maxSL > 0.0f) ? t + es.margin : 0.0f;
+    const float corner = (ry.any() && rx.any()) ? t + es.margin : 0.0f;
 
-    if (maxST > 0.0f) {
+    if (ry.any()) {
         const float viewH = lbox.contentRect.height;
         out.v = scrollbar.layout(bx + bw - t - es.margin, by, bh - corner,
-                                 viewH + maxST, viewH, dom::clampedScrollTopOf(elem), t);
+                                 viewH + ry.length(), viewH, dom::clampedScrollTopOf(elem) - ry.min, t);
     }
-    if (maxSL > 0.0f) {
+    if (rx.any()) {
         const float viewW = lbox.contentRect.width;
         out.h = scrollbar.layoutHorizontal(bx, by + bh - t - es.margin, bw - corner,
-                                           viewW + maxSL, viewW, dom::clampedScrollLeftOf(elem), t);
+                                           viewW + rx.length(), viewW, dom::clampedScrollLeftOf(elem) - rx.min, t);
     }
     return out;
 }
 
 namespace {
 
-// The scroll range a bar on `horizontal`'s axis covers: content and view length.
-void scrollExtent(dom::Element* el, bool horizontal, float& content, float& view) {
+// The scroll range a bar on `horizontal`'s axis covers: content and view length,
+// and the offset at its start, which is returned.
+float scrollExtent(dom::Element* el, bool horizontal, float& content, float& view) {
     const auto& box = el->layoutBox();
     view = horizontal ? box.contentRect.width : box.contentRect.height;
-    content = view + (horizontal ? dom::maxScrollLeftOf(el) : dom::maxScrollTopOf(el));
+    const dom::ScrollRange range = dom::scrollRangeOf(el, horizontal);
+    content = view + range.length();
+    return range.min;
 }
 
 }  // namespace
@@ -182,9 +186,9 @@ bool pageElementScrollbar(dom::Element* el, const Scrollbar& scrollbar,
                           const ScrollbarMetrics& m, float along) {
     if (!el || !m.visible) return false;
     float content = 0.0f, view = 0.0f;
-    scrollExtent(el, m.horizontal, content, view);
+    const float from = scrollExtent(el, m.horizontal, content, view);
     return setScrollOffsetClamped(el, m.horizontal,
-                                  scrollbar.scrollToPosition(along, content, view, m));
+                                  from + scrollbar.scrollToPosition(along, content, view, m));
 }
 
 bool dragElementScrollbar(dom::Element* el, const Scrollbar& scrollbar, float along) {
@@ -196,9 +200,9 @@ bool dragElementScrollbar(dom::Element* el, const Scrollbar& scrollbar, float al
     const ScrollbarMetrics& m = horizontal ? bars.h : bars.v;
     if (!m.visible) return false;
     float content = 0.0f, view = 0.0f;
-    scrollExtent(el, horizontal, content, view);
+    const float from = scrollExtent(el, horizontal, content, view);
     return setScrollOffsetClamped(el, horizontal,
-                                  scrollbar.updateDrag(along, content, view, m));
+                                  from + scrollbar.updateDrag(along, content, view, m));
 }
 
 dom::Element* findElementScrollbarHit(

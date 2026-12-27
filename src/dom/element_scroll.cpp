@@ -43,42 +43,35 @@ std::string usedOverflow(const htmlayout::css::ComputedStyle& style, bool horizo
     return ov;
 }
 
-float maxScrollTopOf(const Element* el) {
-    if (!el) return 0.0f;
+ScrollRange scrollRangeOf(const Element* el, bool horizontal) {
+    if (!el) return {};
     const auto& box = el->layoutBox();
-    float contentH = box.naturalHeight;
+    const float shown = horizontal ? box.contentRect.width : box.contentRect.height;
+    float reach = horizontal ? box.naturalWidth : box.naturalHeight;
     if (auto* ctrl = el->replacedControl()) {
-        contentH = std::max(contentH, ctrl->contentScrollHeight());
+        if (horizontal && ctrl->hasCustomHorizontalScroll())
+            return {0.0f, std::max(0.0f, ctrl->contentScrollWidth() - shown + 1.0f)};
+        if (!horizontal) return {0.0f, scrollRange(std::max(reach, ctrl->contentScrollHeight()) - shown)};
     }
-    return scrollRange(contentH - box.contentRect.height);
-}
-
-float maxScrollLeftOf(const Element* el) {
-    if (!el) return 0.0f;
-    const auto& box = el->layoutBox();
-    if (auto* ctrl = el->replacedControl(); ctrl && ctrl->hasCustomHorizontalScroll()) {
-        return std::max(0.0f, ctrl->contentScrollWidth() - box.contentRect.width + 1.0f);
-    }
-    const float overflow = scrollRange(box.naturalWidth - box.contentRect.width);
-    if (overflow <= 0.0f) return 0.0f;
+    const ScrollRange range{-scrollRange(horizontal ? box.naturalLeft : box.naturalTop), scrollRange(reach - shown)};
     // Only a scroll container scrolls. Content spilling out of an
-    // overflow-x:visible box (or a clip box, which forbids even programmatic
-    // scrolling) is not scrolled through, so its scrollLeft stays 0. The style
-    // check sits behind the cheap one above because paint asks every element.
-    if (spills(usedOverflow(el->computedStyle(), true))) return 0.0f;
-    return overflow;
+    // overflow:visible box (or a clip box, which forbids even programmatic
+    // scrolling) is not scrolled through, so its offset stays 0. The style
+    // check sits behind the cheap one because paint asks every element.
+    if (!range.any() || spills(usedOverflow(el->computedStyle(), horizontal))) return {};
+    return range;
 }
 
 // Every painted and hit-tested element asks, and almost none has scrolled:
 // answer those without looking at the box or the style.
 float clampedScrollTopOf(const Element* el) {
-    if (!el || el->scrollTopValue() <= 0.0f) return 0.0f;
-    return std::clamp(el->scrollTopValue(), 0.0f, maxScrollTopOf(el));
+    if (!el || el->scrollTopValue() == 0.0f) return 0.0f;
+    return scrollRangeOf(el, false).clamp(el->scrollTopValue());
 }
 
 float clampedScrollLeftOf(const Element* el) {
-    if (!el || el->scrollLeftValue() <= 0.0f) return 0.0f;
-    return std::clamp(el->scrollLeftValue(), 0.0f, maxScrollLeftOf(el));
+    if (!el || el->scrollLeftValue() == 0.0f) return 0.0f;
+    return scrollRangeOf(el, true).clamp(el->scrollLeftValue());
 }
 
 bool elementClipsOverflow(const Element* el) {
@@ -95,7 +88,7 @@ bool elementClipsOverflowX(const Element* el) {
 
 void setElementScrollTop(Element* el, double v) {
     if (!el) return;
-    const float clamped = std::clamp(static_cast<float>(v), 0.0f, maxScrollTopOf(el));
+    const float clamped = scrollRangeOf(el, false).clamp(static_cast<float>(v));
     const float prev = el->scrollTopValue();
     el->setScrollTopValue(clamped);
     if (auto* ctrl = el->replacedControl()) ctrl->setScrollY(clamped);
@@ -112,7 +105,7 @@ void setElementScrollTop(Element* el, double v) {
 void setElementScrollLeft(Element* el, double v) {
     if (!el) return;
     const float requested = static_cast<float>(v);
-    const float clamped = std::clamp(requested, 0.0f, maxScrollLeftOf(el));
+    const float clamped = scrollRangeOf(el, true).clamp(requested);
     const float prev = el->scrollLeftValue();
     el->setScrollLeftValue(clamped);
     if (auto* ctrl = el->replacedControl()) ctrl->setScrollX(clamped);

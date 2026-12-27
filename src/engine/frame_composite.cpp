@@ -99,7 +99,7 @@ void FrameComposite::markDirectCandidate(const render::DmabufLayerSource& src) {
 
 int FrameComposite::directBlocker() const {
     if (directImage_ == SIZE_MAX) return -1;
-    if (directImage_ + 1 != images_.size()) return 1;
+    if (directImage_ + 1 != images_.size() || images_[directImage_].roundCount > 0) return 1;
     if (segmentUsed(directImage_ + 1)) return 2;
     return 0;
 }

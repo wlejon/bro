@@ -61,7 +61,17 @@ void DrawTraversal::paintReplacedContent(dom::Element* elem,
         selectCtrl->draw(renderer_, box, style, offsetX, offsetY,
                          rootOffsetX_, rootOffsetY_);
     }
+    // Pictures are cut to the content box's rounded corners.
+    const auto& tag = elem->tagName();
+    const bool image = tag == "img" || tag == "IMG" || (inputCtrl && dom::isImageButton(elem));
     auto* videoCtrl = elem->videoControl();
+    const render::Radii radii = image || videoCtrl ? contentRadii(style, box) : render::Radii{};
+    const bool rounded = !radii.isZero();
+    if (rounded) {
+        renderer_->save();
+        renderer_->setClipRRect(box.contentRect.x + offsetX, box.contentRect.y + offsetY, box.contentRect.width,
+                                box.contentRect.height, radii);
+    }
     if (videoCtrl) {
         std::string videoFit = "fill";
         if (auto ofIt = style.find("object-fit"); ofIt != style.end() && !ofIt->second.empty())
@@ -76,16 +86,13 @@ void DrawTraversal::paintReplacedContent(dom::Element* elem,
         }
         if (controls) controls->draw(*renderer_, *videoCtrl, at.x + offsetX, at.y + offsetY, at.width, at.height);
     }
+    const htmlayout::layout::Rect content{box.contentRect.x + offsetX, box.contentRect.y + offsetY,
+                                          box.contentRect.width, box.contentRect.height};
     if (auto* termCtrl = elem->terminalControl()) {
         noteVolatile(terminalLayers_ && layerBreakCb_ ? SpanMiss::LayerBreak : SpanMiss::Terminal);
         if (terminalLayers_ && layerBreakCb_) {
-            LayerBreak lb;
-            lb.element = elem;
-            lb.localX = box.contentRect.x + offsetX, lb.localY = box.contentRect.y + offsetY;
-            lb.localW = box.contentRect.width, lb.localH = box.contentRect.height;
-            lb.quad = quadOf(elem);
-            lb.source = render::TerminalLayerSource{termCtrl->layerId()};
-            if (lb.quad.w > 0 && lb.quad.h > 0) layerBreakCb_(lb);
+            if (content.width > 0 && content.height > 0)
+                breakLayer(elem, content, render::TerminalLayerSource{termCtrl->layerId()});
         } else {
             termCtrl->draw(renderer_, box.contentRect.x + offsetX, box.contentRect.y + offsetY,
                            box.contentRect.width, box.contentRect.height);
@@ -93,19 +100,11 @@ void DrawTraversal::paintReplacedContent(dom::Element* elem,
     }
     if (auto* remoteCtrl = elem->remoteViewControl()) {
         noteVolatile(SpanMiss::LayerBreak);
-        if (layerBreakCb_) {
-            LayerBreak lb;
-            lb.element = elem;
-            lb.localX = box.contentRect.x + offsetX, lb.localY = box.contentRect.y + offsetY;
-            lb.localW = box.contentRect.width, lb.localH = box.contentRect.height;
-            lb.quad = quadOf(elem);
-            lb.source = render::RemoteViewLayerSource{remoteCtrl->viewId()};
-            if (lb.quad.w > 0 && lb.quad.h > 0) layerBreakCb_(lb);
-        }
+        if (content.width > 0 && content.height > 0)
+            breakLayer(elem, content, render::RemoteViewLayerSource{remoteCtrl->viewId()});
     }
     // The picture of an <img> or an image button.
-    const std::string& tag = elem->tagName();
-    if (tag == "img" || tag == "IMG" || (inputCtrl && dom::isImageButton(elem))) {
+    if (image) {
         if (elem->imageRequest() || !elem->getAttribute("src").empty()) {
             auto pic = elementPaintImage(elem, styleImageOriented(style));
             if (pic && (pic->isSvg ? !pic->svgMarkup.empty() : !pic->rgba.empty())) {
@@ -176,6 +175,7 @@ void DrawTraversal::paintReplacedContent(dom::Element* elem,
             }
         }
     }
+    if (rounded) renderer_->restore();
 }
 
 ChildIndex* DrawTraversal::childIndexOf(const dom::Element* elem) {

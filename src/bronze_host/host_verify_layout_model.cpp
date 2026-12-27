@@ -25,68 +25,6 @@ namespace bro::bronze_host::verify_layout_detail {
 
 namespace {
 
-htmlayout::layout::LayoutNode* findLayoutNode(htmlayout::layout::LayoutNode* n, const dom::Element* el, int depth = 0) {
-    if (!n || depth > 256) return nullptr;
-    auto* a = static_cast<dom::LayoutNodeAdapter*>(n);
-    if (!a->isTextNode() && a->element() == el) return n;
-    for (auto* c : n->children()) {
-        if (auto* r = findLayoutNode(c, el, depth + 1)) return r;
-    }
-    return nullptr;
-}
-
-// htmlayout's min-content and max-content widths of the element's content box.
-bool intrinsicWidths(dom::Element* el, double& minC, double& maxC) {
-    auto* eng = hostEngine();
-    dom::Document* doc = el->document();
-    if (!eng || !doc || !doc->layoutRoot() || !eng->textMetrics()) return false;
-    auto* node = findLayoutNode(doc->layoutRoot(), el);
-    if (!node) return false;
-    minC = htmlayout::layout::computeMinContentWidth(node, *eng->textMetrics());
-    maxC = htmlayout::layout::computeMaxContentWidth(node, *eng->textMetrics());
-    return std::isfinite(minC) && std::isfinite(maxC);
-}
-
-bool hasTextDescendant(const dom::Element* el, int depth = 0) {
-    if (depth > 64) return false;
-    if (hasDirectText(el)) return true;
-    for (const dom::Node* n : el->childNodes()) {
-        if (n->nodeType() == dom::NodeType::Element && hasTextDescendant(static_cast<const dom::Element*>(n), depth + 1)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-// Whether the element's min-/max-content is all text that scales with the font: only text and
-// inline elements with no horizontal padding, border or margin, and no letter- or word-spacing.
-bool textOnlyContent(const dom::Element* el, int depth = 0) {
-    if (depth > 64) return false;
-    for (const char* p : {"letter-spacing", "word-spacing"}) {
-        const std::string v = compStyle(el, p);
-        if (!v.empty() && v != "normal" && parsePx(v, 0.0) != 0.0) return false;
-    }
-    for (const dom::Node* n : el->childNodes()) {
-        if (n->nodeType() == dom::NodeType::Text) continue;
-        if (n->nodeType() != dom::NodeType::Element) continue;
-        const auto* c = static_cast<const dom::Element*>(n);
-        const std::string d = compStyle(c, "display");
-        if (d == "none") continue;
-        if (d != "inline") return false;
-        std::string tag = c->tagName();
-        for (char& ch : tag) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        if (tag == "img" || tag == "svg" || tag == "canvas" || tag == "video" || tag == "input" ||
-            tag == "button" || tag == "select" || tag == "textarea" || tag == "iframe" || tag == "object") {
-            return false;
-        }
-        const auto& b = c->layoutBox();
-        if (b.padding.left + b.padding.right + b.border.left + b.border.right != 0.0) return false;
-        if (parsePx(compStyle(c, "margin-left"), 0.0) != 0.0 || parsePx(compStyle(c, "margin-right"), 0.0) != 0.0) return false;
-        if (!textOnlyContent(c, depth + 1)) return false;
-    }
-    return true;
-}
-
 // An element's font size and the root's in px, which em and rem are times: they
 // grow with the font scale as text does.
 struct FontPx {
@@ -337,7 +275,7 @@ void resolveLine(const ContainerModel& cm, size_t first, size_t last, double ava
         outer[k] = it.mLeftLin.at(W, F) + it.mRightLin.at(W, F);
         sumHypOuter += clampSize(base[k], lo[k], hi[k]) + outer[k];
     }
-    const double gaps = n > 1 ? cm.colGap * static_cast<double>(n - 1) : 0.0;
+    const double gaps = n > 1 ? cm.colGap.at(W, F) * static_cast<double>(n - 1) : 0.0;
     const bool growing = sumHypOuter + gaps < avail;
     for (size_t k = 0; k < n; ++k) {
         const FlexItemModel& it = cm.items[first + k];
@@ -445,7 +383,7 @@ std::vector<double> layoutWidthsAt(const ContainerModel& cm, double W, double F,
             const FlexItemModel& it = cm.items[last];
             const double hyp = clampSize(it.base.at(W, F), loAt(it, true, W, F), hiAt(it, W, F)) +
                                it.mLeftLin.at(W, F) + it.mRightLin.at(W, F);
-            const double add = (last > first ? cm.colGap : 0.0) + hyp;
+            const double add = (last > first ? cm.colGap.at(W, F) : 0.0) + hyp;
             if (last > first && used + add > avail) break;
             used += add;
             ++last;
@@ -479,7 +417,7 @@ std::vector<double> gridTracksAt(const ContainerModel& cm, double W, double F, s
         const bool minIsAuto = c >= cm.colTracks.size() || !cm.colTracks[c].isFr || cm.colTracks[c].minIsAuto;
         if (minIsAuto) base[c] = std::max(base[c], gridContribution(cm.items[i], W, F));
     }
-    double leftover = cm.avail().at(W, F) - (C > 1 ? cm.colGap * static_cast<double>(C - 1) : 0.0);
+    double leftover = cm.avail().at(W, F) - (C > 1 ? cm.colGap.at(W, F) * static_cast<double>(C - 1) : 0.0);
     double sumFr = 0.0;
     for (size_t c = 0; c < C; ++c) {
         const GridTrackSpec t = c < cm.colTracks.size() ? cm.colTracks[c] : GridTrackSpec{true, true, 0.0, 1.0};
@@ -627,29 +565,39 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
     if (!wm.empty() && wm != "horizontal-tb") unsupported("writing-mode " + wm);
     if (cm.isColumn && cm.flexWrap) unsupported("a wrapping column flex container");
 
-    // The container's own gaps and padding are px in the model: in em or rem
-    // they are that only while the font scale stays at 1.
+    // The container's own gaps and padding, in the box's width W and the font scale F. A length
+    // that would go below 0 somewhere is 0 there, which is no one linear function.
     const FontPx rootFont = fontPxOf(root);
     const bool fontMoves = std::abs(cfg.fontScaleMin - 1.0) > 1e-9 || std::abs(cfg.fontScaleMax - 1.0) > 1e-9;
-    auto ownPx = [&](const char* prop) -> double {
+    auto own = [&](const char* prop, Lin of, bool& pct) -> Lin {
         const std::string g = compStyle(root, prop);
-        if (g.empty() || g == "normal") return 0.0;
+        if (g.empty() || g == "normal") return {};
         Lin v;
-        bool onW = false, pct = false;
-        if (!parseLinearLength(g, rootFont, Lin{}, v, onW, pct) || pct || (fontMoves && v.f != 0.0)) {
-            unsupported(std::string(prop) + " " + g + (v.f != 0.0 ? " while the font scale changes" : ""));
-            return 0.0;
+        bool onW = false;
+        if (!parseLinearLength(g, rootFont, of, v, onW, pct)) {
+            unsupported(std::string(prop) + " " + g);
+            return {};
         }
-        return v.at(0.0, 1.0);
+        for (double W : {cfg.widthMin, cfg.widthMax})
+            for (double F : {1.0, cfg.fontScaleMin, cfg.fontScaleMax})
+                if (v.at(W, F) < -1e-6) unsupported(std::string(prop) + " " + g + ", which is below 0 in part of the range");
+        return v;
     };
-    ownPx("padding-left");   // (Their px are the box's, below.)
-    ownPx("padding-right");
+    if (fontMoves) {
+        if (const std::string p = metricLengthOf(root); !p.empty()) unsupported(p + " in a unit of the font's metrics while the font scale changes");
+    }
     const auto& rb = root->layoutBox();
-    cm.padL = rb.padding.left; cm.padR = rb.padding.right;
     cm.borderL = rb.border.left; cm.borderR = rb.border.right;
-    cm.inset = cm.padL + cm.padR + cm.borderL + cm.borderR;
-    cm.colGap = ownPx("column-gap");
-    cm.rowGap = ownPx("row-gap");
+    bool padPct = false, colPct = false, rowPct = false;
+    cm.padL = own("padding-left", Lin{}, padPct);
+    cm.padR = own("padding-right", Lin{}, padPct);
+    // (A percentage is of the width of the box around it, which the model does not have.)
+    if (padPct) unsupported("percentage padding on the container");
+    cm.inset = cm.padL + cm.padR + constLin(cm.borderL + cm.borderR);
+    // A gap's percentage is of the content box.
+    cm.colGap = own("column-gap", cm.avail(), colPct);
+    cm.rowGap = own("row-gap", Lin{}, rowPct);
+    const double liveW = rb.contentRect.width + rb.padding.left + rb.padding.right + cm.borderL + cm.borderR;
     if (cm.display == "grid") {
         std::string why;
         if (!parseGridTracks(compStyle(root, "grid-template-columns"), cm, why)) unsupported(why);
@@ -660,9 +608,7 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
     const std::string alignItems = compStyle(root, "align-items");
     const Lin avail = cm.avail();
     auto* eng = hostEngine();
-    dom::Document* doc = root->document();
-    htmlayout::layout::LayoutNode* rootLayoutNode =
-        (eng && doc && doc->layoutRoot()) ? findLayoutNode(doc->layoutRoot(), root) : nullptr;
+    htmlayout::layout::LayoutNode* rootLayoutNode = layoutNodeOf(root);
 
     std::vector<std::pair<int, FlexItemModel>> ordered;
     size_t gridItemIdx = 0;
@@ -686,34 +632,20 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
                 unsupported("text directly inside the container (an anonymous item)");
                 continue;
             }
-            const float fontSize = static_cast<float>(std::max(1.0, parsePx(compStyle(root, "font-size"), 16.0)));
-            const auto savedRect = tNode->box.contentRect;
-            float widestWord = 0.0f;
-            const bool measured = htmlayout::layout::measureTextItem(
-                rootLayoutNode, tNode, fontSize, *eng->textMetrics(), &widestWord);
-            const double textW = static_cast<double>(tNode->box.contentRect.width);
-            tNode->box.contentRect = savedRect;
-            if (!measured || !std::isfinite(textW) || !std::isfinite(widestWord)) {
-                unsupported("text directly inside the container (an anonymous item)");
+            Lin word, text;
+            std::string why;
+            if (!textItemWidths(root, tNode, cfg, word, text, why)) {
+                unsupported("text directly inside the container (an anonymous item): " + why);
                 continue;
-            }
-            if (cfg.fontScaleMax - cfg.fontScaleMin > 1e-9) {
-                for (const char* sp : {"letter-spacing", "word-spacing"}) {
-                    const std::string sv = compStyle(root, sp);
-                    if (!sv.empty() && sv != "normal" && parsePx(sv, 0.0) != 0.0) {
-                        unsupported("anonymous text with non-zero " + std::string(sp) + " under font scaling");
-                        break;
-                    }
-                }
             }
             FlexItemModel it;
             it.el = nullptr;
             it.isAnonymousText = true;
-            it.liveWidth = static_cast<double>(savedRect.width);
+            it.liveWidth = static_cast<double>(tNode->box.contentRect.width);
             it.selector = buildVerifySelector(root) + " > #text";
-            it.scalesWithFont = true;
-            it.minContent = Lin{0.0, 0.0, static_cast<double>(widestWord)};
-            it.maxContent = Lin{0.0, 0.0, textW};
+            it.scalesWithFont = word.f != 0.0 || text.f != 0.0;
+            it.minContent = word;
+            it.maxContent = text;
             if (cm.display == "flex" && !cm.isColumn) {
                 it.base = it.maxContent;
                 it.widthAuto = true;
@@ -755,16 +687,14 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
             const std::string ws = compStyle(root, "white-space");
             const bool unbreakableLine = (ws == "nowrap" || ws == "pre") || (cm.display == "flex" && cm.isColumn);
             if (!scrollable && !clipsWithEllipsis && (unbreakableLine || !breaksWords)) {
-                const double runW = unbreakableLine ? textW : static_cast<double>(widestWord);
-                if (runW > 0.5) {
+                const Lin run = unbreakableLine ? text : word;
+                if (run.at(0.0, 1.0) > 0.5) {
                     it.hasWordMetrics = true;
-                    it.wordWAtFMin = runW * cfg.fontScaleMin;
-                    it.wordWAtFMax = runW * cfg.fontScaleMax;
-                    it.word = Lin{0.0, 0.0, runW};
+                    it.word = run;
                 }
             }
-            it.basis = it.base.at(rb.contentRect.width + cm.inset, 1.0);
-            it.minW = it.minAuto ? 0.0 : it.minSpec.at(rb.contentRect.width + cm.inset, 1.0);
+            it.basis = it.base.at(liveW, 1.0);
+            it.minW = it.minAuto ? 0.0 : it.minSpec.at(liveW, 1.0);
             it.maxW = 1e6;
             ++gridItemIdx;
             ordered.emplace_back(0, std::move(it));
@@ -783,7 +713,7 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
         it.el = cel;
         it.selector = buildVerifySelector(cel);
         const auto& cb = cel->layoutBox();
-        const double curW = rb.contentRect.width + cm.inset;
+        const double curW = liveW;
         // In CSS Grid, percentage widths/margins/paddings on a grid item resolve
         // against its grid track (column) width, NOT the grid container width.
         Lin itemAvail = avail;
@@ -828,17 +758,16 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
         const std::string ovAll = compStyle(cel, "overflow");
         it.scrollContainer = (!ov.empty() && ov != "visible" && ov != "clip") ||
                              (ov.empty() && !ovAll.empty() && ovAll != "visible" && ovAll != "clip");
-        it.scalesWithFont = hasTextDescendant(cel);
-        if (it.scalesWithFont && cfg.fontScaleMax - cfg.fontScaleMin > 1e-9 && !textOnlyContent(cel)) {
-            unsupported(it.selector + " mixes text with boxes that do not scale with the font");
+        std::string why;
+        if (fontMoves) {
+            if (const std::string p = metricLengthOf(cel); !p.empty()) why = p + " in a unit of the font's metrics";
         }
-
-        double minC = 0.0, maxC = 0.0;
-        if (!intrinsicWidths(cel, minC, maxC)) unsupported("no layout for " + it.selector);
-        const double fK = it.scalesWithFont ? 1.0 : 0.0;
-        // (Content widths are taken to scale with the font: c*F, measured at F = 1.)
-        it.minContent = it.pbXLin + Lin{minC * (1.0 - fK), 0.0, minC * fK};
-        it.maxContent = it.pbXLin + Lin{maxC * (1.0 - fK), 0.0, maxC * fK};
+        Lin minC, maxC;
+        if (why.empty()) contentWidths(cel, cfg, minC, maxC, why);
+        if (!why.empty()) unsupported(it.selector + (fontMoves ? " has, while the font scale changes, " : " has ") + why);
+        it.scalesWithFont = minC.f != 0.0 || maxC.f != 0.0;
+        it.minContent = it.pbXLin + minC;
+        it.maxContent = it.pbXLin + maxC;
 
         const bool borderBox = compStyle(cel, "box-sizing") == "border-box";
         const FontPx itemFont = fontPxOf(cel);
@@ -881,12 +810,8 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
             cm.hasPercent = true;
         }
 
-        measureElementWordBounds(cel, cfg, it);
-        if (it.hasWordMetrics) {
-            const double dF = cfg.fontScaleMax - cfg.fontScaleMin;
-            const double slope = dF > 1e-9 ? (it.wordWAtFMax - it.wordWAtFMin) / dF : 0.0;
-            it.word = Lin{it.wordWAtFMin - slope * cfg.fontScaleMin, 0.0, slope};
-        }
+        measureElementWordBounds(cel, cfg, it, why);
+        if (!it.hasWordMetrics && !why.empty()) unsupported(it.selector + " has " + why);
 
         // Values at the current width and F = 1, which the repair heuristics read.
         it.basis = it.base.at(curW, 1.0);
@@ -900,13 +825,22 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
     std::stable_sort(ordered.begin(), ordered.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     for (auto& [o, it] : ordered) cm.items.push_back(std::move(it));
     if (cm.items.size() > 64) unsupported("more than 64 items");
+    // A length that falls as the font grows is, for line breaking, as one that follows the width.
+    const auto falls = [](const Lin& l) { return l.f < -1e-9; };
+    cm.hasPercent = cm.hasPercent || falls(cm.inset) || falls(cm.colGap);
+    for (const FlexItemModel& it : cm.items)
+        for (const Lin& l : {it.base, it.minSpec, it.maxSpec, it.pbXLin, it.mLeftLin, it.mRightLin}) cm.hasPercent = cm.hasPercent || falls(l);
+    // (Of a height that may not be definite; it matters where items may reach over each other.)
+    if (cm.isColumn && rowPct && std::any_of(cm.items.begin(), cm.items.end(), [](const FlexItemModel& it) {
+            return it.mTop < 0.0 || it.mBottom < 0.0; }))
+        unsupported("a percentage row-gap between items with negative margins");
 
     if (cm.display == "grid" && cm.autoRepeatGrid && cm.unsupported.empty()) {
         const double patPx = cm.autoRepeatTrack.isFr ? cm.autoRepeatTrack.minPx : cm.autoRepeatTrack.value;
         const double curAvail = rb.contentRect.width;
-        const double denom = patPx + cm.colGap;
+        const double gap = cm.colGap.at(liveW, 1.0), denom = patPx + gap;
         int k = (patPx > 0.0 && denom > 0.0)
-            ? std::max(1, static_cast<int>(std::floor((curAvail + cm.colGap) / denom)))
+            ? std::max(1, static_cast<int>(std::floor((curAvail + gap) / denom)))
             : 1;
         if (cm.autoRepeatFit && !cm.items.empty()) {
             k = std::min(k, static_cast<int>(cm.items.size()));
@@ -918,7 +852,7 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
     // The model at the container's current width must give the widths and margins the engine laid out:
     // anything it misreads (placement or sizes computed style does not show) shows here.
     if (cm.unsupported.empty() && !cm.items.empty()) {
-        const double W0 = rb.contentRect.width + cm.inset;
+        const double W0 = liveW;
         const std::vector<double> w = layoutWidthsAt(cm, W0, 1.0);
         for (size_t i = 0; i < cm.items.size(); ++i) {
             if (cm.items[i].isAnonymousText) {

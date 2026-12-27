@@ -17,6 +17,7 @@ namespace bro::util {
 
 namespace {
 std::atomic<bool> g_interrupted{false};
+std::atomic<bool> g_shutdown{false};  // an Engine's end, not the user's word
 std::atomic<bool> g_handlerInstalled{false};
 
 #ifdef _WIN32
@@ -35,7 +36,7 @@ BOOL WINAPI consoleHandler(DWORD type) {
 void sigintHandler(int /*sig*/) {
     // Strictly async-signal-safe: never acquire mutexes, post an event,
     // or format through stdio/localtime_r inside a POSIX signal handler.
-    if (g_interrupted.exchange(true, std::memory_order_relaxed)) {
+    if (g_interrupted.exchange(true, std::memory_order_relaxed) || g_shutdown.load(std::memory_order_relaxed)) {
         static constexpr char kMsg[] = "Second interrupt received — forcing exit.\n";
         (void)!::write(STDERR_FILENO, kMsg, sizeof(kMsg) - 1);
         _exit(130);
@@ -45,11 +46,11 @@ void sigintHandler(int /*sig*/) {
 } // namespace
 
 bool interrupted() {
-    return g_interrupted.load(std::memory_order_relaxed);
+    return g_interrupted.load(std::memory_order_relaxed) || g_shutdown.load(std::memory_order_relaxed);
 }
 
 void requestInterrupt() {
-    if (g_interrupted.exchange(true)) {
+    if (g_interrupted.exchange(true) || g_shutdown.load(std::memory_order_relaxed)) {
         LOG_ERROR("Second interrupt received — forcing exit.");
         std::_Exit(130);
     }
@@ -58,9 +59,11 @@ void requestInterrupt() {
 }
 
 void beginShutdown() {
-    g_interrupted.store(true, std::memory_order_relaxed);
+    g_shutdown.store(true, std::memory_order_relaxed);
     wakeMainLoop();
 }
+
+void endShutdown() { g_shutdown.store(false, std::memory_order_relaxed); }
 
 void leaveProcess(int code) {
     std::fflush(stdout);

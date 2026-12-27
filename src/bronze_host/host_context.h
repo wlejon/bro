@@ -75,6 +75,8 @@ struct HostContext {
 
     void addTeardownHook(std::function<void()> fn);
     void runTeardownHooks();
+    // The hooks, then every slot, the last first.
+    void clear();
 
 private:
     std::array<std::shared_ptr<void>, static_cast<size_t>(HostSlot::Count)> slots_{};
@@ -84,6 +86,10 @@ private:
 // Active HostContext for the calling thread (falls back to the process
 // HostContext when no thread-local HostContextScope is active).
 HostContext& hostContext();
+
+// Ends the process HostContext and all it holds, on its thread and while bronze
+// lives, and starts another: the next Engine's.
+void renewHostContext();
 
 // RAII scope binding a specific HostContext on the calling thread
 // (multi-Engine hosts and isolated native unit tests).

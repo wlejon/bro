@@ -134,11 +134,12 @@ bool checkFlexLineEdgesAt(Ctx& x, size_t first, size_t last, const std::vector<d
     const size_t n = last - first;
     if (n == 0) return false;
     const double avail = cm.avail().at(W, F);
-    const double left = cm.padL + cm.borderL;
-    const double right = W - cm.padR - cm.borderR;
+    const double left = cm.padL.at(W, F) + cm.borderL;
+    const double right = W - cm.padR.at(W, F) - cm.borderR;
 
+    const double colGap = cm.colGap.at(W, F);
     int autoMargins = 0;
-    double sumOuter = (n > 1) ? cm.colGap * static_cast<double>(n - 1) : 0.0;
+    double sumOuter = (n > 1) ? colGap * static_cast<double>(n - 1) : 0.0;
     for (size_t k = first; k < last; ++k) {
         const auto& it = cm.items[k];
         if (it.autoML) ++autoMargins;
@@ -153,7 +154,7 @@ bool checkFlexLineEdgesAt(Ctx& x, size_t first, size_t last, const std::vector<d
     }
 
     double mainCursor = 0.0;
-    double gap = cm.colGap;
+    double gap = colGap;
     if (autoMargins == 0) {
         const std::string& jc = cm.justifyContent;
         if (jc == "center") {
@@ -161,15 +162,15 @@ bool checkFlexLineEdgesAt(Ctx& x, size_t first, size_t last, const std::vector<d
         } else if (jc == "flex-end" || jc == "end" || jc == "right") {
             mainCursor = freeMain;
         } else if (jc == "space-between" && n > 1 && freeMain > 0.0) {
-            gap = cm.colGap + freeMain / static_cast<double>(n - 1);
+            gap = colGap + freeMain / static_cast<double>(n - 1);
         } else if (jc == "space-around" && freeMain > 0.0) {
             const double ig = freeMain / static_cast<double>(n);
             mainCursor = ig * 0.5;
-            gap = cm.colGap + ig;
+            gap = colGap + ig;
         } else if (jc == "space-evenly" && freeMain > 0.0) {
             const double ig = freeMain / static_cast<double>(n + 1);
             mainCursor = ig;
-            gap = cm.colGap + ig;
+            gap = colGap + ig;
         }
     }
 
@@ -220,10 +221,10 @@ bool checkFlexLineEdgesAt(Ctx& x, size_t first, size_t last, const std::vector<d
 void checkRowNowrap(Ctx& x) {
     const ContainerModel& cm = x.cm;
     const int N = static_cast<int>(cm.items.size());
-    const double gaps = N > 1 ? cm.colGap * (N - 1) : 0.0;
+    const Lin gaps = std::max(0, N - 1) * cm.colGap;
     if (x.cfg.checkOverflow) {
         const auto [excess, at] = x.maxOver([&](double W, double F) {
-            double s = gaps - cm.avail().at(W, F);
+            double s = (gaps - cm.avail()).at(W, F);
             for (const auto& it : cm.items) {
                 s += flexFloorAt(it, W, F) + it.mLeftLin.at(W, F) + it.mRightLin.at(W, F);
             }
@@ -232,8 +233,8 @@ void checkRowNowrap(Ctx& x) {
         if (excess > kTol) {
             const auto [W, F] = x.pts[at];
             const std::vector<double> w = layoutWidthsAt(cm, W, F);
-            const double left = cm.padL + cm.borderL;
-            const double right = W - cm.padR - cm.borderR;
+            const double left = cm.padL.at(W, F) + cm.borderL;
+            const double right = W - cm.padR.at(W, F) - cm.borderR;
             int flagged = 0;
             if (!cm.isReverse) {
                 double pos = left;
@@ -248,7 +249,7 @@ void checkRowNowrap(Ctx& x) {
                                                                W, F, edge + mR, right));
                         ++flagged;
                     }
-                    pos = edge + mR + cm.colGap;
+                    pos = edge + mR + cm.colGap.at(W, F);
                 }
             } else {
                 double pos = right;
@@ -262,7 +263,7 @@ void checkRowNowrap(Ctx& x) {
                                     cm.items[i].selector + fmt(" overflows its row-reverse container at width=%.1fpx fontScale=%.2f", W, F));
                         ++flagged;
                     }
-                    pos = edgeL - mL - cm.colGap;
+                    pos = edgeL - mL - cm.colGap.at(W, F);
                 }
             }
         } else if (anyItemCanHaveNegMarginX(cm, x.cfg)) {
@@ -306,7 +307,7 @@ void checkRowNowrap(Ctx& x) {
     }
 }
 
-void checkOverlapPairs(Ctx& x, double gap, bool vertical) {
+void checkOverlapPairs(Ctx& x, Lin gap, bool vertical) {
     const ContainerModel& cm = x.cm;
     for (size_t i = 0; i + 1 < cm.items.size(); ++i) {
         const size_t j = i + 1;
@@ -318,8 +319,8 @@ void checkOverlapPairs(Ctx& x, double gap, bool vertical) {
             const size_t first = cm.isReverse ? j : i;
             const size_t second = cm.isReverse ? i : j;
             return vertical
-                ? (cm.items[first].mBottom + gap + cm.items[second].mTop)
-                : (cm.items[first].mRightLin.at(W, F) + gap + cm.items[second].mLeftLin.at(W, F));
+                ? (cm.items[first].mBottom + gap.at(W, F) + cm.items[second].mTop)
+                : (cm.items[first].mRightLin.at(W, F) + gap.at(W, F) + cm.items[second].mLeftLin.at(W, F));
         };
         const auto [minSpace, atSp] = x.maxOver([&](double W, double F) {
             return -pairSpace(W, F);
@@ -357,14 +358,14 @@ void checkOverlapPairs(Ctx& x, double gap, bool vertical) {
                 // minimum outer hypothetical widths exceed avail across the whole domain.
                 bool alwaysSeparated = true;
                 for (const auto& [pw, pf] : x.pts) {
-                    const double avail = std::max(0.0, pw - cm.inset);
+                    const double avail = std::max(0.0, cm.avail().at(pw, pf));
                     const double hi = clampSize(cm.items[i].base.at(pw, pf), loAt(cm.items[i], true, pw, pf),
                                                 hiAt(cm.items[i], pw, pf)) +
                                       cm.items[i].mLeftLin.at(pw, pf) + cm.items[i].mRightLin.at(pw, pf);
                     const double hj = clampSize(cm.items[j].base.at(pw, pf), loAt(cm.items[j], true, pw, pf),
                                                 hiAt(cm.items[j], pw, pf)) +
                                       cm.items[j].mLeftLin.at(pw, pf) + cm.items[j].mRightLin.at(pw, pf);
-                    if (hi + gap + hj <= avail + kTol) {
+                    if (hi + gap.at(pw, pf) + hj <= avail + kTol) {
                         alwaysSeparated = false;
                         break;
                     }
@@ -393,7 +394,7 @@ void proveSingleContainerModel(ContainerModel& cm, const LayoutProveConfig& cfg,
     }
     if (N == 0) return;
 
-    bool scales = false;
+    bool scales = cm.colGap.f != 0.0 || cm.inset.f != 0.0;
     for (const auto& it : cm.items)
         for (const Lin& l : {it.pbXLin, it.mLeftLin, it.mRightLin, it.base, it.minSpec, it.maxSpec, it.widthSpec})
             scales = scales || it.scalesWithFont || l.f != 0.0;
@@ -460,7 +461,7 @@ void proveSingleContainerModel(ContainerModel& cm, const LayoutProveConfig& cfg,
         }
         if (cfg.checkOverlap) checkOverlapPairs(x, cm.rowGap, true);
     } else if (cm.display == "flex" && !cm.flexWrap) {
-        const double gaps = N > 1 ? cm.colGap * (N - 1) : 0.0;
+        const Lin gaps = std::max(0, N - 1) * cm.colGap;
         for (int i = 0; i < N; ++i) {
             const auto& it = cm.items[i];
             lower[i] = [&cm, i](double W, double F) { return flexFloorAt(cm.items[i], W, F); };
@@ -480,7 +481,7 @@ void proveSingleContainerModel(ContainerModel& cm, const LayoutProveConfig& cfg,
                                   cm.items[j].mLeftLin.at(W, F) + cm.items[j].mRightLin.at(W, F);
                     }
                 }
-                return avail.at(W, F) - gaps - others - a.mLeftLin.at(W, F) - a.mRightLin.at(W, F);
+                return (avail - gaps).at(W, F) - others - a.mLeftLin.at(W, F) - a.mRightLin.at(W, F);
             };
             if (it.hasMax) {
                 cap[i] = [&cm, i](double W, double F) {
@@ -578,7 +579,7 @@ void proveSingleContainerModel(ContainerModel& cm, const LayoutProveConfig& cfg,
         // Grid: column c is at least its base (colBase for auto-min fr, or explicit minPx for
         // minmax(Mpx, Nfr)), and shares what the fixed tracks, gaps, and other fr floors leave.
         const size_t C = std::max<size_t>(1, cm.colTracks.size());
-        const double gaps = C > 1 ? cm.colGap * static_cast<double>(C - 1) : 0.0;
+        const Lin gaps = static_cast<double>(C - 1) * cm.colGap;
         double sumFr = 0.0, fixedSum = 0.0;
         for (const auto& t : cm.colTracks) (t.isFr ? sumFr : fixedSum) += t.value;
         auto colBase = [&cm, C](size_t c, double W, double F) {
@@ -600,12 +601,12 @@ void proveSingleContainerModel(ContainerModel& cm, const LayoutProveConfig& cfg,
             const double fr = cm.colTracks[c].value;
             const double minBase = -x.maxOver([&](double W, double F) { return -colBase(c, W, F); }).first;
             const double minShare = -x.maxOver([&](double W, double F) {
-                return -(fr / std::max(1.0, sumFr)) * (avail.at(W, F) - gaps - fixedSum - othersBase(c, W, F));
+                return -(fr / std::max(1.0, sumFr)) * ((avail - gaps).at(W, F) - fixedSum - othersBase(c, W, F));
             }).first;
             trackLow[c] = std::max(minBase, minShare);
             const double maxBase = x.maxOver([&](double W, double F) { return colBase(c, W, F); }).first;
             const double maxRest = x.maxOver([&](double W, double F) {
-                return avail.at(W, F) - gaps - fixedSum - othersBase(c, W, F);
+                return (avail - gaps).at(W, F) - fixedSum - othersBase(c, W, F);
             }).first;
             trackHigh[c] = std::max(maxBase, maxRest);
         }
@@ -628,7 +629,7 @@ void proveSingleContainerModel(ContainerModel& cm, const LayoutProveConfig& cfg,
         }
         if (cfg.checkOverflow) {
             const auto [excess, at] = x.maxOver([&](double W, double F) {
-                double s = fixedSum + gaps - avail.at(W, F);
+                double s = fixedSum + (gaps - avail).at(W, F);
                 for (size_t c = 0; c < C; ++c) if (cm.colTracks[c].isFr) s += colBase(c, W, F);
                 return s;
             });
@@ -786,10 +787,21 @@ void proveSingleContainer(dom::Element* root, const LayoutProveConfig& cfg, int 
 
     if (cm.display == "grid" && cm.autoRepeatGrid && cm.unsupported.empty() && N > 0) {
         const double patPx = cm.autoRepeatTrack.isFr ? cm.autoRepeatTrack.minPx : cm.autoRepeatTrack.value;
-        const double denom = patPx + cm.colGap;
+        const double F = cfg.fontScaleMin;
+        if (cfg.fontScaleMax - F > 1e-9 && (cm.colGap.f != 0.0 || cm.inset.f != 0.0)) {
+            cm.unsupported = "auto-fill / auto-fit beside gaps or padding that grow with the font";
+            rep.unsupported.push_back({buildVerifySelector(root), "container", cm.unsupported});
+            for (auto& it : cm.items) it.derivedWMin = it.derivedWMax = 0.0;
+            return;
+        }
         auto rawColsAt = [&](double W) -> int {
-            const double av = cm.avail().at(W, 1.0);
-            return std::max(1, static_cast<int>(std::floor((av + cm.colGap) / denom)));
+            const double av = cm.avail().at(W, F), gap = cm.colGap.at(W, F);
+            return std::max(1, static_cast<int>(std::floor((av + gap) / (patPx + gap))));
+        };
+        // The narrowest container that holds k columns.
+        auto widthFor = [&](int k) {
+            const Lin spare = cm.avail() - constLin(k * patPx) - static_cast<double>(k - 1) * cm.colGap;
+            return -(spare.c + spare.f * F) / spare.w;
         };
         const int kMin = rawColsAt(cfg.widthMin);
         const int kMax = rawColsAt(cfg.widthMax);
@@ -803,10 +815,10 @@ void proveSingleContainer(dom::Element* root, const LayoutProveConfig& cfg, int 
         for (int k = kMin; k <= kMax; ++k) {
             const double lo = (k == kMin)
                 ? cfg.widthMin
-                : std::max(cfg.widthMin, cm.inset + k * patPx + (k - 1) * cm.colGap);
+                : std::max(cfg.widthMin, widthFor(k));
             const double hi = (k == kMax)
                 ? cfg.widthMax
-                : std::min(cfg.widthMax, cm.inset + (k + 1) * patPx + k * cm.colGap - 0.01);
+                : std::min(cfg.widthMax, widthFor(k + 1) - 0.01);
             if (hi < lo - 1e-6) continue;
             const int effK = cm.autoRepeatFit ? std::max(1, std::min(k, N)) : k;
             ContainerModel subCm = cm;

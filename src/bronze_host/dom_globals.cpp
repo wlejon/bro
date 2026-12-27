@@ -100,6 +100,7 @@
 #include <cstdlib>
 #include <limits>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -509,6 +510,34 @@ Value hostValueForElement(dom::Element* el) {
 // ---------------------------------------------------------------------------
 static void snapshotBaselineGlobalProps();
 
+namespace {
+const engine::Engine* g_engine = nullptr;  // the one there is
+ev::Realm* g_engineRealm = nullptr;        // its realm, entered for its life; the thread's first Engine has bronze's own
+bool g_firstRealmUsed = false;
+}  // namespace
+
+void beginEngine(const engine::Engine& engine) {
+    if (g_engine)
+        throw std::logic_error("another Engine of this process still lives: destroy it before the next is made, or "
+                               "show several apps in one with <appview> (docs/embedding.md)");
+    g_engine = &engine;
+}
+
+void endEngine(const engine::Engine& engine, bool endsWithProcess) {
+    if (g_engine != &engine) return;
+    if (endsWithProcess) return;
+    if (hostContext().installed) {
+        endAppCompartment();
+        renewHostContext();
+        if (g_engineRealm) {
+            ev::exitRealm();
+            ev::destroyRealm(g_engineRealm);
+            g_engineRealm = nullptr;
+        }
+    }
+    g_engine = nullptr;
+}
+
 void installWebHostGlobals(engine::Engine& engine) {
     HostContext& ctx = hostContext();
     if (ctx.installed) {
@@ -516,6 +545,11 @@ void installWebHostGlobals(engine::Engine& engine) {
         return;
     }
     initHostProfile();
+    if (g_firstRealmUsed) {
+        g_engineRealm = ev::createRealm();
+        ev::enterRealm(g_engineRealm);
+    }
+    g_firstRealmUsed = true;
 
     // Every registerGlobal below, and in the install* calls at the foot, is
     // the whole contract: registeredHostGlobals() reads the names back off
