@@ -92,7 +92,10 @@ void installCoreDesktopApis(engine::Engine& engine, bool installHooks) {
     brocompositor::api::installCompositor();
     if (installHooks) {
 #if defined(_WIN32)
-        static std::unique_ptr<brocompositor::win::ShellBackend> s_winShellBackend;
+        // The shutdown hook ends it. A process closed from outside runs no hook,
+        // and by the time its statics go its threads are gone, which this needs to
+        // end: so it is not one of them. (The journal gives hidden windows back.)
+        static auto& s_winShellBackend = *new std::unique_ptr<brocompositor::win::ShellBackend>;
         if (engine.displayMode() != engine::DisplayMode::Headless) {
             brocompositor::win::ShellConfig sCfg;
             sCfg.recover = true;
