@@ -79,6 +79,11 @@ bool reclaimSingleInstance();
 using AppInstanceHandler = std::function<void(const std::vector<std::string>& argv, const std::string& cwd)>;
 void setAppInstanceHandler(AppInstanceHandler handler);
 
+/// Whether the OS started this run because the person signed in
+/// (`--at-login`, bro.app.setOpenAtLogin). Set from main.
+void setStartedAtLogin();
+bool startedAtLogin();
+
 /// Deliver queued hand-offs (the windowed loop's desktop pump does this too;
 /// the headless and DRM loops call it themselves).
 void pumpAppInstances();

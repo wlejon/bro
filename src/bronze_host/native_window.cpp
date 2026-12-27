@@ -238,6 +238,32 @@ std::string hotkeyRoutingGet() {
 
 void minimizeFn() { if (!windowIsHeadless()) if (auto* w = windowCurrentPlatform()) w->minimize(); }
 void maximizeFn() { if (!windowIsHeadless()) if (auto* w = windowCurrentPlatform()) w->maximize(); }
+// Off the screen and the taskbar, the page going on (at 60 frames a second at
+// most, Engine::Impl::paceUnseen); show() brings it back to the front.
+void hideFn() {
+    if (!windowIsHeadless())
+        if (auto* w = windowCurrentPlatform()) w->hide();
+    if (auto* e = hostEngine(); e && !windowChildHost()) e->setPageVisibility(false);
+}
+ev::Value showFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    if (!args.empty() && ev::isObject(args[0]) && ev::toBool(ev::getProperty(args[0], "minimized"))) {
+        auto* w = windowIsHeadless() ? nullptr : windowCurrentPlatform();
+        if (w && w->isHidden()) {
+            w->minimize();
+            w->show();
+        }
+        return ev::undefined();
+    }
+    if (!windowIsHeadless()) {
+        if (auto* w = windowCurrentPlatform()) {
+            w->show();
+            if (w->isMinimized()) w->restore();
+            w->raise();
+        }
+    }
+    if (auto* e = hostEngine(); e && !windowChildHost()) e->setPageVisibility(true);
+    return ev::undefined();
+}
 void restoreFn() { if (!windowIsHeadless()) if (auto* w = windowCurrentPlatform()) w->restore(); }
 
 ev::Value getPositionFn() {
@@ -412,6 +438,8 @@ void installWindowApi(ev::Value broRoot) {
             .fn<&minimizeFn>("minimize")
             .fn<&maximizeFn>("maximize")
             .fn<&restoreFn>("restore")
+            .fn<&hideFn>("hide")
+            .rawFn("show", 1, &showFn)
             .fn<&getPositionFn>("getPosition")
             .fn<&setPositionFn>("setPosition")
             .fn<&getMinSizeFn>("getMinSize")

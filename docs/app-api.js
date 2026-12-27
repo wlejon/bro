@@ -459,6 +459,40 @@ bro.app.scheduled = function() {};
 bro.app.scheduledLaunch;
 
 /**
+ * Have the OS start this app when the person signs in, or no longer. With
+ * `hidden` such a run keeps its window hidden until bro.window.show(), for an
+ * app that waits in the tray (bro.window.setTray). The entry names the app's
+ * executable (its launcher when it updates itself), else `bro <folder>`, so
+ * moving the app breaks it. On Windows it is in the list that Task Manager and
+ * Settings show, on Linux in ~/.config/autostart, on macOS a launch agent.
+ * Turning it on needs the `schedule` capability; only the app's top-level page
+ * may. Headless, and under `BRO_APP_HOME`, it is remembered for the run and
+ * the OS is told nothing. Throws when refused, or when the OS does not take it.
+ *
+ * @param {boolean} on
+ * @param {{hidden?: boolean}} [options]
+ * @example
+ *   box.checked = bro.app.opensAtLogin;
+ *   box.onchange = () => bro.app.setOpenAtLogin(box.checked, { hidden: true });
+ */
+bro.app.setOpenAtLogin = function(on, options) {};
+
+/**
+ * Whether the OS will start this app at sign-in: false too when the person
+ * switched it off with the OS's own tools.
+ * @readonly
+ * @type {boolean}
+ */
+bro.app.opensAtLogin;
+
+/**
+ * Whether that is how this run was started.
+ * @readonly
+ * @type {boolean}
+ */
+bro.app.openedAtLogin;
+
+/**
  * @typedef {Object} AppUpdateStatus
  * @property {'none'|'idle'|'checking'|'downloading'|'current'|'ready'|'failed'} state
  *   'none': this copy does not update itself (`error` says why, when it was

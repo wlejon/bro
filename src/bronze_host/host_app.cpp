@@ -33,6 +33,7 @@
 #include "engine/app_manifest.h"
 #include "engine/app_runtime.h"
 #include "engine/app_schedule.h"
+#include "engine/app_update.h"
 
 #include <deque>
 #include <memory>
@@ -440,6 +441,20 @@ bool launchForNotification(const std::string& appDir, const std::string& args) {
 }
 
 }  // namespace
+
+std::vector<std::string> appStartCommand(const engine::AppRuntimeInfo& app, const std::vector<std::string>& flags) {
+    std::vector<std::string> cmd;
+    if (std::string launcher = engine::appLauncherPath(); !launcher.empty()) {
+        cmd = {native(launcher)};
+    } else {
+        cmd = launchCommand(app.id, native(app.dir), false, {});
+        // A bundled app (scripts/bundle-app.sh): its executable is bro under
+        // the app's name, and knows its folder.
+        if (cmd[0] == exePath() && u8path(cmd[0]).stem() != "bro") cmd.resize(1);
+    }
+    cmd.insert(cmd.begin() + 1, flags.begin(), flags.end());
+    return cmd;
+}
 
 Value makeBroAppValue() {
     platform::desktop::setNotificationLaunchHandler(launchForNotification);
@@ -871,6 +886,7 @@ Value makeBroAppValue() {
     });
     installAppInstanceDefs(o);
     installAppUpdate(o);
+    installAppLogin(o);
     // A headless test's stand-in for a second launch: delivered as a real one is.
     // Never exposed in windowed production runs or child compartments.
     if (!inChildCompartment()) {

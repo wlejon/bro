@@ -64,6 +64,7 @@ struct EngineConfig {
     bool realAudio = false;
     bool noGpu = false;  // headless only: skip Vulkan and hidden window init
     bool showSplash = true;
+    bool startHidden = false;  // the main window waits for bro.window.show()
     // An installed app's executable: the directory holding its page scripts
     // compiled ahead of time (engine/app_exe.h, appExeAotDir). Each script unit
     // runs its module there while the module is still the program a compile

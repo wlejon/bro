@@ -513,6 +513,8 @@ void Engine::Impl::construct(const EngineConfig& config) {
         });
         {
             platform::WindowConfig wc = primaryWindowConfig(config, gfx, platform::GraphicsBackend::Vulkan);
+            wc.hidden = config.startHidden;
+            pageVisible_ = !config.startHidden;
             const bool placed = applyKeptPlacement(wc);
             window_ = platform::createWindow(wc);
 

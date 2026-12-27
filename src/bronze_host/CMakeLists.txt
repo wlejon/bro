@@ -235,6 +235,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_app.cpp
     host_app_instance.cpp
     host_app_update.cpp
+    host_app_login.cpp
     host_notification.cpp
     host_media_session.cpp
     host_video_picture.cpp

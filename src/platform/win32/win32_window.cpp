@@ -583,7 +583,8 @@ bool Win32Window::isHidden() const { return !m_keepHidden && !IsWindowVisible(m_
 
 void Win32Window::show() {
     if (m_keepHidden) return;
-    ShowWindow(m_hwnd, m_showCommand);
+    // Minimized it takes the keyboard from nobody.
+    ShowWindow(m_hwnd, m_showCommand == SW_SHOWMINIMIZED ? SW_SHOWMINNOACTIVE : m_showCommand);
     m_showCommand = SW_SHOW;
 }
 

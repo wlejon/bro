@@ -1,5 +1,6 @@
 // The Win32 window procedure: messages into events (win32::post), and the
 // pointer: buttons, wheel, touch, relative mode and the cursor.
+#include "platform/desktop_badge.h"
 #include "platform/desktop_hotkeys.h"
 #include "platform/win32/win32_window.h"
 #include "util/log.h"
@@ -91,6 +92,8 @@ LRESULT Win32Window::handle(UINT msg, WPARAM wp, LPARAM lp) {
         return DefWindowProcW(m_hwnd, msg, 0, lp);
     }
     LRESULT result = 0;
+    static const UINT buttonMade = RegisterWindowMessageW(L"TaskbarButtonCreated");
+    if (msg == buttonMade) desktop::badgeNewButton(m_hwnd);
     if (imeMessage(msg, wp, lp, result)) return result;
 
     switch (msg) {

@@ -9,6 +9,7 @@ add_library(bro_platform STATIC
     offscreen/offscreen_window_system.cpp preferred_locales.cpp
     # desktop integration
     desktop_platform.cpp desktop_bell.cpp desktop_progress.cpp desktop_badge.cpp
+    login_item.cpp
     desktop_notifications.cpp desktop_tray.cpp desktop_hotkeys.cpp
     desktop_single_instance.cpp control_socket.cpp permission_prompts.cpp
     reveal_path.cpp broadcast_stream.cpp desktop_now_playing.cpp speech.cpp spelling.cpp)

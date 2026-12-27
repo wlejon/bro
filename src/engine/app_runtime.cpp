@@ -350,4 +350,8 @@ bool loadIconPixels(const std::string& path, int size, int& width, int& height, 
     return width > 0 && height > 0;
 }
 
+namespace { bool g_startedAtLogin = false; }
+void setStartedAtLogin() { g_startedAtLogin = true; }
+bool startedAtLogin() { return g_startedAtLogin; }
+
 }  // namespace bro::engine

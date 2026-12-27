@@ -22,6 +22,12 @@ bool hasBadges();
 /// Headless keeps it for currentBadge alone.
 bool setBadge(const Window* window, const Badge& badge);
 
+#ifdef _WIN32
+/// The taskbar made a button for this window (a HWND): it has no badge until
+/// one is given it, whatever its last button had.
+void badgeNewButton(void* hwnd);
+#endif
+
 /// The badge last set.
 Badge currentBadge();
 

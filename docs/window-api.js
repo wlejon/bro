@@ -673,6 +673,26 @@ bro.window.maximize = function() {};
 bro.window.restore = function() {};
 
 /**
+ * Takes the window off the screen and the taskbar; the page goes on, at 60
+ * frames a second at most, with `document.hidden` true. For an app that stays
+ * in the tray (setTray) when its window is closed:
+ *
+ * @example
+ *   window.addEventListener('beforeunload', (e) => { e.preventDefault(); bro.window.hide(); });
+ *   bro.window.setTray({ click: () => bro.window.show(), menu: [{ label: 'Quit', click: () => bro.quit() }] });
+ */
+bro.window.hide = function() {};
+
+/**
+ * Shows a hidden or minimized window again, in front.
+ * @param {Object} [options]
+ * @param {boolean} [options.minimized=false]  A hidden window only gets its taskbar button (its Dock
+ *   tile) back, and the keyboard stays where it is: with navigator.setAppBadge, a quiet word that
+ *   something waits in an app that lives in the tray. On Wayland the window may show for a moment.
+ */
+bro.window.show = function(options) {};
+
+/**
  * Retrieves current desktop coordinate position of the window.
  * @returns {WindowPosition}
  */

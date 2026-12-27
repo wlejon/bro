@@ -99,8 +99,7 @@ HICON drawBadge(const std::wstring& text) {
     return made;
 }
 
-bool showOverlay(const Window* window, const Badge& badge) {
-    HWND hwnd = hwndOf(window);
+bool showOverlay(HWND hwnd, const Badge& badge) {
     ITaskbarList3* list = hwnd ? taskbar() : nullptr;
     if (!list) return false;
     if (!badge.shown) return SUCCEEDED(list->SetOverlayIcon(hwnd, nullptr, L""));
@@ -132,7 +131,9 @@ bool setBadge(const Window* window, const Badge& badge) {
         return true;
     }
 #ifdef _WIN32
-    if (!showOverlay(window, badge)) return false;
+    // (A hidden window has no button; badgeNewButton gives it to the one it gets.)
+    HWND hwnd = hwndOf(window);
+    if (hwnd && IsWindowVisible(hwnd) && !showOverlay(hwnd, badge)) return false;
 #elif defined(__APPLE__)
     (void)window;
     showDockBadge(badge);
@@ -143,6 +144,12 @@ bool setBadge(const Window* window, const Badge& badge) {
     g_badge = badge;
     return true;
 }
+
+#ifdef _WIN32
+void badgeNewButton(void* hwnd) {
+    if (g_badge.shown) (void)showOverlay(static_cast<HWND>(hwnd), g_badge);
+}
+#endif
 
 Badge currentBadge() { return g_badge; }
 

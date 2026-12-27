@@ -44,6 +44,7 @@ declare namespace bro {
     revealPath: any;
     schedule: any;
     scheduled: any;
+    setOpenAtLogin: any;
     spawn: any;
     unschedule: any;
     update: any;
@@ -1504,6 +1505,7 @@ declare namespace bro {
     getSize: any;
     getTitle: any;
     hasTray: any;
+    hide: any;
     hotkeyRouting: any;
     isTrayAvailable: any;
     maximize: any;
@@ -1526,6 +1528,7 @@ declare namespace bro {
     setSize: any;
     setTitle: any;
     setTray: any;
+    show: any;
     shutdownSingleInstance: any;
     toggleFullscreen: any;
     unregisterAllGlobalHotkeys: any;

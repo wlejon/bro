@@ -361,6 +361,9 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
     // (engine/app_schedule.h).
     std::string cliScheduled;
     bool expectScheduled = false;
+    // The OS started this run because the person signed in
+    // (bro.app.setOpenAtLogin), the window kept hidden if the app asked for it.
+    bool cliHidden = false;
     // An app's own executable has its target built in: every positional
     // argument is the app's. The one exception is the app folder a Windows
     // toast's activator command names after --notification-activated (it is
@@ -403,6 +406,11 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
             if (a == "--new-instance") { cliNewInstance = true; continue; }
             if (a == "--notification") { expectNotificationArgs = true; continue; }
             if (a == "--scheduled") { expectScheduled = true; continue; }
+            if (a == "--at-login" || a == "--at-login-hidden") {
+                bro::engine::setStartedAtLogin();
+                cliHidden = a == "--at-login-hidden";
+                continue;
+            }
             if (!ownExe && a == "--grant") { expectGrant = true; continue; }
             if (!ownExe && a.rfind(kDevToolsOption, 0) == 0) {
                 if (!bro::cdp::parsePort(a.substr(kDevToolsOption.size()), devToolsPort)) {
@@ -449,6 +457,7 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
 
     // CLI overrides — applied last so they win over bro.json.
     if (cliNoSplash) config.showSplash = false;
+    if (cliHidden) config.startHidden = true;
     if (cliSplash)   config.showSplash = true;
     if (cliDrm)      config.displayMode = bro::engine::DisplayMode::Drm;
     // Added to what the launch resolved (the project manager's own grants).

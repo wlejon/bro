@@ -7,8 +7,9 @@
 #include "embed/embed.h"
 
 #include <string>
+#include <vector>
 
-namespace bro::engine { class Engine; }
+namespace bro::engine { class Engine; struct AppRuntimeInfo; }
 
 namespace bro::bronze_host {
 
@@ -64,6 +65,11 @@ void clearAppOpenRecords();
 void installAppInstanceDefs(bronze::embed::ObjectBuilder& o);
 // bro.app.update (host_app_update.cpp).
 void installAppUpdate(bronze::embed::ObjectBuilder& app);
+// bro.app.setOpenAtLogin and what goes with it (host_app_login.cpp).
+void installAppLogin(bronze::embed::ObjectBuilder& app);
+/// The command the OS starts `app` with, `flags` (bro's own) right after the
+/// executable (host_app.cpp).
+std::vector<std::string> appStartCommand(const engine::AppRuntimeInfo& app, const std::vector<std::string>& flags);
 Value revealRecordsValue();
 void clearRevealRecords();
 
