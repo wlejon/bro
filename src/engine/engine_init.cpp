@@ -327,7 +327,7 @@ void Engine::Impl::construct(const EngineConfig& config) {
         PermissionsSetup perms;
         perms.appDir = config.appDir;
         perms.appId = config.appId.empty() ? appIdFor(config.manifest, config.appDir) : config.appId;
-        perms.appName = config.manifest.name;
+        perms.appName = config.manifest.name.empty() ? config.title : config.manifest.name;
         perms.declared = config.manifest.permissions;
         perms.hostGrants = config.hostGrants;
         perms.dirs = appDirsFor(perms.appId);

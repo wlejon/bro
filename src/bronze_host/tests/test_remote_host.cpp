@@ -323,7 +323,7 @@ int main(int argc, char** argv) {
     setEnv("BRO_REMOTE_TEST_SOCKET", socket);
     runViewerSession({headless.string(), "--grant", "remote", "--width", "320", "--height", "240",
                       (dir / "app").string(), (dir / "host_remote.js").string()},
-                     {headless.string(), "--grant", "remote", "--width", "320", "--height", "240",
+                     {headless.string(), "--grant", "remote,remote.view", "--width", "320", "--height", "240",
                       (dir / "app").string(), (dir / "view_remote.js").string()});
 
     // is_regular_file: in an embedding build (helm) "bro" beside the test is

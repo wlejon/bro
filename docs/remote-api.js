@@ -153,8 +153,9 @@
  *
  * The other end: a page shows another machine's broremote server (helm
  * --remote, `broremote serve-test`, another bro hosting) and drives it.
- * helmapps' remote app is built on it. Needs the `remote`
- * capability (docs/apps.md, Permissions), like host(); with `ssh` every
+ * helmapps' remote app is built on it. Needs the `remote.view`
+ * capability (docs/apps.md, Permissions), which does not allow host(), as
+ * `remote` does not allow this; with `ssh` every
  * connection starts the ssh program, so connect also needs `spawn` (asked
  * with the line it would run) and throws an Error with `code: 'EACCES'`
  * without it, before anything starts.
@@ -174,7 +175,9 @@
  *                            (both true), micMuted / playbackMuted (start muted),
  *                            micDevice / speakerDevice (part of a name),
  *                            micTone (Hz: a tone instead of the mic),
- *                            audioBufferMs (the playback jitter target, 20)
+ *                            audioBufferMs (the playback jitter target, 20).
+ *                            The mic needs the `mic` capability too: without
+ *                            it the session has none (audio().mic is false)
  *   session.id, session.target
  *   session.status() -> { state: 'connecting' | 'connected' | 'closed',
  *       message, failed, server, protocol ("1.6"), codec, width, height, fps,

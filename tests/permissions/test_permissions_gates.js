@@ -141,6 +141,16 @@ const remoteProbe =
         assert(r.remAvail === false, 'bro.remote unavailable without grant');
         assert(refused(r.status, 'remote'), 'bro.remote.status refused without remote: ' + r.status);
     }
+    // Letting others see this computer and seeing another are two capabilities.
+    const both = 'attempt("connect", () => bro.remote.connect({ socket: "no-such-socket", audio: false }).close());\n' + remoteProbe;
+    const host = run(both, ['--grant', 'remote']), view = run(both, ['--grant', 'remote.view']);
+    if (!host.remOut) {
+        assert(!refused(host.status, 'remote') && refused(host.connect, 'remote.view'), 'remote does not allow connect(): ' + JSON.stringify(host));
+        assert(view.connect === 'ok' && refused(view.status, 'remote'), 'remote.view allows connect() alone: ' + JSON.stringify(view));
+        assert(view.remAvail === true, 'bro.remote is there for an app that may look');
+        const all = run(both, ['--grant', 'remote,remote.view']);
+        assert(all.connect === 'ok' && !refused(all.status, 'remote'), 'both: ' + JSON.stringify(all));
+    }
     const g = run(remoteProbe, ['--grant', 'remote']);
     if (!g.remOut) {
         assert(g.remAvail === true, 'bro.remote live with grant');

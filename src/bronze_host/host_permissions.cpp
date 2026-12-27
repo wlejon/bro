@@ -102,14 +102,32 @@ struct Gate {
     }
 };
 
+// The capability `key` of the namespace needs: its own, but that looking at
+// another computer (bro.remote.connect) is not being looked at.
+std::string capabilityOf(const Gate& g, const std::string& key) {
+    return g.path == "remote" && key == "connect" ? "remote.view" : g.path;
+}
+
+bool connects(const Gate& g, const std::string& key) { return capabilityOf(g, key) != g.path; }
+
+// What a call to bro.remote.connect does, for the person asked about it.
+std::string connectionOf(std::span<const Value> args) {
+    if (!args.empty() && ev::isObject(args[0])) {
+        const Value host = ev::getProperty(args[0], "ssh");
+        if (ev::isString(host)) return "connect to " + engine::view::truncateUtf8(ev::toUtf8(host), 60);
+    }
+    return "connect to a program on this computer";
+}
+
 // `fn` (read off the live namespace as `key`) called with the live namespace
 // as its receiver, while the capability is granted.
 Value gatedFunction(const std::shared_ptr<Gate>& g, const std::string& key, Value fnIn) {
     auto fn = makeDeferredPersistent(fnIn);
     const std::string what = "bro." + g->path + "." + key;
-    return ev::makeFunction([g, fn, what](Value, std::span<const Value> args) -> Value {
+    const bool connect = connects(*g, key);
+    return ev::makeFunction([g, fn, key, what, connect](Value, std::span<const Value> args) -> Value {
         if (!g->live) return ev::throwError("bro." + g->path + ": compartment closed");
-        const std::string refused = appPermissions().use(g->path, what);
+        const std::string refused = appPermissions().use(capabilityOf(*g, key), connect ? connectionOf(args) : what);
         if (!refused.empty()) return ev::throwAccessError(refused);
         ev::CallResult r = ev::call(fn->get(), g->live->get(), args);
         if (r.thrown) return ev::throwValue(r.value);
@@ -159,8 +177,14 @@ Value makeGatedNamespace(const std::string& cap, Value live, const std::string& 
         // names no member: the reason is then the start of what any call
         // refused for the same cause throws ("..., so bro.<ns>.<fn> is refused").
         const bool aboutNs = key == "available" || key == "reason";
-        const std::string refused =
-            appPermissions().use(g->path, aboutNs ? std::string() : "bro." + g->path + "." + key);
+        // connect() asks when it is called: only then is it known to where.
+        // An app that may only look at others has a bro.remote, for that.
+        const bool viewer = g->path == "remote" && aboutNs && !appPermissions().granted("remote") &&
+                            appPermissions().state("remote.view") != GrantState::Denied;
+        const bool later = connects(*g, key) && appPermissions().state("remote.view") != GrantState::Denied;
+        const std::string refused = later || viewer
+            ? std::string()
+            : appPermissions().use(capabilityOf(*g, key), aboutNs ? std::string() : "bro." + g->path + "." + key);
         if (refused.empty()) {
             g->ensureLive();
             Value v = ev::getProperty(g->live->get(), key);
@@ -194,7 +218,7 @@ Value makeGatedNamespace(const std::string& cap, Value live, const std::string& 
     };
     traps.has = [g](const std::string& key) -> bool {
         if (key == "available" || key == "reason") return true;
-        if (!g->live || !appPermissions().granted(g->path)) return false;
+        if (!g->live || !appPermissions().granted(capabilityOf(*g, key))) return false;
         g->ensureLive();
         return !ev::isUndefined(ev::getProperty(g->live->get(), key));
     };
@@ -217,13 +241,18 @@ Value makeGatedNamespace(const std::string& cap, Value live, const std::string& 
     return makeHostProxy(std::move(traps));
 }
 
+// Whether the host grants all there is in `cap`'s namespace.
+bool hostGrantsAll(const std::string& cap) {
+    return appPermissions().hostGranted(cap) && (cap != "remote" || appPermissions().hostGranted("remote.view"));
+}
+
 // holder[key] for capability `cap`: left live when the host grants it (no
 // store, prompt or dev mode can take that back), the gated proxy otherwise.
 void gateMember(const std::shared_ptr<ev::Persistent>& holder, const std::string& key,
                 const std::string& cap, const std::string& lazyPack = {}) {
     ev::Persistent live(ev::getProperty(holder->get(), key));
     if (!ev::isObject(live.get())) return;
-    if (appPermissions().hostGranted(cap)) return;
+    if (hostGrantsAll(cap)) return;
     ev::Persistent gated(makeGatedNamespace(cap, live.get(), lazyPack));
     holder->set(ev::setProperty(holder->get(), key, gated.get()));
 }
@@ -583,7 +612,7 @@ void installPermissionsPump(engine::Engine& engine) {
 
 bool isGatedNamespace(const char* name) {
     const std::string cap = engine::capabilityForNamespace(name);
-    return !cap.empty() && !appPermissions().hostGranted(cap);
+    return !cap.empty() && !hostGrantsAll(cap);
 }
 
 void installGatedNamespaces(Value broIn) {

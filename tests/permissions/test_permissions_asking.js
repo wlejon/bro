@@ -58,6 +58,26 @@ const trySpawn = '(() => { try { require("child_process").spawnSync(' +
     assert(r.result.p.declared.length === 0 && r.result.p.granted.length === 0, 'nothing declared or granted');
 }
 
+// ---- seeing another computer is not letting it see this one ---------------------
+{
+    const app = makeApp('viewer', { id: 'org.bro.test.PermViewer', title: 'Looking Glass', permissions: ['remote.view'] });
+    const home = path.join(scratch, 'home-viewer');
+    const r = run(app, home, 'setDialogAnswer(true);\n' +
+        'const out = bro.remote.available === false && /only available on/.test(String(bro.remote.reason));\n' +
+        'const attempt = (fn) => { try { fn(); return "ok"; } catch (e) { return String(e.message); } };\n' +
+        'const connect = out ? "" : attempt(() => bro.remote.connect({ socket: "no-such-socket", mic: false, audio: false }).close());\n' +
+        'const host = out ? "" : attempt(() => bro.remote.host({ socket: "never" }));\n' +
+        report('{ out, connect, host, granted: bro.app.permissions.granted }'));
+    assert(r.result, 'the viewer probe ran: ' + r.out.slice(-1500));
+    if (!r.result.out) {
+        const text = r.out.slice(r.out.indexOf('[permission]'));
+        assert(/Looking Glass wants to show another computer or program here/.test(text), 'the prompt says what is seen where, and by its title who asks: ' + text.slice(0, 600));
+        assert(/Now: connect to a program on this computer/.test(text), 'and what to: ' + text.slice(0, 600));
+        assert(r.result.connect === 'ok' && JSON.stringify(r.result.granted) === '["remote.view"]', 'yes allows that: ' + JSON.stringify(r.result));
+        assert(/\(remote\)/.test(r.result.host), 'and not hosting this screen: ' + r.result.host);
+    }
+}
+
 // ---- declared: asked until allowed, then never again ---------------------------
 {
     const app = makeApp('declared', { id: 'org.bro.test.PermDeclared', name: 'Declared', permissions: ['spawn'] });

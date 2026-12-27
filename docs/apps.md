@@ -306,7 +306,9 @@ means. Nothing assumes an app is friendly. The catalogue is one table,
 | `midi` | `navigator.requestMIDIAccess()`: every MIDI port, in and out | ask |
 | `env` | `process.env` beyond the variables every app sees (below), changing the real environment, and (Linux) any process's `/proc/<pid>/environ` | ask |
 | `mpris` | the `bro.mpris` namespace: media players' state and controls, and publishing one | ask |
-| `wl`, `displays`, `clip`, `pulse`, `remote` | the `bro.<name>` namespace | ask |
+| `wl`, `displays`, `clip`, `pulse` | the `bro.<name>` namespace | ask |
+| `remote` | letting another computer see and control this one: `bro.remote`, all but `connect()` | ask |
+| `remote.view` | showing another computer, or a program on this one, and controlling it: `bro.remote.connect()`. Neither of the two gives the other | ask |
 | `schedule` | `bro.app.schedule`: the OS starting the app at a time ([Scheduled launches](#scheduled-launches)) | ask |
 | `screen` | the desktop's pixels, other apps' windows included: `bro.window.captureScreen({...})` ([screen-capture.md](screen-capture.md)); the old `captureScreen(path)` of bro's own frame needs nothing | ask |
 | `sys.power`, `sys.audio`, `sys.network`, `sys.bluetooth`, `sys.notifications`, `sys.tray`, `sys.processes`, `sys.journal`, `sys.disks` | that member of `bro.sys` (`sys.processes` also `bro.sys.listProcesses`/`killProcess`, and its `ioCounters` is the machine's disk and network counters) | ask |

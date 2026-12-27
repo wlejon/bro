@@ -25,7 +25,8 @@ constexpr Capability kCatalogue[] = {
     {"displays", K::Ask, "change display configuration and brightness"},
     {"clip", K::Ask, "read the clipboard history"},
     {"pulse", K::Ask, "change audio routing and volumes"},
-    {"remote", K::Ask, "share this screen with a remote viewer and take its input"},
+    {"remote", K::Ask, "let another computer see this screen and control it"},
+    {"remote.view", K::Ask, "show another computer or program here, and send it what you press and click in it"},
     {"screen", K::Ask, "see everything on your screen, other apps' windows included"},
     {"schedule", K::Ask, "start itself at times it chooses, while it is closed and after a restart"},
     {"sys.power", K::Ask, "read power state and suspend, reboot or power off"},
@@ -69,10 +70,11 @@ std::string capabilityForNamespace(std::string_view ns) {
     // gated where a camera is opened (one fed by the app needs nothing). screen is
     // bro.window.captureScreen's desktop capture and schedule
     // bro.app.schedule, each gated in that call. serial, hid, midi and
-    // bluetooth are navigator's, gated where a device is chosen and opened.
+    // bluetooth are navigator's, gated where a device is chosen and opened;
+    // remote.view is bro.remote.connect's, the rest of bro.remote is remote's.
     if (ns == "shell" || ns == "files" || ns == "net" || ns == "spawn" || ns == "mic" || ns == "camera" ||
         ns == "env" || ns == "screen" || ns == "schedule" || ns == "serial" || ns == "hid" || ns == "midi" ||
-        ns == "bluetooth")
+        ns == "bluetooth" || ns == "remote.view")
         return {};
     const Capability* c = findCapability(ns);
     return c ? std::string(c->name) : std::string();
