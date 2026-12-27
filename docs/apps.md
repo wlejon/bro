@@ -670,6 +670,14 @@ restarts it into the new version. `--publish-update` writes every file once, by
 its hash, the list last, and deletes what neither this list nor the one before
 names.
 
+**Apps kept by another app.** `bro.app.versions` does the same for apps that
+an app keeps for a person, on a shelf of its own: `fetch` brings the newest
+version into a folder, and the system is told nothing. Such an app is bundled
+without the engine (`--no-engine`), and runs on that of the app that keeps it:
+`bundle-app.sh --bro` puts a plain `bro.exe` into the bundle for it.
+`--update <address> <public key>` gives a bundle what its app's bro.json does
+not say.
+
 ## Ahead-of-time scripts
 
 Beside the executable sits its AOT directory, `<executable>.aot`

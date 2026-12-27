@@ -332,8 +332,7 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
     // and never starts an engine. An app's own executable is never a bro
     // command line: all of its arguments are the app's. So it is with a version
     // a launcher started (engine/update_layout.h), whose bro.json names the app.
-    const std::string exeDir = bro::util::executableDir();
-    const bool ownExe = exe || bro::engine::withoutUpdateVersion(exeDir) != exeDir;
+    const bool ownExe = exe || bro::engine::isLauncherVersion();
     if (!ownExe)
         if (int status = bro::engine::runAppCommand(args, hooks.defaultExecPath); status >= 0) return status;
 

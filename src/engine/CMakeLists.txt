@@ -116,6 +116,7 @@ add_library(bro_engine STATIC
     app_schedule.cpp
     app_update.cpp
     app_update_publish.cpp
+    update_fetch.cpp
     update_list.cpp
     config_loader.cpp
     capabilities.cpp

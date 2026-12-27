@@ -130,6 +130,18 @@ bool isSafeUpdatePath(const std::string& path) {
     return path.back() != '/';
 }
 
+bool checkUpdateSource(UpdateSource& s, std::string& error) {
+    asym::Key k;
+    if (!isValidAppId(s.app)) error = "update needs an app id";
+    else if (s.url.rfind("https://", 0) != 0 && s.url.rfind("http://", 0) != 0) error = "update.url is not an http(s) address";
+    else if (!readPublic(s.key, k)) error = "update.key is not a key `bro --update-key` printed";
+    else {
+        if (s.url.back() != '/') s.url += '/';
+        return true;
+    }
+    return false;
+}
+
 bool readUpdateSource(const fs::path& bundle, UpdateSource& out, std::string& error) {
     error.clear();
     util::JsonValue root;
@@ -144,12 +156,10 @@ bool readUpdateSource(const fs::path& bundle, UpdateSource& out, std::string& er
     s.url = u.get("url").string;
     s.key = u.get("key").string;
     s.app = u.get("app").isString() ? u.get("app").string : root.get("id").string;
-    asym::Key k;
-    if (!isValidAppId(s.app)) error = "bro.json: update needs an app id";
-    else if (s.url.rfind("https://", 0) != 0 && s.url.rfind("http://", 0) != 0) error = "bro.json: update.url is not an http(s) address";
-    else if (!readPublic(s.key, k)) error = "bro.json: update.key is not a key `bro --update-key` printed";
-    if (!error.empty()) return false;
-    if (s.url.back() != '/') s.url += '/';
+    if (!checkUpdateSource(s, error)) {
+        error = "bro.json: " + error;
+        return false;
+    }
     out = std::move(s);
     return true;
 }

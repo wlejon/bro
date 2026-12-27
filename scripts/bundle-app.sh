@@ -4,15 +4,19 @@
 #
 # Usage:
 #   scripts/bundle-app.sh <app dir in a project> [--bin build/Release] [--out dist] [--name Name] [--readme file]
-#                         [--with <app in the project>]... [--headless] [--no-zip]
+#                         [--with <app in the project>]... [--headless] [--bro] [--no-zip]
+#                         [--update <address> <public key>] [--no-engine]
 #
 # Output: <out>/<Name>/ and <out>/<Name>.zip. Neither may be there already.
 # --with adds another app of the project, as demos/orrery, for the first to run;
-# --headless adds bro-headless.exe; --no-zip leaves the folder to be signed first.
+# --headless adds bro-headless.exe, --bro a plain bro.exe that runs other apps;
+# --no-zip leaves the folder to be signed first.
 #
-# An app whose bro.json has an `update` (docs/apps.md, "Updates") gets a folder
-# that updates itself: <Name>.exe is the launcher, and all that is listed below
-# lies in versions/<number>/, the number being the time.
+# With --update, or an `update` in the app's bro.json (docs/apps.md, "Updates"),
+# the folder updates itself: <Name>.exe is the launcher, and all that is listed below
+# lies in versions/<number>/, the number being the time. --no-engine leaves the
+# engine and the launcher out, for an app that another one fetches and keeps
+# (bro.app.versions).
 #
 # In the folder: bro.exe under the app's name; the DLLs it needs, found by
 # following imports from it through the build's folder and Visual C++'s
@@ -27,6 +31,10 @@ README=""
 APP=""
 WITH=()
 HEADLESS=""
+PLAIN=""
+ENGINE=1
+URL=""
+KEY=""
 ZIP=1
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -36,8 +44,11 @@ while [[ $# -gt 0 ]]; do
         --readme) README="$2"; shift 2 ;;
         --with) WITH+=("$2"); shift 2 ;;
         --headless) HEADLESS=1; shift ;;
+        --bro) PLAIN=1; shift ;;
+        --no-engine) ENGINE=""; shift ;;
+        --update) URL="$2"; KEY="$3"; shift 3 ;;
         --no-zip) ZIP=""; shift ;;
-        -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
         *) APP="$1"; shift ;;
     esac
 done
@@ -66,19 +77,22 @@ done
 TOP="$OUT/$NAME"
 [[ ! -e "$TOP" && ! -e "$TOP.zip" ]] || fail "$TOP or $TOP.zip is there already"
 DEST="$TOP"
-if grep -q '"update" *: *{' "$APP/bro.json"; then
+[[ -n "$ENGINE" || -n "$URL" ]] || fail "--no-engine is for an app with --update"
+if [[ -n "$URL" ]] || grep -q '"update" *: *{' "$APP/bro.json"; then
     NUMBER="$(date +%s)"
     DEST="$TOP/versions/$NUMBER"
 fi
 mkdir -p "$DEST"
 if [[ "$DEST" != "$TOP" ]]; then
-    cp "$BIN/bro-launcher.exe" "$TOP/$NAME.exe"
-    printf 'exe=%s\ncurrent=%s\n' "$NAME.exe" "$NUMBER" > "$TOP/versions/state.txt"
+    [[ -z "$ENGINE" ]] || cp "$BIN/bro-launcher.exe" "$TOP/$NAME.exe"
+    printf 'exe=%s\ncurrent=%s\n' "${ENGINE:+$NAME.exe}" "$NUMBER" > "$TOP/versions/state.txt"
 fi
 
 # --- The engine -------------------------------------------------------------
+if [[ -n "$ENGINE" ]]; then
 cp "$BIN/bro.exe" "$DEST/$NAME.exe"
 [[ -z "$HEADLESS" ]] || cp "$BIN/bro-headless.exe" "$DEST/"
+[[ -z "$PLAIN" ]] || cp "$BIN/bro.exe" "$DEST/"
 cp -r "$BIN/system" "$DEST/system"
 [[ -f LICENSE ]] && cp LICENSE "$DEST/"
 
@@ -108,6 +122,7 @@ while [[ ${#QUEUE[@]} -gt 0 ]]; do
     done
 done
 [[ -f "$DEST/libbro.dll" && -f "$DEST/vcruntime140.dll" ]] || fail "the DLLs were not all found"
+fi
 
 # --- The apps and the libraries they name -------------------------------------
 for app in "$REL" ${WITH[@]+"${WITH[@]}"}; do
@@ -141,7 +156,12 @@ while [[ -n "$WANTED" ]]; do
     [[ -n "$WANTED" ]] && WANTED="$NEXT"
 done
 
-printf '{ "title": "%s", "default_app": "%s", "lib": "lib" }\n' "$NAME" "$REL" > "$DEST/bro.json"
+UPDATE=""
+if [[ -n "$URL" ]]; then
+    ID="$(grep -m1 -oE '"id" *: *"[^"]+"' "$APP/bro.json" | cut -d'"' -f4)" || fail "the app has no id"
+    UPDATE=", \"update\": { \"app\": \"$ID\", \"url\": \"$URL\", \"key\": \"$KEY\" }"
+fi
+printf '{ "title": "%s", "default_app": "%s", "lib": "lib"%s }\n' "$NAME" "$REL" "$UPDATE" > "$DEST/bro.json"
 [[ -n "$README" ]] && cp "$README" "$TOP/README.txt"
 
 # --- The zip ----------------------------------------------------------------

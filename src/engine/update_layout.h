@@ -1,6 +1,6 @@
 #pragma once
 
-// The folder of an app that updates itself (docs/apps.md, "Updates"), as the
+// The folder of an app that updates itself, or of one kept by another (docs/apps.md, "Updates"), as the
 // launcher (runtime/update_launcher.cpp) and the engine (app_update.h) share
 // it. Header-only and free of bro's other code: the launcher links none.
 //
@@ -24,7 +24,7 @@
 namespace bro::engine {
 
 struct UpdateState {
-    std::string exe;       // the executable's name in every version, UTF-8
+    std::string exe;       // the executable's name in every version, UTF-8; empty without one
     uint64_t current = 0;  // the version to start
     uint64_t ready = 0;    // fetched, and not started yet
     uint64_t refused = 0;  // did not start: neither it nor an older one is taken again
@@ -65,8 +65,9 @@ inline bool readUpdateState(const std::filesystem::path& versions, UpdateState& 
         else if (key == "refused") s.refused = updateNumberOf(value);
         else if (key == "tries") s.tries = updateNumberOf(value);
     }
-    // A name, not a path: it is run.
-    if (s.exe.empty() || s.exe.find_first_of("/\\:") != std::string::npos) return false;
+    // A name, not a path: it is run. (Empty for an app that another one keeps,
+    // which has no executable: update_fetch.h.)
+    if (s.exe.find_first_of("/\\:") != std::string::npos) return false;
     out = s;
     return true;
 }

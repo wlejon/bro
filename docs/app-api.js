@@ -505,3 +505,37 @@ bro.app.update.restart = function() {};
 
 /** Called when status() has changed. @type {?function(): void} */
 bro.app.update.onchange;
+
+/**
+ * Other apps that this one keeps for a person, as a shelf does: signed versions
+ * fetched into a folder, with nothing told to the system. What is served is
+ * what `bro --publish-update` writes, usually of a bundle without the engine
+ * (scripts/bundle-app.sh --no-engine). Not in a child compartment.
+ * @namespace
+ */
+bro.app.versions = {};
+
+/**
+ * Bring the newest version into `<dir>/versions/<number>` and make it the
+ * current one; when it is that already, only the list is fetched. The files it
+ * shares with the version before are taken from there, a download cut off is
+ * taken up again by the next call, and the version before is kept. Rejects,
+ * with what is there unchanged, when the server cannot be reached, or the list
+ * is not signed by `key` or is another app's. Needs `net`, and `files` for a
+ * folder that is not the app's own.
+ * @param {string} dir The app's own folder of versions, a whole path.
+ * @param {{url: string, key: string, app: string, onProgress?: function({done: number, total: number}): void}} from
+ *   Where it is served, the public key `bro --update-key` printed, and its id.
+ * @returns {Promise<{number: number, version: string, path: string, changed: boolean}>}
+ * @example
+ *   const { path } = await bro.app.versions.fetch(bro.app.dataDir + '/apps/notes',
+ *       { url: 'https://example.org/apps/notes/', key, app: 'notes' });
+ */
+bro.app.versions.fetch = function(dir, from) {};
+
+/**
+ * The version that is there now, without the network; null without one.
+ * @param {string} dir
+ * @returns {?{number: number, path: string}}
+ */
+bro.app.versions.current = function(dir) {};
