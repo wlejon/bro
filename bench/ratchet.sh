@@ -13,7 +13,7 @@
 #                         [--goldens FILE]
 #   --update     write this run's medians as the new goldens (refused when the
 #                machine was busy, unless --force)
-#   --only LIST  comma-separated subset of: cpu,gc,compile,tats
+#   --only LIST  comma-separated subset of: cpu,gc,compile,kernels,tats
 #   --work DIR   where probe logs and the throwaway cold code caches go
 #                (default: a fresh directory under $TMPDIR); never the user's
 #                code cache
@@ -23,7 +23,7 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 REPS=5
 UPDATE=0
 FORCE=0
-ONLY="cpu,gc,compile,tats"
+ONLY="cpu,gc,compile,kernels,tats"
 WORK="${BRO_RATCHET_WORK:-}"
 BIN="${BRO_HEADLESS:-}"
 GOLDENS=""
@@ -137,6 +137,16 @@ stat_of() { # median|min|max of the key's samples
       else if (NR % 2) print v[(NR + 1) / 2]; else print (v[NR / 2] + v[NR / 2 + 1]) / 2 }'
 }
 
+# The number a key is judged by. What is compiled while it runs has two speeds,
+# by when its code comes, so its median jumps between quiet runs; its best run
+# does not.
+judged() {
+  case "$1" in
+    cpu_first_*|live_*|aot_*) stat_of min "$1" ;;
+    *) stat_of median "$1" ;;
+  esac
+}
+
 # Per-key regression margin (fraction). Every number is a time in ms, lower
 # is better. The default holds for anything whose median moves under ~4%
 # between quiet runs; keys that swing more carry a wider margin (spreads in
@@ -150,6 +160,11 @@ margin_for() {
     tats_*) echo 0.15 ;;
     page_compile_*) echo 0.15 ;;
     boot_*) echo 0.25 ;;
+    live_repr_slot_kernel_ms) echo 0.40 ;;
+    cpu_first_*) echo 0.35 ;;
+    live_*|aot_*) echo 0.15 ;;
+    gc_*_avg_ms) echo 0.15 ;;
+    cpu_nbody_ms) echo 0.20 ;;
     *) echo 0.10 ;;
   esac
 }
@@ -169,18 +184,38 @@ run_logged() { # run_logged <log> <cmd...>: runs with a timeout, output to <log>
 # ---------------------------------------------------------------------------
 # Probes
 # ---------------------------------------------------------------------------
+# The two ways a script runs, told apart: a first launch compiles as it goes
+# (no code cache), a later one loads the native module an earlier one left. The
+# cache and what is in it are this run's own, never the user's: the module is
+# built on the first hit, and waited for (BRONZE_CODE_CACHE_NATIVE_WAIT is part
+# of an entry's key, so the timed runs set it too).
+first_launch() { # first_launch <log> <cmd...>
+  BRO_CODE_CACHE=0 run_logged "$@"
+}
+later_launch() { # later_launch <log> <cmd...>: the third of the command's launches, or a later one
+  local dir n
+  dir="$WORK/codecache_$(printf '%s ' "${@:3}" | cksum | cut -d' ' -f1)"
+  if [ ! -d "$dir" ]; then
+    mkdir -p "$dir"
+    for n in 1 2; do BRO_CODE_CACHE_DIR="$dir" BRONZE_CODE_CACHE_NATIVE_WAIT=1 run_logged "$WORK/prime.log" "${@:2}"; done
+  fi
+  BRO_CODE_CACHE_DIR="$dir" BRONZE_CODE_CACHE_NATIVE_WAIT=1 run_logged "$@"
+}
+
 probe_cpu() {
-  local i log line
-  for ((i = 1; i <= REPS; i++)); do
-    log="$WORK/cpu_$i.log"
-    run_logged "$log" "$BIN" "$PROBES/blank" "$PROBES/cpu_work.js"
-    line=$(grep -o 'CPU nbody=.*' "$log" | head -1)
-    if [ -z "$line" ]; then echo "[cpu] rep $i: no CPU line (see $log)"; continue; fi
-    add_sample cpu_nbody_ms "$(echo "$line" | sed -E 's/.*nbody=([0-9]+)ms.*/\1/')"
-    add_sample cpu_toplevel_ms "$(echo "$line" | sed -E 's/.*toplevel=([0-9]+)ms.*/\1/')"
-    add_sample cpu_strings_ms "$(echo "$line" | sed -E 's/.*strings=([0-9]+)ms.*/\1/')"
-    add_sample cpu_total_ms "$(echo "$line" | sed -E 's/.*total=([0-9]+)ms.*/\1/')"
-    echo "[cpu] rep $i: $line" | cut -c1-110
+  local i kind key log line part
+  for kind in first later; do
+    key=cpu; [ "$kind" = first ] && key=cpu_first
+    for ((i = 1; i <= REPS; i++)); do
+      log="$WORK/cpu_${kind}_$i.log"
+      "${kind}_launch" "$log" "$BIN" "$PROBES/blank" "$PROBES/cpu_work.js"
+      line=$(grep -o 'CPU nbody=.*' "$log" | head -1)
+      if [ -z "$line" ]; then echo "[cpu] $kind rep $i: no CPU line (see $log)"; continue; fi
+      for part in nbody toplevel strings total; do
+        add_sample "${key}_${part}_ms" "$(echo "$line" | sed -E "s/.*$part=([0-9]+)ms.*/\1/")"
+      done
+      echo "[cpu] $kind rep $i: $line" | cut -c1-110
+    done
   done
 }
 
@@ -189,7 +224,7 @@ probe_gc() {
   for n in $GC_SIZES; do
     for ((i = 1; i <= REPS; i++)); do
       log="$WORK/gc_${n}_$i.log"
-      run_logged "$log" "$BIN" "$PROBES/blank" "$PROBES/gc_pause.js" -- "$n"
+      later_launch "$log" "$BIN" "$PROBES/blank" "$PROBES/gc_pause.js" -- "$n"
       line=$(grep -o 'GCPROBE live=.*' "$log" | head -1)
       if [ -z "$line" ]; then echo "[gc] N=$n rep $i: no GCPROBE line (see $log)"; continue; fi
       add_sample "gc_${n}_worst_ms" "$(echo "$line" | sed -E 's/.*worst=([0-9.]+).*/\1/')"
@@ -197,6 +232,52 @@ probe_gc() {
       echo "[gc] N=$n rep $i: $line"
     done
   done
+}
+
+# bronze's own benchmarks (../bronze/bench), by the bronze built beside bro:
+# aot_* compiled ahead of time on a first run's profile, live_* straight from
+# source by `bronze run`, which is how a page's script runs on its first launch.
+AOT_KERNELS="map_method_kernel:plain_method prototype_method_kernel:plain_method object_graph:object_graph typed_array_crunch:typed_array_crunch call_chain_kernel:call_chain_kernel.chained"
+LIVE_KERNELS="repr_slot_kernel:repr_slot_kernel typed_array_loop:typed_array_loop.typed typed_array_crunch:typed_array_crunch object_graph:object_graph call_chain_kernel:call_chain_kernel.chained map_iter_forof:map_entries_forof"
+probe_kernels() {
+  local bronze src out i k file label log
+  bronze="$(dirname "$BIN")/bronze$EXE"; src="$ROOT/../bronze/bench"; out="$WORK/kernels"
+  if [ ! -x "$bronze" ] || [ ! -f "$src/harness.js" ]; then skip_group kernels "no bronze beside bro-headless, or no $src"; return; fi
+  mkdir -p "$out"
+  # A program is a copy of bronze_host and the runtime beside it, which the
+  # build puts in a folder of their own.
+  local aot="" bin dir rt
+  bin="$(dirname "$BIN")"
+  for dir in "$bin/shared" "$bin/../shared/$(basename "$bin")"; do
+    for rt in "$dir"/*bronze_runtime_shared.{so,dylib,dll}; do
+      if [ -x "$dir/bronze_host$EXE" ] && [ -f "$rt" ]; then aot=$AOT_KERNELS; export BRONZE_SHARED_RT_LIB="$rt"; break 2; fi
+    done
+  done
+  [ -n "$aot" ] || skip_group "kernels (aot_*)" "no bronze_host in $bin/shared: cmake --build <dir> --target bronze_host"
+  for k in $aot; do
+    file=${k%%:*}
+    "$bronze" build "$src/$file.js" -o "$out/${file}_first$EXE" --harvest-out "$out/$file.profile" > "$out/$file.log" 2>&1 &&
+      "$out/${file}_first$EXE" >> "$out/$file.log" 2>&1
+    "$bronze" build "$src/$file.js" -o "$out/$file$EXE" --feedback-in "$out/$file.profile" >> "$out/$file.log" 2>&1 ||
+      echo "[kernels] $file did not build (see $out/$file.log)"
+  done
+  for ((i = 1; i <= REPS; i++)); do
+    for k in $aot; do
+      file=${k%%:*}; label=${k#*:}; log="$out/aot_${file}_$i.log"
+      [ -x "$out/$file$EXE" ] || continue
+      run_logged "$log" "$out/$file$EXE"
+      add_sample "aot_${file}_ms" "$(kernel_ms "$log" "$label")"
+    done
+    for k in $LIVE_KERNELS; do
+      file=${k%%:*}; label=${k#*:}; log="$out/live_${file}_$i.log"
+      run_logged "$log" "$bronze" run "$src/$file.js"
+      add_sample "live_${file}_ms" "$(kernel_ms "$log" "$label")"
+    done
+    echo "[kernels] rep $i done"
+  done
+}
+kernel_ms() { # kernel_ms <log> <label>: harness.js's line for it
+  awk -v l="$2" '$1 == "[bench]" && $2 == l { sub(/^ms=/, "", $3); print $3; exit }' "$1"
 }
 
 # Cold: an empty code cache of its own, so the page compiles from source and
@@ -277,6 +358,7 @@ START=$(now_ms)
 wants cpu && probe_cpu
 wants gc && probe_gc
 wants compile && probe_compile
+wants kernels && probe_kernels
 wants tats && probe_tats
 END=$(now_ms)
 
@@ -291,10 +373,10 @@ NEWS=0
 SUMMARY="$WORK/summary.txt"
 : > "$SUMMARY"
 echo
-printf '%-26s %6s %10s %10s %10s %-19s %9s  %s\n' Key Margin Golden Bound Median "Run [min-max]" "vs gold" Status
+printf '%-26s %6s %10s %10s %10s %-19s %9s  %s\n' Key Margin Golden Bound Judged "Run [min-max]" "vs gold" Status
 printf '%s\n' "--------------------------------------------------------------------------------------------------------------"
 for key in "${ORDER[@]}"; do
-  med=$(stat_of median "$key"); lo=$(stat_of min "$key"); hi=$(stat_of max "$key")
+  med=$(judged "$key"); lo=$(stat_of min "$key"); hi=$(stat_of max "$key")
   margin=$(margin_for "$key")
   gold=$(golden_of "$key")
   if [ -z "$gold" ]; then
@@ -330,7 +412,7 @@ if [ "$UPDATE" = 1 ]; then
         [ -n "$k" ] && merged[$k]=$v
       done < "$GOLDENS"
     fi
-    for key in "${ORDER[@]}"; do merged[$key]=$(stat_of median "$key"); done
+    for key in "${ORDER[@]}"; do merged[$key]=$(judged "$key"); done
     keys=$(printf '%s\n' "${!merged[@]}" | sort)
     n=$(echo "$keys" | wc -l)
     echo "{"

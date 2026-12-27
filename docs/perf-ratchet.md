@@ -14,7 +14,7 @@ FAIL. Code-generation ratios are brass's own ratchet
 ```bash
 bench/ratchet.sh                      # check: 5 reps per probe, exit 1 on a regression
 bench/ratchet.sh --reps 7             # more repetitions
-bench/ratchet.sh --only cpu,gc        # a subset: cpu, gc, compile, tats
+bench/ratchet.sh --only cpu,gc        # a subset: cpu, gc, compile, kernels, tats
 bench/ratchet.sh --update             # rewrite the goldens from this run's medians
 bench/ratchet.sh --work <dir>         # keep the probe logs somewhere specific
 ```
@@ -31,10 +31,13 @@ Every number is milliseconds, lower is better.
 
 | Key | Probe | What it is |
 |---|---|---|
-| `cpu_nbody_ms`, `cpu_toplevel_ms`, `cpu_strings_ms`, `cpu_total_ms` | `bench/probes/cpu_work.js` on a blank page | object math in hot functions, a hot top-level loop only OSR can compile, string/Map work; timed in-script with `Date.now()` |
-| `gc_<N>_avg_ms`, `gc_<N>_worst_ms` | `bench/probes/gc_pause.js -- <N>`, N = 20k, 500k, 1.5M | with N objects live, 200 batches of 20k short-lived allocations; the mean batch and the worst batch (the longest pause a frame would feel) |
+| `cpu_nbody_ms`, `cpu_toplevel_ms`, `cpu_strings_ms`, `cpu_total_ms` | `bench/probes/cpu_work.js` on a blank page | object math in hot functions, a hot top-level loop only OSR can compile, string/Map work; timed in-script with `Date.now()`, on a later launch, which loads the native module an earlier one left |
+| `cpu_first_*_ms` | the same, with no code cache | a first launch, or one after an edit: compiled as it runs |
+| `gc_<N>_avg_ms`, `gc_<N>_worst_ms` | `bench/probes/gc_pause.js -- <N>` on a later launch, N = 20k, 500k, 1.5M | with N objects live, 200 batches of 20k short-lived allocations; the mean batch and the worst batch (the longest pause a frame would feel) |
 | `page_compile_cold_ms`, `page_compile_warm_ms` | `tools/scene-editor` from `../broworkshop` (`--app`) | bro's own `compiled …/index.html in N ms` line: cold with an empty code cache of its own (a miss, compiled from source and stored), warm with that same cache (a hit) |
 | `boot_cold_ms`, `boot_warm_ms` | same launches | wall time from launching the process to its exit after a one-line driver |
+| `aot_<program>_ms` | a program of `../bronze/bench`, built ahead of time on a first run's profile (needs the `bronze_host` target built) | the optimizer's output |
+| `live_<program>_ms` | the same programs under `bronze run` | the optimizer's output and the wait for it |
 | `tats_boot_ms`, `tats_world_entry_ms`, `tats_mission_launch_ms`, `tats_lab_battle_ms` | `../tats/tools/startupprobe.js` via tats's `tats-headless` | the probe's own stage times: binary boot to `window.tats`, survey WORLD entry, mission launch, lab battle |
 
 The probes never touch the user's code cache. When `../tats` or its build is
@@ -50,10 +53,13 @@ more than that between quiet runs:
 
 | Keys | Margin |
 |---|---|
-| `cpu_nbody_ms`, `cpu_toplevel_ms`, `cpu_total_ms`, `gc_*_avg_ms` | 10% |
-| `cpu_strings_ms` | 20% |
+| `cpu_toplevel_ms`, `cpu_total_ms` | 10% |
+| `gc_*_avg_ms` | 15% |
+| `cpu_strings_ms`, `cpu_nbody_ms` (whole milliseconds, 7 or 8) | 20% |
 | `gc_*_worst_ms` | 25% |
 | `page_compile_cold_ms`, `page_compile_warm_ms`, `tats_*` | 15% |
+| `cpu_first_*`: judged by the best run, not the median | 35% |
+| `aot_*`, `live_*`: judged by the best run too | 15% (`live_repr_slot_kernel_ms` 40%: a whole run can be in its slow mode) |
 | `boot_cold_ms`, `boot_warm_ms` | 25% |
 
 ## Machine load
