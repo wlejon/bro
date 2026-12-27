@@ -116,7 +116,7 @@ bro.net.isHosting = function() {};
  * @param {string} address
  * @param {number} port
  * @param {Function} [callback]
- * @returns {number}
+ * @returns {number} 1 when it is trying, 0 when it cannot. The connection's id is what onconnect gives
  */
 bro.net.connect = function(address, port, callback) {};
 
@@ -138,6 +138,9 @@ bro.net.disconnect = function(peerId, reason) {};
 bro.net.disconnectAll = function() {};
 
 /**
+ * The peer's onmessage gets `(peerId, data, channel)` with `data` an ArrayBuffer, also when
+ * a string was sent (its UTF-8).
+ *
  * @param {number} peerId
  * @param {(string|ArrayBuffer|ArrayBufferView)} data
  * @param {(NetSendOptions|number|boolean)} [options]
