@@ -126,7 +126,7 @@ struct PageTiming {
 
     // A time of util::currentTimeMs on performance.now()'s clock.
     double toClock(double wall) const {
-        return std::max(0.0, hostClockMs() - (util::currentTimeMs() - wall));
+        return std::max(0.0, hostNowMs() - (util::currentTimeMs() - wall));
     }
 };
 
@@ -165,7 +165,7 @@ void noteEvent(const dom::ElementHandle& target, const dom::Event& event, double
         Entry e;
         e.type = "longtask";
         e.name = "self";
-        e.start = hostClockMs();
+        e.start = p.toClock(beginMs);
         e.duration = took;
         p.longTasks += took - kLongMs;
         add(std::move(e));
@@ -177,13 +177,13 @@ void noteEvent(const dom::ElementHandle& target, const dom::Event& event, double
     const bool press = type == "pointerdown" || type == "keydown";
     if (press) {
         p.interaction = ++p.interactions;
-        p.lastInput = hostClockMs();
+        p.lastInput = hostNowMs();
         p.contentSettled = true;
     }
     Input in;
     in.type = type;
     in.target = target;
-    in.clock = hostClockMs();
+    in.clock = hostNowMs();
     in.processing = took;
     in.cancelable = event.cancelable();
     if (press || type == "pointerup" || type == "click" || type == "keyup") in.interaction = p.interaction;
@@ -301,7 +301,7 @@ void noteFetch(const brokit::api::FetchTiming& t) {
     Entry e;
     e.type = "resource";
     e.name = urlOf(t.url, hostEngine());
-    const double now = worker ? workerClockMs() : hostClockMs();
+    const double now = worker ? workerClockMs() : hostNowMs();
     e.start = std::max(0.0, now - t.totalMs);
     e.duration = t.totalMs;
     // A phase curl did not have is where the one before it ended.
@@ -569,7 +569,7 @@ void noteLongFrame(engine::Engine& eng) {
 
 void answerInputs() {
     PageTiming& p = page();
-    const double now = hostClockMs();
+    const double now = hostNowMs();
     for (Input& in : p.inputs) {
         // From the event to the end of the frame that shows what it did, in
         // steps of 8 ms.
@@ -705,7 +705,7 @@ void notePerformanceNavigation(const std::string& url) {
     p.prepared = true;
     p.url = url;
     p.navigationType = again ? "reload" : "navigate";
-    p.navClock = hostClockMs();
+    p.navClock = hostNowMs();
     // The loads still to be taken are the old page's.
     if (again) util::takeLoadTimings();
 }

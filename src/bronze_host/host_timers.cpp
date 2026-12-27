@@ -104,6 +104,15 @@ double webDelay(double given) {
     return std::max(given, 0.0);
 }
 
+// A deadline is counted from its frame's time, so that a timer of a frame's
+// length comes every frame; before the first frame, or in one that has run
+// long, from the time it is, or it would come at once.
+double deadlineBase() {
+    constexpr double kLongFrameMs = 25.0;
+    const double frame = hostClockMs(), now = hostNowMs();
+    return hostClockFramed() && now - frame < kLongFrameMs ? frame : now;
+}
+
 Value addTimer(std::span<const Value> a, bool repeating) {
     if (a.empty()) return ev::throwTypeError("setTimeout/setInterval: 1 argument required");
     TimerEntry entry;
@@ -123,7 +132,7 @@ Value addTimer(std::span<const Value> a, bool repeating) {
 
     HostTimerState& ts = timerState();
     entry.id = ts.nextTimerId++;
-    entry.dueMs = hostClockMs() + delay;
+    entry.dueMs = deadlineBase() + delay;
     entry.intervalMs = delay;
     entry.repeating = repeating;
     entry.doc = currentHostDocument();
@@ -166,11 +175,11 @@ Value addIdleCallback(std::span<const Value> a) {
 }
 
 Value makeIdleDeadline(bool didTimeout) {
-    const double start = hostClockMs();
+    const double start = hostNowMs();
     ObjectBuilder b;
     b.set("didTimeout", ev::fromBool(didTimeout));
     b.def("timeRemaining", 0, [start](Value, std::span<const Value>) {
-        double left = 50.0 - (hostClockMs() - start);
+        double left = 50.0 - (hostNowMs() - start);
         return ev::fromDouble(left > 0.0 ? left : 0.0);
     });
     return b.get();
@@ -203,7 +212,7 @@ int32_t hostSetTimeout(std::function<void()> task, double delayMs) {
     TimerEntry entry;
     entry.id = timerState().nextTimerId++;
     entry.native = std::move(task);
-    entry.dueMs = hostClockMs() + delayMs;
+    entry.dueMs = deadlineBase() + delayMs;
     entry.intervalMs = delayMs;
     entry.repeating = false;
     timers().push_back(std::move(entry));

@@ -538,7 +538,7 @@ void callBronzeListener(const ev::Persistent& fn, const ev::Persistent& thisObj,
 
 void installEventHooks() {
     ev::EventHostHooks hooks;
-    hooks.now = [] { return hostClockMs(); };
+    hooks.now = [] { return hostNowMs(); };
     hooks.report = [](Value thrown) {
         if (!hostEngine()) return false;
         reportBronzeError("event", thrown);

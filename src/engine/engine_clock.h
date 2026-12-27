@@ -10,6 +10,8 @@
 // by advanceTime (and by the windowed pipeline's frames when a headless run
 // drives them), so a test is the same on any machine.
 
+#include "util/time.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -25,21 +27,23 @@ public:
     // the scale (Engine::setTimePaused).
     double scale() const { return scale_; }
     void setScale(double scale) {
+        gather();
         if (std::isfinite(scale)) scale_ = std::clamp(scale, 0.0, 100.0);
     }
     bool paused() const { return paused_; }
-    void setPaused(bool paused) { paused_ = paused; }
+    void setPaused(bool paused) { gather(); paused_ = paused; }
     // The viewer's speed (time.speed): over the app's scale, unless the app
     // keeps its own pace (bro.time.followsViewer = false).
     double viewerScale() const { return viewer_; }
     void setViewerScale(double s) {
+        gather();
         if (std::isfinite(s)) viewer_ = std::clamp(s, 0.1, 4.0);
     }
     bool followsViewer() const { return followsViewer_; }
-    void setFollowsViewer(bool f) { followsViewer_ = f; }
+    void setFollowsViewer(bool f) { gather(); followsViewer_ = f; }
     // The viewer's pause (attention.pauseInBackground while the window is
     // unfocused): like the viewer's speed, only for an app that follows it.
-    void setViewerPaused(bool p) { viewerPaused_ = p; }
+    void setViewerPaused(bool p) { gather(); viewerPaused_ = p; }
     // Stopped, by the app's pause or the viewer's.
     bool halted() const { return paused_ || (viewerPaused_ && followsViewer_); }
     double effectiveScale() const { return halted() ? 0.0 : scale_ * (followsViewer_ ? viewer_ : 1.0); }
@@ -48,7 +52,19 @@ public:
     double step(double wallMs) {
         const double scaled = wallMs * effectiveScale();
         now_ += scaled;
+        ahead_ = 0.0;
+        aheadFrom_ = live_ ? util::currentTimeMs() : 0.0;
         return scaled;
+    }
+
+    // How far time has gone on since the last step, scaled: what a script
+    // measures its own work by (performance.now), while now() stands for the
+    // whole frame. Only a clock of real time does (every mode but headless,
+    // whose time is moved by the test).
+    void setLive(bool live) { live_ = live; aheadFrom_ = live ? util::currentTimeMs() : 0.0; }
+    bool live() const { return live_; }
+    double sinceStep() const {
+        return live_ ? ahead_ + std::max(0.0, util::currentTimeMs() - aheadFrom_) * effectiveScale() : 0.0;
     }
     // The wall time from the last frame instant to `atMs` (0 for the first,
     // and for an instant not after the last), which becomes the last.
@@ -70,7 +86,17 @@ public:
     void advanceVirtual(double ms) { virtual_ += ms; }
 
 private:
+    // What has gone by at the scale until now, before the scale changes.
+    void gather() {
+        if (!live_) return;
+        ahead_ = sinceStep();
+        aheadFrom_ = util::currentTimeMs();
+    }
+
     double now_ = 0.0;
+    bool live_ = false;
+    double ahead_ = 0.0;
+    double aheadFrom_ = 0.0;
     double scale_ = 1.0;
     double viewer_ = 1.0;
     bool followsViewer_ = true;

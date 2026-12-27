@@ -481,7 +481,9 @@ double documentTimelineOrigin() {
     if (!st.origin) {
         engine::Engine* eng = hostEngine();
         if (!eng) return 0;
-        st.origin = eng->clock().now() - hostClockMs();
+        const double origin = eng->clock().now() - hostClockMs();
+        if (!hostClockFramed()) return origin;  // the first frame sets the page's clock
+        st.origin = origin;
     }
     return *st.origin;
 }

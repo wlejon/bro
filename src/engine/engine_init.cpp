@@ -352,6 +352,7 @@ void Engine::Impl::construct(const EngineConfig& config) {
     input_.config.doubleClickDistancePx = inp.doubleClickDistancePx;
 
     clock_.startAt(displayMode_ == DisplayMode::Headless ? clock_.virtualNow() : util::currentTimeMs());
+    clock_.setLive(displayMode_ != DisplayMode::Headless);
 
     // Resolve optional runtime capability pack allowlist: host EngineConfig
     // overrides bro.json `packs`; auto-include prerequisite packs (`soundml` ->

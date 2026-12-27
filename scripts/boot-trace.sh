@@ -32,10 +32,10 @@ done
 [ $# -ge 1 ] || { sed -n '2,16p' "$0"; exit 2; }
 app="$1"; shift
 
-out="${BOOT_TRACE_OUT:-$(mktemp -t boot-trace).jsonl}"
+out="${BOOT_TRACE_OUT:-$(mktemp "${TMPDIR:-/tmp}/boot-trace.XXXXXX")}"
 tmp=""
 if [ "$cold" = 1 ]; then
-    tmp="$(mktemp -d -t boot-trace-caches)"
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/boot-trace-caches.XXXXXX")"
     export BRO_CODE_CACHE_DIR="$tmp/code" BRO_KERNEL_CACHE_DIR="$tmp/kernel" BRO_PIPELINE_CACHE_DIR="$tmp/pipeline"
 fi
 export BRO_BOOT_TRACE="$out" BRO_BOOT_TRACE_SECS="$secs"
@@ -43,7 +43,7 @@ export BRO_BOOT_TRACE="$out" BRO_BOOT_TRACE_SECS="$secs"
 # bro writes bro.log into its working directory: run it from one of its own.
 app="$(cd "$app" && pwd)"
 bro="$(cd "$(dirname "$bro")" && pwd)/$(basename "$bro")"
-run="$(mktemp -d -t boot-trace-run)"
+run="$(mktemp -d "${TMPDIR:-/tmp}/boot-trace-run.XXXXXX")"
 (cd "$run" && exec "$bro" "$app" "$@" > /dev/null 2>&1) &
 pid=$!
 # The trace ends itself at --secs; the window is closed a moment after.

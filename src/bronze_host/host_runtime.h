@@ -88,12 +88,22 @@ engine::Engine* hostEngine();
 Value hostMemoryBreakdown(bool sizes);
 
 // Milliseconds of SCALED engine time since installWebHostGlobals: the
-// accumulated Engine::onFrame deltas. This is the clock rAF timestamps and
-// performance.now() answer from, and the one timer deadlines are measured
+// accumulated Engine::onFrame deltas. This is the clock rAF timestamps
+// answer from, and the one timer deadlines are measured
 // against — so it is frozen while bro.time is paused and virtual under
 // headless advanceTime, exactly as the clock bro's own JS gets is. A compiled
 // app and a JS app in the same engine therefore agree about what "now" is.
 double hostClockMs();
+
+// performance.now(): hostClockMs, and what has gone by since it last moved, at
+// bro.time's scale. A script that measures its own work, or works for some
+// milliseconds and then gives way, sees time pass within its frame. Never less
+// than an earlier reading; in headless, where time moves only as the test says,
+// it is hostClockMs.
+double hostNowMs();
+// Whether a frame has moved the clock yet: until then the page's scripts run
+// for the first time, and a deadline is counted from hostNowMs.
+bool hostClockFramed();
 
 // ---------------------------------------------------------------------------
 // The main-thread task queue (host_timers.cpp)

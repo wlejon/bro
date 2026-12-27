@@ -127,6 +127,11 @@ struct HostFrameState {
     // timestamps here advance exactly as the engine's own rAF timestamps do
     // (paused while bro.time is paused, virtual under headless advanceTime).
     double clockMs = 0.0;
+    // hostNowMs: when the page's clock began, whether a frame has moved it
+    // yet, and the last time read, which no later reading is before.
+    double beganWallMs = util::currentTimeMs();
+    bool framed = false;
+    double lastReadMs = 0.0;
 };
 
 HostFrameState& frameState() {
@@ -272,6 +277,12 @@ void hostFrame(double dtMs) {
     drainMicrotasksAndLocalFetches();                    // 1
     HostFrameState& fs = frameState();
     fs.clockMs += dtMs;                                  // 2
+    if (!fs.framed) {
+        // The page's scripts have run since its clock began, and may have read
+        // it (hostNowMs): the first frame is not before what they read.
+        fs.clockMs = std::max(fs.clockMs, hostNowMs());
+        fs.framed = true;
+    }
     noteRunClock(fs.clockMs);
     beginFrameTiming();                                  //     (host_performance_entries.h)
     drainHostTasks();                                    // 3
@@ -491,6 +502,24 @@ void reportBronzeError(const char* origin, Value thrown) {
 double hostClockMs() {
     HostFrameState* fs = frameStateIfPresent();
     return fs ? fs->clockMs : 0.0;
+}
+
+bool hostClockFramed() {
+    HostFrameState* fs = frameStateIfPresent();
+    return fs && fs->framed;
+}
+
+double hostNowMs() {
+    HostFrameState& fs = frameState();
+    engine::Engine* eng = hostContext().engine;
+    if (!eng || !eng->clock().live()) return fs.clockMs;
+    const engine::EngineClock& clock = eng->clock();
+    const double gone = fs.framed ? clock.sinceStep()
+                                  : std::max(0.0, util::currentTimeMs() - fs.beganWallMs) * clock.effectiveScale();
+    // A frame's time is the refresh it is shown at, and frames start a little
+    // sooner or later than that: a reading late in one may be past the next's.
+    fs.lastReadMs = std::max(fs.lastReadMs, fs.clockMs + gone);
+    return fs.lastReadMs;
 }
 
 engine::Engine* hostEngine() { return hostContext().engine; }

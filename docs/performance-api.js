@@ -4,8 +4,9 @@
  * =============================================================================
  *
  * `performance.mark` and `measure`, and entries for what the engine measured of
- * the app's page. Times are on performance.now()'s clock, the frame's: it
- * stands still while script runs. Durations of work are real time.
+ * the app's page. Times are on performance.now()'s clock, that of rAF
+ * timestamps, which goes on while script runs; in headless it stands still
+ * between advanceTime() calls. Durations of work are real time.
  *
  *   mark, measure             the page's own
  *   navigation                the page's load, one entry that fills up as it loads

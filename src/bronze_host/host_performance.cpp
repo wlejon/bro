@@ -2,10 +2,9 @@
 // mark, measure, timing and toJSON are js/performance_entries.js, loaded on the first touch of
 // one (host_js_modules.cpp).
 //
-// `now()` is the host clock (hostClockMs), so performance.now() and rAF
-// timestamps agree — the invariant three.js's Clock leans on. It advances only
-// with frames, which is also what keeps it honest under bro.time pause and
-// headless virtual time.
+// `now()` is hostNowMs: the clock of rAF timestamps, going on within a frame.
+// It stands still while bro.time is paused, and in headless between the steps
+// a test takes.
 
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_performance_entries.h"
@@ -19,13 +18,13 @@ namespace bro::bronze_host {
 
 namespace {
 
-double perfNowFast() noexcept { return hostClockMs(); }
+double perfNowFast() noexcept { return hostNowMs(); }
 
 }  // namespace
 
 Value makePerformanceValue() {
     startPerformanceTiming();
-    const double timeOrigin = bronze::embed::wallClockMs() - hostClockMs();
+    const double timeOrigin = bronze::embed::wallClockMs() - hostNowMs();
     // An EventTarget, for `resourcetimingbufferfull` and the page's own events.
     const ev::GlobalValue eventTarget = ev::globalValue("EventTarget");
     const ev::CallResult made = eventTarget.found ? ev::construct(eventTarget.value, {}) : ev::CallResult{};
