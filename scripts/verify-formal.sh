@@ -407,9 +407,18 @@ run_bronze() {
     ensure_targets "brass/build (for bronze)" "$BRASS_BUILD" \
         "configure brass with: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release" \
         "brass-lrat-check:$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")" || return 0
-    run_step "bronze/bronze_check_tests" "$chk_bin"
-    # Its operator proofs take minutes between them: each is a step of its own.
+    run_step "bronze/bronze_check_tests, but the limb proofs" "$chk_bin" "-tce=limb proof*"
+    # The operator proofs take minutes between them: each is a step of its own,
+    # and so are those of BigInt arithmetic.
     local proof proofs=0
+    while IFS= read -r proof; do
+        proofs=$((proofs + 1))
+        run_step "bronze/$proof" "$chk_bin" "-tc=${proof//,/\\,}"
+    done < <("$chk_bin" -ltc "-tc=limb proof*" | tr -d "\r" | grep "^limb proof")
+    if [[ "$proofs" -eq 0 ]]; then
+        run_step "bronze/limb proofs" false
+    fi
+    proofs=0
     while IFS= read -r proof; do
         proofs=$((proofs + 1))
         run_step "bronze/$proof" "$tv_bin" "-tc=${proof//,/\\,}"
