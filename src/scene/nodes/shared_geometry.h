@@ -18,6 +18,11 @@
 
 namespace bro::scene {
 
+/// A drawn mesh's bounds, of its vertices that are somewhere: one with a NaN
+/// or an infinite coordinate is left out, and said (the maker's arithmetic is
+/// at fault; its triangles are not drawn).
+bromath::AABB3 drawnBounds(const bromesh::MeshData& mesh);
+
 struct SharedGeometry {
     bromesh::MeshData mesh;        // tangents generated where it has UVs and normals
     bromath::AABB3 bounds;         // empty for an empty mesh
