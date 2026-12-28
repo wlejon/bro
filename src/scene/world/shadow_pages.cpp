@@ -599,6 +599,17 @@ void ShadowPages::forPageRects(const bromath::AABB3& box, int minLevel, int maxL
             // light, the part before it (its corners there, and where its
             // edges pass a plane just before the light).
             constexpr double kBefore = 1e-4;
+            // Wholly past the light's reach, or wholly behind the face: in none
+            // of its pages (a perspective map's w is the distance along it).
+            if (!m.ortho) {
+                double c[4], half = 0.0;
+                const double mid[3] = {0.5 * (cs[0][0] + cs[7][0]), 0.5 * (cs[0][1] + cs[7][1]),
+                                       0.5 * (cs[0][2] + cs[7][2])};
+                for (int k = 0; k < 3; ++k) half += (cs[7][k] - mid[k]) * (cs[7][k] - mid[k]);
+                half = std::sqrt(half);
+                clipOf(m.viewProj, mid, c);
+                if (c[3] - half > static_cast<double>(m.zFar) || c[3] + half < kBefore) continue;
+            }
             double u0 = 1e300, u1 = -1e300, v0 = 1e300, v1 = -1e300;
             const auto take = [&](const double c[4]) {
                 const double u = std::clamp(0.5 * c[0] / c[3] + 0.5, -1.0, 2.0);
