@@ -63,10 +63,11 @@ if [[ -z "$NAME" ]]; then
     NAME="$(grep -m1 -oE '"name" *: *"[^"]+"' "$APP/bro.json" | cut -d'"' -f4)" || fail "the app has no name; pass --name"
 fi
 
-# The project: the nearest folder above the app that has a lib/.
+# The project: the nearest folder above the app that has a lib/; for one that uses
+# none, the folder it stands in.
 PROJECT="$(dirname "$APP")"
 while [[ ! -d "$PROJECT/lib" ]]; do
-    [[ "$PROJECT" != "$(dirname "$PROJECT")" ]] || fail "no project with a lib/ above $APP"
+    [[ "$PROJECT" != "$(dirname "$PROJECT")" ]] || { PROJECT="$(dirname "$APP")"; break; }
     PROJECT="$(dirname "$PROJECT")"
 done
 REL="${APP#"$PROJECT"/}"
@@ -127,7 +128,7 @@ fi
 # --- The apps and the libraries they name -------------------------------------
 for app in "$REL" ${WITH[@]+"${WITH[@]}"}; do
     mkdir -p "$DEST/$app"
-    tar -C "$PROJECT/$app" --exclude=./tests -cf - . | tar -C "$DEST/$app" -xf -
+    tar -C "$PROJECT/$app" --exclude=./tests --exclude=./.git -cf - . | tar -C "$DEST/$app" -xf -
 done
 
 # What is named of lib/: its folders and the files beside them, as "/lib/kit/x.js"
@@ -187,7 +188,8 @@ if [[ -n "$URL" ]]; then
     ID="$(grep -m1 -oE '"id" *: *"[^"]+"' "$APP/bro.json" | cut -d'"' -f4)" || fail "the app has no id"
     UPDATE=", \"update\": { \"app\": \"$ID\", \"url\": \"$URL\", \"key\": \"$KEY\" }"
 fi
-printf '{ "title": "%s", "default_app": "%s", "lib": "lib"%s }\n' "$NAME" "$REL" "$UPDATE" > "$DEST/bro.json"
+[[ -d "$DEST/lib" ]] && LIB=', "lib": "lib"' || LIB=""
+printf '{ "title": "%s", "default_app": "%s"%s%s }\n' "$NAME" "$REL" "$LIB" "$UPDATE" > "$DEST/bro.json"
 [[ -n "$README" ]] && cp "$README" "$TOP/README.txt"
 
 # --- The zip ----------------------------------------------------------------
