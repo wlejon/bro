@@ -60,6 +60,10 @@ void cmdInbox(AgentInbox& inbox, const ControlCallPtr& call) {
         if (call->arg(1).empty()) return usage("next <token> [out] [--timeout=ms]");
         return inbox.next(call->arg(1), call->number("timeout", AgentInbox::kMaxPollMs), replyTo(call, call->arg(2)));
     }
+    if (sub == "read") {
+        if (call->arg(2).empty()) return usage("read <token> <id>");
+        return inbox.markRead(call->arg(1), call->arg(2), replyTo(call, {}));
+    }
     if (sub == "progress") {
         if (call->arg(2).empty()) return usage("progress <token> <id> --text=TEXT");
         return inbox.progress(call->arg(1), call->arg(2), call->option("text"), replyTo(call, {}));
@@ -94,7 +98,7 @@ void cmdInbox(AgentInbox& inbox, const ControlCallPtr& call) {
         return inbox.log(static_cast<size_t>(std::max(0.0, call->number("limit", 50))), call->option("id"),
                          replyTo(call, {}));
     }
-    call->fail("usage: inbox register|next|progress|reply|unregister|status|result|cancel|events|log ... "
+    call->fail("usage: inbox register|next|read|progress|reply|unregister|status|result|cancel|events|log ... "
                "(docs/agent-inbox.md)");
 }
 
@@ -117,7 +121,7 @@ void registerInboxCommands(ControlServer& server) {
                       replyTo(call, call->arg(1)));
         });
     server.registerCommand("inbox",
-                           "register|next|progress|reply|unregister|status|result|cancel|events|log ...  "
+                           "register|next|read|progress|reply|unregister|status|result|cancel|events|log ...  "
                            "the agent inbox (docs/agent-inbox.md)",
                            [&inbox](const ControlCallPtr& call) { cmdInbox(inbox, call); });
 }

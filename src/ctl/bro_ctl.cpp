@@ -23,6 +23,7 @@
 // reply (the request's outArg) rather than being written on the host.
 
 #include "ctl/bro_ctl_inbox.h"
+#include "ctl/bro_ctl_inbox_spool.h"
 #include "platform/control_protocol.h"
 #include "util/json_in.h"
 #if BRO_CTL_REMOTE
@@ -602,6 +603,8 @@ int main(int argc, char** argv) {
     // Replies (a PNG to stdout with -o -) are bytes, not text.
     ::_setmode(::_fileno(stdout), _O_BINARY);
 #endif
+
+    if (broctl::isLocalInboxCommand(args)) return broctl::runLocalInbox(args, runtimeDir());
 
     if (!remote.empty()) {
 #if BRO_CTL_REMOTE

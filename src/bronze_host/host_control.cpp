@@ -638,11 +638,15 @@ constexpr const char* kInboxSource = R"JS((function (native) {
         var ctx = {
           cancelled: false,
           oncancel: null,
+          read: function () {
+            return raw(['inbox', 'read', token, req.id]).catch(function () {});
+          },
           progress: function (t) {
             return raw(['inbox', 'progress', token, req.id, '--text=' + String(t)]).catch(function () {});
           }
         };
         active[req.id] = ctx;
+        await ctx.read();
         var argv;
         try {
           var out = await handler(req, ctx);

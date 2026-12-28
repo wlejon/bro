@@ -39,6 +39,8 @@
  * @property {'queued'|'working'|'done'|'failed'|'cancelled'} state
  * @property {InboxSender} from
  * @property {number} asked       unix ms
+ * @property {number} [delivered] unix ms when delivered to the serving process
+ * @property {number} [read]      unix ms when acknowledged as read by the agent
  * @property {number} elapsedMs
  * @property {string} request     the text asked
  * @property {{name:string,size:number}[]} requestFiles
@@ -80,7 +82,7 @@ inbox.log({ limit: 50, id }); // → Promise<object[]>
 
 /**
  * The inbox's event feed: {next, events: [{seq, at, kind, id, to, from, state, text}]}.
- * kind: 'registered' | 'left' | 'asked' | 'delivered' | 'progress' | 'done' | 'failed' | 'cancelled'.
+ * kind: 'registered' | 'left' | 'asked' | 'delivered' | 'read' | 'progress' | 'done' | 'failed' | 'cancelled'.
  */
 inbox.events({ since: 0, wait: 20 }); // → Promise<object>
 

@@ -63,6 +63,8 @@ const files = bundle([{ name: 'note.txt', data: 'hello file' }]);
 const asked = okJson('ask', 'echo', '--text=--looks like an option', '--from=tester', '--origin=me@here',
                      '--files=' + files);
 assert(asked.state === 'queued' && asked.id, 'ask answers the id at once: ' + JSON.stringify(asked));
+assert(asked.asked > 0 && !asked.delivered && !asked.read,
+       'queued request is not delivered or read yet: ' + JSON.stringify(asked));
 assert(asked.request === '--looks like an option', 'a text starting with -- stays whole: ' + asked.request);
 assert(asked.from.agent === 'tester' && asked.from.origin === 'me@here' && asked.from.via === 'app',
        'the request carries its sender: ' + JSON.stringify(asked.from));
@@ -76,7 +78,21 @@ assert(got.from.agent === 'tester', 'with who sent it');
 assert(got.files.length === 1 && got.files[0].name === 'note.txt' && got.files[0].size === 10,
        'and its files: ' + JSON.stringify(got.files));
 assert(read(out('next1.bin')) === files, 'the files arrive as the bundle that was sent');
-assert(okJson('inbox', 'status', id).state === 'working', 'delivered: working');
+const stDelivered = okJson('inbox', 'status', id);
+assert(stDelivered.state === 'working' && stDelivered.delivered > 0 && !stDelivered.read,
+       'delivered: working with delivered timestamp, not read yet: ' + JSON.stringify(stDelivered));
+
+// A status poll held until the agent marks the request read.
+const heldRead = start('inbox', 'status', id, '--since=0', '--wait=20');
+advanceTime(50);
+assert(poll(heldRead) === null, 'status --wait holds before read');
+const rd = okJson('inbox', 'read', token, id);
+assert(rd.id === id && rd.read > 0, 'read answers its timestamp: ' + JSON.stringify(rd));
+const rdAgain = okJson('inbox', 'read', token, id);
+assert(rdAgain.read === rd.read, 'read is idempotent');
+const stRead = wait(heldRead, 'held status on read');
+assert(stRead.ok && JSON.parse(stRead.payload).read === rd.read,
+       'held status wakes on read: ' + stRead.payload);
 
 // A status poll held until the next progress line.
 const held = start('inbox', 'status', id, '--since=0', '--wait=20');
@@ -122,6 +138,8 @@ const waiting = start('inbox', 'next', token, out('n4.bin'), '--timeout=20000');
 advanceTime(100);
 assert(poll(waiting) === null, 'next holds with nothing to do');
 const late = okJson('ask', 'echo', '--text=late');
+assert(late.state === 'working' && late.delivered > 0 && !late.read,
+       'ask answers delivered immediately when a next poll is already held: ' + JSON.stringify(late));
 const wr = wait(waiting, 'held next');
 assert(wr.ok && JSON.parse(wr.payload).id === late.id, 'a held next takes the request as it arrives');
 
@@ -144,7 +162,7 @@ assert(ir.ok && JSON.parse(ir.payload).type === 'idle', 'an empty poll times out
 
 const ev = okJson('inbox', 'events', '--since=0');
 const kinds = ev.events.map((e) => e.kind);
-for (const k of ['registered', 'asked', 'delivered', 'progress', 'done', 'failed', 'cancelled'])
+for (const k of ['registered', 'asked', 'delivered', 'read', 'progress', 'done', 'failed', 'cancelled'])
     assert(kinds.indexOf(k) >= 0, 'the feed has ' + k + ': ' + kinds.join(','));
 const askedEv = ev.events.find((e) => e.kind === 'asked' && e.id === id);
 assert(askedEv && askedEv.to === 'echo' && askedEv.from === 'tester', 'an event names the agents: ' + JSON.stringify(askedEv));
@@ -159,10 +177,10 @@ assert(he.ok && JSON.parse(he.payload).events[0].kind === 'asked', 'and answers 
 
 const lines = ok('inbox', 'log', '--id=' + id).trim().split('\n').map((l) => JSON.parse(l));
 const evs = lines.map((l) => l.event);
-assert(evs.join(',') === 'ask,deliver,progress,reply', 'the log has the request\'s life: ' + evs.join(','));
+assert(evs.join(',') === 'ask,deliver,read,progress,reply', 'the log has the request\'s life: ' + evs.join(','));
 assert(lines[0].from.agent === 'tester' && lines[0].from.via === 'app' && lines[0].files[0].name === 'note.txt',
        'the log line says who asked and what came with it: ' + JSON.stringify(lines[0]));
-assert(lines[3].text === 'done: ok' && lines[0].t > 0, 'and the reply');
+assert(lines[4].text === 'done: ok' && lines[0].t > 0, 'and the reply');
 const all = ok('inbox', 'log', '--limit=2').trim().split('\n');
 assert(all.length === 2, 'log --limit keeps the last lines');
 

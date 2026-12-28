@@ -84,6 +84,8 @@ public:
     /// The next request or cancel for the agent holding `token`, held up to
     /// `timeoutMs` (at most kMaxPollMs); {"type":"idle"} when none came.
     void next(const std::string& token, double timeoutMs, Reply reply);
+    /// Marks request `id` as read by the agent holding `token` (idempotent).
+    void markRead(const std::string& token, const std::string& id, const Reply& reply);
     void progress(const std::string& token, const std::string& id, const std::string& text, const Reply& reply);
     /// The answer to request `id`: text and files, or (`failed`) why it failed.
     void answer(const std::string& token, const std::string& id, const std::string& text, const std::string& bundle,
@@ -132,8 +134,8 @@ private:
         std::vector<platform::inbox::File> files;
         Sender from;
         State state = State::Queued;
-        double askedMs = 0, deliveredMs = 0, finishedMs = 0;
-        int64_t askedUnix = 0;
+        double askedMs = 0, deliveredMs = 0, readMs = 0, finishedMs = 0;
+        int64_t askedUnix = 0, deliveredUnix = 0, readUnix = 0;
         std::vector<Progress> progress;
         std::string answer;  // the reply's text (Done) or why it failed (Failed / Cancelled)
         std::vector<platform::inbox::File> answerFiles;

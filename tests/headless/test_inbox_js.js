@@ -33,6 +33,7 @@ assert(agents.length === 1 && agents[0].about === 'shouts it back', 'agents: ' +
 const bytes = new TextEncoder().encode('small file');
 const r = settle(bro.inbox.ask('upper', 'hello', { wait: 30, files: [{ name: 'a.txt', data: bytes }] }), 'ask');
 assert(r.state === 'done' && r.text === 'HELLO', 'ask with wait answers: ' + JSON.stringify(r));
+assert(r.delivered > 0 && r.read > 0, 'ask reply carries delivered and read timestamps: ' + JSON.stringify(r));
 assert(progressed, 'the handler reported progress');
 assert(r.files.length === 1 && r.files[0].name === 'up-a.txt', 'the reply carries files: ' + JSON.stringify(r.files));
 assert(new TextDecoder().decode(r.files[0].data) === 'SMALL FILE', 'with their bytes');
@@ -43,10 +44,10 @@ assert(queued.id, 'without wait: the id now');
 const failed = settle(bro.inbox.result(queued.id, { wait: 30 }), 'result');
 assert(failed.state === 'failed' && failed.error === 'as asked', 'a throwing handler fails the request: ' + JSON.stringify(failed));
 const st = settle(bro.inbox.status(queued.id), 'status');
-assert(st.progress.length === 1, 'status has its progress');
+assert(st.progress.length === 1 && st.delivered > 0 && st.read > 0, 'status has progress, delivered, and read');
 
 const log = settle(bro.inbox.log({ id: queued.id }), 'log');
-assert(log.map((l) => l.event).join(',') === 'ask,deliver,progress,fail', 'the audit log: ' + log.map((l) => l.event).join(','));
+assert(log.map((l) => l.event).join(',') === 'ask,deliver,read,progress,fail', 'the audit log: ' + log.map((l) => l.event).join(','));
 
 waitUntil(() => seen.some((e) => e.kind === 'failed'));
 assert(seen.some((e) => e.kind === 'asked') && seen.some((e) => e.kind === 'done') && seen.some((e) => e.kind === 'failed'),

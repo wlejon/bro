@@ -201,6 +201,8 @@ std::string AgentInbox::statusJson(const Request& r, size_t since) const {
     j.key("state").string(stateName(r.state));
     j.key("from").raw(senderJson(r.from));
     j.key("asked").integer(r.askedUnix);
+    if (r.deliveredUnix > 0) j.key("delivered").integer(r.deliveredUnix);
+    if (r.readUnix > 0) j.key("read").integer(r.readUnix);
     j.key("elapsedMs").integer(static_cast<int64_t>((r.finished() ? r.finishedMs : clock_()) - r.askedMs));
     j.key("request").string(r.text);
     j.key("requestFiles").raw(filesJson(r.files));
@@ -380,6 +382,7 @@ void AgentInbox::deliver(Agent& a) {
         if (!r || r->state != State::Queued) continue;  // cancelled while it waited
         r->state = State::Working;
         r->deliveredMs = clock_();
+        r->deliveredUnix = static_cast<int64_t>(brolink::unix_time_ms());
         auto w = std::move(a.poll);
         a.lastSeenMs = clock_();
         audit("deliver", r, {}, nullptr);
@@ -388,6 +391,29 @@ void AgentInbox::deliver(Agent& a) {
         ok(w->reply, requestEventJson(*r), inbox::encode(r->files));
         return;
     }
+}
+
+void AgentInbox::markRead(const std::string& token, const std::string& id, const Reply& reply) {
+    Agent* a = byToken(token);
+    if (!a) return fail(reply, "not registered (register again)");
+    a->lastSeenMs = std::max(a->lastSeenMs, clock_());
+    Request* r = find(id);
+    if (!r || r->to != a->name) return fail(reply, "no request '" + id + "' for agent '" + a->name + "'");
+    if (r->state != State::Working) return fail(reply, "request " + id + " is " + stateName(r->state));
+    if (r->readUnix == 0) {
+        r->readMs = clock_();
+        r->readUnix = static_cast<int64_t>(brolink::unix_time_ms());
+        audit("read", r, {}, nullptr);
+        emit("read", r, r->text);
+        notifyStatus(*r);
+    }
+    util::JsonOut j;
+    j.beginObject();
+    j.key("id").string(id);
+    j.key("state").string(stateName(r->state));
+    j.key("read").integer(r->readUnix);
+    j.endObject();
+    ok(reply, j.take());
 }
 
 void AgentInbox::progress(const std::string& token, const std::string& id, const std::string& text,

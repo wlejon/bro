@@ -1,5 +1,6 @@
 // bro-ctl's agent inbox commands: bro_ctl_inbox.h.
 #include "ctl/bro_ctl_inbox.h"
+#include "ctl/bro_ctl_inbox_spool.h"
 
 #include "platform/inbox_bundle.h"
 #include "util/json_in.h"
@@ -465,18 +466,26 @@ void catchStopSignals() {
 class Server {
 public:
     Server(const CallerFactory& open, std::unique_ptr<Caller> answers, std::string name, std::string about,
-           bool replace, std::string dir, std::string exec, std::string runtimeDir)
+           bool replace, bool spool, std::string dir, std::string exec, std::string runtimeDir)
         : open_(open), answers_(std::move(answers)), name_(std::move(name)), about_(std::move(about)),
-          replace_(replace), dir_(std::move(dir)), exec_(std::move(exec)), runtimeDir_(std::move(runtimeDir)) {}
+          replace_(replace), spool_(spool), dir_(std::move(dir)), exec_(std::move(exec)),
+          runtimeDir_(std::move(runtimeDir)) {}
 
     int run() {
         std::string err;
         if (!registerName(err)) return std::fprintf(stderr, "bro-ctl: %s\n", err.c_str()), 1;
         std::fprintf(stderr, "bro-ctl: serving '%s' (requests in %s)%s\n", name_.c_str(), dir_.c_str(),
-                     exec_.empty() ? "; one JSON request per line on stdout, replies on stdin" : "");
+                     spool_ ? "; spool mode (inbox take / inbox respond)"
+                            : (exec_.empty() ? "; one JSON request per line on stdout, replies on stdin" : ""));
         catchStopSignals();
         std::thread poller([this] { pollLoop(); });
-        if (exec_.empty()) {
+        if (spool_) {
+            while (!g_stop && !pollFailed_) {
+                spoolDrainOutbox(dir_, [this](const std::string& l) { handleLine(l); });
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+            spoolDrainOutbox(dir_, [this](const std::string& l) { handleLine(l); });
+        } else if (exec_.empty()) {
             std::string line;
             while (!g_stop && !pollFailed_ && std::getline(std::cin, line)) handleLine(line);
         } else {
@@ -559,7 +568,8 @@ private:
             if (!parseJson(payload, v)) continue;
             const std::string type = v.get("type").string;
             if (type == "cancel") {
-                emit(payload);
+                if (spool_) spoolWritePending(dir_, ++spoolSeq_, "cancel-" + v.get("id").string, payload);
+                else emit(payload);
                 continue;
             }
             if (type == "gone") return;
@@ -597,6 +607,10 @@ private:
         j.endObject();
         const std::string line = j.take();
         writeFile(dir / "request.json", line + "\n");
+        if (spool_) {
+            spoolWritePending(dir_, ++spoolSeq_, id, line);
+            return;
+        }
         if (exec_.empty()) return emit(line);
         writeFile(dir / "request.txt", v.get("text").string);
         std::lock_guard<std::mutex> lk(workersMu_);
@@ -630,12 +644,22 @@ private:
             return;
         }
         const std::string id = v.get("id").string;
+        if (const JsonValue* rd = v.find("read"); rd && rd->type == JsonValue::Type::Bool && rd->boolean)
+            return markRead(id);
         if (const JsonValue* p = v.find("progress")) return progress(id, p->string);
         std::vector<std::string> files;
         for (const auto& f : v.get("files").array) files.push_back(f.string);
         const JsonValue* error = v.find("error");
         const bool failed = (error && error->isString()) || (v.find("ok") && !v.get("ok").boolean);
         answer(id, error && error->isString() ? error->string : v.get("text").string, files, failed);
+    }
+
+    void markRead(const std::string& id) {
+        bool ok = false;
+        std::string payload, err;
+        std::lock_guard<std::mutex> lk(answerMu_);
+        if (!callPlain(*answers_, {"inbox", "read", token(), id}, ok, payload, err) || !ok)
+            std::fprintf(stderr, "bro-ctl: read %s: %s\n", id.c_str(), (ok ? err : payload).c_str());
     }
 
     void progress(const std::string& id, const std::string& text) {
@@ -685,6 +709,7 @@ private:
     // stdin; its stdout is the reply, each stderr line a progress line, the
     // files it leaves in ./out the reply's files; a nonzero exit fails it.
     void runExec(const std::string& id, const fs::path& dir) {
+        markRead(id);
         std::error_code ec;
         fs::create_directories(dir / "out", ec);
         const std::string d = pathString(fs::absolute(dir, ec));
@@ -745,7 +770,9 @@ private:
     std::unique_ptr<Caller> answers_;
     std::string name_, about_;
     bool replace_ = false;
+    bool spool_ = false;
     std::string dir_, exec_, runtimeDir_;
+    std::atomic<uint64_t> spoolSeq_{0};
     std::mutex tokenMu_, answerMu_, outMu_, workersMu_;
     std::string token_;
     struct ExecWorker {
@@ -759,7 +786,8 @@ private:
 int runServe(const std::vector<std::string>& in, Caller& c, const CallerFactory& open, const std::string& runtimeDir) {
     const Args a = parseArgs(in, 2, {"about", "exec", "dir"});
     if (a.pos.empty()) {
-        std::fprintf(stderr, "usage: bro-ctl inbox serve NAME [--about TEXT] [--exec CMD] [--replace] [--dir DIR]\n");
+        std::fprintf(stderr,
+                     "usage: bro-ctl inbox serve NAME [--about TEXT] [--exec CMD] [--spool] [--replace] [--dir DIR]\n");
         return 2;
     }
     const std::string& agentName = a.pos[0];
@@ -775,7 +803,8 @@ int runServe(const std::vector<std::string>& in, Caller& c, const CallerFactory&
     (void)c;
     const std::string dir =
         a.get("dir", pathString(u8path(runtimeDir) / "inbox" / u8path(agentName)));
-    Server s(open, std::move(answers), agentName, a.get("about"), a.has("replace"), dir, a.get("exec"), runtimeDir);
+    Server s(open, std::move(answers), agentName, a.get("about"), a.has("replace"), a.has("spool"), dir, a.get("exec"),
+             runtimeDir);
     return s.run();
 }
 

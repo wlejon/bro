@@ -46,7 +46,9 @@ through an output-path argument, which a remote client names as its
 ## Serving: `bro-ctl inbox serve`
 
 ```
-bro-ctl [-s NAME | --remote HOST] inbox serve NAME [--about TEXT] [--replace] [--dir DIR] [--exec CMD]
+bro-ctl [-s NAME | --remote HOST] inbox serve NAME [--about TEXT] [--replace] [--spool] [--dir DIR] [--exec CMD]
+bro-ctl inbox take NAME [--wait SECS] [--dir DIR]
+bro-ctl inbox respond NAME ID TEXT... [--file PATH]... [--progress] [--failed] [--dir DIR]
 ```
 
 This registers NAME (1 to 64 of `A-Z a-z 0-9 . _ -`) and serves it until
@@ -71,16 +73,31 @@ fail. Each request's files are written to
 Answers go on stdin, one JSON object per line:
 
 ```json
+{"id":"9f2a-3","read":true}
 {"id":"9f2a-3","progress":"read 2 of 5 files"}
 {"id":"9f2a-3","text":"the summary...","files":["/tmp/summary.md"]}
 {"id":"9f2a-3","error":"could not read notes.txt"}
 ```
 
+A line with `"read":true` records an agent-level read receipt on the server
+(`read` unix ms in `inbox status`, `read` in the audit log and event feed).
 A line with `progress` adds a progress line. A line with `text` (and
 optionally `files`, paths to attach) answers. A line with `error`, or with
 `"ok":false`, answers as failed. Requests may be answered in any order, and
 several may be in flight. Any harness can wrap this: a `coproc` in bash, a
 subprocess in Python, an LLM loop.
+
+**Spool mode for live interactive agents (`--spool`, `take`, `respond`).**
+Run `bro-ctl [--remote HOST] inbox serve NAME --spool` in the background to
+keep the lease alive and spool delivered requests under `DIR/pending/`. The
+live agent runs `bro-ctl inbox take NAME [--wait SECS]` (local-only, no
+`--remote` needed), which blocks until a request arrives, automatically sends
+a `read` receipt back through the serving daemon, prints the request JSON, and
+exits. The agent sends progress or answers with
+`bro-ctl inbox respond NAME ID TEXT... [--file PATH]... [--progress] [--failed]`.
+Ask responses (`ask --async --json`) and `inbox status ID` include `asked`,
+`delivered` (when handed to `inbox serve`), and `read` (when the agent took or
+acknowledged it).
 
 **A command per request (`--exec CMD`).** For each request, CMD runs
 through the shell (`sh -c`, or `cmd /c` on Windows) in the request's
@@ -156,7 +173,7 @@ holds the inbox: `$BRO_INBOX_LOG`, else `<user data>/agent-inbox.jsonl`
 (`~/.local/share/bro/agent-inbox.jsonl` on Linux,
 `%APPDATA%\bro\agent-inbox.jsonl` on Windows). It moves to `.1` past 8 MB.
 Events: `register`, `leave`, `ask` (with the sender and the files' names and
-sizes), `deliver`, `progress`, `reply`, `fail`, `cancel`. Each event has `t`
+sizes), `deliver`, `read`, `progress`, `reply`, `fail`, `cancel`. Each event has `t`
 (unix ms), the request's `id`, `to`, `from` and `state`, and up to 4000
 bytes of text. `bro-ctl inbox log` prints them readably (`--json` raw), and
 `--id ID` prints one request's whole life:
