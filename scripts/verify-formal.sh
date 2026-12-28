@@ -408,7 +408,16 @@ run_bronze() {
         "configure brass with: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release" \
         "brass-lrat-check:$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")" || return 0
     run_step "bronze/bronze_check_tests" "$chk_bin"
-    run_step "bronze/bronze_il_mir_tv_tests" "$tv_bin"
+    # Its operator proofs take minutes between them: each is a step of its own.
+    local proof proofs=0
+    while IFS= read -r proof; do
+        proofs=$((proofs + 1))
+        run_step "bronze/$proof" "$tv_bin" "-tc=${proof//,/\\,}"
+    done < <("$tv_bin" -ltc "-tc=operator proof*" | tr -d "\r" | grep "^operator proof")
+    if [[ "$proofs" -eq 0 ]]; then
+        run_step "bronze/operator proofs" false
+    fi
+    run_step "bronze/bronze_il_mir_tv_tests, the others" "$tv_bin" "-tce=operator proof*"
 
     local tmp_dir; tmp_dir="$(mktemp -d "$STEP_DIR/out.XXXXXX")"
     run_step "bronze/verify-lowering + C11 bundle check" \
