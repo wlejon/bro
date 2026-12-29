@@ -30,14 +30,14 @@ Modular capability build: core subsystems (HTML/CSS/JS, 3D scene graph, Box3D dy
 
 ## Formal Verification Gates (Agent Inner Loop)
 
-Run `scripts/verify-formal.sh` (its steps run side by side, `--step-jobs`; warm on a 32-thread Windows machine: about 1 min each for `brass`, `bro`, `bronze` and `brokernel`, `htmlayout` and `broaudio` under 10 s; enforces `BRASS_VERIFY_SAT_PROOFS=1`) whenever modifying core runtime state machines, security boundaries, Vulkan frame graphs, incremental layout, lock-free audio, or compiler siblings:
+Run `scripts/verify-formal.sh` (its steps run side by side, `--step-jobs`; warm on a 32-thread Windows machine: about 1 min each for `brass`, `bro` and `brokernel`, about 3 min for `bronze`, whose Lean step needs [elan](https://github.com/leanprover/elan) and is left out without it, `htmlayout` and `broaudio` under 10 s; enforces `BRASS_VERIFY_SAT_PROOFS=1`) whenever modifying core runtime state machines, security boundaries, Vulkan frame graphs, incremental layout, lock-free audio, or compiler siblings:
 
 | If you touched... | Run immediately |
 |---|---|
 | `src/render/` (Vulkan queue/frames/swapchain), `src/scene/vulkan/frame/` (3D scene frame-graph barriers/layouts), `src/dom/`, `src/layout/`, `src/webgl/`, `src/engine/app_permissions*`, `src/bronze_host/host_compartment*`, `src/engine/scroll_layers*`, `src/tilecache/` | `cmake --build build-release --target bro_state_model_test bro_tilecache_test -j4 && ./build-release/bro_state_model_test && ./build-release/bro_tilecache_test` |
 | `src/net/match*` (games played together: rollback, joining, recovery) | `cmake --build build-release --target bro_match_promises -j4 && ./build-release/bro_match_promises` |
 | `../brass/` (passes, ISel, regalloc, ARM64/x64 MC, bytecode, GC stack maps, deopt/OSR, SMT/LRAT/C11 TCB) | `scripts/verify-formal.sh --build --repo brass` |
-| `../bronze/src/check/`, `../bronze/src/codegen-brass/` (`bronze_check`, `package_audit`, IL/MIR TV) | `scripts/verify-formal.sh --build --repo bronze` |
+| `../bronze/src/check/`, `../bronze/src/codegen-brass/`, `../bronze/formal/` (`bronze_check`, `package_audit`, IL/MIR TV, JavaScript in Lean) | `scripts/verify-formal.sh --build --repo bronze` |
 | `src/bronze_host/host_solve*`, `src/bronze_host/host_verify_formal*` (`bro.solve`, `bro.verify.formal` host bindings) | `cmake --build build-release --target bro-headless -j4 && scripts/verify-formal.sh --build --repo bronze` |
 | `../htmlayout/` (incremental layout, dirty propagation, table/flex/grid/block caching) | `scripts/verify-formal.sh --build --repo htmlayout` |
 | `../broaudio/` (QSBR RCU, lock-free SPSC `RingBuffer`, RT audio protocols) | `scripts/verify-formal.sh --build --repo broaudio` |

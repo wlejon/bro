@@ -431,8 +431,32 @@ run_bronze() {
     local tmp_dir; tmp_dir="$(mktemp -d "$STEP_DIR/out.XXXXXX")"
     # Each function of the test programs does what its source says (docs/verification.md).
     run_step "bronze/check-source" "$cli_bin" check-source "$BRONZE_DIR/tests/oracle/cases" --at-least 16900
+    run_step "bronze/JavaScript in Lean" verify_bronze_lean "$cli_bin" "$tmp_dir"
     run_step "bronze/verify-lowering + C11 bundle check" \
         verify_bronze_lowering_bundle "$tmp_dir/bundle" "$tmp_dir/smoke.js"
+}
+
+# The proofs of ../bronze/formal, the proved checker on the same functions, and
+# test262 against the definition where it is checked out beside bronze.
+verify_bronze_lean() {
+    local cli="$1" out="$2" lake
+    lake="$(command -v lake || echo "$HOME/.elan/bin/lake")"
+    if [[ ! -x "$lake" ]]; then
+        echo "no Lean here: install elan (https://github.com/leanprover/elan) for this step"
+        return 0
+    fi
+    export LEAN_NUM_THREADS=8
+    # A `sorry` is a warning, which --wfail makes an error.
+    (cd "$BRONZE_DIR/formal" && "$lake" build --wfail) || return 1
+    "$cli" check-source "$BRONZE_DIR/tests/oracle/cases" --export "$out/functions.txt" || return 1
+    "$BRONZE_DIR/formal/.lake/build/bin/check" "$out/functions.txt" --at-least 16700 | tail -n 2
+    [[ "${PIPESTATUS[0]}" -eq 0 ]] || return 1
+    local tests="$BRONZE_DIR/../test262"
+    if [[ -d "$tests/test/language" ]]; then
+        "$cli" check-source --scripts "$tests/harness" "$tests/test/language" --export "$out/scripts.txt" || return 1
+        "$BRONZE_DIR/formal/.lake/build/bin/test262" "$out/scripts.txt" --at-least 31782 | tail -n 1
+        [[ "${PIPESTATUS[0]}" -eq 0 ]] || return 1
+    fi
 }
 
 run_bro() {
