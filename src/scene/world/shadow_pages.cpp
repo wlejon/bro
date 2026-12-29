@@ -746,10 +746,42 @@ void ShadowPages::markSettling() {
 }
 
 void ShadowPages::markDynamic() {
+    // Where the local lights' shadows can fall: a box outside every one of
+    // these is in none of their pages, which is most of what moves (a cube
+    // face's far corner lies sqrt(3) times its reach away).
+    struct Ball {
+        double at[3];
+        double r2;
+    };
+    std::vector<Ball> balls;
+    bool all = false;   // a map whose light's place is not known: every box is looked at
+    uint32_t last = 0;
+    for (const Map& m : maps_) {
+        if (m.kind == SP_KIND_CLIPMAP) continue;
+        const LocalSlot& slot = locals_[static_cast<size_t>(m.level)];
+        if (!slot.hasWorldPos) all = true;
+        if (!balls.empty() && m.lightId == last) continue;
+        last = m.lightId;
+        const double r = static_cast<double>(m.zFar) * 1.7320509;
+        balls.push_back({{slot.worldPos[0], slot.worldPos[1], slot.worldPos[2]}, r * r});
+    }
+    if (balls.empty()) return;
+    const auto reached = [&](const ShadowWorldBox& box) {
+        if (all) return true;
+        for (const Ball& b : balls) {
+            double d2 = 0.0;
+            for (int k = 0; k < 3; ++k) {
+                const double d = std::max({box.min[k] - b.at[k], b.at[k] - box.max[k], 0.0});
+                d2 += d * d;
+            }
+            if (d2 <= b.r2) return true;
+        }
+        return false;
+    };
     // (A clipmap level range that is empty: the local maps alone.)
     for (const std::vector<ShadowWorldBox>* boxes : {&dynamic_, &dynamicWas_})
         for (const ShadowWorldBox& box : *boxes) {
-            if (box.empty) continue;
+            if (box.empty || !reached(box)) continue;
             const bool now = boxes == &dynamic_;
             forPages(toSceneBox(box), 1, 0, false, [this, now](int i) {
                 Entry& e = entries_[static_cast<size_t>(i)];
@@ -766,6 +798,7 @@ int ShadowPages::fitMoving(const ShadowPlan& plan, double& a, double& b) {
         double shown;   // its size over how far it is
     };
     std::vector<Mover> movers;
+    movers.reserve(dynamic_.size() + settling_.size());
     const auto add = [&](const bromath::AABB3& box) {
         if (bromath::aisEmpty(box) || bromath::aisEmpty(seen_) || box.min.x > seen_.max.x || box.max.x < seen_.min.x ||
             box.min.y > seen_.max.y || box.max.y < seen_.min.y || box.min.z > seen_.max.z || box.max.z < seen_.min.z)
