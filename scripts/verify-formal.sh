@@ -429,6 +429,8 @@ run_bronze() {
     run_step "bronze/bronze_il_mir_tv_tests, the others" "$tv_bin" "-tce=operator proof*"
 
     local tmp_dir; tmp_dir="$(mktemp -d "$STEP_DIR/out.XXXXXX")"
+    # Each function of the test programs does what its source says (docs/verification.md).
+    run_step "bronze/check-source" "$cli_bin" check-source "$BRONZE_DIR/tests/oracle/cases" --at-least 12700
     run_step "bronze/verify-lowering + C11 bundle check" \
         verify_bronze_lowering_bundle "$tmp_dir/bundle" "$tmp_dir/smoke.js"
 }
