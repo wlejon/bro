@@ -570,6 +570,9 @@ public:
     /// How wet what is lit is, 0 to 1 (SceneRenderer::setWetness).
     void setWetness(float amount) { renderer_.setWetness(amount); }
     float wetness() const { return renderer_.wetness(); }
+    /// The drawn look (SceneRenderer::setDrawn).
+    void setDrawn(const DrawnLook& look) { renderer_.setDrawn(look); }
+    const DrawnLook& drawn() const { return renderer_.drawn(); }
     /// The snow that lies on what is lit (SceneRenderer::setSnow).
     void setSnow(float cover, float rise) { renderer_.setSnow(cover, rise); }
     const float* windDirection() const { return renderer_.windDir(); }

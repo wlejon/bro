@@ -168,6 +168,36 @@ Value sgSetWetness(Value self, std::span<const Value> a) {
     return ev::undefined();
 }
 
+Value sgSetDrawn(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    scene::DrawnLook look;
+    if (givenOptions(a, "setDrawn", "{ edge, flat, shade, skin, rim, rich, lines, line, lineReach, brush } or null")) {
+        const ev::Persistent opts(a[0]);
+        look.on = true;
+        readOptClamped(opts.get(), "edge", look.edge, 0.002f, 1.0f);
+        readOptClamped(opts.get(), "flat", look.flat, 0.0f, 1.0f);
+        readOptClamped(opts.get(), "rim", look.rim, 0.0f, 4.0f);
+        readOptClamped(opts.get(), "rich", look.rich, 0.0f, 4.0f);
+        readOptClamped(opts.get(), "lines", look.lines, 0.0f, 1.0f);
+        readOptClamped(opts.get(), "lineReach", look.lineReach, 0.1f, 1e6f);
+        readOptClamped(opts.get(), "brush", look.brush, 0.0f, 6.0f);
+        if (Value v = ev::getProperty(opts.get(), "shade"); !ev::isUndefined(v)) {
+            const bromath::Vec3 c = requireVec3(v, "setDrawn", "shade");
+            look.shade[0] = c.x; look.shade[1] = c.y; look.shade[2] = c.z;
+        }
+        if (Value v = ev::getProperty(opts.get(), "skin"); !ev::isUndefined(v)) {
+            const bromath::Vec3 c = requireVec3(v, "setDrawn", "skin");
+            look.skin[0] = c.x; look.skin[1] = c.y; look.skin[2] = c.z;
+        }
+        if (Value v = ev::getProperty(opts.get(), "line"); !ev::isUndefined(v)) {
+            const bromath::Vec3 c = requireVec3(v, "setDrawn", "line");
+            look.line[0] = c.x; look.line[1] = c.y; look.line[2] = c.z;
+        }
+    }
+    if (auto* g = unwrapSceneGraph(selfP.get())) g->setDrawn(look);
+    return ev::undefined();
+}
+
 Value sgSetSnow(Value self, std::span<const Value> a) {
     const double cover = a.empty() ? 0.0 : ev::toDouble(a[0]);
     const double rise = a.size() < 2 || a[1].isUndefined() ? 0.0 : ev::toDouble(a[1]);
@@ -408,6 +438,7 @@ void installSceneLightingMethods(ev::ClassBinding<HostSceneGraphCell>& sg) {
     sg.rawMethod("setAmbient", 3, sgSetAmbient);
     sg.rawMethod("setWind", 2, sgSetWind);
     sg.rawMethod("setWetness", 1, sgSetWetness);
+    sg.rawMethod("setDrawn", 1, sgSetDrawn);
     sg.rawMethod("setSnow", 2, sgSetSnow);
     sg.rawMethod("windAt", 3, sgWindAt);
     sg.rawMethod("wind", 0, sgWindState);

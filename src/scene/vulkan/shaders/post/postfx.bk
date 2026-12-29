@@ -26,6 +26,7 @@ struct TonemapPush {
     white_b: f32,
     night: f32,     // how far the rods see for the cones (SceneRenderer::nightVision)
     sharpen: f32,   // how far what temporal antialiasing softened is sharpened (0: not)
+    brush: f32,     // a drawn scene's brush, in pixels (SceneRenderer::drawn; 0: none)
 }
 
 struct TiltPush {
@@ -295,6 +296,43 @@ fn shown(light: vec3<f32>, tex_lut: sampler3d<vec4<f32>>, u: TonemapPush) -> vec
     return c;
 }
 
+// tex about px as a brush would lay it: of the four squares that meet there, the calmest one's
+// mean (Kuwahara), softly chosen, so grain goes and edges stay. Worked in the light as shown. A pixel much
+// darker than that is a thin line, and stays.
+fn brushed(tex: sampler2d<vec4<f32>>, px: vec2<i32>, exposure: f32, reach: i32) -> vec3<f32> {
+    let last = tex.size(0) - vec2<i32>(1);
+    var total: vec3<f32> = vec3<f32>(0.0);
+    var weight: f32 = 0.0;
+    for (var q: i32 = 0; q < 4; q += 1) {
+        let sx = select((q & 1) == 0, -1, 1);
+        let sy = select((q & 2) == 0, -1, 1);
+        var mean: vec3<f32> = vec3<f32>(0.0);
+        var square: f32 = 0.0;
+        var n: f32 = 0.0;
+        for (var y: i32 = 0; y <= reach; y += 1) {
+            for (var x: i32 = 0; x <= reach; x += 1) {
+                let c0 = max(tex.fetch(clamp(px + vec2<i32>(x * sx, y * sy), vec2<i32>(0), last), 0).xyz, vec3<f32>(0.0)) * exposure;
+                let c = c0 / (1.0 + max(c0.x, max(c0.y, c0.z)));
+                mean += c;
+                square += dot(c, c);
+                n += 1.0;
+            }
+        }
+        mean *= 1.0 / n;
+        let spread = max(square / n - dot(mean, mean), 0.0);
+        let w = 1.0 / (1e-5 + spread * spread * 4000.0);
+        total += mean * w;
+        weight += w;
+    }
+    let own0 = max(tex.fetch(clamp(px, vec2<i32>(0), last), 0).xyz, vec3<f32>(0.0)) * exposure;
+    let own = own0 / (1.0 + max(own0.x, max(own0.y, own0.z)));
+    let laid = total / weight;
+    let grey = vec3<f32>(0.2126, 0.7152, 0.0722);
+    let line = smoothstep(0.18, 0.42, 1.0 - dot(own, grey) / max(dot(laid, grey), 1e-4));
+    let c = min(mix(laid, own, line), vec3<f32>(0.9995));
+    return c / ((1.0 - max(c.x, max(c.y, c.z))) * exposure);
+}
+
 @fragment fn tonemap_frag(
     @location(0) in_uv: vec2<f32>,
     @binding(0, 0) tex_hdr: sampler2d<vec4<f32>>,
@@ -310,7 +348,10 @@ fn shown(light: vec3<f32>, tex_lut: sampler3d<vec4<f32>>, u: TonemapPush) -> vec
     }
     var c: vec3<f32> = src.xyz;
     let cover = clamp(src.w, 0.0, 1.0);
-    if (u.sharpen > 0.0 && exposure_state[0].z > 0.0 && cover >= 1.0) {
+    if (u.brush >= 1.0 && exposure_state[0].z > 0.0 && cover >= 1.0) {
+        let at = frag_coord().xy;
+        c = brushed(tex_hdr, vec2<i32>(at.x as i32, at.y as i32), exposure_state[0].z, u.brush as i32);
+    } else if (u.sharpen > 0.0 && exposure_state[0].z > 0.0 && cover >= 1.0) {
         let fc = frag_coord().xy;
         c = sharpened(tex_hdr, vec2<i32>(fc.x as i32, fc.y as i32), exposure_state[0].z, u.sharpen);
     }

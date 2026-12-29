@@ -244,7 +244,9 @@ fn surface_at(px: vec2<i32>, flags: u32) -> gbuffer::Surface {
         set_frag_output(0, g0_map.fetch(px, 0));
         return;
     }
-    set_frag_output(0, gbuffer::light(surface_at(px, flags), gbuffer::position(fc, d), occlusion_at(in_uv, push), false));
+    let s = surface_at(px, flags);
+    let pos = gbuffer::position(fc, d);
+    set_frag_output(0, gbuffer::lined(gbuffer::light(s, pos, occlusion_at(in_uv, push), false), px, depth_map, g2_map, d, s, pos));
 }
 
 @fragment fn deferred_inject_frag(@location(0) in_uv: vec2<f32>, push: DeferredPush,
@@ -266,6 +268,7 @@ fn surface_at(px: vec2<i32>, flags: u32) -> gbuffer::Surface {
         let sh = sun_shadow(s, fc, pos, push.contact.x);
         shadows_now.store(px, vec4<f32>(sh.still, length(pos), 0.0, 0.0));
         lit = gbuffer::light_voxel(s, pos, occlusion_at(in_uv, push), false, sh.sun);
+        lit.color = gbuffer::lined(lit.color, px, depth_map, g2_map, d, s, pos);
     }
     if (((px.x | px.y) & 1) == 0) {
         own_out.store(px / 2, lit.own);
@@ -404,6 +407,7 @@ fn unlikeness(na: vec3<f32>, nb: vec3<f32>, ca: vec4<f32>, cb: vec4<f32>, da: f3
             still = select(k == 0, vec4<f32>(sh.still, length(pos), 0.0, 0.0),
                            vec4<f32>(still.x, still.y, sh.still, length(pos)));
             c = gbuffer::light_voxel(s, pos, occlusion, false, sh.sun);
+            c.color = gbuffer::lined_ms(c.color, px, depth_ms, g2_ms, d * w, s, pos);
         }
         sum += c.color * share;
         own += c.own.xyz * share;

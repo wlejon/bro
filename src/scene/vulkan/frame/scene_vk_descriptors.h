@@ -27,6 +27,10 @@ struct alignas(16) SceneCameraUniforms {
     alignas(16) float windGust[4];   // x = gust amount, y = 1 / along scale, z = 1 / across scale, w = how wet the scene is (0..1)
     alignas(16) float snow[4];       // x = how deep snow lies at y 0 (0..1, or below 0), y = how much deeper it is for each unit up
     alignas(16) float frame[4];      // x =the render's index mod 65536 (SceneView::frameIndex), w = SceneView::sinceLast
+    alignas(16) float drawn[4];      // DrawnLook: x = on, y = edge, z = flat, w = lines
+    alignas(16) float drawnShade[4]; // rgb = shade, w = rich
+    alignas(16) float drawnLine[4];  // rgb = line, w = lineReach
+    alignas(16) float drawnSkin[4];  // rgb = skin, w = rim
 };
 
 /// The light and shadow-map capacity of the lighting block (SceneRenderer's

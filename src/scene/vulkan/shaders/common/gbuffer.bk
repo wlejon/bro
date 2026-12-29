@@ -327,6 +327,93 @@ fn wetted(s: Surface) -> Surface {
     return out;
 }
 
+// Whether `s` is a leaf or a blade: light goes through it, and it is as good from behind. Lines run about a whole
+// crown or tussock, where it stands before the sky or what is far behind it, not about each of these.
+fn thin_leaf(s: Surface) -> bool {
+    return (s.flags & LEAF) != 0u || ((s.flags & TWO_SIDED) != 0u && s.subsurface > 0.0);
+}
+
+// How much of a drawn line (scene.setDrawn) lies on a pixel of depth `d` and normal `n` between two opposite
+// neighbours a and b: where it stands before one of them, or its surface turns sharply. a2 and b2: the normals further
+// on. A turn is a line only between two calm sides: where the surface goes on turning (hair, seen from far enough for
+// its locks to be a pixel or two wide) every pixel would have one, and they would come and go with each move.
+fn line_between(d: f32, n: vec3<f32>, da: f32, na: vec3<f32>, db: f32, nb: vec3<f32>, a2: vec3<f32>, b2: vec3<f32>,
+                leaf: bool) -> f32 {
+    // (The mean of two opposite neighbours is the pixel's own on any flat slope, in the depth buffer's 1 / z.)
+    let step_ = max(d - 0.5 * (da + db), 0.0) / max(d, 1e-9);
+    let edge = smoothstep(select(leaf, 0.40, 0.012), select(leaf, 0.60, 0.030), step_);
+    let turn = select(leaf, 0.0, smoothstep(0.55, 0.95, 1.0 - min(dot(n, na), dot(n, nb))));
+    let calm = smoothstep(0.93, 0.985, min(dot(na, a2), dot(nb, b2)));
+    return max(edge, turn * calm * 0.75);
+}
+
+// A line's width in pixels: two, and more in a picture over a thousand high.
+fn line_width() -> i32 {
+    return max((scene::camera.viewport.y / 1000.0 + 0.5) as i32, 1);
+}
+
+// `c` under `ink` of a line: its own colour's dark, thinning out with the distance.
+fn inked(c: vec4<f32>, ink: f32, pos: vec3<f32>) -> vec4<f32> {
+    let far = scene::camera.drawn_line.w;
+    let k = ink * scene::camera.drawn.w * (1.0 - smoothstep(far * 0.22, far, length(pos)));
+    return vec4<f32>(c.xyz * mix(vec3<f32>(1.0), scene::camera.drawn_line.xyz, k), c.w);
+}
+
+// A lit surface's colour `c` with the drawn line that runs over its pixel, if the scene is drawn with lines: `d` its
+// depth, `pos` its place from the eye, against the depths and normals (location 2) of the pixels beside it.
+pub fn lined(c: vec4<f32>, px: vec2<i32>, depths: sampler2d<f32>, normals: sampler2d<vec4<f32>>, d: f32, s: Surface,
+             pos: vec3<f32>) -> vec4<f32> {
+    if (!scene::drawn() || scene::camera.drawn.w <= 0.0 || (s.flags & UNLIT) != 0u) { return c; }
+    let leaf = thin_leaf(s);
+    let last = vec2<i32>(scene::camera.viewport.x as i32 - 1, scene::camera.viewport.y as i32 - 1);
+    var most: f32 = 0.0;
+    for (var k: i32 = 0; k < 2; k += 1) {
+        let o = select(k == 0, vec2<i32>(line_width(), 0), vec2<i32>(0, line_width()));
+        let a = clamp(px + o, vec2<i32>(0, 0), last);
+        let b = clamp(px - o, vec2<i32>(0, 0), last);
+        let a2 = oct_decode(normals.fetch(clamp(px + o * 3, vec2<i32>(0, 0), last), 0).xy);
+        let b2 = oct_decode(normals.fetch(clamp(px - o * 3, vec2<i32>(0, 0), last), 0).xy);
+        most = max(most, line_between(d, s.normal, depths.fetch(a, 0), oct_decode(normals.fetch(a, 0).xy),
+                                      depths.fetch(b, 0), oct_decode(normals.fetch(b, 0).xy), a2, b2, leaf));
+    }
+    return inked(c, most, pos);
+}
+
+// lined() of a multisampled target, against its neighbours' first samples.
+pub fn lined_ms(c: vec4<f32>, px: vec2<i32>, depths: sampler2d_ms<f32>, normals: sampler2d_ms<vec4<f32>>, d: f32,
+                s: Surface, pos: vec3<f32>) -> vec4<f32> {
+    if (!scene::drawn() || scene::camera.drawn.w <= 0.0 || (s.flags & UNLIT) != 0u) { return c; }
+    let leaf = thin_leaf(s);
+    let last = vec2<i32>(scene::camera.viewport.x as i32 - 1, scene::camera.viewport.y as i32 - 1);
+    var most: f32 = 0.0;
+    for (var k: i32 = 0; k < 2; k += 1) {
+        let o = select(k == 0, vec2<i32>(line_width(), 0), vec2<i32>(0, line_width()));
+        let a = clamp(px + o, vec2<i32>(0, 0), last);
+        let b = clamp(px - o, vec2<i32>(0, 0), last);
+        let a2 = oct_decode(normals.fetch(clamp(px + o * 3, vec2<i32>(0, 0), last), 0).xy);
+        let b2 = oct_decode(normals.fetch(clamp(px - o * 3, vec2<i32>(0, 0), last), 0).xy);
+        most = max(most, line_between(d, s.normal, depths.fetch(a, 0), oct_decode(normals.fetch(a, 0).xy),
+                                      depths.fetch(b, 0), oct_decode(normals.fetch(b, 0).xy), a2, b2, leaf));
+    }
+    return inked(c, most, pos);
+}
+
+// `s` as paint: no gloss but a metal's, its colours fuller (scene.setDrawn).
+fn painted(s: Surface) -> Surface {
+    if (!scene::drawn() || (s.flags & (UNLIT | FINAL)) != 0u) {
+        return s;
+    }
+    var out = s;
+    let grey = dot(s.base_color, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let more = scene::camera.drawn_shade.w;
+    out.base_color = clamp(mix(vec3<f32>(grey), s.base_color, more), vec3<f32>(0.0), vec3<f32>(1.0));
+    out.specular = 0.0;
+    out.roughness = max(s.roughness, s.metallic > 0.5 ? 0.60 : 0.9);
+    // (Metal is drawn as a tone of its own with a shine on it: a mirror in the shade would be black.)
+    out.metallic = s.metallic * 0.35;
+    return out;
+}
+
 pub fn light_voxel(dry: Surface, pos: vec3<f32>, occlusion: f32, blended: bool, sun_shadow: f32) -> Lit {
     return light_with(dry, pos, occlusion, blended, sun_shadow, vec4<f32>(0.0), vec4<f32>(0.0), false, false);
 }
@@ -339,7 +426,7 @@ pub fn light_traced(dry: Surface, pos: vec3<f32>, occlusion: f32, sun_shadow: f3
 
 pub fn light_with(dry: Surface, pos: vec3<f32>, occlusion: f32, blended: bool, sun_shadow: f32, gi: vec4<f32>,
                   rt_spec: vec4<f32>, traced: bool, use_spec: bool) -> Lit {
-    let s = wetted(dry);
+    let s = painted(wetted(dry));
     let flags = s.flags;
     var own: vec4<f32> = vec4<f32>(s.emissive, -1.0);
     let cam_dist = length(pos);
@@ -384,8 +471,38 @@ pub fn light_with(dry: Surface, pos: vec3<f32>, occlusion: f32, blended: bool, s
             faint: blended ? 1e-3 * max(s.emissive.x, max(s.emissive.y, s.emissive.z)) : -1.0,
         };
         let direct = lighting::direct_light_split(ls);
-        color = direct.all + ambient::ambient_with(ls, gi, rt_spec, traced, use_spec) * (s.ao * occlusion) +
-                s.emissive;
+        var under = ls;
+        var held = vec3<f32>(s.ao * occlusion);
+        var least = vec3<f32>(0.0);
+        if (scene::drawn()) {
+            // The shade of a drawing: one tone that hardly turns with the surface, darker in a crease.
+            let up = vec3<f32>(0.0, 1.0, 0.0);
+            under.normal = normalize(mix(s.normal, up, scene::camera.drawn.z));
+            under.sky_normal = normalize(mix(s.sky_normal, up, scene::camera.drawn.z));
+            // (Skin's shade is warm: light goes round in it. Other things take the sky's.)
+            let rosy = smoothstep(0.18, 0.34, s.base_color.x - s.base_color.z) * smoothstep(0.45, 0.62, s.base_color.x) * smoothstep(0.25, 0.36, s.base_color.y);
+            held = mix(scene::camera.drawn_shade.xyz, scene::camera.drawn_skin.xyz, rosy) * mix(0.50, 1.0, smoothstep(0.25, 0.95, s.ao * occlusion));
+            // Shade has a form of its own: what turns down or away from the eye is deeper, what faces the sky lifts.
+            held *= 0.80 + 0.30 * smoothstep(-0.7, 0.8, s.normal.y);
+            // (The shade of a dark thing is drawn as a darker tone of it, never as black.)
+            held *= 1.0 + 1.1 * (1.0 - smoothstep(0.03, 0.22, dot(s.base_color, vec3<f32>(0.30, 0.55, 0.15))));
+        }
+        if (scene::drawn() && !leaf) {
+            // However little a clear sky sends into it, shade is never deeper than two fifths of the same thing in
+            // the sun, as far as the sky reaches it at all.
+            let rosy = smoothstep(0.18, 0.34, s.base_color.x - s.base_color.z) * smoothstep(0.45, 0.62, s.base_color.x);
+            let tint = mix(vec3<f32>(0.86, 0.95, 1.18), vec3<f32>(1.10, 0.92, 0.86), rosy);
+            let deep = mix(0.55, 1.0, smoothstep(0.25, 0.95, s.ao * occlusion)) * (0.86 + 0.20 * smoothstep(-0.7, 0.8, s.normal.y));
+            let open = lighting::eval_enclosure_at(pos, s.normal).sky_vis * s.sky_visibility;
+            least = s.base_color * lighting::sun_light(pos) * tint * (0.40 * 0.90 / scene::PI * deep * open);
+        }
+        color = direct.all + max(ambient::ambient_with(under, gi, rt_spec, traced, use_spec) * held, least) + s.emissive;
+        if (scene::drawn() && !leaf && scene::camera.drawn_skin.w > 0.0) {
+            // Light from behind along the edge of the form.
+            let face = 1.0 - max(dot(s.normal, view), 0.0);
+            let rim = smoothstep(0.62, 0.80, face) * smoothstep(-0.25, 0.55, s.normal.y) * s.ao * occlusion;
+            color += rim * scene::camera.drawn_skin.w * (ambient::ambient_with(under, gi, rt_spec, traced, use_spec) + 0.35 * direct.all);
+        }
         let sent = (flags & GLINT) != 0u ? vec3<f32>(0.0) : s.emissive;
         own = vec4<f32>(sent + direct.all - direct.sun, direct.sun_vis);
         color = (color * air.transmittance + air.inscatter) * s.shade;
