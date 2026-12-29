@@ -414,6 +414,12 @@ bronze::eval::EvalOptions scriptEvalOptions(engine::Engine& engine, const std::s
     // is what makes the page's instances the ones a later unit binds
     // (bronze: runtime/module_registry.h).
     opts.moduleRegistry = true;
+    opts.compilesSteps = [&engine](const std::function<std::unique_ptr<bronze::eval::CompiledScript>()>& compile) {
+        if (!util::pumpsWhileWaiting()) return compile();
+        HostEvalScope evalScope;
+        auto future = std::async(std::launch::async, compile);
+        return awaitCompile(engine, future, std::make_shared<std::atomic<double>>(0.0));
+    };
     // A `<script type="module" src>` is itself a module instance: published
     // too, so a driver's `import "/app/main.js"` binds it rather than booting
     // the app a second time. Inline script text and driver scripts are not.

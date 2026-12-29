@@ -19,6 +19,7 @@
 #include "util/crash_handler.h"
 #include "util/storage_file.h"
 
+#include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <optional>
@@ -411,7 +412,14 @@ Value answerDynamicImport(Value specifierValue, const std::string& referrerUrl, 
     // imports the referrer back (a registry that loads its members, each of
     // which imports the registry) reaches the referrer's published instance,
     // not this entry, which has the referrer's path and no exports.
-    const std::string standIn = referrer.empty() ? referrer : referrer + " import()";
+    // It names what is imported (as one file name): the realm tells programs
+    // apart by it, and one of two from the same referrer can fail alone.
+    std::string standIn = referrer;
+    if (!referrer.empty()) {
+        std::string what = specifier;
+        std::replace_if(what.begin(), what.end(), [](char c) { return c == '/' || c == '\\'; }, '|');
+        standIn += " import() " + what;
+    }
     auto res = run(code, standIn);
     ev::Persistent value(res.value);
     if (res.thrown) {
