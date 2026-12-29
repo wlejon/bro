@@ -430,7 +430,7 @@ run_bronze() {
 
     local tmp_dir; tmp_dir="$(mktemp -d "$STEP_DIR/out.XXXXXX")"
     # Each function of the test programs does what its source says (docs/verification.md).
-    run_step "bronze/check-source" "$cli_bin" check-source "$BRONZE_DIR/tests/oracle/cases" --at-least 16000
+    run_step "bronze/check-source" "$cli_bin" check-source "$BRONZE_DIR/tests/oracle/cases" --at-least 16600
     run_step "bronze/verify-lowering + C11 bundle check" \
         verify_bronze_lowering_bundle "$tmp_dir/bundle" "$tmp_dir/smoke.js"
 }
