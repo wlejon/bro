@@ -342,9 +342,13 @@ fn line_between(d: f32, n: vec3<f32>, da: f32, na: vec3<f32>, db: f32, nb: vec3<
     // (The mean of two opposite neighbours is the pixel's own on any flat slope, in the depth buffer's 1 / z.)
     let step_ = max(d - 0.5 * (da + db), 0.0) / max(d, 1e-9);
     let edge = smoothstep(select(leaf, 0.40, 0.012), select(leaf, 0.60, 0.030), step_);
+    // What stands before both of them is no wider than the line: with one it would be nothing but line, a black thread
+    // for a stalk or the tip of a lock. It keeps its own colour, a leaf wholly.
+    let thin = smoothstep(0.006, 0.020, (d - max(da, db)) / max(d, 1e-9));
+    let bare = 1.0 - thin * select(leaf, 1.0, 0.65);
     let turn = select(leaf, 0.0, smoothstep(0.55, 0.95, 1.0 - min(dot(n, na), dot(n, nb))));
     let calm = smoothstep(0.93, 0.985, min(dot(na, a2), dot(nb, b2)));
-    return max(edge, turn * calm * 0.75);
+    return max(edge, turn * calm * 0.75) * bare;
 }
 
 // A line's width in pixels: two, and more in a picture over a thousand high.
