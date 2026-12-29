@@ -316,7 +316,7 @@ Value errorValue(const std::string& message) {
 // rejects with an Error; what the module's evaluation threw rejects with
 // that value. The module is evaluated before import() returns; its promise
 // settles as a job, as always.
-Value dynamicImport(Value specifierValue, const std::string& referrerUrl) {
+Value dynamicImport(Value specifierValue, const std::string& referrerUrl, const std::string& attributeType) {
     engine::Engine* activeEngine = hostContext().engine;
     if (!activeEngine) {
         ev::Persistent promise(ev::createPromise());
@@ -324,7 +324,7 @@ Value dynamicImport(Value specifierValue, const std::string& referrerUrl) {
         ev::rejectPromise(promise.get(), err.get());
         return promise.get();
     }
-    return answerDynamicImport(specifierValue, referrerUrl, &activeEngine->assetMounts(),
+    return answerDynamicImport(specifierValue, referrerUrl, attributeType, &activeEngine->assetMounts(),
                                [&](const std::string& code, const std::string& standIn) {
                                    return evalScriptJitResult(*activeEngine, code, standIn, nullptr, false,
                                                               ScriptGoal::Module, /*allowAot=*/true,
@@ -334,8 +334,8 @@ Value dynamicImport(Value specifierValue, const std::string& referrerUrl) {
 
 } // namespace
 
-Value answerDynamicImport(Value specifierValue, const std::string& referrerUrl, const util::AssetMounts* mounts,
-                          const ImportUnitRunner& run) {
+Value answerDynamicImport(Value specifierValue, const std::string& referrerUrl, const std::string& attributeType,
+                          const util::AssetMounts* mounts, const ImportUnitRunner& run) {
     ev::Persistent promise(ev::createPromise());
     const std::string specifier = ev::toUtf8(specifierValue);
     const std::string referrer = referrerPath(referrerUrl);
@@ -396,15 +396,16 @@ Value answerDynamicImport(Value specifierValue, const std::string& referrerUrl, 
         }
         // Loaded already: its namespace is the answer, with nothing to compile.
         Value loaded;
-        if (ev::lookupModuleNamespace(registryKey(targetUtf8), loaded)) {
+        if (attributeType.empty() && ev::lookupModuleNamespace(registryKey(targetUtf8), loaded)) {
             ev::Persistent ns(loaded);
             ev::resolvePromise(promise.get(), ns.get());
             return promise.get();
         }
     }
 
+    const std::string with = attributeType.empty() ? "" : " with { type: " + util::jsonQuote(attributeType) + " }";
     const std::string code =
-        "import * as __broDynamicImport from " + util::jsonQuote(specifier) + ";\n__broDynamicImport\n";
+        "import * as __broDynamicImport from " + util::jsonQuote(specifier) + with + ";\n__broDynamicImport\n";
     // The stand-in entry is named beside the referrer, never AS it: relative
     // specifiers resolve from the same folder, but a module it loads that
     // imports the referrer back (a registry that loads its members, each of

@@ -342,6 +342,7 @@ std::unique_ptr<bronze::eval::CompiledScript> compileWithPumping(engine::Engine&
         // Compiled while the GPU came up (Engine::beginPageCompile): run it
         // against the inputs it was compiled with, and wait out the rest.
         opts.externalModules = ahead->opts.externalModules;
+        opts.runningModules = ahead->opts.runningModules;
         opts.externalModulesCaptured = ahead->opts.externalModulesCaptured;
         opts.nativeManifestJson = ahead->opts.nativeManifestJson;
         const double waitStart = engine::sinceStartMs();
@@ -362,6 +363,7 @@ std::unique_ptr<bronze::eval::CompiledScript> compileWithPumping(engine::Engine&
         // pumping meanwhile. Captured fresh for every compile: a retry after
         // a failed run sees the modules that run published.
         opts.externalModules.clear();
+        opts.runningModules.clear();
         opts.externalModulesCaptured = false;
         opts.nativeManifestJson.reset();
         bronze::eval::captureThreadInputs(opts);
