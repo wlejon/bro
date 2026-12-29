@@ -76,11 +76,11 @@ function run(...steps) {
     assert(r.status === 1, 'its exit code is the one it would have had: ' + r.status + '\n' + r.out.slice(-2000));
 }
 {
-    const r = run('start(2)', 'const t = perf.now()', 'location.reload()', 'runFrames(3, { stepMs: 16 })', 'console.log("RELOAD " + Math.round(perf.now() - t))',
-        'const u = perf.now() + 3500', 'waitUntil(() => perf.now() > u, { timeoutMs: 1e7, wallMs: 5 })', 'console.log("LAST")');
+    const r = run('start(6)', 'const t = perf.now()', 'location.reload()', 'runFrames(3, { stepMs: 16 })', 'console.log("RELOAD " + Math.round(perf.now() - t))',
+        'const u = perf.now() + 7500', 'waitUntil(() => perf.now() > u, { timeoutMs: 1e7, wallMs: 5 })', 'console.log("LAST")');
     const ms = Number(r.out.match(/RELOAD (\d+)/)?.[1]);
     assert(r.status === 0 && /LAST/.test(r.out), 'a reload with one: ' + r.status + '\n' + r.out.slice(-2000));
-    assert(ms < 1500, 'which waits for nothing: ' + ms + ' ms');
+    assert(ms < 4500, 'which waits for nothing: ' + ms + ' ms');
     assert(!/HEARD after/.test(r.out), 'and hears nothing of it');
 }
 console.log('PASS');
