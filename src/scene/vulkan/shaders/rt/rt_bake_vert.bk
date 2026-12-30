@@ -145,7 +145,7 @@ struct EmitInstParams {
     base_geom: rt_common::RtGeom,
     counts: vec4<u32>,  // slot_count, max_instances, step, dst_base
     as_info: vec4<u32>, // blas_lo, blas_hi, mask_shifted, flags_shifted
-    ctrl: vec4<u32>,    // has_count_buf, count_word, 0, 0
+    ctrl: vec4<u32>,    // has_count_buf, count_word, and as f32 the distances rays see it from and to (0: no end)
 }
 
 // Emits 64-byte VkAccelerationStructureInstanceKHR + 64-byte RtGeom records directly
@@ -215,7 +215,12 @@ fn rt_emit_gpu_instances(
     dst_insts[out_v] = vec4<u32>(bitcast<u32>(o0.x), bitcast<u32>(o0.y), bitcast<u32>(o0.z), bitcast<u32>(o0.w));
     dst_insts[out_v + 1] = vec4<u32>(bitcast<u32>(o1.x), bitcast<u32>(o1.y), bitcast<u32>(o1.z), bitcast<u32>(o1.w));
     dst_insts[out_v + 2] = vec4<u32>(bitcast<u32>(o2.x), bitcast<u32>(o2.y), bitcast<u32>(o2.z), bitcast<u32>(o2.w));
-    let w12 = (out_idx & 0x00FFFFFFu) | params.as_info.z;
+    // (Out of its level's distances an instance is there only as a caster of shadow: mask bit 2.)
+    let away = length(vec3<f32>(o0.w, o1.w, o2.w));
+    let ends = bitcast<f32>(params.ctrl.w);
+    let seen = away >= bitcast<f32>(params.ctrl.z) && (ends <= 0.0 || away < ends);
+    let mask = select(seen, params.as_info.z, params.as_info.z & 0x02000000u);
+    let w12 = (out_idx & 0x00FFFFFFu) | mask;
     let w13 = params.as_info.w;
     dst_insts[out_v + 3] = vec4<u32>(w12, w13, params.as_info.x, params.as_info.y);
 

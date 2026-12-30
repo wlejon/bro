@@ -29,7 +29,7 @@ struct alignas(16) EmitInstParamsGpu {
     RtGeomGpu baseGeom;
     uint32_t counts[4];  // slot_count, max_instances, step, dst_base
     uint32_t asInfo[4];  // blas_lo, blas_hi, mask_shifted, flags_shifted
-    uint32_t ctrl[4];    // has_count_buf, count_word, 0, 0
+    uint32_t ctrl[4];    // has_count_buf, count_word, and as floats the distances rays see it from and to
 };
 static_assert(sizeof(EmitInstParamsGpu) == 176);
 
@@ -221,6 +221,8 @@ void SceneRayWorld::dispatchEmitGpuInstances(SceneGpu& gpu, VkCommandBuffer cmd,
     params.asInfo[3] = (batch.instFlags & 0xFFu) << 24u;
     params.ctrl[0] = batch.hasCountBuf ? 1u : 0u;
     params.ctrl[1] = batch.countWord;
+    std::memcpy(&params.ctrl[2], &batch.minDistance, sizeof(float));
+    std::memcpy(&params.ctrl[3], &batch.maxDistance, sizeof(float));
 
     const VkDescriptorBufferInfo ubo = gpu.device.frameUniform(&params, sizeof(params));
     if (!ubo.buffer) return;

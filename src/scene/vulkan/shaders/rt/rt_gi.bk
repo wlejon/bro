@@ -173,11 +173,19 @@ fn rt_gi_trace() {
     } else {
         // Check shadow-only geometry (e.g. lib/nature terrain heightfield caster) so distant
         // mountains block the horizon sky.
-        let hs = rt_common::trace_scene(
+        var hs = rt_common::trace_scene(
             scene_tlas, rt_geoms, rt_tris, rt_atlas,
             v_regions, v_nodes, v_children, v_bricks, v_attrs, v_clips, v_frames,
             rt_common::RT_MASK_SHADOW_CASTER, orig, 0.05, dir, 400.0);
-        if hs.hit {
+        // (A simple stand-in for a thing may lie a little outside it. What is within one is not
+        // hidden from the sky by it: the ray goes on from where it leaves it.)
+        if hs.hit && !hs.front_face {
+            hs = rt_common::trace_scene(
+                scene_tlas, rt_geoms, rt_tris, rt_atlas,
+                v_regions, v_nodes, v_children, v_bricks, v_attrs, v_clips, v_frames,
+                rt_common::RT_MASK_SHADOW_CASTER, hs.pos, 0.05, dir, 400.0);
+        }
+        if hs.hit && hs.front_face {
             // (A shadow-only stand-in hides the sky; it is not seen, nor is
             // its colour, which is not what it stands in for's.)
             sample_rad = vec3<f32>(0.0);

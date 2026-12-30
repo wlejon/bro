@@ -140,6 +140,9 @@ void SceneMeshDrawer::prepareLods(SceneFrame& frame, InstancedMeshNode& node, st
         draw.cullMaxDistance = cullMax;
         draw.thinPixels = node.thinPixels();
         draw.hasLodBands = true;
+        // (Rays see one level, not both of a crossfade: they change over in the middle of it.)
+        draw.rayMinDistance = fadeIn > 0.0f ? fadeIn * 1.175f : lod.minDistance;
+        draw.rayMaxDistance = fadeOut > 0.0f && hasNext ? fadeOut * 1.175f : (hasNext ? lod.maxDistance : 0.0f);
         draw.shadowMaxDistance = node.instanceCullMaxDistance();
 
         const CustomShaderState* cs = lod.customShader ? lod.customShader.get() : baseShader;

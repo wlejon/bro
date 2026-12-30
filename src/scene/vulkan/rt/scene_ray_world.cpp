@@ -416,6 +416,8 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
                     batch.blasAddr = blasAddr;
                     batch.mask = mask;
                     batch.instFlags = instFlags;
+                    batch.minDistance = draw.rayMinDistance;
+                    batch.maxDistance = draw.rayMaxDistance;
                     gpuBatches.push_back(batch);
                     reservedGpuSlots += slotCount;
                 }
@@ -427,6 +429,14 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
                 const size_t step = nInst > 2048 ? (nInst + 2047) / 2048 : 1;
                 for (size_t i = 0; i < nInst && instances.size() + reservedGpuSlots < kMaxTlasInstances; i += step) {
                     const float* rec = data + i * 16;
+                    const VkTransformMatrixKHR at = composeNodeAndInstance(draw.push.model, rec);
+                    // Rays see an instance in the level the eye does; in its others it is there only
+                    // to throw a shadow, if that level does. (A finer level stands inside a coarser.)
+                    const float away = std::hypot(at.matrix[0][3], at.matrix[1][3], at.matrix[2][3]);
+                    const bool seen = away >= draw.rayMinDistance &&
+                                      (draw.rayMaxDistance <= 0.0f || away < draw.rayMaxDistance);
+                    const uint32_t instMask = seen ? mask : (mask & kMaskShadowCaster);
+                    if (instMask == 0u) continue;
                     RtGeomGpu ig = baseGeom;
                     ig.baseColorRough[0] *= rec[12];
                     ig.baseColorRough[1] *= rec[13];
@@ -435,9 +445,9 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
                     geoms.push_back(ig);
 
                     VkAccelerationStructureInstanceKHR inst{};
-                    inst.transform = composeNodeAndInstance(draw.push.model, rec);
+                    inst.transform = at;
                     inst.instanceCustomIndex = gi & 0x00FFFFFFu;
-                    inst.mask = mask;
+                    inst.mask = instMask;
                     inst.instanceShaderBindingTableRecordOffset = 0;
                     inst.flags = instFlags;
                     inst.accelerationStructureReference = blasAddr;

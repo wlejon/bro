@@ -203,6 +203,8 @@ struct MeshDraw {
     float cullMinDistance = 0.0f;   // and minDistance (0: none)
     float thinPixels = 0.0f;        // InstancedMeshNode::setThinPixels (0: none)
     bool hasLodBands = false;       // shadow views ignore camera LOD bands
+    float rayMinDistance = 0.0f;    // where rays meet this level of its instances: from here on,
+    float rayMaxDistance = 0.0f;    // nearer than this (0: however far); one level at any distance
     float shadowMaxDistance = 0.0f; // shadow-view distance cap when hasLodBands
     const InstanceCullViews* cullViews = nullptr;
 

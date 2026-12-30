@@ -205,6 +205,8 @@ private:
         VkDeviceAddress blasAddr = 0;
         uint32_t mask = 0;
         uint32_t instFlags = 0;
+        float minDistance = 0.0f;  // MeshDraw::rayMinDistance, rayMaxDistance
+        float maxDistance = 0.0f;
     };
 
     struct VoxelBlas {
