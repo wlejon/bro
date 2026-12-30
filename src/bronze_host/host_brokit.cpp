@@ -273,6 +273,13 @@ void installBrokitGlobals(engine::Engine& engine) {
 
 void dropBrokitPumpsForCompartment(uint64_t) {}
 
+void cleanupBrokitForEngineEnd() {
+    brokit::api::dropThreadObjectURLs();
+    brokit::api::setRequireBasePath({});
+    brokit::api::clearThreadMounts();
+    brokit::api::cleanupIndexedDB();
+}
+
 void pumpBrokitTicks() {
     drainSolveAsyncCompletions();
     BrokitPumps* pumps = brokitPumpsIfPresent();

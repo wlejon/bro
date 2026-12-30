@@ -131,6 +131,8 @@ std::vector<PendingDecode>& pendingDecodes() {
 namespace {
 std::thread::id g_imageMainThread;
 bool g_imagePumpInstalled = false;
+
+void runDueImageUpdates(void*) { layout::runImageUpdates(); }
 }  // namespace
 
 void installHostImagePump(engine::Engine& engine) {
@@ -149,8 +151,10 @@ void installHostImagePump(engine::Engine& engine) {
     // What an <img> shows is chosen again at the microtask checkpoint after a
     // change (HTML's "update the image data").
     dom::setImageNotice([](dom::Element* img) {
-        if (onHostImageMainThread() && layout::queueImageUpdate(img))
-            ev::atCheckpoint([](void*) { layout::runImageUpdates(); }, nullptr);
+        if (onHostImageMainThread()) {
+            layout::queueImageUpdate(img);
+            ev::atCheckpoint(&runDueImageUpdates, nullptr);
+        }
     });
     layout::setImageLoadScope([](dom::Document* doc, const std::function<void()>& body) {
         const CompartmentScope scope(doc);
@@ -159,6 +163,7 @@ void installHostImagePump(engine::Engine& engine) {
         return true;
     });
     engine.addFramePump([&engine] {
+        layout::runImageUpdates();
         pumpHostImageDecodes();
         const double now = engine.clock().now();
         render::setImageAnimationClock(now);

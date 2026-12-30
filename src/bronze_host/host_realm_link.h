@@ -53,6 +53,7 @@ std::shared_ptr<Mailbox> threadMailbox();
 // A worker's, made before its thread was started: the calling thread runs it
 // from now on.
 void adoptThreadMailbox(std::shared_ptr<Mailbox> box);
+void closeThreadMailbox();
 bool drainThreadMailbox();
 
 struct RealmLink {

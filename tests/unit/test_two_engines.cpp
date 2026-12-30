@@ -40,9 +40,20 @@ void makeApp(const fs::path& dir, const std::string& name) {
            "  open.onupgradeneeded = () => open.result.createObjectStore('kept');\n"
            "  open.onerror = () => reject(open.error);\n"
            "  open.onsuccess = () => {\n"
-           "    const request = work(open.result.transaction('kept', 'readwrite').objectStore('kept'));\n"
-           "    request.onsuccess = () => { open.result.close(); resolve(request.result); };\n"
-           "    request.onerror = () => reject(request.error);\n"
+           "    const db = open.result;\n"
+           "    const tx = db.transaction('kept', 'readwrite');\n"
+           "    let value;\n"
+           "    try {\n"
+           "      const request = work(tx.objectStore('kept'));\n"
+           "      request.onsuccess = () => { value = request.result; };\n"
+           "    } catch (e) {\n"
+           "      tx.abort();\n"
+           "      db.close();\n"
+           "      reject(e);\n"
+           "      return;\n"
+           "    }\n"
+           "    tx.oncomplete = () => { db.close(); resolve(value); };\n"
+           "    tx.onabort = () => { db.close(); reject(tx.error || new Error('aborted')); };\n"
            "  };\n"
            "});\n"
            "</script>\n";
@@ -112,6 +123,7 @@ int main() {
     keepDataUnder(root / "home");
     makeApp(root / "one", "one");
     makeApp(root / "two", "two");
+    std::ofstream(root / "one" / "only_in_one.txt") << "one-only";
 
     {
         auto one = start(root / "one");
@@ -120,7 +132,10 @@ int main() {
         one->advanceTime(1000);
         check(std::atoi(eval(*one, "ticks").c_str()) >= 9, "its timers run");
         expect(*one, "db((s) => s.put('from one', 'k')).then(() => 'put')", "put", "a database write");
+        expect(*one, "new Promise((r, j) => { const q = indexedDB.open('shared-name', 1); q.onsuccess = () => { globalThis.held = q.result; r('open'); }; q.onerror = () => j(q.error); })", "open", "an unclosed database connection");
         expect(*one, "localStorage.setItem('k', 'one'); 'set'", "set", "a storage write");
+        expect(*one, "String(require('fs').existsSync('only_in_one.txt'))", "true", "engine one fs base path");
+        expect(*one, "fetch('only_in_one.txt').then(r => r.status === 200 ? r.text() : String(r.status))", "one-only", "engine one fetch base path");
 
         // A second beside it is refused, and changes nothing for it.
         bool refused = false;
@@ -145,12 +160,15 @@ int main() {
         check(ticks >= 9 && ticks <= 12, "only its own timers run: " + std::to_string(ticks) + " ticks in a second");
         expect(*two, "db((s) => s.get('k')).then(String)", "undefined", "the other app's database");
         expect(*two, "String(localStorage.getItem('k'))", "null", "the other app's storage");
+        expect(*two, "String(require('fs').existsSync('only_in_one.txt'))", "false", "engine one fs base path leaked");
+        expect(*two, "fetch('only_in_one.txt').then(r => r.status === 200 ? r.text() : String(r.status))", "404", "engine one fetch base path leaked");
     }
     {
         // And the first app again.
         auto one = start(root / "one");
         expect(*one, "who + typeof mark", "oneundefined", "the first app started again");
         expect(*one, "db((s) => s.get('k'))", "from one", "what it kept in its database");
+        expect(*one, "new Promise((r, j) => { const q = indexedDB.open('shared-name', 2); q.onupgradeneeded = () => {}; q.onsuccess = () => { const v = q.result.version; q.result.close(); r(String(v)); }; q.onerror = () => j(q.error); q.onblocked = () => j(new Error('blocked')); })", "2", "upgrading after the first engine left a connection open");
         expect(*one, "String(localStorage.getItem('k'))", "one", "and in its storage");
     }
 
