@@ -352,7 +352,8 @@ fn line_between(d: f32, n: vec3<f32>, da: f32, na: vec3<f32>, db: f32, nb: vec3<
     let bare = 1.0 - thin * select(leaf, 1.0, 0.65);
     let turn = select(leaf, 0.0, smoothstep(0.55, 0.95, 1.0 - min(dot(n, na), dot(n, nb))));
     let calm = smoothstep(0.93, 0.985, min(dot(na, a2), dot(nb, b2)));
-    return max(edge, turn * calm * 0.75) * bare;
+    let same_depth = 1.0 - smoothstep(0.015, 0.040, (max(da, db) - d) / max(max(da, db), 1e-9));
+    return max(edge, turn * calm * same_depth * 0.75) * bare;
 }
 
 // A line's width in pixels: two, and more in a picture over a thousand high.
@@ -361,9 +362,11 @@ fn line_width() -> i32 {
 }
 
 // `c` under `ink` of a line: its own colour's dark, thinning out with the distance.
-fn inked(c: vec4<f32>, ink: f32, pos: vec3<f32>) -> vec4<f32> {
+// Unbrushed figures (player, people, held items) keep crisp outlines inside the clear-view window.
+fn inked(c: vec4<f32>, ink: f32, pos: vec3<f32>, unbrushed: bool) -> vec4<f32> {
     let far = scene::camera.drawn_line.w;
-    let k = ink * scene::camera.drawn.w * (1.0 - smoothstep(far * 0.22, far, length(pos)));
+    let clear_fade = select(unbrushed, 1.0, 1.0 - smoothstep(0.02, 0.25, scene::clear_amount(pos)));
+    let k = ink * clear_fade * scene::camera.drawn.w * (1.0 - smoothstep(far * 0.22, far, length(pos)));
     return vec4<f32>(c.xyz * mix(vec3<f32>(1.0), scene::camera.drawn_line.xyz, k), c.w);
 }
 
@@ -384,7 +387,7 @@ pub fn lined(c: vec4<f32>, px: vec2<i32>, depths: sampler2d<f32>, normals: sampl
         most = max(most, line_between(d, s.normal, depths.fetch(a, 0), oct_decode(normals.fetch(a, 0).xy),
                                       depths.fetch(b, 0), oct_decode(normals.fetch(b, 0).xy), a2, b2, leaf));
     }
-    return inked(c, most, pos);
+    return inked(c, most, pos, s.alpha == UNBRUSHED);
 }
 
 // lined() of a multisampled target, against its neighbours' first samples.
@@ -403,7 +406,7 @@ pub fn lined_ms(c: vec4<f32>, px: vec2<i32>, depths: sampler2d_ms<f32>, normals:
         most = max(most, line_between(d, s.normal, depths.fetch(a, 0), oct_decode(normals.fetch(a, 0).xy),
                                       depths.fetch(b, 0), oct_decode(normals.fetch(b, 0).xy), a2, b2, leaf));
     }
-    return inked(c, most, pos);
+    return inked(c, most, pos, s.alpha == UNBRUSHED);
 }
 
 // `s` as paint: no gloss but a metal's, its colours fuller (scene.setDrawn).
