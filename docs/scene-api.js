@@ -902,7 +902,8 @@ class SceneGraph {
    * The scene as a drawing: every lit surface is in the light or out of it,
    * with an edge between and a warm halftone just inside it, its shade nearly
    * one tone, warmer on skin, without gloss (a metal keeps some); light runs
-   * along the upper edge of a form; a line runs where one thing stands before
+   * along the upper edge of a form, and, on a mesh with `brushed: false` seen against
+   * the sun, the sun's own along the edge on its side; a line runs where one thing stands before
    * another or, between two calm surfaces, where they meet sharply. The sky, the shadows, exposure, fog and the materials'
    * colours stay the scene's own. An unlit mesh is as it was but for the
    * brush. Null, or nothing, turns it off.
