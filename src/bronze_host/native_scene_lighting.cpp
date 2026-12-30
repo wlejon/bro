@@ -93,6 +93,7 @@ Value sgSetExposure(Value self, std::span<const Value> a) {
 Value sgSetAmbient(Value self, std::span<const Value> a) {
     const ev::Persistent selfP(self);
     float r = 0.03f, gr = 0.03f, b = 0.03f;
+    bool withSky = false;
     if (a.size() >= 3 && ev::isNumber(a[0]) && ev::isNumber(a[1]) && ev::isNumber(a[2])) {
         r = static_cast<float>(ev::toDouble(a[0]));
         gr = static_cast<float>(ev::toDouble(a[1]));
@@ -105,6 +106,7 @@ Value sgSetAmbient(Value self, std::span<const Value> a) {
             gr = static_cast<float>(col[1]);
             b = static_cast<float>(col[2]);
         } else {
+            if (const Value v = ev::getProperty(opts.get(), "withSky"); !ev::isUndefined(v)) withSky = ev::toBool(v);
             Value colV = ev::getProperty(opts.get(), "color");
             const bool colored = readSceneDoubles(colV, col) && col.size() >= 3;
             if (colored) {
@@ -124,7 +126,7 @@ Value sgSetAmbient(Value self, std::span<const Value> a) {
     } else if (!a.empty() && !ev::isUndefined(a[0]) && !ev::isNull(a[0])) {
         return ev::throwTypeError("setAmbient: expected [r, g, b], (r, g, b) or { color: [r, g, b], intensity }");
     }
-    if (auto* g = unwrapSceneGraph(selfP.get())) g->setAmbient(r, gr, b);
+    if (auto* g = unwrapSceneGraph(selfP.get())) g->setAmbient(r, gr, b, withSky);
     return ev::undefined();
 }
 

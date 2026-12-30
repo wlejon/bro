@@ -456,7 +456,7 @@ public:
     /// Ambient fill added to every fragment after per-light contributions.
     /// Used as the flat fallback when IBL is disabled (IBL replaces it with
     /// split-sum env lighting when enabled). RGB in linear 0-1.
-    void setAmbient(float r, float g, float b) { renderer_.setAmbient(r, g, b); }
+    void setAmbient(float r, float g, float b, bool withSky = false) { renderer_.setAmbient(r, g, b, withSky); }
     /// The ground's albedo lighting the lower hemisphere — see
     /// SceneRenderer::setGroundBounce.
     void setGroundBounce(float r, float g, float b) { renderer_.setGroundBounce(r, g, b); }

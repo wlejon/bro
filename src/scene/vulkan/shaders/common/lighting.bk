@@ -31,7 +31,7 @@ pub struct ShadowMap {
 pub struct Lighting {
     sun_direction: vec4<f32>,  // the dominant directional light (decals), w its index + 1 (0: none)
     sun_color: vec4<f32>,      // rgb, a intensity
-    ambient_color: vec4<f32>,  // rgb flat ambient
+    ambient_color: vec4<f32>,  // rgb flat ambient, a 1 when it is added to the atmosphere's light
     params: vec4<f32>,         // x the light count, y the PCF grid's side, z 1 / the pool's side, w the pool's columns
     shadow_view: vec4<f32>,
     shadow_soft: vec4<f32>,    // x the sun's angular diameter (radians; 0: a point, no penumbra search), z the sway level while something sways (-1: nothing does)
