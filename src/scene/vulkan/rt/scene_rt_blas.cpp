@@ -195,7 +195,16 @@ bool SceneRayWorld::ensureScratch(SceneGpu& gpu, VkDeviceSize minBytes) {
 
 uint32_t SceneRayWorld::maxTriCapacity(SceneGpu& gpu) {
     const uint64_t holds = gpu.device.context().deviceProperties().limits.maxStorageBufferRange / kRtTriBytes;
-    return static_cast<uint32_t>(std::min<uint64_t>(kMaxTriCapacity, holds));
+    if (memoryTris_ == 0) {
+        // (A twelfth of the device's memory: a city's meshes are more than 8 million triangles.)
+        VkPhysicalDeviceMemoryProperties mem{};
+        vkGetPhysicalDeviceMemoryProperties(gpu.device.context().physicalDevice(), &mem);
+        uint64_t local = 0;
+        for (uint32_t i = 0; i < mem.memoryHeapCount; ++i)
+            if (mem.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) local = std::max<uint64_t>(local, mem.memoryHeaps[i].size);
+        memoryTris_ = std::max<uint64_t>(local / 12u / kRtTriBytes, kSureTriCapacity);
+    }
+    return static_cast<uint32_t>(std::min({static_cast<uint64_t>(kMaxTriCapacity), holds, memoryTris_}));
 }
 
 bool SceneRayWorld::ensureTriBuffer(SceneGpu& gpu, VkCommandBuffer cmd, uint32_t neededTris) {
@@ -243,6 +252,7 @@ uint32_t SceneRayWorld::allocTriRange(SceneGpu& gpu, VkCommandBuffer cmd, uint32
         return off;
     }
     if (!ensureTriBuffer(gpu, cmd, triCursor_ + triCount)) {
+        full_ = true;   // (what no frame has met lately makes room for it: pruneUnusedBlas)
         // (Silent, it was a skin of 430,000 triangles over a fine reef that
         // threw no shadow, and nothing said why.)
         if (!saidFull_)
@@ -711,7 +721,9 @@ void SceneRayWorld::dropFreedBlas(SceneGpu& gpu, std::vector<VkBuffer> freed, ui
 }
 
 void SceneRayWorld::pruneUnusedBlas(SceneGpu& gpu, uint64_t currentFrame) {
-    constexpr uint64_t kMaxIdleFrames = 240;
+    // Full, only what the last frames met is kept, so that what is met now finds room.
+    const uint64_t kMaxIdleFrames = full_ ? 4 : 240;
+    full_ = false;
     for (auto it = staticBlas_.begin(); it != staticBlas_.end();) {
         if (currentFrame > it->second.lastUsedFrame + kMaxIdleFrames) {
             destroyAsDeferred(gpu, it->second.as, it->second.storage);
