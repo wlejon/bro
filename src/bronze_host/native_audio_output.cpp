@@ -271,6 +271,23 @@ void installAudioOutputApi(ObjectBuilder& audioObj) {
         return o.get();
     });
 
+    // stream(): how the device is being kept fed.
+    out.def("stream", 0, [](Value, std::span<const Value>) -> Value {
+        auto* eng = hostEngine();
+        broaudio::Engine* ae = eng ? eng->existingAudioEngine() : nullptr;
+        if (!ae) return ev::null();
+        const broaudio::StreamSideInfo s = ae->outputStreamInfo();
+        const broaudio::DeviceStreamStats t = ae->outputStreamStats();
+        ObjectBuilder o;
+        o.set("device", ev::fromUtf8(s.deviceName));
+        o.set("sampleRate", s.sampleRate);
+        o.set("periodMs", s.periodSeconds * 1000.0);
+        o.set("calls", static_cast<double>(t.callbacks));
+        o.set("gaps", static_cast<double>(s.glitches));
+        o.set("slowestMs", t.maxCallbackSeconds * 1000.0);
+        return o.get();
+    });
+
     // solo(group | null): hear one group alone, or all again. Never saved.
     out.def("solo", 1, [](Value, std::span<const Value> a) -> Value {
         auto* eng = hostEngine();

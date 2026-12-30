@@ -142,6 +142,15 @@ const bro_audio_output = {
   latency() {},
 
   /**
+   * How the device is being kept fed; null before anything has sounded.
+   * `gaps` counts the times it ran dry, each one a click, and many in a row
+   * a buzz: a longer period (AudioContext's `latencyHint`) or a lighter graph
+   * is the cure. `slowestMs` is the longest a period's sound has taken to make.
+   * @returns {{device: string, sampleRate: number, periodMs: number, calls: number, gaps: number, slowestMs: number}|null}
+   */
+  stream() {},
+
+  /**
    * Route the groups through their own sums even at their defaults, so
    * `meters().groups` reads them (the Audio panel does this while its Volume
    * tab shows). Costs a few buffer adds per block while on.
