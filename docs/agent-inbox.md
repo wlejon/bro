@@ -46,9 +46,9 @@ through an output-path argument, which a remote client names as its
 ## Serving: `bro-ctl inbox serve`
 
 ```
-bro-ctl [-s NAME | --remote HOST] inbox serve NAME [--about TEXT] [--replace] [--spool] [--dir DIR] [--exec CMD]
-bro-ctl inbox take NAME [--wait SECS] [--dir DIR]
+bro-ctl [-s NAME | --remote HOST] inbox take NAME [--about TEXT] [--wait SECS|forever] [--dir DIR] [--no-replace] [--no-serve]
 bro-ctl inbox respond NAME ID TEXT... [--file PATH]... [--progress] [--failed] [--dir DIR]
+bro-ctl [-s NAME | --remote HOST] inbox serve NAME [--about TEXT] [--replace] [--spool] [--dir DIR] [--exec CMD]
 ```
 
 This registers NAME (1 to 64 of `A-Z a-z 0-9 . _ -`) and serves it until
@@ -87,17 +87,25 @@ optionally `files`, paths to attach) answers. A line with `error`, or with
 several may be in flight. Any harness can wrap this: a `coproc` in bash, a
 subprocess in Python, an LLM loop.
 
-**Spool mode for live interactive agents (`--spool`, `take`, `respond`).**
-Run `bro-ctl [--remote HOST] inbox serve NAME --spool` in the background to
-keep the lease alive and spool delivered requests under `DIR/pending/`. The
-live agent runs `bro-ctl inbox take NAME [--wait SECS]` (local-only, no
-`--remote` needed), which blocks until a request arrives, automatically sends
-a `read` receipt back through the serving daemon, prints the request JSON, and
-exits. The agent sends progress or answers with
-`bro-ctl inbox respond NAME ID TEXT... [--file PATH]... [--progress] [--failed]`.
-Ask responses (`ask --async --json`) and `inbox status ID` include `asked`,
-`delivered` (when handed to `inbox serve`), and `read` (when the agent took or
-acknowledged it).
+**Single-command spool mode for live interactive agents (`take`, `respond`).**
+Run `bro-ctl [--remote HOST] inbox take NAME [--about TEXT]` directly — no
+separate `inbox serve` command is needed. `inbox take` checks whether a
+detached `inbox serve NAME --spool` daemon is already alive for `DIR`
+(`<dir>/serve.alive` heartbeat) and starts one automatically if not (forwarding
+`--remote`, `-s`/`-S`, `--about`, and `--replace` unless `--no-replace` is
+passed; pass `--no-serve` for an offline spool check). By default `inbox take`
+holds open forever (`--wait` omitted or `--wait forever`) until a request
+arrives in `DIR/pending/`, automatically sends a `read` receipt back through
+the serving daemon, prints the request JSON, and exits (pass `--wait 0` for a
+non-blocking check or `--wait SECS` for a finite timeout). While waiting, if
+the background daemon exits, `inbox take` restarts it automatically. Answer or
+stream progress with
+`bro-ctl inbox respond NAME ID TEXT... [--file PATH]... [--progress] [--failed]`
+(local-only, no `--remote` needed). Ask responses (`ask --async --json`) and
+`inbox status ID` include `asked`, `delivered` (when handed to `inbox serve`),
+and `read` (when the agent took or acknowledged it). Running
+`bro-ctl inbox serve NAME --spool` explicitly still works and shares the same
+spool directory and heartbeat file.
 
 **A command per request (`--exec CMD`).** For each request, CMD runs
 through the shell (`sh -c`, or `cmd /c` on Windows) in the request's

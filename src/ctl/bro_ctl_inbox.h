@@ -5,7 +5,9 @@
 //
 //   bro-ctl ask NAME TEXT... [--file PATH]... [--from NAME] [--wait SECS]
 //                            [--async] [--save DIR] [--json]
-//   bro-ctl inbox serve NAME [--about TEXT] [--exec CMD] [--replace] [--dir DIR]
+//   bro-ctl inbox take NAME [--about TEXT] [--wait SECS|forever] [--dir DIR] [--no-replace] [--no-serve]
+//   bro-ctl inbox respond NAME ID TEXT... [--file PATH]... [--progress] [--failed] [--dir DIR]
+//   bro-ctl inbox serve NAME [--about TEXT] [--exec CMD] [--spool] [--replace] [--dir DIR]
 //   bro-ctl inbox result ID [--wait SECS] [--save DIR] [--json]
 //   bro-ctl inbox status ID [--follow]
 //   bro-ctl inbox log [--limit N] [--id ID] [--json]
@@ -41,6 +43,6 @@ bool isInboxCommand(const std::vector<std::string>& args);
 
 /// Runs it: the exit status (0 ok, 1 failed, 2 no connection, 3 still running).
 int runInbox(const std::vector<std::string>& args, Caller& c, const CallerFactory& open,
-             const std::string& runtimeDir);
+             const std::string& runtimeDir, const std::string& targetKey = {});
 
 }  // namespace broctl

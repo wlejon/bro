@@ -466,33 +466,50 @@ void catchStopSignals() {
 class Server {
 public:
     Server(const CallerFactory& open, std::unique_ptr<Caller> answers, std::string name, std::string about,
-           bool replace, bool spool, std::string dir, std::string exec, std::string runtimeDir)
+           bool replace, bool spool, std::string dir, std::string exec, std::string runtimeDir, std::string targetKey)
         : open_(open), answers_(std::move(answers)), name_(std::move(name)), about_(std::move(about)),
           replace_(replace), spool_(spool), dir_(std::move(dir)), exec_(std::move(exec)),
-          runtimeDir_(std::move(runtimeDir)) {}
+          runtimeDir_(std::move(runtimeDir)), targetKey_(std::move(targetKey)) {}
 
     int run() {
         std::string err;
-        if (!registerName(err)) return std::fprintf(stderr, "bro-ctl: %s\n", err.c_str()), 1;
+        // Open the polling connection BEFORE advertising serve.alive so startup
+        // failures surface immediately in serve.err instead of silently dying.
+        std::unique_ptr<Caller> pollConn = open_(err);
+        if (!pollConn) {
+            if (spool_) spoolWriteServeError(dir_, err);
+            return std::fprintf(stderr, "bro-ctl: %s\n", err.c_str()), 2;
+        }
+        if (!registerName(err)) {
+            if (spool_) spoolWriteServeError(dir_, err);
+            return std::fprintf(stderr, "bro-ctl: %s\n", err.c_str()), 1;
+        }
         std::fprintf(stderr, "bro-ctl: serving '%s' (requests in %s)%s\n", name_.c_str(), dir_.c_str(),
                      spool_ ? "; spool mode (inbox take / inbox respond)"
                             : (exec_.empty() ? "; one JSON request per line on stdout, replies on stdin" : ""));
         catchStopSignals();
-        std::thread poller([this] { pollLoop(); });
+        if (spool_) spoolTouchServeAlive(dir_, about_, targetKey_);
+        std::thread poller([this, c = std::move(pollConn)]() mutable { pollLoop(std::move(c)); });
         if (spool_) {
-            while (!g_stop && !pollFailed_) {
-                spoolDrainOutbox(dir_, [this](const std::string& l) { handleLine(l); });
+            auto lastTouch = Clock::now();
+            while (!g_stop && !pollFailed_ && !pollDone_) {
+                if (!replaced_) spoolDrainOutbox(dir_, [this](const std::string& l) { handleLine(l); });
+                if (!replaced_ && Clock::now() - lastTouch >= std::chrono::seconds(1)) {
+                    spoolTouchServeAlive(dir_, about_, targetKey_);
+                    lastTouch = Clock::now();
+                }
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));
             }
-            spoolDrainOutbox(dir_, [this](const std::string& l) { handleLine(l); });
+            if (!replaced_ && !pollFailed_) spoolDrainOutbox(dir_, [this](const std::string& l) { handleLine(l); });
+            spoolClearServeAlive(dir_);
         } else if (exec_.empty()) {
             std::string line;
-            while (!g_stop && !pollFailed_ && std::getline(std::cin, line)) handleLine(line);
+            while (!g_stop && !pollFailed_ && !pollDone_ && std::getline(std::cin, line)) handleLine(line);
         } else {
-            while (!g_stop && !pollFailed_) std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            while (!g_stop && !pollFailed_ && !pollDone_) std::this_thread::sleep_for(std::chrono::milliseconds(200));
         }
         g_stop = true;
-        {
+        if (!replaced_) {
             std::lock_guard<std::mutex> lk(answerMu_);
             bool ok = false;
             std::string payload, e;
@@ -533,14 +550,12 @@ private:
         std::fflush(stdout);
     }
 
-    void pollLoop() {
+    void pollLoop(std::unique_ptr<Caller> c) {
+        struct DoneGuard {
+            std::atomic<bool>& d;
+            ~DoneGuard() { d.store(true, std::memory_order_release); }
+        } done{pollDone_};
         std::string err;
-        std::unique_ptr<Caller> c = open_(err);
-        if (!c) {
-            std::fprintf(stderr, "bro-ctl: %s\n", err.c_str());
-            pollFailed_ = true;
-            return;
-        }
         while (!g_stop) {
             const FileOut f = fileOut(*c, runtimeDir_);
             bool ok = false;
@@ -572,7 +587,10 @@ private:
                 else emit(payload);
                 continue;
             }
-            if (type == "gone") return;
+            if (type == "gone") {
+                replaced_.store(true, std::memory_order_release);
+                return;
+            }
             if (type != "request") continue;
             deliver(v, bundle);
         }
@@ -771,7 +789,7 @@ private:
     std::string name_, about_;
     bool replace_ = false;
     bool spool_ = false;
-    std::string dir_, exec_, runtimeDir_;
+    std::string dir_, exec_, runtimeDir_, targetKey_;
     std::atomic<uint64_t> spoolSeq_{0};
     std::mutex tokenMu_, answerMu_, outMu_, workersMu_;
     std::string token_;
@@ -781,9 +799,12 @@ private:
     };
     std::vector<ExecWorker> workers_;
     std::atomic<bool> pollFailed_{false};
+    std::atomic<bool> pollDone_{false};
+    std::atomic<bool> replaced_{false};
 };
 
-int runServe(const std::vector<std::string>& in, Caller& c, const CallerFactory& open, const std::string& runtimeDir) {
+int runServe(const std::vector<std::string>& in, Caller& c, const CallerFactory& open, const std::string& runtimeDir,
+             const std::string& targetKey) {
     const Args a = parseArgs(in, 2, {"about", "exec", "dir"});
     if (a.pos.empty()) {
         std::fprintf(stderr,
@@ -791,20 +812,21 @@ int runServe(const std::vector<std::string>& in, Caller& c, const CallerFactory&
         return 2;
     }
     const std::string& agentName = a.pos[0];
-    if (agentName.empty() || agentName == "." || agentName == ".." ||
-        agentName.find('/') != std::string::npos || agentName.find('\\') != std::string::npos ||
-        agentName.find("..") != std::string::npos || agentName.find('\0') != std::string::npos) {
+    if (!validInboxName(agentName)) {
         std::fprintf(stderr, "bro-ctl: invalid inbox agent name '%s'\n", agentName.c_str());
         return 2;
     }
-    std::string err;
-    std::unique_ptr<Caller> answers = open(err);
-    if (!answers) return std::fprintf(stderr, "bro-ctl: %s\n", err.c_str()), 2;
-    (void)c;
     const std::string dir =
         a.get("dir", pathString(u8path(runtimeDir) / "inbox" / u8path(agentName)));
+    std::string err;
+    std::unique_ptr<Caller> answers = open(err);
+    if (!answers) {
+        if (a.has("spool")) spoolWriteServeError(dir, err);
+        return std::fprintf(stderr, "bro-ctl: %s\n", err.c_str()), 2;
+    }
+    (void)c;
     Server s(open, std::move(answers), agentName, a.get("about"), a.has("replace"), a.has("spool"), dir, a.get("exec"),
-             runtimeDir);
+             runtimeDir, targetKey);
     return s.run();
 }
 
@@ -819,10 +841,10 @@ bool isInboxCommand(const std::vector<std::string>& args) {
 }
 
 int runInbox(const std::vector<std::string>& args, Caller& c, const CallerFactory& open,
-             const std::string& runtimeDir) {
+             const std::string& runtimeDir, const std::string& targetKey) {
     if (args[0] == "ask") return runAsk(args, c, runtimeDir);
     const std::string& sub = args[1];
-    if (sub == "serve") return runServe(args, c, open, runtimeDir);
+    if (sub == "serve") return runServe(args, c, open, runtimeDir, targetKey);
     if (sub == "result") return runResult(args, c, runtimeDir);
     if (sub == "status") return runStatus(args, c);
     return runLog(args, c);

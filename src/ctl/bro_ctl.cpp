@@ -333,6 +333,7 @@ void usage() {
                  "           (--idle SECS, default 1800); --direct uses one ssh per command.\n"
                  "       bro-ctl --remote HOST connect | disconnect   (start / stop that agent)\n"
                  "       bro-ctl agents | ask NAME TEXT... [--file PATH]... [--wait SECS] [--async]\n"
+                 "       bro-ctl inbox take NAME [--about TEXT] [--wait SECS|forever] | respond NAME ID TEXT...\n"
                  "       bro-ctl inbox serve NAME [--about TEXT] [--exec CMD] | result ID | status ID [--follow] | log\n"
                  "           the session's agent inbox (docs/agent-inbox.md)\n");
 }
@@ -548,8 +549,8 @@ int runOne(Conn& c, std::vector<std::string> argv, const std::string& out) {
 broctl::CallerFactory g_open;
 
 // batch, the inbox's own, or one command, on an open connection.
-int runCommands(Conn& c, const std::vector<std::string>& args, const std::string& out) {
-    if (broctl::isInboxCommand(args)) return broctl::runInbox(args, c, g_open, runtimeDir());
+int runCommands(Conn& c, const std::vector<std::string>& args, const std::string& out, const std::string& targetKey) {
+    if (broctl::isInboxCommand(args)) return broctl::runInbox(args, c, g_open, runtimeDir(), targetKey);
     if (args[0] == "batch") {
         int status = 0;
         std::string line;
@@ -604,7 +605,17 @@ int main(int argc, char** argv) {
     ::_setmode(::_fileno(stdout), _O_BINARY);
 #endif
 
-    if (broctl::isLocalInboxCommand(args)) return broctl::runLocalInbox(args, runtimeDir());
+    broctl::SpoolTarget spoolTarget;
+    spoolTarget.socketName = name;
+    spoolTarget.socketPath = path;
+    spoolTarget.remote = remote;
+    spoolTarget.remoteSocket = remoteSocket;
+    spoolTarget.sshCommand = sshCommand;
+    spoolTarget.direct = direct;
+    spoolTarget.idleSeconds = idle;
+    const std::string targetKey = broctl::spoolTargetKey(spoolTarget);
+
+    if (broctl::isLocalInboxCommand(args)) return broctl::runLocalInbox(args, runtimeDir(), spoolTarget);
 
     if (!remote.empty()) {
 #if BRO_CTL_REMOTE
@@ -637,10 +648,16 @@ int main(int argc, char** argv) {
         };
         if (direct) {
             c.direct = broctl::DirectLink::open(t, err);
-            if (!c.direct) return std::fprintf(stderr, "bro-ctl: %s\n", err.c_str()), 2;
+            if (!c.direct) {
+                broctl::spoolRecordConnectError(args, runtimeDir(), err);
+                return std::fprintf(stderr, "bro-ctl: %s\n", err.c_str()), 2;
+            }
         } else {
             c.stream = broctl::connectAgent(t, err);
-            if (!c.stream) return std::fprintf(stderr, "bro-ctl: %s\n", err.c_str()), 2;
+            if (!c.stream) {
+                broctl::spoolRecordConnectError(args, runtimeDir(), err);
+                return std::fprintf(stderr, "bro-ctl: %s\n", err.c_str()), 2;
+            }
         }
         if (args[0] == "connect") {
             if (direct) return std::printf("connected to %s (direct)\n", remote.c_str()), 0;
@@ -649,9 +666,11 @@ int main(int argc, char** argv) {
             if (!c.call({"@agent", "status"}, ok, payload)) return 2;
             return printReply(ok, payload);
         }
-        return runCommands(c, args, out);
+        return runCommands(c, args, out, targetKey);
 #else
-        std::fprintf(stderr, "bro-ctl: --remote is only supported on Linux and Windows\n");
+        const std::string msg = "--remote is only supported on Linux and Windows";
+        broctl::spoolRecordConnectError(args, runtimeDir(), msg);
+        std::fprintf(stderr, "bro-ctl: %s\n", msg.c_str());
         return 2;
 #endif
     }
@@ -666,11 +685,17 @@ int main(int argc, char** argv) {
 
     std::string why;
     const std::string sock = resolveSocket(path, name, why);
-    if (sock.empty()) return std::fprintf(stderr, "bro-ctl: %s\n", why.c_str()), 2;
+    if (sock.empty()) {
+        broctl::spoolRecordConnectError(args, runtimeDir(), why);
+        return std::fprintf(stderr, "bro-ctl: %s\n", why.c_str()), 2;
+    }
     Conn c;
     std::string err;
     c.stream = brolink::connect_local(sock, &err);
-    if (!c.stream) return std::fprintf(stderr, "bro-ctl: %s\n", err.c_str()), 2;
+    if (!c.stream) {
+        broctl::spoolRecordConnectError(args, runtimeDir(), err);
+        return std::fprintf(stderr, "bro-ctl: %s\n", err.c_str()), 2;
+    }
     g_open = [sock](std::string& e) -> std::unique_ptr<broctl::Caller> {
         auto n = std::make_unique<Conn>();
         n->stream = brolink::connect_local(sock, &e);
@@ -678,5 +703,5 @@ int main(int argc, char** argv) {
         return n;
     };
 
-    return runCommands(c, args, out);
+    return runCommands(c, args, out, targetKey);
 }
