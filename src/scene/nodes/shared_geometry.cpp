@@ -1,6 +1,7 @@
 #include "scene/nodes/shared_geometry.h"
 
 #include "scene/texture_source.h"
+#include "util/log.h"
 
 #include <bromesh/analysis/bbox.h>
 #include <bromesh/manipulation/normals.h>
@@ -9,6 +10,20 @@
 #include <cmath>
 
 namespace bro::scene {
+
+bromath::AABB3 drawnBounds(const bromesh::MeshData& mesh) {
+    const int count = static_cast<int>(mesh.vertexCount());
+    int skipped = 0;
+    const bromath::AABB3 box = bromath::afromPoints(mesh.positions.data(), count, 3, &skipped);
+    if (skipped > 0) {
+        size_t first = 0;
+        while (first < mesh.positions.size() && std::isfinite(mesh.positions[first])) ++first;
+        LOG_WARN("mesh of %d vertices: %d have a position that is NaN or infinite, the first is vertex %zu's %c; "
+                 "their triangles are not drawn",
+                 count, skipped, first / 3, "xyz"[first % 3]);
+    }
+    return box;
+}
 
 std::shared_ptr<const SharedGeometry> SharedGeometry::make(bromesh::MeshData&& mesh, const bromesh::SkinData* skin) {
     auto g = std::make_shared<SharedGeometry>();
@@ -26,7 +41,7 @@ std::shared_ptr<const SharedGeometry> SharedGeometry::make(bromesh::MeshData&& m
     }
     // As MeshNode::setMesh: tangents for normal mapping where the mesh can have them.
     if (g->mesh.hasUVs() && g->mesh.hasNormals() && !g->mesh.hasTangents()) bromesh::generateTangents(g->mesh);
-    if (!g->mesh.empty()) g->bounds = bromesh::computeBBox(g->mesh);
+    if (!g->mesh.empty()) g->bounds = drawnBounds(g->mesh);
     for (size_t i = 3; i < g->mesh.vegetation.size(); i += 16)
         if (std::isfinite(g->mesh.vegetation[i])) g->vegetationHeight = std::max(g->vegetationHeight, g->mesh.vegetation[i]);
     g->generation = nextResourceGeneration();

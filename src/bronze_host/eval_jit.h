@@ -72,11 +72,12 @@ size_t compiledHandlerTexts();
 
 /// Answers an `import()` the compiler could not read, on the page or in a
 /// worker: a promise of the namespace of `specifier` as the module at
-/// `referrerUrl` would import it. `mounts`: this realm's mount prefixes, or
+/// `referrerUrl` would import it, with the import attribute `type` where
+/// `attributeType` is not empty. `mounts`: this realm's mount prefixes, or
 /// null. `run` compiles and runs the unit that imports it (its text, and the
 /// name it resolves from) with this realm's options.
 using ImportUnitRunner = std::function<bronze::embed::CallResult(const std::string& code, const std::string& standIn)>;
-bronze::Value answerDynamicImport(bronze::Value specifier, const std::string& referrerUrl,
+bronze::Value answerDynamicImport(bronze::Value specifier, const std::string& referrerUrl, const std::string& attributeType,
                                   const util::AssetMounts* mounts, const ImportUnitRunner& run);
 
 /// Reload an ES module file in place inside the current compartment's realm:

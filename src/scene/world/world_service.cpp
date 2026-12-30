@@ -91,8 +91,9 @@ void WorldService::schedule() {
     // Each kind's first (after the required) ahead of the rest.
     {
         std::vector<bool> led(kinds_.size(), false);
-        std::vector<WorldJob> lead, rest;
-        lead.reserve(offers_.size());
+        std::vector<WorldJob>&lead = lead_, &rest = rest_;   // (kept: thousands are offered a frame)
+        lead.clear();
+        rest.clear();
         for (const WorldJob& j : offers_) {
             if (j.required) {
                 lead.push_back(j);

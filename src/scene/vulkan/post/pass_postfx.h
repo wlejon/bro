@@ -58,6 +58,7 @@ private:
         float white[3];        // the white balance's gains (SceneRenderer::whiteBalance)
         float night;           // how far the rods see for the cones (SceneRenderer::nightVision)
         float sharpen;         // SceneRenderer::temporalSharpness
+        float brush;           // DrawnLook::brush
     };
 
     static SceneVkImage& source(const SceneFrame& frame);

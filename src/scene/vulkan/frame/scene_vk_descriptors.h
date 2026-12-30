@@ -27,6 +27,10 @@ struct alignas(16) SceneCameraUniforms {
     alignas(16) float windGust[4];   // x = gust amount, y = 1 / along scale, z = 1 / across scale, w = how wet the scene is (0..1)
     alignas(16) float snow[4];       // x = how deep snow lies at y 0 (0..1, or below 0), y = how much deeper it is for each unit up
     alignas(16) float frame[4];      // x =the render's index mod 65536 (SceneView::frameIndex), w = SceneView::sinceLast
+    alignas(16) float drawn[4];      // DrawnLook: x = on, y = edge, z = flat, w = lines
+    alignas(16) float drawnShade[4]; // rgb = shade, w = rich
+    alignas(16) float drawnLine[4];  // rgb = line, w = lineReach
+    alignas(16) float drawnSkin[4];  // rgb = skin, w = rim
 };
 
 /// The light and shadow-map capacity of the lighting block (SceneRenderer's
@@ -118,7 +122,7 @@ static_assert(sizeof(AtmosphereGpu) == 13 * 16 + 64);
 struct alignas(16) SceneLightingUniforms {
     alignas(16) float sunDirection[4];  // dominant directional light, w = its index + 1 (0: none)
     alignas(16) float sunColor[4];      // rgb = color, a = intensity
-    alignas(16) float ambientColor[4];  // rgb = flat ambient
+    alignas(16) float ambientColor[4];  // rgb = flat ambient, a = 1 beside the atmosphere's light too
     alignas(16) float params[4];        // light count, PCF taps, 1 / the shadow pool's side (texels), pool columns
     alignas(16) float shadowView[4];    // x = metres a pixel a metre (perspective), y = metres a pixel (ortho), z = finest texel, w = the sway level (-1: no moving maps this frame)
     alignas(16) float shadowSoft[4];    // x = the sun's angular diameter (radians): its penumbra's width a metre along the light, z = the sway level while something sways (ShadowPlan::swaying; -1: nothing does)

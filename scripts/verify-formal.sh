@@ -407,12 +407,60 @@ run_bronze() {
     ensure_targets "brass/build (for bronze)" "$BRASS_BUILD" \
         "configure brass with: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release" \
         "brass-lrat-check:$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")" || return 0
-    run_step "bronze/bronze_check_tests" "$chk_bin"
-    run_step "bronze/bronze_il_mir_tv_tests" "$tv_bin"
+    run_step "bronze/bronze_check_tests, but the limb proofs" "$chk_bin" "-tce=limb proof*"
+    # The operator proofs take minutes between them: each is a step of its own,
+    # and so are those of BigInt arithmetic.
+    local proof proofs=0
+    while IFS= read -r proof; do
+        proofs=$((proofs + 1))
+        run_step "bronze/$proof" "$chk_bin" "-tc=${proof//,/\\,}"
+    done < <("$chk_bin" -ltc "-tc=limb proof*" | tr -d "\r" | grep "^limb proof")
+    if [[ "$proofs" -eq 0 ]]; then
+        run_step "bronze/limb proofs" false
+    fi
+    proofs=0
+    while IFS= read -r proof; do
+        proofs=$((proofs + 1))
+        run_step "bronze/$proof" "$tv_bin" "-tc=${proof//,/\\,}"
+    done < <("$tv_bin" -ltc "-tc=operator proof*" | tr -d "\r" | grep "^operator proof")
+    if [[ "$proofs" -eq 0 ]]; then
+        run_step "bronze/operator proofs" false
+    fi
+    run_step "bronze/bronze_il_mir_tv_tests, the others" "$tv_bin" "-tce=operator proof*"
 
     local tmp_dir; tmp_dir="$(mktemp -d "$STEP_DIR/out.XXXXXX")"
+    # Each function of the test programs does what its source says (docs/verification.md).
+    run_step "bronze/check-source" "$cli_bin" check-source "$BRONZE_DIR/tests/oracle/cases" --at-least 16900
+    run_step "bronze/JavaScript in Lean" verify_bronze_lean "$cli_bin" "$tmp_dir"
     run_step "bronze/verify-lowering + C11 bundle check" \
         verify_bronze_lowering_bundle "$tmp_dir/bundle" "$tmp_dir/smoke.js"
+}
+
+# The proofs of ../bronze/formal, the proved checker on the same functions, and
+# test262 against the definition where it is checked out beside bronze.
+verify_bronze_lean() {
+    local cli="$1" out="$2" lake
+    lake="$(command -v lake || echo "$HOME/.elan/bin/lake")"
+    if [[ ! -x "$lake" ]]; then
+        echo "no Lean here: install elan (https://github.com/leanprover/elan) for this step"
+        return 0
+    fi
+    export LEAN_NUM_THREADS=8
+    # A `sorry` is a warning, which --wfail makes an error.
+    (cd "$BRONZE_DIR/formal" && "$lake" build --wfail) || return 1
+    "$cli" check-source "$BRONZE_DIR/tests/oracle/cases" --export "$out/functions.txt" || return 1
+    "$BRONZE_DIR/formal/.lake/build/bin/check" "$out/functions.txt" --at-least 16980 --at-least-literal 16940 --at-least-in-order 16990 | tail -n 4
+    [[ "${PIPESTATUS[0]}" -eq 0 ]] || return 1
+    # One that is compiled from what Lean lowered, as bronze's own is not accepted whole.
+    local case="$BRONZE_DIR/tests/oracle/cases/new_target"
+    "$cli" build "$case.js" --proved "$BRONZE_DIR/formal/.lake/build/bin/check" -o "$out/proved" || return 1
+    "$out/proved" | tr -d "\r" | diff "$case.expected" - || return 1
+    local tests="$BRONZE_DIR/../test262"
+    if [[ -d "$tests/test/language" ]]; then
+        "$cli" check-source --scripts "$tests/harness" "$tests/test/language" --export "$out/scripts.txt" || return 1
+        "$BRONZE_DIR/formal/.lake/build/bin/test262" "$out/scripts.txt" --at-least 32210 | tail -n 1
+        [[ "${PIPESTATUS[0]}" -eq 0 ]] || return 1
+    fi
 }
 
 run_bro() {

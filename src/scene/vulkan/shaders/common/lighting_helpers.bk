@@ -655,7 +655,8 @@ pub fn eval_local_light_sample(
     subsurface: f32,
     translucency: f32,
     n_dot_v: f32,
-    f0: vec3<f32>
+    f0: vec3<f32>,
+    drawn: f32   // how wide the light's edge is in a drawn scene (scene::drawn_edge), 0 in any other
 ) -> vec3<f32> {
     let to_light = pt.xyz - pos;
     let d = length(to_light);
@@ -684,7 +685,8 @@ pub fn eval_local_light_sample(
         out += tcol * radiance * amount;
     }
     let n_dot_l = max(nl, 0.0);
-    let diff_nl = select(leafy, clamp((nl + 0.3) / 1.3, 0.0, 1.0), n_dot_l);
+    var diff_nl = select(leafy, clamp((nl + 0.3) / 1.3, 0.0, 1.0), n_dot_l);
+    if (drawn > 0.0) { diff_nl = 0.75 * smoothstep(0.09 - drawn, 0.09 + drawn, nl); }
     if (diff_nl <= 0.0) { return out; }
     out += local_lighting::eval_pbr_light(
         normal, view, n_dot_v, f0, base_color, metallic, roughness,

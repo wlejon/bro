@@ -37,7 +37,9 @@
 // The sun. The atmosphere's sun is the brightest directional light (the
 // light above the air: every lit shader dims it by the transmittance at the
 // surface, so the light arriving is what the sky shows), unless the
-// AtmosphereParams name its direction or illuminance outright.
+// AtmosphereParams name its direction or illuminance outright. With its
+// direction named, a light that shines from there is the sun before a
+// brighter one that does not (a moon).
 
 #include "scene/vulkan/frame/scene_vk_allocator.h"
 #include "scene/vulkan/frame/scene_vk_descriptors.h"

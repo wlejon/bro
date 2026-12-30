@@ -9,6 +9,7 @@
 #include "render/layer_image.h"
 #include "scene/custom_shader.h"
 #include "scene/camera_comfort.h"
+#include "scene/drawn_look.h"
 #include "scene/exposure.h"
 #include "scene/quality_override.h"
 #include "scene/gbuffer_export_types.h"
@@ -315,9 +316,10 @@ public:
     /// The scene time this render adapts over: what passed since the last render.
     float exposureDt() const { return exposureDt_; }
 
-    /// The flat ambient (without the atmosphere and an environment).
-    void setAmbient(float r, float g, float b) {
-        ambientColor_[0] = r; ambientColor_[1] = g; ambientColor_[2] = b;
+    /// The flat ambient: without the atmosphere and an environment, or, withSky,
+    /// beside the atmosphere's light too.
+    void setAmbient(float r, float g, float b, bool withSky = false) {
+        ambientColor_[0] = r; ambientColor_[1] = g; ambientColor_[2] = b; ambientColor_[3] = withSky ? 1.0f : 0.0f;
     }
     const float* ambient() const { return ambientColor_; }
 
@@ -522,6 +524,9 @@ public:
     /// wetted; the camera block's windGust.w).
     void setWetness(float amount) { wetness_ = std::clamp(amount, 0.0f, 1.0f); }
     float wetness() const { return wetness_; }
+    /// The drawn look (drawn_look.h): surfaces lit as a drawing's are.
+    void setDrawn(const DrawnLook& look) { drawn_ = look; }
+    const DrawnLook& drawn() const { return drawn_; }
     /// How deep snow lies on what is level and open at y 0, 0 none to 1
     /// thick on it all (below 0: none till higher up), and how much deeper
     /// for each unit up (common/gbuffer.bk's snowed; the camera block's snow).
@@ -848,7 +853,7 @@ private:
     float gamma_ = 2.2f;
     float whiteBalance_ = 0.0f;
     float nightVision_ = 0.0f;
-    float ambientColor_[3] = {0.03f, 0.03f, 0.03f};
+    float ambientColor_[4] = {0.03f, 0.03f, 0.03f, 0.0f};  // a: 1 beside the atmosphere's light
     float groundBounce_[3] = {0.0f, 0.0f, 0.0f};
 
     // Wind sway (vertex shader displacement)
@@ -858,6 +863,7 @@ private:
     double windTime_ = 0.0;   // double: the oscillators' phases stay exact after hours
     WindFieldParams windField_;
     float wetness_ = 0.0f;
+    DrawnLook drawn_;
     float snow_[2] = {0.0f, 0.0f};   // setSnow: cover, rise
 
     // Editor affordance: render a marker icon per LightNode and include

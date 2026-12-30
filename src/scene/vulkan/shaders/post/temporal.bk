@@ -51,6 +51,15 @@ const REACH: f32 = 2.29;
 // a view held still.
 const BOX_STILL: f32 = 2.2;
 const BOX_MOVING: f32 = 1.0;
+// A pixel whose surface did not move on the screen at all is its own history,
+// read as it is and not resampled, so nothing can build up in it: there what
+// is a little past the box is a detail this render's jitter missed, and is
+// kept but for this much; past LOOSE of the box's deviations it is another
+// light or another thing, and the box holds it as ever. It may gather for
+// longer, too: a dozen renders of the jitter's round still show the round.
+const LOOSE_KEPT: f32 = 0.9;
+const LOOSE: f32 = 3.0;
+const STILL_HELD: f32 = 32.0;
 
 fn mul4(m: mat4f, v: vec4<f32>) -> vec4<f32> {
     return m[0] * v.x + m[1] * v.y + m[2] * v.z + m[3] * v.w;
@@ -159,6 +168,7 @@ fn sample_catmull_rom(tex: sampler2d<vec4<f32>>, uv: vec2<f32>, size: vec2<f32>)
     var held: f32 = near_weight;
     var own = u_motion.fetch(front, 0).xy;
     var restless = false;
+    var most: f32 = ubo.output.z;
     if (ubo.output.w > 0.5) {
         let q = clamp(vec2<i32>(home.x as i32, home.y as i32), vec2<i32>(0), last);
         var i = layer_heads[q.y * (last.x + 1) + q.x];
@@ -189,22 +199,29 @@ fn sample_catmull_rom(tex: sampler2d<vec4<f32>>, uv: vec2<f32>, size: vec2<f32>)
         let uv = was.xy / max(was.w, 1e-9) * 0.5 + 0.5 - own;
         if (was.w > 0.0 && uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
             let moved = length((uv - in_uv) * ubo.output.xy);
-            let before = sample_catmull_rom(u_history, uv, ubo.output.xy);
+            let still = 1.0 - smoothstep(0.02, 0.10, moved);
+            let olast = vec2<i32>(ubo.output.x as i32 - 1, ubo.output.y as i32 - 1);
+            var before = sample_catmull_rom(u_history, uv, ubo.output.xy);
+            if (still > 0.0) {
+                let here = vec2<i32>((in_uv.x * ubo.output.x) as i32, (in_uv.y * ubo.output.y) as i32);
+                before = mix(before, u_history.fetch(clamp(here, vec2<i32>(0), olast), 0), still);
+            }
             let h = ycocg(shown(before.xyz, e));
             let mean = m1 / 9.0;
             let dev = sqrt(max(m2 / 9.0 - mean * mean, vec3<f32>(0.0)));
             let box = mix(BOX_STILL, BOX_MOVING, smoothstep(0.0, 1.5, moved));
             let a = max(mean - dev * box, lo);
             let b = min(mean + dev * box, hi);
-            let kept = clamp(h, a, b);
+            let boxed = clamp(h, a, b);
             // What had to be moved far holds that much less.
-            let off = length(kept - h) / (length(dev) + 0.02);
-            var worth: f32 = min(u_held.sample(uv).x, ubo.output.z);
-            worth *= 1.0 - 0.5 * smoothstep(0.2, 2.0, off);
+            let off = length(boxed - h) / (length(dev) + 0.02);
+            let kept = mix(boxed, h, still * LOOSE_KEPT * (1.0 - smoothstep(0.35 * LOOSE, LOOSE, off)));
+            most = mix(ubo.output.z, max(STILL_HELD, ubo.output.z), still);
+            var worth: f32 = min(u_held.sample(uv).x, most);
+            worth *= 1.0 - 0.5 * smoothstep(mix(0.2, 0.5 * LOOSE, still), mix(2.0, LOOSE, still), off);
             // And what another surface held is worth next to nothing: one
             // that stands clear of every depth there was about it came into
             // the pixel (a bird across the sky, and the sky where it was).
-            let olast = vec2<i32>(ubo.output.x as i32 - 1, ubo.output.y as i32 - 1);
             let there = vec2<i32>((uv.x * ubo.output.x) as i32, (uv.y * ubo.output.y) as i32);
             var dlo: f32 = 1e9;
             var dhi: f32 = 0.0;
@@ -226,7 +243,11 @@ fn sample_catmull_rom(tex: sampler2d<vec4<f32>>, uv: vec2<f32>, size: vec2<f32>)
             // (Held to what is about it as the colours are: over a clear background a
             // thing that moves leaves no veil where it was.)
             alpha = (clamp(before.w, max(alo, 0.0), min(max(ahi, 0.0), 1.0)) * worth + now.w * mine) / (worth + mine);
-            held = min(worth + mine, ubo.output.z);
+            // (What is covered whole stays exactly so. The mean of ones comes out a hair
+            // under one on some pixels, others with each jitter, and what follows treats
+            // those as see-through: the tonemap lays no brush there.)
+            if (alpha > 0.9995) { alpha = 1.0; }
+            held = min(worth + mine, most);
         }
     }
     set_frag_output(0, vec4<f32>(min(lit(max(rgb_of(color), vec3<f32>(0.0)), e), vec3<f32>(64000.0)), alpha));

@@ -20,7 +20,7 @@ int64_t wrap(int64_t v) { return ((v % SP_WINDOW) + SP_WINDOW) % SP_WINDOW; }
 // have in kTurnSoon frames, it is over the pages that would refine the shown
 // one, under the ones it shows next to nothing for.
 constexpr float kNextError = 0.5f, kTurnError = 24.0f;
-constexpr double kTurnShown = 0.007, kTurnSoon = 60.0;
+constexpr double kTurnShown = ShadowPages::kTurnLate, kTurnSoon = 200.0;
 // How many frames the next clipmap is to take then, and how many levels
 // coarser than asked it may be drawn to.
 constexpr double kTurnFrames = 10.0;
@@ -557,6 +557,10 @@ void ShadowPages::plan(ShadowPlan& out) {
     // required page would be granted every frame and find no page to draw
     // into, holding back every other producer's work.
     const uint32_t pool = static_cast<uint32_t>(config_.poolColumns * config_.poolRows);
+    // (While the sun turns on and on, two clipmaps are held whole, one shown
+    // and one built: a level coarser throughout looks steady, where one that
+    // found no page would be shown with holes.)
+    const uint32_t held = building_ && turning_ >= kSteadyRun ? 2 * stats_.needed : stats_.needed;
     if (stats_.needed > pool)
         for (ShadowPageWant& w : wants_) w.required = false;
     stats_.wanted = static_cast<uint32_t>(wants_.size());
@@ -569,10 +573,13 @@ void ShadowPages::plan(ShadowPlan& out) {
     // after each step, while the requests that read it come back.
     if (biasHeld_ > 0) {
         --biasHeld_;
-    } else if (stats_.needed > pool * 9 / 10 && bias_ < kMaxBias) {
+    } else if (held > pool * 9 / 10 && bias_ < kMaxBias) {
         ++bias_;
         biasHeld_ = kBiasHold;
-    } else if (stats_.needed < pool / 5 && bias_ > 0) {
+    } else if (bias_ < slow_) {
+        bias_ = slow_;
+        biasHeld_ = kBiasHold;
+    } else if (held < pool / 5 && bias_ > slow_) {
         --bias_;
         biasHeld_ = kBiasHold;
     }
@@ -591,13 +598,19 @@ void ShadowPages::planNext() {
     // than the grants draw in that time, the ones so many levels coarser
     // (each its pages' ancestors, a quarter as many a level). It stays as
     // coarse as it was begun: finer again once it is the one shown.
+    // While the sun turns on and on it is drawn as fine as asked, or every
+    // turn would blur the shadows and sharpen them again: where that comes
+    // too late, all levels are taken coarser instead (slow_) and stay so.
+    const bool steady = turning_ >= kSteadyRun;
     std::vector<int> pages;
     const int first = clipFirst(true), count = config_.levels * SP_LEVEL_ENTRIES;
     std::vector<uint8_t> in(static_cast<size_t>(count));
+    size_t whole = 0;   // the pages it is drawn at, drawn or not
     for (;; ++coarser_) {
         pages.clear();
         std::fill(in.begin(), in.end(), uint8_t{0});
         size_t undrawn = 0;
+        whole = 0;
         for (int i = first; i < first + count; ++i) {
             const Entry& e = entries_[static_cast<size_t>(i)];
             if (!neededNow(e)) continue;
@@ -607,12 +620,13 @@ void ShadowPages::planNext() {
             if (a < 0) a = i;
             if (in[static_cast<size_t>(a - first)]) continue;
             in[static_cast<size_t>(a - first)] = 1;
+            ++whole;
             const Entry& p = entries_[static_cast<size_t>(a)];
             if (p.drawn && !p.dirty) continue;
             pages.push_back(a);
             ++undrawn;
         }
-        if (coarser_ >= kMaxCoarser || static_cast<double>(undrawn) <= drawRate_ * left) break;
+        if (steady || coarser_ >= kMaxCoarser || static_cast<double>(undrawn) <= drawRate_ * left) break;
     }
     // Ahead of the shown one's finer pages while that is (soon) behind the
     // sun, whose shadows they would only show where they no longer are; else
@@ -632,7 +646,18 @@ void ShadowPages::planNext() {
         wants_.push_back(w);
     }
     stats_.building = static_cast<uint32_t>(pages.size());
-    ready_ = pages.empty();
+    // (An eye on the move asks for a few more every frame: those are drawn
+    // once it is shown, as they would be of the shown one.)
+    ready_ = pages.size() * 50 <= whole;
+    if (steady && !ready_ && !late_ && behind_ >= kTurnShown) {
+        late_ = true;
+        if (++lates_ >= 2) {
+            slow_ = std::min(slow_ + 1, kMaxSlow);
+            lates_ = 0;
+        }
+    } else if (ready_ && !late_) {
+        lates_ = 0;
+    }
 }
 
 }  // namespace bro::scene

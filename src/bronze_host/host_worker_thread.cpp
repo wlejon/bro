@@ -594,8 +594,8 @@ void WorkerInstance::threadFunc() {
 
     // import() of a path made up as it runs, answered as the page's is (eval.cpp)
     // with this worker's own mounts and globals. (The hook is this thread's.)
-    ev::setDynamicImportHook([this, textOptions](Value specifier, const std::string& referrer) {
-        return answerDynamicImport(specifier, referrer, mounts_, [textOptions](const std::string& code, const std::string& standIn) {
+    ev::setDynamicImportHook([this, textOptions](Value specifier, const std::string& referrer, const std::string& type) {
+        return answerDynamicImport(specifier, referrer, type, mounts_, [textOptions](const std::string& code, const std::string& standIn) {
             bronze::eval::EvalOptions o = textOptions(standIn);
             o.entryResolvesAs = std::filesystem::path(std::u8string(standIn.begin(), standIn.end()));
             return bronze::eval::evalScript(code, o);

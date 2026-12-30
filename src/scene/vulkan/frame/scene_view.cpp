@@ -138,6 +138,19 @@ SceneCameraUniforms SceneView::uniforms(const SceneRenderer* fog) const {
         cam.windGust[3] = fog->wetness();
         cam.snow[0] = fog->snowCover();
         cam.snow[1] = fog->snowRise();
+        const DrawnLook& look = fog->drawn();
+        cam.drawn[0] = look.on ? 1.0f : 0.0f;
+        cam.drawn[1] = look.edge;
+        cam.drawn[2] = look.flat;
+        cam.drawn[3] = look.lines;
+        for (int i = 0; i < 3; ++i) {
+            cam.drawnShade[i] = look.shade[i];
+            cam.drawnLine[i] = look.line[i];
+            cam.drawnSkin[i] = look.skin[i];
+        }
+        cam.drawnShade[3] = look.rich;
+        cam.drawnLine[3] = look.lineReach;
+        cam.drawnSkin[3] = look.rim;
     }
     return cam;
 }

@@ -31,7 +31,7 @@ pub struct ShadowMap {
 pub struct Lighting {
     sun_direction: vec4<f32>,  // the dominant directional light (decals), w its index + 1 (0: none)
     sun_color: vec4<f32>,      // rgb, a intensity
-    ambient_color: vec4<f32>,  // rgb flat ambient
+    ambient_color: vec4<f32>,  // rgb flat ambient, a 1 when it is added to the atmosphere's light
     params: vec4<f32>,         // x the light count, y the PCF grid's side, z 1 / the pool's side, w the pool's columns
     shadow_view: vec4<f32>,
     shadow_soft: vec4<f32>,    // x the sun's angular diameter (radians; 0: a point, no penumbra search), z the sway level while something sways (-1: nothing does)
@@ -803,7 +803,7 @@ fn eval_local_light(idx: i32, s: Surface, n_dot_v: f32, f0: vec3<f32>) -> vec3<f
     return lighting_helpers::eval_local_light_sample(
         local_lights[base], local_lights[base + 1], local_lights[base + 2], local_lights[base + 3],
         s.position, s.normal, s.view, s.base_color, s.metallic, s.roughness,
-        s.two_sided, s.subsurface, s.translucency, n_dot_v, f0);
+        s.two_sided, s.subsurface, s.translucency, n_dot_v, f0, select(scene::drawn(), max(scene::camera.drawn.y, 0.002), 0.0));
 }
 
 pub fn direct_light(s: Surface) -> vec3<f32> {
@@ -864,7 +864,10 @@ pub fn direct_light_split(s: Surface) -> Direct {
         let leafy = s.translucency > 0.0;
         let nl = dot(n, l);
         let n_dot_l = max(nl, 0.0);
-        let diff_nl = select(leafy, clamp((nl + 0.3) / 1.3, 0.0, 1.0), n_dot_l);
+        var diff_nl = select(leafy, clamp((nl + 0.3) / 1.3, 0.0, 1.0), n_dot_l);
+        if scene::drawn() {
+            diff_nl = select(leafy, 0.55 + 0.30 * scene::drawn_edge(nl, 0.0), scene::drawn_tone(nl));
+        }
         var lit = vec3<f32>(0.0);
         if diff_nl > 0.0 {
             // (A spot or point light's radius widens its highlight as it
@@ -911,6 +914,10 @@ pub fn direct_light_split(s: Surface) -> Direct {
                 shadow = leaf_shadow;
             } else if s.receives_shadow {
                 shadow = select(vis < 0.0, 1.0, vis);
+            }
+            if scene::drawn() {
+                shadow = scene::drawn_edge(shadow, 0.5);
+                if !leafy { lit *= scene::drawn_turn(nl); }
             }
             c += shadow * lit;
             if i == sun_i {

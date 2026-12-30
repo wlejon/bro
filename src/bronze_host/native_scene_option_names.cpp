@@ -38,7 +38,7 @@ const Names kSurface = {
     "probed", "fleeting", "restless", "texture", "normalTexture", "metallicRoughnessTexture", "occlusionTexture",
     "emissiveTexture", "cullMargin", "nearClipDist", "fadeInDist", "fadeOutDist", "billboard"};
 
-const Names kMeshSurface = {"material", "flesh", "subsurface", "twoSided", "frontCull", "cullMode",
+const Names kMeshSurface = {"material", "flesh", "brushed", "subsurface", "twoSided", "frontCull", "cullMode",
                             "drawMode", "lineWidth", "wind", "depthBias"};
 
 // The mesh itself: a Mesh, raw streams, or a primitive and its measures.

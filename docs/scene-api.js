@@ -899,6 +899,34 @@ class SceneGraph {
   setWetness(amount) {}
 
   /**
+   * The scene as a drawing: every lit surface is in the light or out of it,
+   * with an edge between and a warm halftone just inside it, its shade nearly
+   * one tone, warmer on skin, without gloss (a metal keeps some); light runs
+   * along the upper edge of a form, and, on a mesh with `brushed: false` seen against
+   * the sun, the sun's own along the edge on its side; a line runs where one thing stands before
+   * another or, between two calm surfaces, where they meet sharply. The sky, the shadows, exposure, fog and the materials'
+   * colours stay the scene's own. An unlit mesh is as it was but for the
+   * brush. Null, or nothing, turns it off.
+   *
+   * @example
+   *   scene.setDrawn({});                                   // light, shade and lines
+   *   scene.setDrawn({ lines: 0, brush: 2, rich: 1.1 });    // painted, without lines
+   * @param {{
+   *   edge?: number,        // how wide the edge of the light is, 0.002 up (0.03)
+   *   flat?: number,        // how little the shade turns with a surface, 0..1 (0.3)
+   *   shade?: number[],     // what the shade is tinted by ([1.16, 1.28, 1.62])
+   *   skin?: number[],      // what it is tinted by on skin ([1.95, 1.42, 1.4])
+   *   rim?: number,         // how strong the light along an edge is, 0 none (0.55)
+   *   rich?: number,        // how much fuller colours are, 1 as they are (1.22)
+   *   lines?: number,       // how strong lines are, 0..1, 0 none (1)
+   *   line?: number[],      // what a line leaves of the colour under it ([0.2, 0.15, 0.17])
+   *   lineReach?: number,   // how far from the eye the last line is gone (110)
+   *   brush?: number        // grain is gathered into strokes this many pixels wide, 0..6 (0: not)
+   * }|null} [opts]
+   */
+  setDrawn(opts) {}
+
+  /**
    * How deep snow lies on everything lit in the scene, as wetness is: 0
    * (none, the default) to 1 (thick on it all), at y 0, and `rise` more for
    * each unit up, so that a cover below 0 with a rise is a snowline. It comes

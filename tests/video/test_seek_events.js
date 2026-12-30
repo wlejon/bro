@@ -74,7 +74,7 @@ const open = (src) => {
     log.length = 0;
     v.currentTime = 1;
     assert(waitUntil(() => { runFrames(1, { refreshHz: 60 }); return !v.seeking; }, 5000), 'arrives while it plays');
-    runFrames(20, { refreshHz: 60 });
+    assert(waitUntil(() => v.currentTime > 1.15, { timeoutMs: 5000, step: () => runFrames(1, { refreshHz: 60 }), wallMs: 0 }), `advances after seek: ${v.currentTime}`);
     assert(v.currentTime > 1.15 && v.currentTime < 2.4 && near(shows(v), v.currentTime * FPS), `goes on from there: ${v.currentTime}, ${shows(v)}`);
     assert(log.slice(0, 3).join() === TOLD, `${log}`);
 

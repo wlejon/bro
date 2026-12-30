@@ -196,6 +196,10 @@ void buildDrawLists(SceneFrame& frame) {
             draw.push.pbrParams[3] = static_cast<float>(static_cast<uint32_t>(draw.push.pbrParams[3]) |
                                                         mesh_flags::kFlesh);
         }
+        if (type == SceneNode::Type::Mesh && !draw.translucent && !static_cast<MeshNode*>(node)->brushed()) {
+            draw.push.pbrParams[3] = static_cast<float>(static_cast<uint32_t>(draw.push.pbrParams[3]) |
+                                                        mesh_flags::kUnbrushed);
+        }
         draw.cameraCulled = culled;
         draw.order = node->drawOrder();
         placeDraw(frame, node, bounds, draw);

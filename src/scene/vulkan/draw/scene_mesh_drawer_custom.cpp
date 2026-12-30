@@ -71,7 +71,11 @@ VkDescriptorSet SceneMeshDrawer::customSet(SceneFrame& frame, uint32_t nodeId, c
     // A uniform no program has a field for, whose name the hook's sources do
     // not mention at all, is most likely a misspelling: said once.
     for (const auto& u : cs.uniforms) {
-        if (u.matched || u.warned || cs.mentions(u.name)) continue;
+        if (u.matched || u.warned) continue;
+        if (cs.mentions(u.name)) {
+            u.matched = true;   // (read by a stage of its own; not looked for again)
+            continue;
+        }
         u.warned = true;
         std::string fields;
         for (const CustomShaderInterface::Uniform& slot : prog.iface.uniforms()) {

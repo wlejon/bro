@@ -156,8 +156,8 @@ public:
             for (const auto& [prefix, target] : t_page->mounts.mounts()) roots.push_back(target);
             confineThread(roots);
         }
-        ev::setDynamicImportHook([](Value specifier, const std::string& referrer) {
-            return answerDynamicImport(specifier, referrer, t_page ? &t_page->mounts : nullptr,
+        ev::setDynamicImportHook([](Value specifier, const std::string& referrer, const std::string& type) {
+            return answerDynamicImport(specifier, referrer, type, t_page ? &t_page->mounts : nullptr,
                                        [](const std::string& code, const std::string& standIn) {
                                            return evalInWorklet(code, standIn, false);
                                        });

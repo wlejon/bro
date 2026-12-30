@@ -132,6 +132,8 @@
  * @typedef {Object} AmbientConfig
  * @property {Array<number>} [color]  Linear RGB (default [0.03, 0.03, 0.03]; white when only an intensity is given).
  * @property {number} [intensity]  Times the color (default 1).
+ * @property {boolean} [withSky]  Added to the atmosphere's light too, which replaces it otherwise (default false): what
+ *   a night has beside the sun's light in the air (the stars, the air's own glow), the same from every side.
  */
 
 /**

@@ -232,6 +232,7 @@ private:
     float budget_ = 0.0f;
     float carried_ = 0.0f;       // the last frame's grants of kinds drawn the next frame (ms)
     std::vector<WorldJob> offers_;
+    std::vector<WorldJob> lead_, rest_;   // schedule()'s
     std::vector<std::vector<WorldJob>> granted_;
     WorldServiceStats stats_;
 };

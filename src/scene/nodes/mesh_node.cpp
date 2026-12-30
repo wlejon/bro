@@ -104,7 +104,7 @@ void MeshNode::recomputeBounds() {
                    std::max(acc.max.z, b.max.z)};
     };
     auto merge = [&](const bromesh::MeshData& m) {
-        if (!m.empty()) mergeBox(bromesh::computeBBox(m));
+        if (!m.empty()) mergeBox(drawnBounds(m));
     };
     if (geometry_) {
         if (!geometry_->mesh.empty()) mergeBox(geometry_->bounds);

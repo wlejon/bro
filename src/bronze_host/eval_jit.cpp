@@ -342,6 +342,7 @@ std::unique_ptr<bronze::eval::CompiledScript> compileWithPumping(engine::Engine&
         // Compiled while the GPU came up (Engine::beginPageCompile): run it
         // against the inputs it was compiled with, and wait out the rest.
         opts.externalModules = ahead->opts.externalModules;
+        opts.runningModules = ahead->opts.runningModules;
         opts.externalModulesCaptured = ahead->opts.externalModulesCaptured;
         opts.nativeManifestJson = ahead->opts.nativeManifestJson;
         const double waitStart = engine::sinceStartMs();
@@ -362,6 +363,7 @@ std::unique_ptr<bronze::eval::CompiledScript> compileWithPumping(engine::Engine&
         // pumping meanwhile. Captured fresh for every compile: a retry after
         // a failed run sees the modules that run published.
         opts.externalModules.clear();
+        opts.runningModules.clear();
         opts.externalModulesCaptured = false;
         opts.nativeManifestJson.reset();
         bronze::eval::captureThreadInputs(opts);
@@ -412,6 +414,12 @@ bronze::eval::EvalOptions scriptEvalOptions(engine::Engine& engine, const std::s
     // is what makes the page's instances the ones a later unit binds
     // (bronze: runtime/module_registry.h).
     opts.moduleRegistry = true;
+    opts.compilesSteps = [&engine](const std::function<std::unique_ptr<bronze::eval::CompiledScript>()>& compile) {
+        if (!util::pumpsWhileWaiting()) return compile();
+        HostEvalScope evalScope;
+        auto future = std::async(std::launch::async, compile);
+        return awaitCompile(engine, future, std::make_shared<std::atomic<double>>(0.0));
+    };
     // A `<script type="module" src>` is itself a module instance: published
     // too, so a driver's `import "/app/main.js"` binds it rather than booting
     // the app a second time. Inline script text and driver scripts are not.

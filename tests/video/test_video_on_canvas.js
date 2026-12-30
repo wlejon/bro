@@ -1,14 +1,14 @@
 // A <video> as an editor or a game uses it: made by a script, never in the
 // page, its pictures drawn on a canvas and taken one by one.
 const os = require('os'), path = require('path'), fs = require('fs');
-const W = 64, H = 32, FPS = 10, N = 20, made = [];
+const W = 64, H = 32, FPS = 10, N = 40, made = [];
 // Left half red, right half green that brightens with each picture.
 const encode = (rotation) => {
     const p = path.join(os.tmpdir(), `bro_vcanvas_${rotation}_${Date.now()}.webm`); made.push(p);
     const enc = new VideoEncoder({ path: p, width: W, height: H, fps: FPS, quality: 'good', bitrateKbps: 800, ...(rotation ? { rotation } : {}) });
     for (let n = 0; n < N; n++) {
         const px = new Uint8Array(W * H * 4);
-        for (let i = 0; i < W * H; i++) { const red = i % W < W / 2; px[i * 4] = red ? 230 : 0; px[i * 4 + 1] = red ? 0 : 60 + n * 8; px[i * 4 + 3] = 255; }
+        for (let i = 0; i < W * H; i++) { const red = i % W < W / 2; px[i * 4] = red ? 230 : 0; px[i * 4 + 1] = red ? 0 : Math.min(255, 60 + n * 8); px[i * 4 + 3] = 255; }
         enc.addFrameRGBA(px);
     }
     enc.finish(); return p;
@@ -28,14 +28,14 @@ let calls = [], cancelled = 0;
 const each = (now, m) => { calls.push(m); if (calls.length < 5) v.requestVideoFrameCallback(each); };
 v.requestVideoFrameCallback(each); v.cancelVideoFrameCallback(v.requestVideoFrameCallback(() => cancelled++));
 v.play();
-assert(waitUntil(() => { runFrames(1, { refreshHz: 60 }); return v.currentTime > 1; }, 10000), 'it moves: ' + v.currentTime);
+assert(waitUntil(() => { runFrames(1, { refreshHz: 60 }); return v.currentTime > 1 && calls.length >= 5; }, 10000), 'it moves: ' + v.currentTime + ' calls=' + calls.length);
 v.pause(); g.drawImage(v, 32, 0, 32, 32, 0, 0, 128, 128);
 assert(at(64, 64)[1] > first + 30, `and the canvas gets the picture it is at: ${first} then ${at(64, 64)[1]}`);
 
 // Each picture once, in order, with its time.
 assert(calls.length === 5 && cancelled === 0, `five asked for, five came, the cancelled one never: ${calls.length} ${cancelled}`);
 assert(calls.every((m, i) => m.width === W && m.height === H && (!i || (m.mediaTime > calls[i - 1].mediaTime && m.presentedFrames > calls[i - 1].presentedFrames))), 'in order: ' + calls.map((m) => m.mediaTime));
-runFrames(5, { refreshHz: 0 }); const n = calls.length; v.requestVideoFrameCallback(each); runFrames(5, { refreshHz: 0 }); assert(calls.length === n, 'paused, nothing new comes');
+runFrames(5, { refreshHz: 0 }); const n = calls.length; v.requestVideoFrameCallback((now, m) => calls.push(m)); runFrames(5, { refreshHz: 0 }); assert(calls.length === n, 'paused, nothing new comes');
 v.currentTime = 0.5; waitUntil(() => { runFrames(1, { refreshHz: 0 }); return calls.length > n; }); assert(calls.length === n + 1 &&Math.abs(calls[n].mediaTime - 0.5) < 0.06, 'a seek brings one: ' + calls[n]?.mediaTime);
 let bad = null; try { v.requestVideoFrameCallback(3); } catch (e) { bad = e; } assert(bad instanceof TypeError, 'not a function');
 

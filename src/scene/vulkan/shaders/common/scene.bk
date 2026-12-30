@@ -39,6 +39,12 @@ pub struct Camera {
     // w: the seconds since the last render it gathered, by which a vertex
     // hook is asked where its vertex was then (mesh::Vertex's time); 0 without.
     frame: vec4<f32>,
+    // The drawn look (scene.setDrawn): x 1 with it, y how wide light's edge
+    // is, z how little the shade turns with a surface, w the lines' strength.
+    drawn: vec4<f32>,
+    drawn_shade: vec4<f32>,  // rgb: the shade's tint, w: how much fuller colours are
+    drawn_line: vec4<f32>,   // rgb: what a line leaves of the colour under it, w: how far off lines are gone
+    drawn_skin: vec4<f32>,   // rgb: the shade's tint on skin, w: how strong the light along an edge is
 }
 
 @binding(0, 0) pub var camera: uniform<Camera>;
@@ -179,6 +185,29 @@ pub fn wind_cycles(hz: f32) -> f32 {
 // How wet the scene is, 0 dry to 1 rained on (scene.setWetness).
 pub fn wetness() -> f32 {
     return camera.wind_gust.w;
+}
+
+// Whether surfaces are lit as drawings are (scene.setDrawn): in the light or
+// out of it, with an edge between.
+pub fn drawn() -> bool {
+    return camera.drawn.x > 0.5;
+}
+
+// Of light `v` (0..1), drawn: none or all of it, turning at `at`.
+pub fn drawn_edge(v: f32, at: f32) -> f32 {
+    let w = max(camera.drawn.y, 0.002);
+    return smoothstep(at - w, at + w, v);
+}
+
+// How much light a surface takes in a drawing that faces it by `nl`: a clean edge out of the shade into a halftone,
+// a softer one into the full light, and a little more toward where it faces the light straight.
+pub fn drawn_tone(nl: f32) -> f32 {
+    return 0.46 * drawn_edge(nl, 0.06) + 0.24 * smoothstep(0.26, 0.44, nl) + 0.20 * smoothstep(0.45, 1.0, nl);
+}
+
+// What tints the light there: warm and full just inside the edge, clear in the full light.
+pub fn drawn_turn(nl: f32) -> vec3<f32> {
+    return mix(vec3<f32>(1.16, 0.90, 0.80), vec3<f32>(1.0), smoothstep(0.05, 0.42, nl));
 }
 
 // How deep snow lies on what is level and open at height `y` (the world's, not

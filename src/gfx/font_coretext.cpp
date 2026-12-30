@@ -463,6 +463,7 @@ private:
 
     // The sizes last asked for: making one takes far longer than using it.
     Ref<CTFontRef> at(float size) const {
+        if (!(size > 0)) return {};
         std::lock_guard lock(mutex_);
         for (size_t k = 0; k < sizes_.size(); ++k) {
             if (sizes_[k].first != size) continue;

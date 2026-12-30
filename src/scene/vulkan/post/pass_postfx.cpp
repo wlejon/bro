@@ -248,6 +248,7 @@ void PassPostFx::record(SceneFrame& frame) {
     whiteGains(debug ? 0.0f : r.whiteBalance(), push.white);
     push.night = debug ? 0.0f : r.nightVision();
     push.sharpen = frame.temporal ? r.temporalSharpness() : 0.0f;
+    push.brush = !debug && r.drawn().on ? r.drawn().brush : 0.0f;
     if (lut) {
         const auto size = static_cast<float>(lutSize_);
         push.lutAmount = r.colorLUTAmount();

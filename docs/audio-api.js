@@ -917,7 +917,10 @@ class AudioContext {
    * A context made with a `sampleRate` runs its whole graph at it, worklets,
    * decodeAudioData and what comes in (the microphone, streams, elements)
    * included; the sound is converted to the engine's rate on its way out.
-   * `latencyHint` is checked, and changes nothing.
+   * `latencyHint` sets how often the device asks for sound, for the engine all
+   * contexts share: 'interactive' as often as it can (2.7 ms), 'balanced' every
+   * 10 ms, 'playback' every 20 ms, a number half those seconds. Left out it
+   * changes nothing. A game on a busy machine wants 'balanced'.
    * @param {Object} [options]
    * @param {'interactive'|'balanced'|'playback'|number} [options.latencyHint]
    * @param {number} [options.sampleRate] 3000..768000, NotSupportedError

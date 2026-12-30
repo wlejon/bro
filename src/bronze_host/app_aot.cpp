@@ -231,7 +231,7 @@ bool buildAppAot(engine::Engine& engine, const std::vector<engine::Engine::PageS
     // now, plus every module file the units before it publish when they run.
     // A unit that turns out to run against another registry (one whose top
     // level ran an import()) finds its record stale and compiles in process.
-    std::vector<std::string> registry;
+    std::vector<std::string> registry, running;
     {
         bronze::eval::EvalOptions probe;
         probe.moduleRegistry = true;
@@ -239,6 +239,7 @@ bool buildAppAot(engine::Engine& engine, const std::vector<engine::Engine::PageS
         probe.nativeManifestJson = std::string();
         bronze::eval::captureThreadInputs(probe);
         registry = probe.externalModules;
+        running = probe.runningModules;
     }
     std::map<std::string, int> buildOrdinals;  // units of one name and kind, counted in page order
     std::set<std::string> keep;  // module files a record names
@@ -251,6 +252,7 @@ bool buildAppAot(engine::Engine& engine, const std::vector<engine::Engine::PageS
         bronze::eval::EvalOptions opts = 
             scriptEvalOptions(engine, unit.name, unit.moduleFile, pageUnitGoal(unit.classicScripts));
         opts.externalModules = registry;
+        opts.runningModules = running;
         opts.externalModulesCaptured = true;
         opts.buildThreads = aotBuildThreads();
         const std::string execCode = scriptExecCode(unit.code, unit.name);

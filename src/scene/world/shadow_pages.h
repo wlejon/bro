@@ -25,15 +25,17 @@
 // levels in light space of the sun as it is then, marked by the marking
 // pass, drawn by the world service from what the shown one leaves of the
 // budget (its pages' error is under any shown page's), never sampled. When
-// every page it needs is drawn (or buildFrames have passed) it is shown in
-// one frame, the old one's pages freed: every shadow moves at once by the
+// the pages it needs are drawn, as fine as asked, it is shown in one frame
+// (after buildFrames as it is, but only where the shown one's range is
+// outgrown or the sun is kTurnLate past it: shown with holes or coarse, every
+// shadow blurred and sharpened again at each turn), the old one's pages freed: every shadow moves at once by the
 // turn, as the sun moved, the lit surfaces easing across
 // (vulkan/shadow/pass_shadow_history.h). A turn while one is built waits for
 // it. While the sun turns steadily, frame after frame, fast enough to pass
 // sunTurn within a few seconds (a day run past), the next begins as soon as
 // the last is shown, not at sunTurn: steps a few frames apart, which the
 // ease glides together, where steps of sunTurn surged and stalled. While it
-// turns fast enough to see, the next one goes ahead of the shown one's
+// turns so fast that it would be kTurnLate past, the next one goes ahead of the shown one's
 // refinement and is drawn as many levels coarser as lets it be whole in
 // about ten frames (planNext): the shadows move softer, and sharpen once
 // the sun rests.
@@ -113,11 +115,11 @@ namespace bro::scene {
 struct ShadowPagesConfig {
     float finestTexel = 1.0f / 1024.0f;   // the sun's level 0 texel (m)
     int levels = SP_MAX_LEVELS;           // the sun's clipmap levels
-    int poolColumns = 60, poolRows = 60;  // the pool, pages a side
+    int poolColumns = 80, poolRows = 80;  // the pool, pages a side (two clipmaps of a wide view)
     int staleNow = 128;                   // stale needed pages redrawn the frame they go stale, at most
     int scratchSize = 4096;               // the scratch target's side, texels
     float sunTurn = 0.0017f;              // radians the sun turns before the next clipmap is begun (~0.1 degree)
-    int buildFrames = 90;                 // a next clipmap is shown after at most this many frames
+    int buildFrames = 90;                 // frames after which a next clipmap that is overdue is shown as it is
     // The sway level's texel (m): the moving maps start at the level with
     // about this texel, and the levels to it read the swaying map.
     float swayTexel = 0.016f;
@@ -185,6 +187,8 @@ struct ShadowPagesStats {
 
 class ShadowPages {
 public:
+    static constexpr double kTurnLate = 0.03;   // radians past the shown clipmap at which the sun's shadows look wrong
+
     ShadowPages();
     void configure(const ShadowPagesConfig& config);
     const ShadowPagesConfig& config() const { return config_; }
@@ -431,6 +435,7 @@ private:
     Sun sun_;                         // the clipmap shown
     Sun next_;                        // the one built (building_)
     bool building_ = false;
+    bool outgrown_ = false;           // the shown one no longer holds every caster
     bool ready_ = false;              // the built one's needed pages are all drawn
     uint64_t begun_ = 0;              // the serial it was begun in
     uint64_t shown_ = 0;              // the clipmaps shown so far
@@ -459,8 +464,13 @@ private:
     History history_[8];
     uint64_t serial_ = 0;
     static constexpr int kMaxBias = 4;
+    static constexpr int kSteadyRun = 8;  // frames on end the sun has turned: it turns steadily
     static constexpr int kBiasHold = 8;   // frames
+    static constexpr int kMaxSlow = 2;
     int bias_ = 0;
+    int slow_ = 0;                        // the least bias_ while the sun turns on: builds came late
+    bool late_ = false;                   // the one built now did (or began late: a jump of the sun)
+    int lates_ = 0;                       // how many did in a row
     int biasHeld_ = 0;
     uint64_t newestRequest_ = 0;      // the newest plan serial requests came back for
     bromath::Vec3 eye_{0.0f, 0.0f, 0.0f};

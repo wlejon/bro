@@ -145,7 +145,7 @@ SceneLightingUniforms sceneLighting(const SceneRenderer& renderer, const SceneGp
     light.ambientColor[0] = amb[0];
     light.ambientColor[1] = amb[1];
     light.ambientColor[2] = amb[2];
-    light.ambientColor[3] = 1.0f;
+    light.ambientColor[3] = amb[3];
 
     // Shaded: the lit lights only (frameLights() puts them first); the dark
     // ones' entries stay filled for the sun's direction.

@@ -206,17 +206,26 @@ void SceneAtmosphere::beginFrame(SceneFrame& frame) {
     if (!on_) return;
     rendered_ = true;
 
-    // The sun: the brightest directional light, unless the params name it.
+    // The sun: the brightest directional light; where the params name its
+    // direction, the brightest that shines from there if any does (a moon
+    // outshines a sun that has set, and is not dimmed by the air before it).
     const std::vector<LightNode*>& lights = r.frameLights();
+    float named[3] = {a.sunDir[0], a.sunDir[1], a.sunDir[2]};
+    normalize3(named);
     int sunLight = -1;
     float best = -1.0f;
+    bool bestThere = false;
     for (int i = 0; i < static_cast<int>(lights.size()) && i < kSceneMaxLights; ++i) {
         const LightNode* l = lights[static_cast<size_t>(i)];
         if (!l || l->kind() != LightNode::Kind::Directional) continue;
         const bromath::Vec3& c = l->color();
         const float power = (c.x + c.y + c.z) * l->intensity();
-        if (power > best) {
+        const bromath::Vec3 d = l->direction();
+        const float len = std::sqrt(bromath::vdot(d, d));
+        const bool there = a.sunDirExplicit && -(d.x * named[0] + d.y * named[1] + d.z * named[2]) > 0.99f * len;
+        if (there != bestThere ? there : power > best) {
             best = power;
+            bestThere = there;
             sunLight = i;
         }
     }

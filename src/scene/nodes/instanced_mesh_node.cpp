@@ -1,5 +1,6 @@
 #include "scene/nodes/instanced_mesh_node.h"
 #include "scene/scene_graph.h"
+#include "scene/nodes/shared_geometry.h"
 #include "util/log.h"
 
 #include <bromesh/manipulation/normals.h>
@@ -27,7 +28,7 @@ void InstancedMeshNode::setMesh(const bromesh::MeshData& mesh) {
     hasVertexColors_ = mesh_.hasColors();
     geometryGeneration_ = nextResourceGeneration();
     batchDirty_ = true;
-    bounds_ = mesh_.empty() ? bromath::AABB3{} : bromesh::computeBBox(mesh_);
+    bounds_ = mesh_.empty() ? bromath::AABB3{} : drawnBounds(mesh_);
     instanceBoundsDirty_ = true;
     bvhDirty_ = true;
     bumpChangeGeneration();  // geometry changed — its shadow pages are redrawn
@@ -39,7 +40,7 @@ void InstancedMeshNode::setMesh(bromesh::MeshData&& mesh) {
     hasVertexColors_ = mesh_.hasColors();
     geometryGeneration_ = nextResourceGeneration();
     batchDirty_ = true;
-    bounds_ = mesh_.empty() ? bromath::AABB3{} : bromesh::computeBBox(mesh_);
+    bounds_ = mesh_.empty() ? bromath::AABB3{} : drawnBounds(mesh_);
     instanceBoundsDirty_ = true;
     bvhDirty_ = true;
     bumpChangeGeneration();  // geometry changed — its shadow pages are redrawn
@@ -61,7 +62,7 @@ void InstancedMeshNode::setLodMeshes(std::vector<LodLevel>&& lods) {
     for (auto& lod : lods_) {
         ensureTangents(lod.mesh);
         if (!lod.mesh.empty()) {
-            lod.bounds = bromesh::computeBBox(lod.mesh);
+            lod.bounds = drawnBounds(lod.mesh);
             u = bromath::amerge(u, lod.bounds);
             anyMesh = true;
             anyColors = anyColors || lod.mesh.hasColors();

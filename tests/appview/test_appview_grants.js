@@ -92,7 +92,10 @@ fs.writeFileSync(dirs.extview + '/idb_worker.js', `
       const g1 = tx.objectStore('items').get('k');
       const g2 = tx.objectStore('items').get('secret');
       tx.oncomplete = () => { db.close(); postMessage({ viewVal: g1.result, hostVal: g2.result }); };
+      tx.onerror = (ev) => postMessage({ error: 'tx error: ' + String(tx.error || (ev && ev.target && ev.target.error)) });
+      tx.onabort = () => postMessage({ error: 'tx abort: ' + String(tx.error) });
     };
+    req.onblocked = () => postMessage({ error: 'blocked' });
     req.onerror = () => postMessage({ error: String(req.error) });
   };
 `);
@@ -120,13 +123,17 @@ fs.writeFileSync(dirs.extview + '/index.html', `<!DOCTYPE html><html><body style
         const w = new Worker('idb_worker.js');
         w.onmessage = (m) => {
           out.workerIdbOk = m.data && m.data.viewVal === 'viewVal' && m.data.hostVal === undefined;
+          if (m.data && m.data.error) out.workerErr = m.data.error;
           w.terminate();
           parent.postMessage({ storageProbe: out });
         };
         w.onerror = (m) => { out.workerErr = m.message; parent.postMessage({ storageProbe: out }); };
         w.postMessage('go');
       };
+      tx.onerror = (ev) => parent.postMessage({ storageProbe: { error: 'tx error: ' + String(tx.error || (ev && ev.target && ev.target.error)) } });
+      tx.onabort = () => parent.postMessage({ storageProbe: { error: 'tx abort: ' + String(tx.error) } });
     };
+    req.onblocked = () => parent.postMessage({ storageProbe: { error: 'blocked' } });
     req.onerror = () => parent.postMessage({ storageProbe: { error: String(req.error) } });
   });
 </script></body></html>`);
@@ -147,7 +154,7 @@ const address = `http://127.0.0.1:${server.address().port}/`;
 const script = scratch + '/page_script.js';
 fs.writeFileSync(script, `${probe}
   const home = ${JSON.stringify(dirs.home)}, server = ${JSON.stringify(address)};
-  const wait = (pred) => waitUntil(pred, { step: () => runFrames(1), wallMs: 5 });
+  const wait = (pred) => waitUntil(pred, { step: () => runFrames(1, { stepMs: 16 }), wallMs: 5 });
   const R = { asked: 0 };
   probe('page', home, server, (out) => { R.page = out; });
   wait(() => R.page);
@@ -178,6 +185,8 @@ fs.writeFileSync(script, `${probe}
   view.contentWindow.postMessage({ home, server });
   wait(() => R.view);
   const ext = document.createElement('appview');
+  ext.addEventListener('apperror', (e) => { R.extError = e.detail; });
+  ext.addEventListener('terminated', (e) => { R.extTerminated = e.detail; });
   ext.style.cssText = 'position: absolute; left: 0; top: 310px; width: 200px; height: 100px';
   ext.src = ${JSON.stringify(dirs.extview)};
   document.body.appendChild(ext);
@@ -187,7 +196,7 @@ fs.writeFileSync(script, `${probe}
   wait(() => R.storage);
   R.hostStillClean = localStorage.getItem('hostSecret') === 'topsecret' && localStorage.getItem('viewKey') === null;
   // Its box is painted by now, and what the painter asked for on its way.
-  for (let i = 0; i < 20; i++) { runFrames(1); wallSleep(10); }
+  for (let i = 0; i < 20; i++) { runFrames(1, { stepMs: 16 }); wallSleep(10); }
   console.log('RESULT:' + JSON.stringify(R));
 `);
 const env = { ...process.env, BRO_APP_HOME: dirs.apphome, HOME: dirs.home, USERPROFILE: dirs.home, TMP: dirs.tmp,
@@ -230,7 +239,7 @@ assert(!hits.some((u) => u.startsWith('/view-')), `nothing of the view's reached
 assert(R.asked === 0, 'and nobody was asked for what it does not declare');
 assert(R.storage && R.storage.sawHostLs === null && R.storage.sawHostIdb === false &&
        R.storage.ownOk === true && R.storage.workerIdbOk === true,
-       `external <appview> storage is isolated from host and shared with its Worker (${JSON.stringify(R.storage)})`);
+       `external <appview> storage is isolated from host and shared with its Worker (${JSON.stringify(R.storage)}, extError=${JSON.stringify(R.extError)}, extTerminated=${JSON.stringify(R.extTerminated)}, log=${printed.slice(-1500)})`);
 assert(R.hostStillClean === true, 'host localStorage was untouched by <appview>');
 
 fs.rmSync(scratch, { recursive: true, force: true });

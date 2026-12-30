@@ -456,7 +456,7 @@ public:
     /// Ambient fill added to every fragment after per-light contributions.
     /// Used as the flat fallback when IBL is disabled (IBL replaces it with
     /// split-sum env lighting when enabled). RGB in linear 0-1.
-    void setAmbient(float r, float g, float b) { renderer_.setAmbient(r, g, b); }
+    void setAmbient(float r, float g, float b, bool withSky = false) { renderer_.setAmbient(r, g, b, withSky); }
     /// The ground's albedo lighting the lower hemisphere — see
     /// SceneRenderer::setGroundBounce.
     void setGroundBounce(float r, float g, float b) { renderer_.setGroundBounce(r, g, b); }
@@ -570,6 +570,9 @@ public:
     /// How wet what is lit is, 0 to 1 (SceneRenderer::setWetness).
     void setWetness(float amount) { renderer_.setWetness(amount); }
     float wetness() const { return renderer_.wetness(); }
+    /// The drawn look (SceneRenderer::setDrawn).
+    void setDrawn(const DrawnLook& look) { renderer_.setDrawn(look); }
+    const DrawnLook& drawn() const { return renderer_.drawn(); }
     /// The snow that lies on what is lit (SceneRenderer::setSnow).
     void setSnow(float cover, float rise) { renderer_.setSnow(cover, rise); }
     const float* windDirection() const { return renderer_.windDir(); }

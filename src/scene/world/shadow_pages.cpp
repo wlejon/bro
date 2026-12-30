@@ -360,11 +360,13 @@ void ShadowPages::setSun(const ShadowSun& sun) {
         sun_ = Sun{};
         next_ = Sun{};
         building_ = ready_ = false;
+        behind_ = 0.0;
         beginBasis(sun_, d, nullptr);
         sun_.had = true;
         sun_.lightId = sun.lightId;
-    } else if (building_ && (ready_ || serial_ - begun_ >= static_cast<uint64_t>(config_.buildFrames))) {
-        show();
+    } else if (building_ && (ready_ || ((outgrown_ || behind_ >= kTurnLate) &&
+                                        serial_ - begun_ >= static_cast<uint64_t>(config_.buildFrames)))) {
+        show();   // (not whole only where the shown one is worse)
     }
     for (Sun* s : {&sun_, &next_}) {
         s->lightIndex = sun.lightIndex;
@@ -373,7 +375,6 @@ void ShadowPages::setSun(const ShadowSun& sun) {
         s->reach = sun.reach;
     }
     sun_.on = true;
-    // How fast it turns, and how far it has since the shown clipmap.
     const auto between = [](const double a[3], const double b[3]) { return std::acos(std::clamp(dot3(a, b), -1.0, 1.0)); };
     if (dot3(turnNow_, turnNow_) > 0.5) {
         const double step = between(turnNow_, d);
@@ -382,18 +383,14 @@ void ShadowPages::setSun(const ShadowSun& sun) {
     }
     std::memcpy(turnNow_, d, sizeof(d));
     behind_ = between(sun_.d, d);
+    if (turning_ == 0) slow_ = lates_ = 0;
 
     // The sun turned past the shown clipmap, or its casters outgrew the
     // depth range: the next one begins, about the eye, in light space of the
-    // sun as it is now.
-    // While it turns steadily (every frame of the last kSteadyRun) and fast
-    // enough to pass sunTurn within kSteadyFrames (a day run past, a few
-    // seconds' turn of a degree), the next begins as soon as the last is
-    // shown: shadows that moved by sunTurn at a time would surge and stall
-    // under the history's ease, where steps a few frames apart glide. A sun
-    // turning as slowly as the real one, or set once, keeps sunTurn.
+    // sun as it is now. While it turns steadily, past sunTurn within
+    // kSteadyFrames, it begins as soon as the last is shown: steps of sunTurn
+    // surge and stall under the history's ease, ones a few frames apart glide.
     constexpr double kSteadyFrames = 600.0, kSteadyTurn = 1e-5;
-    constexpr int kSteadyRun = 8;
     const double sunTurn = static_cast<double>(config_.sunTurn);
     const bool steady = turning_ >= kSteadyRun && turnRate_ * kSteadyFrames >= sunTurn;
     const double turn = steady ? kSteadyTurn : sunTurn;
@@ -408,10 +405,12 @@ void ShadowPages::setSun(const ShadowSun& sun) {
         next_.reach = sun.reach;
         beginBasis(next_, d, &sun_);
         building_ = true;
-        ready_ = false;
+        ready_ = outgrown_ = false;
+        late_ = behind_ >= 0.5 * kTurnLate;
         coarser_ = 0;
         begun_ = serial_;
     }
+    outgrown_ = building_ && (outgrown_ || outgrown);
     if (building_ && fitRange(next_, sun.casters, sun.depthCasters, true))
         for (int i = clipFirst(true); i < clipFirst(true) + clip; ++i)
             if (entries_[static_cast<size_t>(i)].drawn) entries_[static_cast<size_t>(i)].dirty = true;
@@ -599,6 +598,17 @@ void ShadowPages::forPageRects(const bromath::AABB3& box, int minLevel, int maxL
             // light, the part before it (its corners there, and where its
             // edges pass a plane just before the light).
             constexpr double kBefore = 1e-4;
+            // Wholly past the light's reach, or wholly behind the face: in none
+            // of its pages (a perspective map's w is the distance along it).
+            if (!m.ortho) {
+                double c[4], half = 0.0;
+                const double mid[3] = {0.5 * (cs[0][0] + cs[7][0]), 0.5 * (cs[0][1] + cs[7][1]),
+                                       0.5 * (cs[0][2] + cs[7][2])};
+                for (int k = 0; k < 3; ++k) half += (cs[7][k] - mid[k]) * (cs[7][k] - mid[k]);
+                half = std::sqrt(half);
+                clipOf(m.viewProj, mid, c);
+                if (c[3] - half > static_cast<double>(m.zFar) || c[3] + half < kBefore) continue;
+            }
             double u0 = 1e300, u1 = -1e300, v0 = 1e300, v1 = -1e300;
             const auto take = [&](const double c[4]) {
                 const double u = std::clamp(0.5 * c[0] / c[3] + 0.5, -1.0, 2.0);
@@ -735,10 +745,42 @@ void ShadowPages::markSettling() {
 }
 
 void ShadowPages::markDynamic() {
+    // Where the local lights' shadows can fall: a box outside every one of
+    // these is in none of their pages, which is most of what moves (a cube
+    // face's far corner lies sqrt(3) times its reach away).
+    struct Ball {
+        double at[3];
+        double r2;
+    };
+    std::vector<Ball> balls;
+    bool all = false;   // a map whose light's place is not known: every box is looked at
+    uint32_t last = 0;
+    for (const Map& m : maps_) {
+        if (m.kind == SP_KIND_CLIPMAP) continue;
+        const LocalSlot& slot = locals_[static_cast<size_t>(m.level)];
+        if (!slot.hasWorldPos) all = true;
+        if (!balls.empty() && m.lightId == last) continue;
+        last = m.lightId;
+        const double r = static_cast<double>(m.zFar) * 1.7320509;
+        balls.push_back({{slot.worldPos[0], slot.worldPos[1], slot.worldPos[2]}, r * r});
+    }
+    if (balls.empty()) return;
+    const auto reached = [&](const ShadowWorldBox& box) {
+        if (all) return true;
+        for (const Ball& b : balls) {
+            double d2 = 0.0;
+            for (int k = 0; k < 3; ++k) {
+                const double d = std::max({box.min[k] - b.at[k], b.at[k] - box.max[k], 0.0});
+                d2 += d * d;
+            }
+            if (d2 <= b.r2) return true;
+        }
+        return false;
+    };
     // (A clipmap level range that is empty: the local maps alone.)
     for (const std::vector<ShadowWorldBox>* boxes : {&dynamic_, &dynamicWas_})
         for (const ShadowWorldBox& box : *boxes) {
-            if (box.empty) continue;
+            if (box.empty || !reached(box)) continue;
             const bool now = boxes == &dynamic_;
             forPages(toSceneBox(box), 1, 0, false, [this, now](int i) {
                 Entry& e = entries_[static_cast<size_t>(i)];
@@ -755,6 +797,7 @@ int ShadowPages::fitMoving(const ShadowPlan& plan, double& a, double& b) {
         double shown;   // its size over how far it is
     };
     std::vector<Mover> movers;
+    movers.reserve(dynamic_.size() + settling_.size());
     const auto add = [&](const bromath::AABB3& box) {
         if (bromath::aisEmpty(box) || bromath::aisEmpty(seen_) || box.min.x > seen_.max.x || box.max.x < seen_.min.x ||
             box.min.y > seen_.max.y || box.max.y < seen_.min.y || box.min.z > seen_.max.z || box.max.z < seen_.min.z)

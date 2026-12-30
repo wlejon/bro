@@ -4704,6 +4704,7 @@ declare class SceneGraph {
   setDebugView(...args: any[]): any;
   setDepthOfField(...args: any[]): any;
   setDither(...args: any[]): any;
+  setDrawn(...args: any[]): any;
   setEnvironment(...args: any[]): any;
   setExposure(...args: any[]): any;
   setFXAA(...args: any[]): any;

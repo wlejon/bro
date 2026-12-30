@@ -37,6 +37,9 @@ function run() {
     scene.setTemporalAA({ scale: 1, sharpness: 0 });
     const gathered = contrast();
     one.restless = true;
+    scene.setTemporalAA(false);
+    scene.captureFrame();
+    scene.setTemporalAA({ scale: 1, sharpness: 0 });
     const now = contrast();
     console.log(JSON.stringify({ bare, gathered, now }));
     assert(one.restless === true && other.restless === false, 'it reads back');
