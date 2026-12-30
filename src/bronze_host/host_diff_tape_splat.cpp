@@ -390,12 +390,12 @@ pub fn splat_raster_fwd(
     out_img: write_store<f32, 1>,
     out_T: write_store<f32, 1>,
     width: i32,
-    height: i32,
+    first: i32,
+    last_pix: i32,
     tile: i32
 ) {
-    let pix: i32 = g.x();
-    let total: i32 = width * height;
-    if (pix >= total) { return; }
+    let pix: i32 = first + g.x();
+    if (pix >= last_pix) { return; }
 
     let px: f32 = ((pix % width) as f32) + 0.5;
     let py: f32 = ((pix / width) as f32) + 0.5;
@@ -630,9 +630,9 @@ uint32_t nextPow2AtLeast2(uint32_t n) {
 // The image's rows in bands of about equal work, `starts` being where each
 // tile's list starts. A system stops a dispatch that keeps the GPU from its
 // other work for long (macOS after some tenths of a second, when the screen is
-// waiting), so the backward pass gives it a band at a time.
+// waiting), so both the forward and backward passes give it a band at a time.
 std::vector<int> splatBands(std::span<const int32_t> starts, int width, int height, int tile) {
-    constexpr int64_t kMaxAsked = int64_t(1) << 29; // pixels times the splats each asks
+    constexpr int64_t kMaxAsked = int64_t(1) << 28; // pixels times the splats each asks
     const int across = (width + tile - 1) / tile;
     std::vector<int> bands{0};
     int64_t asked = 0;
@@ -840,12 +840,18 @@ Value executeGpuSplatRender(DiffTapeState& st, Value splatsJs, brotensor::Tensor
         if (!listSplatsByTile(*ks, *data, dev, &err)) {
             return ev::throwError("DiffTape.splatRender: tiling failed: " + err);
         }
-        const std::array<KernelDispatchItem, 9> rastItems = {
-            tItem(&data->projBuf), tItem(&data->tileStarts), tItem(&data->tileSplats), tItem(&data->camParams),
-            tItem(outPtr), tItem(&data->outT), iItem(width), iItem(height), iItem(data->tileSize),
-        };
-        if (!dispatchCompiledKernelOnTensors(*ks->rasterFwd, brokernel::GridShape(static_cast<uint32_t>(totalPixels)), rastItems, false, &err)) {
-            return ev::throwError("DiffTape.splatRender: rasterFwd failed: " + err);
+        // Submit tiling separately from rasterFwd bands so no single command buffer trips the GPU watchdog.
+        if (data->bands.size() > 2) brotensor::sync(dev);
+        for (size_t b = 0; b + 1 < data->bands.size(); ++b) {
+            const int first = data->bands[b] * width, last = data->bands[b + 1] * width;
+            const std::array<KernelDispatchItem, 10> rastItems = {
+                tItem(&data->projBuf), tItem(&data->tileStarts), tItem(&data->tileSplats), tItem(&data->camParams),
+                tItem(outPtr), tItem(&data->outT), iItem(width), iItem(first), iItem(last), iItem(data->tileSize),
+            };
+            if (!dispatchCompiledKernelOnTensors(*ks->rasterFwd, brokernel::GridShape(static_cast<uint32_t>(last - first)), rastItems, false, &err)) {
+                return ev::throwError("DiffTape.splatRender: rasterFwd failed: " + err);
+            }
+            if (data->bands.size() > 2) brotensor::sync(dev);
         }
 
         const int inSlot = st.ensureSlot(splatsJs, splats);
