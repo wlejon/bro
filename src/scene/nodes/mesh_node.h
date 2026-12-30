@@ -369,6 +369,10 @@ public:
     /// and through what is thin when lit from behind (an ear against the sun).
     void setFlesh(bool b) { flesh_ = b; }
     bool flesh() const { return flesh_; }
+    /// Whether a drawn scene's brush (DrawnLook::brush) lays its colours in
+    /// strokes, as it does unless told not to: a face is finer than a stroke.
+    void setBrushed(bool b) { brushed_ = b; }
+    bool brushed() const { return brushed_; }
 
     void setReceivesShadow(bool b) { receivesShadow_ = b; }
     bool receivesShadow() const { return receivesShadow_; }
@@ -808,6 +812,7 @@ private:
     bool fleeting_ = false;
     bool restless_ = false;
     bool flesh_ = false;
+    bool brushed_ = true;
     bool twoSided_ = false;
     bool frontCull_ = false;
     bool volume_ = false;

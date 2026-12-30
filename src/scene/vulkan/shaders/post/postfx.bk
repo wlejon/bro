@@ -349,10 +349,14 @@ fn brushed(tex: sampler2d<vec4<f32>>, px: vec2<i32>, exposure: f32, reach: i32) 
         return;
     }
     var c: vec3<f32> = src.xyz;
-    let cover = clamp(src.w, 0.0, 1.0);
+    // (A surface the brush leaves as it is covers a hair less than the whole of its pixel, gbuffer::COVERS_FINE.)
+    let fine = 1.0 - smoothstep(0.9982, 0.9998, src.w);
+    let cover = select(src.w >= 0.9975, 1.0, clamp(src.w, 0.0, 1.0));
     if (u.brush >= 1.0 && exposure_state[0].z > 0.0 && cover >= 1.0) {
-        let at = frag_coord().xy;
-        c = brushed(tex_hdr, vec2<i32>(at.x as i32, at.y as i32), exposure_state[0].z, u.brush as i32);
+        if (fine < 1.0) {
+            let at = frag_coord().xy;
+            c = mix(brushed(tex_hdr, vec2<i32>(at.x as i32, at.y as i32), exposure_state[0].z, u.brush as i32), c, fine);
+        }
     } else if (u.sharpen > 0.0 && exposure_state[0].z > 0.0 && cover >= 1.0) {
         let fc = frag_coord().xy;
         c = sharpened(tex_hdr, vec2<i32>(fc.x as i32, fc.y as i32), exposure_state[0].z, u.sharpen);

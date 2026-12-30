@@ -39,5 +39,20 @@ function run() {
     const darker = lined.filter((v, x) => v < flat[x] * 0.6).length;
     assert(darker >= 2 && darker < 24, `a line at each side of the ball, and only there: ${darker} pixels`);
     assert(after.every((v, x) => Math.abs(v - plain[x]) <= 1), 'and off again, as it was');
+    // A brush lays fine grain in strokes, but not that of a surface it is told to leave.
+    const grain = (brushed) => {
+        const n = scene.createMesh({ mesh: Mesh.box(), scale: [3, 3, 0.2], position: [0, 0, 1.5], color: [1, 1, 1, 1], roughness: 1, brushed });
+        n.setShader({ module: `
+            module hook;
+            import mesh;
+            pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface {
+                var out = s;
+                let k = ((v.pixel.x as i32) + (v.pixel.y as i32)) & 1;
+                out.base_color = vec3<f32>(0.3 + 0.3 * (k as f32));
+                return out;
+            }` });
+        const r = inside(row({ lines: 0, brush: 2 })); n.destroy(); return r.slice(1).reduce((q, v, x) => q + Math.abs(v - r[x]), 0) / r.length;
+    };
+    const laid = grain(true), left = grain(false); console.log(JSON.stringify({ laid, left })); assert(left > laid * 4 && left > 4, `a brush leaves a surface that is not brushed: ${left.toFixed(1)} against ${laid.toFixed(1)}`);
     console.log('test_drawn: OK');
 }

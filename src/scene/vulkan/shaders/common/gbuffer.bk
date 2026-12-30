@@ -35,6 +35,10 @@ pub const PROBE_MASK: u32 = 127u;
 // Lit as flesh (MeshNode::flesh): light carried past the terminator,
 // reddened, and through what is thin when lit from behind, by its subsurface.
 pub const FLESH: u32 = 32768u;
+// The alpha of an opaque surface that a drawn scene's brush leaves as it is; its pixel covers all but
+// COVERS_FINE of the page, by which the tonemap (post/postfx.bk) knows it.
+pub const UNBRUSHED: f32 = 2.0;
+pub const COVERS_FINE: f32 = 0.998;
 
 pub fn probe_slot(flags: u32) -> u32 { return (flags >> PROBE_SHIFT) & PROBE_MASK; }
 
@@ -440,7 +444,7 @@ pub fn light_with(dry: Surface, pos: vec3<f32>, occlusion: f32, blended: bool, s
     // its vertex colour's fourth number is: or the page behind the canvas
     // shows through it. An unlit one's 0 stays: a reflective surface's, no SSR
     // mask. A lit one's 0 is only what its hook or its vertices happened to say.)
-    var alpha: f32 = select(blended || (s.alpha <= 0.0 && (flags & UNLIT) != 0u), s.alpha, 1.0);
+    var alpha: f32 = select(blended || (s.alpha <= 0.0 && (flags & UNLIT) != 0u), s.alpha, select(s.alpha == UNBRUSHED, COVERS_FINE, 1.0));
     var color: vec3<f32> = vec3<f32>(0.0);
     if ((flags & UNLIT) != 0u) {
         color = (s.emissive * air.transmittance + air.inscatter) * s.shade;

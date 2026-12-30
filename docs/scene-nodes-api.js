@@ -72,6 +72,8 @@
  * @property {boolean} [frontCull] - Cull front faces (`VK_CULL_MODE_FRONT_BIT`) for inverted-hull outlines.
  * @property {string} [cullMode] - `'back' | 'front' | 'none'`.
  * @property {number} [subsurface]
+ * @property {boolean} [brushed=true] - `false`: a drawn scene's brush (`scene.setDrawn({ brush })`) leaves this
+ *   surface as it is, with all its detail (a face near the eye). Not for a blended one.
  * @property {boolean} [flesh] - Lit as flesh by its `subsurface` (a hook's, per pixel, or the node's): light
  *   carried on past the terminator, reddened as through skin, and, lit from behind, through what is thin (an ear
  *   against the sun) by its subsurface squared, so a body is not lit through. Its shadow there is looked for a
