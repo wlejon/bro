@@ -144,6 +144,7 @@ int main() {
                     "  var t = s; t.alpha = params.fade; return t; }\n";
                 assert(scene::kernelFnReadsField(src, "vertex", "height"));
                 assert(!scene::kernelFnReadsField(src, "vertex", "fade"));
+                assert(scene::kernelVertexReadsField(src, "height") && !scene::kernelVertexReadsField(src, "fade"));
                 assert(scene::kernelFnReadsField(src, "fragment", "fade"));
                 assert(!scene::kernelFnReadsField(src, "missing", "height"));
             }

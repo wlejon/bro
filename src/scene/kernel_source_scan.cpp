@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <mutex>
+#include <memory>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace bro::scene {
 
@@ -317,7 +319,11 @@ bool kernelSourceModifiesVertexPos(std::string_view source) {
     return false;
 }
 
-bool kernelFnReadsField(std::string_view source, std::string_view fn, std::string_view field) {
+namespace {
+
+// Every field read (`x.field`) in `fn` and in the functions of `source` it calls.
+std::unordered_set<std::string> fieldsRead(std::string_view source, std::string_view fn) {
+    std::unordered_set<std::string> fields;
     const std::vector<Token> t = tokens(source);
     // Every function's body: [first token, closing brace).
     struct Body {
@@ -356,7 +362,7 @@ bool kernelFnReadsField(std::string_view source, std::string_view fn, std::strin
         const Body* b = find(name);
         if (!b) continue;
         for (size_t k = b->begin; k < b->end; ++k) {
-            if (isPunct(t, k, '.') && isWord(t, k + 1, field)) return true;
+            if (isPunct(t, k, '.') && k + 1 < t.size() && t[k + 1].kind == Tok::Ident) fields.emplace(t[k + 1].text);
             // A call of one of the source's own functions (not a path's
             // segment, as `mesh::f(`, which is another module's).
             if (t[k].kind == Tok::Ident && isPunct(t, k + 1, '(') && (k == 0 || t[k - 1].kind != Tok::ColonColon) &&
@@ -365,7 +371,25 @@ bool kernelFnReadsField(std::string_view source, std::string_view fn, std::strin
             }
         }
     }
-    return false;
+    return fields;
+}
+
+}  // namespace
+
+bool kernelFnReadsField(std::string_view source, std::string_view fn, std::string_view field) {
+    return fieldsRead(source, fn).count(std::string(field)) > 0;
+}
+
+bool kernelVertexReadsField(const std::string& source, const std::string& field) {
+    static std::mutex mu;
+    static std::unordered_map<std::string, std::unordered_set<std::string>> seen;
+    std::lock_guard<std::mutex> lock(mu);
+    auto it = seen.find(source);
+    if (it == seen.end()) {
+        if (seen.size() >= 512) seen.clear();      // edits under hot reload are new sources
+        it = seen.emplace(source, fieldsRead(source, "vertex")).first;
+    }
+    return it->second.count(field) > 0;
 }
 
 KernelVertexScan scanKernelVertex(const std::string& source) {

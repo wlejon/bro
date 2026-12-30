@@ -45,6 +45,10 @@ KernelVertexScan scanKernelVertex(const std::string& source);
 /// receiver. False when `source` defines no `fn <fn>`.
 bool kernelFnReadsField(std::string_view source, std::string_view fn, std::string_view field);
 
+/// `kernelFnReadsField(source, "vertex", field)`, the source read once however
+/// many nodes have it for their hook and however many fields are asked after.
+bool kernelVertexReadsField(const std::string& source, const std::string& field);
+
 /// `source` with what only a fragment stage has stood in for, so a compute
 /// pass can run its functions (a fragment hook baked for rays): a derivative
 /// (`dpdx`, `dpdy`, `fwidth`) is zero, as at a point a pixel no wider (its

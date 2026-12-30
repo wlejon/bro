@@ -205,7 +205,7 @@ struct CustomShaderState {
         }
         // The hook's own modules may be handed the uniforms: any of their
         // reads of the name counts.
-        bool reads = kernelFnReadsField(module, "vertex", name);
+        bool reads = kernelVertexReadsField(module, name);
         for (const auto& m : modules) {
             reads = reads || m.second.find("." + name) != std::string::npos;
         }
