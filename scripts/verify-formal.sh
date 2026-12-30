@@ -449,7 +449,7 @@ verify_bronze_lean() {
     # A `sorry` is a warning, which --wfail makes an error.
     (cd "$BRONZE_DIR/formal" && "$lake" build --wfail) || return 1
     "$cli" check-source "$BRONZE_DIR/tests/oracle/cases" --export "$out/functions.txt" || return 1
-    "$BRONZE_DIR/formal/.lake/build/bin/check" "$out/functions.txt" --at-least 16880 | tail -n 2
+    "$BRONZE_DIR/formal/.lake/build/bin/check" "$out/functions.txt" --at-least 16950 | tail -n 2
     [[ "${PIPESTATUS[0]}" -eq 0 ]] || return 1
     # One that is compiled from what Lean lowered, as bronze's own is not accepted whole.
     local case="$BRONZE_DIR/tests/oracle/cases/new_target"
@@ -458,7 +458,7 @@ verify_bronze_lean() {
     local tests="$BRONZE_DIR/../test262"
     if [[ -d "$tests/test/language" ]]; then
         "$cli" check-source --scripts "$tests/harness" "$tests/test/language" --export "$out/scripts.txt" || return 1
-        "$BRONZE_DIR/formal/.lake/build/bin/test262" "$out/scripts.txt" --at-least 31790 | tail -n 1
+        "$BRONZE_DIR/formal/.lake/build/bin/test262" "$out/scripts.txt" --at-least 32210 | tail -n 1
         [[ "${PIPESTATUS[0]}" -eq 0 ]] || return 1
     fi
 }
