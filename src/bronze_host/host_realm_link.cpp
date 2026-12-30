@@ -119,6 +119,13 @@ void adoptThreadMailbox(std::shared_ptr<Mailbox> box) {
     if (t_mailbox) t_mailbox->adopt(threadLoopWake());
 }
 
+void closeThreadMailbox() {
+    if (t_mailbox) {
+        t_mailbox->close();
+        t_mailbox.reset();
+    }
+}
+
 bool drainThreadMailbox() {
     const std::shared_ptr<Mailbox> box = t_mailbox;
     return box && box->drain();

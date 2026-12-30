@@ -556,13 +556,18 @@ void endEngine(const engine::Engine& engine, bool endsWithProcess) {
     if (g_engine != &engine) return;
     if (endsWithProcess) return;
     if (hostContext().installed) {
+        clearAppUpdateHandler();
+        resetBrokitForReload();
         endAppCompartment();
+        uninstallRejectionTracking();
+        closeThreadMailbox();
         renewHostContext();
         if (g_engineRealm) {
             ev::exitRealm();
             ev::destroyRealm(g_engineRealm);
             g_engineRealm = nullptr;
         }
+        cleanupBrokitForEngineEnd();
     }
     g_engine = nullptr;
 }
