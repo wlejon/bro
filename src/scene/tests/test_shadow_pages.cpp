@@ -12,6 +12,7 @@
 #include "scene/tests/shadow_check.h"
 #include "scene/world/shadow_pages.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -387,6 +388,42 @@ void testSunTurnBuildsTheNext() {
     // The sun has turned on since (further): the next one begins at once.
     check(p.building(), "a turn past the one shown begins another");
     (void)phys;
+}
+
+void testSteadySunKeepsShadowsWhole() {
+    // A day of some minutes under a scarce budget (a page a frame, where the
+    // view needs 120): every clipmap shown has every page it needs, at the
+    // level asked for, however long it took. (Shown after buildFrames as they
+    // were, or drawn coarser to be in time, all shadows blurred and sharpened
+    // again at each turn.)
+    ShadowPagesConfig c;
+    c.staleNow = 0;
+    ShadowPages p;
+    p.configure(c);
+    ShadowPlan plan;
+    const Vec3 eye{0.0f, 1.0f, 0.0f};
+    int holes = 0;
+    bool whole = false;
+    for (int f = 0; f < 1500; ++f) {
+        const ShadowSun sun = downSun(bromath::vnorm(Vec3{std::sin(0.000073f * static_cast<float>(f)), -1.0f, 0.0f}));
+        std::vector<int> asked, near;
+        for (int i = 0; i < 120 && f > 0; ++i) {
+            const Vec3 at = eye + Vec3{-0.13f * static_cast<float>(i % 12), 0.0f, -0.13f * static_cast<float>(i / 12)};
+            near.push_back(entryAt(p, at, 0));
+            asked.push_back(near.back());
+            if (p.building()) asked.push_back(nextEntryAt(p, at, 0));
+        }
+        frame(p, plan, eye, asked, sun, false);
+        if (!p.wants().empty()) {
+            const auto first = std::max_element(p.wants().begin(), p.wants().end(), [](const auto& a, const auto& b) { return a.error < b.error; });
+            p.grant(std::vector<uint64_t>{first->key});
+        }
+        int drawn = 0;
+        for (const int e : near) drawn += p.entry(e).drawn;
+        whole = whole || (f > 0 && drawn == 120);
+        if (whole) holes = std::max(holes, 120 - drawn);
+    }
+    check(whole && holes <= 4, "a sun that turns on and on never shows a clipmap with holes: " + std::to_string(holes) + " at worst");
 }
 
 void testBuildAcrossShowAndRange() {
@@ -843,6 +880,7 @@ int main() {
     testPoolShort();
     testInvalidation();
     testSunTurnBuildsTheNext();
+    testSteadySunKeepsShadowsWhole();
     testBuildAcrossShowAndRange();
     testStaleNow();
     testBase();
