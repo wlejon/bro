@@ -615,7 +615,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          ASAN_OPTIONS: detect_leaks=0
+          ASAN_OPTIONS: "detect_leaks=0:detect_stack_use_after_return=0"
         run: |
           cmake -B build-asan -G Ninja \
             -DVCPKG_TARGET_TRIPLET=x64-linux \
@@ -665,7 +665,10 @@ jobs:
           # LSan is disabled because intentional process-lifetime singletons
           # (e.g. Host::get() and engine static registries holding JS handles)
           # outlive main(); ASan still checks all heap/stack/global UAF & OOB.
-          ASAN_OPTIONS: "detect_leaks=0:halt_on_error=1:print_stacktrace=1"
+          # Standalone native tests & fuzzers do not link src/runtime/exe_main.cpp,
+          # so disable ASan's fake stack here too: Bronze's native stack-limit
+          # check, GC stack scanning, and unwinding require real stack addresses.
+          ASAN_OPTIONS: "detect_leaks=0:detect_stack_use_after_return=0:halt_on_error=1:print_stacktrace=1"
           UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
         run: |
           for t in bro_bind_test bro_host_class_realm_test bro_host_context_test bro_eye_test bro_tile_test \
@@ -704,7 +707,7 @@ jobs:
       - name: Run ASan+UBSan headless JS security & runtime tests
         shell: bash
         env:
-          ASAN_OPTIONS: "detect_leaks=0:halt_on_error=1:print_stacktrace=1"
+          ASAN_OPTIONS: "detect_leaks=0:detect_stack_use_after_return=0:halt_on_error=1:print_stacktrace=1"
           UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
           LP_NATIVE_VECTOR_WIDTH: 128
         run: |
