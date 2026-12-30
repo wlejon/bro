@@ -836,6 +836,17 @@ class SceneNode {
   hasShader;
 
   /**
+   * MeshNode and InstancedMeshNode: says that a `vertex` hook which moves
+   * `.pos` places its vertices from its bound state alone (uniforms, buffers,
+   * textures, the vertex and instance index; no clock, camera or wind, and no
+   * buffer a kernel rewrites without binding it again). Its cached shadow pages
+   * are then redrawn when a binding changes, not every frame. Default false:
+   * whatever moves its vertices counts as moving.
+   * @type {boolean}
+   */
+  hookStill;
+
+  /**
    * Install a brokernel (`.bk`) shader hook on the node (`module`, its source;
    * `file` names it in errors; `modules` gives `{ name: source }` helper modules
    * to import; `uniforms` gives initial uniform values by field name). Registered
