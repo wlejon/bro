@@ -200,6 +200,24 @@ Value sgSetDrawn(Value self, std::span<const Value> a) {
     return ev::undefined();
 }
 
+Value sgSetClearView(Value self, std::span<const Value> a) {
+    const ev::Persistent selfP(self);
+    scene::ClearView view;
+    if (givenOptions(a, "setClearView", "{ at, radius, floor, left } or null")) {
+        const ev::Persistent opts(a[0]);
+        view.radius = 1.5f;
+        readOptClamped(opts.get(), "radius", view.radius, 0.01f, 1e4f);
+        readOptClamped(opts.get(), "left", view.left, 0.0f, 1.0f);
+        float floor = -1e9f;
+        readOptClamped(opts.get(), "floor", floor, -1e9f, 1e9f);
+        view.floor = floor;
+        const bromath::Vec3 at = requireVec3(ev::getProperty(opts.get(), "at"), "setClearView", "at");
+        view.at[0] = at.x; view.at[1] = at.y; view.at[2] = at.z;
+    }
+    if (auto* g = unwrapSceneGraph(selfP.get())) g->setClearView(view);
+    return ev::undefined();
+}
+
 Value sgSetSnow(Value self, std::span<const Value> a) {
     const double cover = a.empty() ? 0.0 : ev::toDouble(a[0]);
     const double rise = a.size() < 2 || a[1].isUndefined() ? 0.0 : ev::toDouble(a[1]);
@@ -441,6 +459,7 @@ void installSceneLightingMethods(ev::ClassBinding<HostSceneGraphCell>& sg) {
     sg.rawMethod("setWind", 2, sgSetWind);
     sg.rawMethod("setWetness", 1, sgSetWetness);
     sg.rawMethod("setDrawn", 1, sgSetDrawn);
+    sg.rawMethod("setClearView", 1, sgSetClearView);
     sg.rawMethod("setSnow", 2, sgSetSnow);
     sg.rawMethod("windAt", 3, sgWindAt);
     sg.rawMethod("wind", 0, sgWindState);

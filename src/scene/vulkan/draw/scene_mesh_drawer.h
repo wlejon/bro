@@ -86,6 +86,7 @@ constexpr uint32_t kVertexMoved = 524288; // GPU-streamed VB with previous-frame
 constexpr uint32_t kShell = 1048576;      // a coat's shells (MeshNode::Coat), extra[0] packing it (mesh.bk coat_of)
 constexpr uint32_t kFlesh = 2097152;      // lit as flesh by its subsurface (MeshNode::flesh, gbuffer::FLESH)
 constexpr uint32_t kUnbrushed = 4194304;  // a drawn scene's brush leaves it as it is (MeshNode::brushed)
+constexpr uint32_t kClears = 8388608;     // stands in the view kept clear, and is seen through there (ClearView)
 /// The vertex colour mode (0 none, 1 replaces the albedo, 2 tints it) in bits 10-11.
 constexpr uint32_t vertexColor(int mode) { return static_cast<uint32_t>(mode & 3) << 10; }
 }

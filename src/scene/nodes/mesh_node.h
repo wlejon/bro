@@ -317,6 +317,10 @@ public:
     /// Near clip distance — fragments closer than this are discarded.
     /// Used to hide coarse LOD terrain where finer LODs are loaded.
     void setNearClipDist(float d) { nearClipDist_ = d; }
+    /// Whether it is seen through where it stands in the view kept clear
+    /// (scene.setClearView).
+    void setClears(bool c) { clears_ = c; }
+    bool clears() const { return clears_; }
     float nearClipDist() const { return nearClipDist_; }
     /// Drawn out to fadeOutDist and dithered out by 1.35x it, with the
     /// dither a voxeldag region's minDist dithers in with (0: no fade; a
@@ -800,6 +804,7 @@ private:
 
     // Near clip distance — discard fragments closer than this (for LOD overlap)
     float nearClipDist_ = 0.0f;
+    bool clears_ = true;
     float fadeOutDist_ = 0.0f;
     float fadeInDist_ = 0.0f;
 

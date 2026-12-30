@@ -927,6 +927,28 @@ class SceneGraph {
   setDrawn(opts) {}
 
   /**
+   * Keeps the view clear from the eye to a place, for a camera that stays
+   * where it is put: whatever mesh stands in a cone round the line between
+   * them is seen through there, softly at the cone's edge, instead of the
+   * camera moving in front of it. Set each frame as the place moves; null
+   * turns it off. A dither takes the pixels away, which temporal
+   * antialiasing averages to transparency. Shadows and reflections stay
+   * whole, and a mesh with `clears = false` (a ground, somebody one looks
+   * at) is not taken away.
+   *
+   * @example
+   *   scene.setClearView({ at: [hero.x, hero.y + 1.2, hero.z], radius: 1.6, floor: hero.y + 0.1 });
+   *   ground.clears = false;
+   * @param {{
+   *   at: number[],      // the place, in the world
+   *   radius?: number,   // how wide the cone is there, m (1.5)
+   *   floor?: number,    // nothing below this height is taken away (none)
+   *   left?: number      // how much of what is in the way is still seen, 0..1 (0.1)
+   * }|null} [opts]
+   */
+  setClearView(opts) {}
+
+  /**
    * How deep snow lies on everything lit in the scene, as wetness is: 0
    * (none, the default) to 1 (thick on it all), at y 0, and `rise` more for
    * each unit up, so that a cover below 0 with a rise is a snowline. It comes

@@ -151,6 +151,15 @@ SceneCameraUniforms SceneView::uniforms(const SceneRenderer* fog) const {
         cam.drawnShade[3] = look.rich;
         cam.drawnLine[3] = look.lineReach;
         cam.drawnSkin[3] = look.rim;
+        const ClearView& clear = fog->clearView();
+        if (clear.radius > 0.0f) {
+            cam.clearView[0] = static_cast<float>(clear.at[0] - absEyeX);
+            cam.clearView[1] = static_cast<float>(clear.at[1] - absEyeY);
+            cam.clearView[2] = static_cast<float>(clear.at[2] - absEyeZ);
+            cam.clearView[3] = clear.radius;
+            cam.clearMore[0] = static_cast<float>(clear.floor - absEyeY);
+            cam.clearMore[1] = 1.0f - clear.left;
+        }
     }
     return cam;
 }

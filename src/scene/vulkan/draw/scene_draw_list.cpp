@@ -14,6 +14,19 @@ namespace bro::scene::vk {
 
 namespace {
 
+/// Whether a box reaches the box round the cone from the eye to the place the
+/// view is kept clear to.
+bool inClearView(const ClearView& c, const SceneView& view, const bromath::AABB3& b) {
+    const double eye[3] = {view.origin[0] + view.eye.x, view.origin[1] + view.eye.y, view.origin[2] + view.eye.z};
+    const float lo[3] = {b.min.x, b.min.y, b.min.z}, hi[3] = {b.max.x, b.max.y, b.max.z};
+    for (int i = 0; i < 3; ++i) {
+        const double from = std::min(eye[i], c.at[i] - c.radius) - view.origin[i];
+        const double to = std::max(eye[i], c.at[i] + c.radius) - view.origin[i];
+        if (hi[i] < from || lo[i] > to) return false;
+    }
+    return true;
+}
+
 // A coat's shells (MeshNode::Coat): the node's skinned draw again, an
 // instance a shell, while it is near and at its finest level. Its hairs
 // shorten over the last third of the way out to maxDist, so the coat does
@@ -100,6 +113,11 @@ void buildDrawLists(SceneFrame& frame) {
     lists.meshes.reserve(lists.nodes.size());
     lists.opaque.reserve(lists.nodes.size());
     const bromath::Frustum* frustum = frame.renderer.cullingFrustum();
+    const ClearView& clear = frame.renderer.clearView();
+    const auto clears = [&](const bool nodeClears, const auto& bounds, MeshDraw& draw) {
+        if (!nodeClears || clear.radius <= 0.0f || (bounds && !inClearView(clear, frame.view, *bounds))) return;
+        draw.push.pbrParams[3] = static_cast<float>(static_cast<uint32_t>(draw.push.pbrParams[3]) | mesh_flags::kClears);
+    };
 
     for (SceneNode* node : lists.nodes) {
         if (drawsContent(frame, *node)) frame.drewContent = true;
@@ -174,6 +192,7 @@ void buildDrawLists(SceneFrame& frame) {
                 for (MeshDraw& ld : lodDraws) {
                     ld.cameraCulled = culled;
                     ld.order = node->drawOrder();
+                    clears(inst->clears(), bounds, ld);
                     placeDraw(frame, node, bounds, ld);
                     const auto index = static_cast<uint32_t>(lists.meshes.size());
                     lists.meshes.push_back(ld);
@@ -200,6 +219,8 @@ void buildDrawLists(SceneFrame& frame) {
             draw.push.pbrParams[3] = static_cast<float>(static_cast<uint32_t>(draw.push.pbrParams[3]) |
                                                         mesh_flags::kUnbrushed);
         }
+        clears(type == SceneNode::Type::Mesh ? static_cast<MeshNode*>(node)->clears()
+                                             : static_cast<InstancedMeshNode*>(node)->clears(), bounds, draw);
         draw.cameraCulled = culled;
         draw.order = node->drawOrder();
         placeDraw(frame, node, bounds, draw);

@@ -368,6 +368,10 @@ public:
     float depthBiasUnits() const { return depthBiasUnits_; }
 
     void setNearClipDist(float d) { nearClipDist_ = d; }
+    /// Whether it is seen through where it stands in the view kept clear
+    /// (scene.setClearView).
+    void setClears(bool c) { clears_ = c; }
+    bool clears() const { return clears_; }
     float nearClipDist() const { return nearClipDist_; }
     /// As MeshNode::setFadeOutDist.
     void setFadeOutDist(float d) { fadeOutDist_ = d > 0.0f ? d : 0.0f; }
@@ -756,6 +760,7 @@ private:
     float depthBiasFactor_ = 0.0f;
     float depthBiasUnits_ = 0.0f;
     float nearClipDist_ = 0.0f;
+    bool clears_ = true;
     float fadeOutDist_ = 0.0f;
     float fadeInDist_ = 0.0f;
 

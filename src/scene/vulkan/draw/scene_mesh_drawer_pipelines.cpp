@@ -21,7 +21,9 @@ uint32_t SceneMeshDrawer::rasterVariant(const MeshDraw& draw) const {
            (draw.twoSided ? raster::kTwoSided : 0u) |
            (draw.lines ? raster::kLines : 0u) | (draw.mirrored ? raster::kMirrored : 0u) |
            (draw.coverage ? raster::kCoverage : 0u) |
-           (draw.push.extra[0] != 0.0f || draw.push.pbrParams[2] > 0.0f ? raster::kCuts : 0u);
+           (draw.push.extra[0] != 0.0f || draw.push.pbrParams[2] > 0.0f ||
+                    (static_cast<uint32_t>(draw.push.pbrParams[3]) & mesh_flags::kClears) != 0
+                ? raster::kCuts : 0u);
 }
 
 VkPipeline SceneMeshDrawer::buildPipeline(VkShaderModule vs, VkShaderModule fs, MeshKind kind, uint32_t rasterBits,

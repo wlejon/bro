@@ -45,6 +45,10 @@ pub struct Camera {
     drawn_shade: vec4<f32>,  // rgb: the shade's tint, w: how much fuller colours are
     drawn_line: vec4<f32>,   // rgb: what a line leaves of the colour under it, w: how far off lines are gone
     drawn_skin: vec4<f32>,   // rgb: the shade's tint on skin, w: how strong the light along an edge is
+    // The view kept clear (scene.setClearView): xyz the place, w how wide
+    // round it, 0 off; and x its floor's height, y how much is taken away.
+    clear_view: vec4<f32>,
+    clear_more: vec4<f32>,
 }
 
 @binding(0, 0) pub var camera: uniform<Camera>;
@@ -158,6 +162,22 @@ pub fn view_pos(world_pos: vec3<f32>) -> vec3<f32> {
 // pixel for pixel, with neither a gap nor an overlap.
 pub fn band_dither(fc: vec2<f32>) -> f32 {
     return fract(52.9829189 * fract(dot(fc + camera.frame.z, vec2<f32>(0.06711056, 0.00583715))));
+}
+
+// Whether the pixel at `fc` of what stands at world_pos is taken away for the
+// view kept clear: in a cone from the eye to the place, softly at its edge
+// and before the place itself, and nothing at the floor or under it.
+pub fn cleared(world_pos: vec3<f32>, fc: vec2<f32>) -> bool {
+    let c = camera.clear_view;
+    if (c.w <= 0.0 || world_pos.y < camera.clear_more.x) { return false; }
+    let far = max(length(c.xyz), 1e-3);
+    let to = c.xyz / far;
+    let t = dot(world_pos, to);
+    if (t >= far) { return false; }
+    let wide = max(c.w * t / far, 1e-3);
+    let off = length(world_pos - to * t) / wide;
+    let gone = camera.clear_more.y * (1.0 - smoothstep(0.7, 1.0, off)) * smoothstep(0.25, 0.7, far - t);
+    return band_dither(fc) < gone;
 }
 
 // Vertex wind displacement.

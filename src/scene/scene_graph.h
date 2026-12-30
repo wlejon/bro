@@ -573,6 +573,7 @@ public:
     /// The drawn look (SceneRenderer::setDrawn).
     void setDrawn(const DrawnLook& look) { renderer_.setDrawn(look); }
     const DrawnLook& drawn() const { return renderer_.drawn(); }
+    void setClearView(const ClearView& view) { renderer_.setClearView(view); }
     /// The snow that lies on what is lit (SceneRenderer::setSnow).
     void setSnow(float cover, float rise) { renderer_.setSnow(cover, rise); }
     const float* windDirection() const { return renderer_.windDir(); }

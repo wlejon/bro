@@ -68,6 +68,22 @@ void installSceneExtraMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
             return ev::undefined();
         });
 
+    // ---- clears (Mesh, InstancedMesh) --------------------------------------
+    sn.rawProp("clears",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (auto* m = meshOf(n)) return ev::fromBool(m->clears());
+            if (auto* im = instancedOf(n)) return ev::fromBool(im->clears());
+            return ev::undefined();
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            auto* n = unwrapSceneNode(self);
+            const bool on = ev::toBool(arg0(a));
+            if (auto* m = meshOf(n)) m->setClears(on);
+            else if (auto* im = instancedOf(n)) im->setClears(on);
+            return ev::undefined();
+        });
+
     // ---- nearClipDist / fadeOutDist / fadeInDist (Mesh, InstancedMesh) ----
     sn.rawProp("nearClipDist",
         [](Value self, std::span<const Value>) -> Value {

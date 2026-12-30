@@ -17,7 +17,9 @@ struct SkinnedMeshNode::Posed {
     bool bvhMade = false;
 };
 
-SkinnedMeshNode::SkinnedMeshNode(const std::string& name) : MeshNode(name) {}
+SkinnedMeshNode::SkinnedMeshNode(const std::string& name) : MeshNode(name) {
+    setClears(false);   // (somebody, not something in the way)
+}
 
 SkinnedMeshNode::~SkinnedMeshNode() = default;
 

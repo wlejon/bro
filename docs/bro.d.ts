@@ -4700,6 +4700,7 @@ declare class SceneGraph {
   setBloom(...args: any[]): any;
   setBounce(...args: any[]): any;
   setCamera(...args: any[]): any;
+  setClearView(...args: any[]): any;
   setColorLUT(...args: any[]): any;
   setDebugView(...args: any[]): any;
   setDepthOfField(...args: any[]): any;

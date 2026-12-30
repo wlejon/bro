@@ -530,6 +530,13 @@ class SceneNode {
   /** Mesh / InstancedMesh. @type {boolean} */ doubleSided;
   /** @type {number} */ nearClipDist;
   /**
+   * Mesh, InstancedMesh: whether it is seen through where it stands in the
+   * view kept clear (`scene.setClearView`). Default true; a skinned mesh's
+   * false.
+   * @type {boolean}
+   */
+  clears;
+  /**
    * Mesh, InstancedMesh: drawn out to this distance from the eye and
    * dithered out by 1.35x it, each pixel by the value a voxeldag region's
    * minDist dithers in with (voxeldag-api.js), so a mesh with fadeOutDist d

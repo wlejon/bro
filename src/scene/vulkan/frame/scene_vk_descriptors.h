@@ -31,6 +31,8 @@ struct alignas(16) SceneCameraUniforms {
     alignas(16) float drawnShade[4]; // rgb = shade, w = rich
     alignas(16) float drawnLine[4];  // rgb = line, w = lineReach
     alignas(16) float drawnSkin[4];  // rgb = skin, w = rim
+    alignas(16) float clearView[4];  // ClearView: xyz = the place, eye-relative, w = radius (0: off)
+    alignas(16) float clearMore[4];  // x = its floor's height, eye-relative, y = how much of what is in the way goes
 };
 
 /// The light and shadow-map capacity of the lighting block (SceneRenderer's
