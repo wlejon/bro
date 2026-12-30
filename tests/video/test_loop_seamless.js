@@ -40,10 +40,16 @@ function shown() {
     return Math.round((f.data[4 * (40 * f.width + 40)] - 30) / 3);
 }
 /** The pictures on the screen, and when, over `ms` of the window's own loop. */
-function watch(ms, how = {}) {
-    const seen = [], at = [], times = [], from = Date.now();
-    while (Date.now() - from < ms) { runFrames(1, how); seen.push(shown()); at.push(Date.now() - from); times.push(video.currentTime); }
-    return { seen, at, times };
+function watch(ms, how = {}, el = video) {
+    const seen = [], at = [], before = [], times = [], from = Date.now();
+    while (Date.now() - from < ms) {
+        before.push(Date.now() - from);
+        runFrames(1, how);
+        at.push(Date.now() - from);
+        seen.push(shown());
+        times.push(el.currentTime);
+    }
+    return { seen, at, before, times };
 }
 
 /**
@@ -68,14 +74,22 @@ assert(Math.abs(ROUND - N * FRAME) < 2 * FRAME, `a round is as long as its pictu
 video.play();
 watch(100);
 once('every picture at its moment, round the end too', () => {
-    const { seen, at, times } = watch(ROUND * 3 + 200);
+    const { seen, before, times } = watch(ROUND * 3 + 200);
+    if (seen.length < 3) return `only ${seen.length} frames`;
     const wrong = [];
     let wraps = 0;
     for (let i = 1; i < seen.length; i++) {
         if (seen[i] < seen[i - 1]) wraps++;
-        const due = ((at[i] + seen[0] * FRAME) % ROUND) / FRAME;
-        const off = Math.abs(seen[i] - due), apart = Math.min(off, ROUND / FRAME - off);
-        if (apart > 6) wrong.push(`${at[i]} ms: ${seen[i]}, not ${due.toFixed(1)}`);
+        if (i < 2) continue;
+        // Draw runs near `before[k]`, before post-present sleep, and presentedImage()
+        // lags by at most 1 frame when raster misses half a refresh.
+        const dtLo = Math.max(0, before[i - 1] - before[1]);
+        const dtHi = Math.max(dtLo, before[i] - before[0]);
+        const dueLo = ((dtLo + seen[1] * FRAME) % ROUND) / FRAME;
+        const span = Math.min(N, (dtHi - dtLo) / FRAME);
+        const ahead = (seen[i] - dueLo + N) % N;
+        const apart = ahead <= span ? 0 : Math.min(ahead - span, N - ahead);
+        if (apart > 6) wrong.push(`${before[i] - before[1]} ms: ${seen[i]}, not ${dueLo.toFixed(1)}..${((dueLo + span) % N).toFixed(1)}`);
     }
     assert(times.every((t) => t >= 0 && t <= video.duration), 'currentTime stays within the film');
     assert(times.some((t, i) => i && t < times[i - 1]), 'currentTime goes back to the start');
@@ -125,10 +139,10 @@ video.loop = false;
 }
 // So does one whose page stood still as it ended: the last picture and the end
 // come in one step.
-video.currentTime = 0;
+video.currentTime = 0.5;
 video.play();
-playTo(0.7);
-wallSleep(500);
+assert(waitUntil(() => { runFrames(1); return !video.seeking; }), 'reaches mid-film before standing still');
+wallSleep(600);
 assert(waitUntil(() => { runFrames(1); return ended === 2; }), 'the film ends behind a page that stood still');
 runFrames(3);
 assert(shown() === N - 1, `it stands on its last picture: ${shown()}`);
@@ -154,12 +168,12 @@ fs.unlinkSync(src);
     loud.src = file;
     assert(waitUntil(() => loud.readyState >= 2 && loud.videoWidth === W), 'the film with sound opens');
     loud.play();
-    watch(200, how);
+    watch(200, how, loud);
     once('the film with sound goes round and leaves no picture out', () => {
-        const { seen, at } = watch(2300, how), jumps = [];
+        const { seen, before } = watch(2300, how, loud), jumps = [];
         let wraps = 0;
         for (let i = 1; i < seen.length; i++) {
-            const passed = (at[i] - at[i - 1]) / FRAME;
+            const passed = (before[i] - before[Math.max(0, i - 2)]) / FRAME;
             if (seen[i] < seen[i - 1]) {
                 wraps++;
                 if (seen[i - 1] < N - 3 - passed || seen[i] > 2 + passed) jumps.push(`${seen[i - 1]} > ${seen[i]}`);

@@ -211,10 +211,13 @@ bool VideoPipeline::loopBack(bool carry) {
     }
 
     // What the clock has run past the end is time already played of the next
-    // round: dropped, every round would be that much late. More than a moment is
-    // a page that stood still, and it goes on from the start.
+    // round: dropped, every round would be that much late (including on a slow
+    // machine drawing 10-15 fps, where one frame exceeds 50 ms). Past a quarter
+    // second (or half a short clip) is a page that stood still, so it goes on
+    // from the start.
     const TimeNs now = clock_ ? clock_->nowNs() : 0;
-    const TimeNs past = carry && now > duration_ && now - duration_ < 50 * 1000000LL ? now - duration_ : 0;
+    const TimeNs maxCarry = std::min(duration_ / 2, static_cast<TimeNs>(250 * 1000000LL));
+    const TimeNs past = carry && now > duration_ && now - duration_ < maxCarry ? now - duration_ : 0;
     // The ceiling before the number: the worker takes its pictures for as far on
     // as a round until it sees the number change.
     decodeCeiling_.store(static_cast<int64_t>(past) + leadNs(), std::memory_order_relaxed);
