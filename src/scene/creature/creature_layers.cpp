@@ -98,6 +98,25 @@ void CreatureRig::applySprings(int bone, float dt) {
         const Vec3 r = s.p - base;
         const float l = bromath::vlen(r);
         if (l > 1e-6f) s.p = base + r * (len / l);
+        if (S.most > 0.0f) {
+            // Its stop: what it swings past `most` is taken off, and its way on with it.
+            const Vec3 a = arm * (1.0f / len), u = (s.p - base) * (1.0f / len);
+            const bool oneWay = bromath::vlen(S.toward) > 1e-6f;
+            Vec3 n = oneWay ? bromath::qrotate(turn_[bone], S.toward) : u;
+            n = n - a * bromath::vdot(n, a);
+            const float nl = bromath::vlen(n);
+            if (nl > 1e-6f) {
+                n = n * (1.0f / nl);
+                const float along = bromath::vdot(u, a), c = bromath::vdot(u, n), stop = std::sin(std::min(S.most, 1.5707f));
+                if (c > stop || (along < 0.0f && c > 0.0f)) {
+                    const Vec3 side = u - a * along - n * c;
+                    Vec3 to = a * std::sqrt(std::max(0.0f, 1.0f - stop * stop - bromath::vdot(side, side))) + n * stop + side;
+                    s.p = base + to * (len / bromath::vlen(to));
+                    const float on = bromath::vdot(s.v - vT, n);
+                    if (on > 0.0f) s.v = s.v - n * on;
+                }
+            }
+        }
     }
     s.t = T;
     turn_[bone] = qmul(bromath::qfromTo(arm, s.p - base), turn_[bone]);

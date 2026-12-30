@@ -89,7 +89,10 @@ struct LookDef {
 /// A bone that swings after the body: its tip lags where the bone would put
 /// it, pulled back by `stiffness` (1/s^2), slowed by `damping` (1/s), and let
 /// down by `gravity` (m/s^2); `drag` (1/s) is the air's hold on it, so that
-/// going on it trails behind (hair streams out the faster it goes).
+/// going on it trails behind (hair streams out the faster it goes). `most`
+/// (radians, 0: no stop) is as far as it swings from where the bone would put
+/// it; with `toward` (model space) only that way: a tail stops at the rump
+/// and still flies up behind.
 struct SpringDef {
     int bone = 0;
     Vec3 tip{0, 0, 0};   // model-space rest point it swings by
@@ -97,6 +100,8 @@ struct SpringDef {
     float damping = 9.0f;
     float gravity = 0.0f;
     float drag = 0.0f;
+    float most = 0.0f;
+    Vec3 toward{0, 0, 0};
 };
 
 /// A bone that twitches of itself now and then: an ear's flick, a tail's.

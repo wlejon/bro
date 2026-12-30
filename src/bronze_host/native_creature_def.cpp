@@ -217,6 +217,8 @@ bool readSprings(Value arr, cr::CreatureDef& d, std::string* err) {
         num(item, "damping", s.damping);
         num(item, "gravity", s.gravity);
         num(item, "drag", s.drag);
+        num(item, "most", s.most);
+        vec3(ev::getProperty(item, "toward"), s.toward);
         d.springs.push_back(s);
     }
     return true;

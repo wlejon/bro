@@ -122,6 +122,28 @@ if (!scene) {
         assert(Math.abs(p[1] - (landAt(p[0], p[2]) + 0.1)) < 0.03, `standing: hoof ${l} at ${p[1].toFixed(3)} over ground ${landAt(p[0], p[2]).toFixed(3)}`);
     }
 
+    // ── a spring's stop: toward the rump no further than `most`, behind as it likes ──
+    {
+        const swung = (more) => {
+            const b = scene.createCreature({ ...def, name: 'swing', twitches: [], springs: [{ ...def.springs[0], stiffness: 40, damping: 3, ...more }] });
+            const tail = bones.findIndex((k) => k[0] === 'tail'), up = bones[tail][2];
+            const arm = [0, 1, 2].map((k) => def.springs[0].tip[k] - bones[tail][1][k]), len = Math.hypot(...arm), turn = (m, v) => [0, 1, 2].map((r) => m[r] * v[0] + m[4 + r] * v[1] + m[8 + r] * v[2]);
+            let ahead = 0, behind = 0; const path = [];
+            for (let s = 0; s < 240; s++) {
+                b.going = s < 120 ? 3 : 0; b.step(1 / 60);
+                const T = b.boneWorld(tail), P = b.boneWorld(up), is = turn(T, arm), was = turn(P, arm), fwd = turn(P, [0, 0, 1]), dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+                const off = dot(fwd, was) / (len * len), n = fwd.map((v, k) => v - was[k] * off), c = dot(is, n) / (len * Math.hypot(...n)); path.push(c);
+                ahead = Math.max(ahead, Math.asin(Math.min(1, c))); behind = Math.max(behind, -Math.asin(Math.max(-1, c)));
+            }
+            b.node.destroy(); return { ahead, behind, path };
+        };
+        const free = swung({}), none = swung({ most: 0, toward: [0, 0, 1] }), stop = swung({ most: 0.1, toward: [0, 0, 1] }), both = swung({ most: 0.1 });
+        assert(free.ahead > 0.15 && free.behind > 0.15, `spring: without a stop it swings far (${free.ahead.toFixed(3)} ahead, ${free.behind.toFixed(3)} behind)`);
+        assert(free.path.every((c, k) => c === none.path[k]), 'spring: most 0 is no stop');
+        assert(stop.ahead < 0.102 && stop.behind > 0.15, `spring: it stops ahead and swings behind (${stop.ahead.toFixed(3)}, ${stop.behind.toFixed(3)})`);
+        assert(both.ahead < 0.102 && both.behind < 0.102, `spring: it stops every way (${both.ahead.toFixed(3)}, ${both.behind.toFixed(3)})`);
+    }
+
     // ── walk: it goes as told, and a standing foot stays put ─────────────
     const dt = 1 / 60;
     c.going = 1.0;

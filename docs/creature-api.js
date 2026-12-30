@@ -152,6 +152,9 @@
  * @property {number} [gravity=0] - m/s^2 it hangs by.
  * @property {number} [drag=0] - 1/s, the air's hold on it: going steadily at v m/s it trails
  *   drag·v/stiffness m behind where it would hang (as hair streams out behind the faster it goes).
+ * @property {number} [most=0] - Radians (to π/2) it swings at most from where its bone would put it. 0: no stop.
+ * @property {Array<number>} [toward] - [x, y, z] in model space: `most` holds only for swinging this way (a tail
+ *   stops at the rump, [0, 0, 1], and flies up behind as it likes).
  */
 
 /**
