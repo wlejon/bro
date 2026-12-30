@@ -320,7 +320,9 @@ fn brushed(tex: sampler2d<vec4<f32>>, px: vec2<i32>, exposure: f32, reach: i32) 
         }
         mean *= 1.0 / n;
         let spread = max(square / n - dot(mean, mean), 0.0);
-        let w = 1.0 / (1e-5 + spread * spread * 4000.0);
+        // Where all four are about as calm (a spread of 0.02 or less) they count alike: a choice between them would jump about with the
+        // least change from frame to frame.
+        let w = 1.0 / (6.4e-4 + spread * spread * 4000.0);
         total += mean * w;
         weight += w;
     }
