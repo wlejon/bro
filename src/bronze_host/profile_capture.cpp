@@ -9,6 +9,7 @@
 #include "render/vulkan_presenter.h"
 #include "scene/scene_graph.h"
 #include "scene/scene_renderer.h"
+#include "util/page_pump.h"
 #include "util/frame_phase.h"
 #include "util/time.h"
 
@@ -248,7 +249,9 @@ bool finishCapture(bool wantTrace, CapturedProfile& out, std::string* error) {
     rt::ProfilerStopOptions o;
     o.paths = true;
     rt::ProfilerResult r;
-    if (!ev::profilerStop(o, r, error)) {
+    // Naming the functions reads the symbols of every module, many seconds for
+    // a large compiled app: off the page thread, which stays with its window.
+    if (!util::runPumping([&] { return ev::profilerStop(o, r, error); })) {
         endCapture();
         return false;
     }
