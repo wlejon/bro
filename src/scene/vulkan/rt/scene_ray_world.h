@@ -163,6 +163,7 @@ private:
         uint32_t triOffset = 0;
         uint32_t triCount = 0;
         uint64_t lastUsedFrame = 0;
+        uint64_t pose = 0;         // the pose (and geometry) it was last built in
         uint64_t bakedFrame = 0;   // a hook's: the frame it was last baked
         uint64_t bakedChangeGen = 0;
         uint64_t bakedEditGen = 0;

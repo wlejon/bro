@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace bro::scene::vk {
 
@@ -26,8 +27,21 @@ namespace {
 // The palette block the bake reads (SkinBones { bones: array<vec4<f32>, 1024> }).
 constexpr VkDeviceSize kPaletteBytes = 1024 * 4 * sizeof(float);
 // Whoever is nearer than twice this (m) is posed for the rays each frame; three times this, every third; and so on.
-constexpr float kPosedEachFrame = 2.5f;
+// (Seldomer nearer by, a galloping horse was darkened by where its own legs had been a frame ago.)
+constexpr float kPosedEachFrame = 10.0f;
 constexpr uint64_t kPosedSeldomest = 8;
+
+/// What a pose is known again by.
+uint64_t poseMark(const float* bones, size_t floats) {
+    uint64_t h = 0x9e3779b97f4a7c15ull ^ floats;
+    for (size_t i = 0; i + 1 < floats; i += 2) {
+        uint64_t two;
+        std::memcpy(&two, bones + i, sizeof(two));
+        h = (h ^ two) * 0xff51afd7ed558ccdull;
+        h ^= h >> 32;
+    }
+    return h;
+}
 
 VkDeviceSize alignUp(VkDeviceSize v, VkDeviceSize align) { return (v + align - 1) & ~(align - 1); }
 
@@ -65,7 +79,9 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::prepareSkinnedBlas(SceneGpu& gpu, VkC
     // light off it does not tell. (It goes where it goes every frame: that is its instance's.)
     const float away = std::hypot(draw.push.model[12], draw.push.model[13], draw.push.model[14]);
     const uint64_t every = std::clamp<uint64_t>(static_cast<uint64_t>(away / kPosedEachFrame), 1u, kPosedSeldomest);
-    if (!needCreate && (frameIndex + draw.nodeId) % every != 0) {
+    // And in the pose it is in there already, not at all (a hook may move it all the same).
+    const uint64_t pose = poseMark(bonePalette, boneFloats) ^ (static_cast<uint64_t>(draw.geometry) * 0x9e3779b97f4a7c15ull);
+    if (!needCreate && ((frameIndex + draw.nodeId) % every != 0 || (!hook && pose == entry.pose))) {
         entry.lastUsedFrame = frameIndex;
         return &entry;
     }
@@ -90,6 +106,7 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::prepareSkinnedBlas(SceneGpu& gpu, VkC
     const VkDescriptorBufferInfo ubo = gpu.device.frameUniform(
         bonePalette, std::min<VkDeviceSize>(boneFloats * sizeof(float), kPaletteBytes), kPaletteBytes);
     if (!ubo.buffer) return nullptr;
+    entry.pose = pose;
     queueTriBake(entry.bakedVerts.buffer, draw.indices, triCount, entry.triOffset, outFlags.bakedFragColor);
 
     const auto& rt = gpu.device.context().rt();
