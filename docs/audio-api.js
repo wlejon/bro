@@ -120,10 +120,7 @@
 // ── Dictionaries ─────────────────────────────────────────────────────────────
 
 /**
- * The fields `decodeAudioFile` returns, and that `decodeAudioData` also sets
- * on the AudioBuffer it resolves with (and on the returned promise itself).
- * The audio is resampled: by `decodeAudioFile` to the engine rate, by
- * `decodeAudioData` to the context's.
+ * What `decodeAudioFile` returns, resampled to the engine rate.
  * @typedef {Object} AudioDecodedBuffer
  * @property {Float32Array} samples -  Interleaved samples, `numFrames * channels` long.
  * @property {number} channels -  Channel count of the file.
@@ -1145,15 +1142,13 @@ class AudioContext {
 
   /**
    * Decodes WAV / FLAC / MP3 / Ogg Vorbis / Ogg Opus / M4A (AAC) bytes
-   * synchronously (format from the leading bytes; Opus decodes at 48 kHz
+   * on a thread of its own (format from the leading bytes; Opus decodes at 48 kHz
    * over libopus, in every build with vcpkg - without libopus Opus input
    * fails with a reason saying so; AAC is LC, HE and HE v2),
-   * resamples to the engine rate, and returns an already-settled promise of
-   * an AudioBuffer.
-   * The AudioBuffer (and the promise object itself, so
-   * `ctx.decodeAudioData(bytes).samples` works without awaiting) also carry
-   * the AudioDecodedBuffer fields. `successCallback` / `errorCallback` are
-   * called before the promise settles. Failure rejects with a DOMException
+   * resamples to the context's rate, and resolves with an AudioBuffer in a
+   * later frame. The bytes are copied by the call. Two files are decoded at a
+   * time, in the order asked. `successCallback` / `errorCallback` are called
+   * just before the promise settles. Failure rejects with a DOMException
    * 'EncodingError', a detached buffer with 'DataCloneError', no argument with a
    * TypeError.
    * @param {ArrayBuffer|ArrayBufferView} audioData

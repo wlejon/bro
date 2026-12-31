@@ -352,7 +352,8 @@ const REPORT = [
 
 let frames = 0;
 function tick() {
-    if (++frames < 4) {
+    // (Decoded on a thread of its own: however many frames that takes.)
+    if (++frames < 4 || (frames < 6000 && !('decode.hasData' in got) && !('decode.error' in got))) {
         requestAnimationFrame(tick);
         return;
     }

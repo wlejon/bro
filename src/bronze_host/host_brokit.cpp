@@ -303,20 +303,25 @@ void resetBrokitForReload() {
     brokit::api::resetPageState();
 }
 
-void drainMicrotasksAndLocalFetches(bool always) {
+void drainMicrotasksAndLocalFetches(bool always, double fileWaitMs) {
     // A turn's local-fetch settling stops after this long, or this many
     // rounds (each round is a task whose reactions may issue more fetches);
     // whatever is still parked settles at the next pump instead.
     constexpr double kBudgetMs = 8.0;
     constexpr int kMaxRounds = 64;
-    const auto start = std::chrono::steady_clock::now();
+    using Clock = std::chrono::steady_clock;
+    const auto msSince = [](Clock::time_point t) {
+        return std::chrono::duration<double, std::milli>(Clock::now() - t).count();
+    };
+    const auto start = Clock::now();
+    double waited = 0;   // for files' reads, of the turn's fileWaitMs
     for (int round = 0;; ++round) {
         if ((always && round == 0) || ev::microtasksPending()) ev::drainMicrotasks();
         if (!brokitPumpsIfPresent() || round >= kMaxRounds) return;
-        const double ms = std::chrono::duration<double, std::milli>(
-                              std::chrono::steady_clock::now() - start).count();
-        if (ms >= kBudgetMs && round > 0) return;
-        if (brokit::api::settleLocalFetches() == 0) return;
+        if (msSince(start) >= kBudgetMs && round > 0) return;
+        const auto asked = Clock::now();
+        if (brokit::api::settleLocalFetches(fileWaitMs - waited) == 0) return;
+        waited += msSince(asked);
     }
 }
 

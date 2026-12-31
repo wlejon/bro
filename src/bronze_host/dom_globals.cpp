@@ -274,8 +274,12 @@ void hostFrame(double dtMs) {
     drainDeferredPersistents();                          // 0a
     reapDeadCompartments();                              // 0
     serviceCompartmentFibers();                          // 0b
-    drainMicrotasksAndLocalFetches();                    // 1
     HostFrameState& fs = frameState();
+    // A page that is still starting has its files before its first frame. One
+    // that runs waits for them once a frame, and briefly: a small file is there
+    // in time, and a slow disk holds no frame up.
+    const bool running = fs.framed;
+    drainMicrotasksAndLocalFetches(false, running ? 0.0 : 8.0);   // 1
     fs.clockMs += dtMs;                                  // 2
     if (!fs.framed) {
         // The page's scripts have run since its clock began, and may have read
@@ -303,11 +307,11 @@ void hostFrame(double dtMs) {
     fireVideoFrameCallbacks(fs.clockMs);                 // 4c
     updateAnimationsAndSendEvents();                     // 4d
     fireAnimationFrames();                               // 5
-    drainMicrotasksAndLocalFetches(/*always=*/true);     // 6
+    drainMicrotasksAndLocalFetches(/*always=*/true, running ? 0.0 : 8.0);   // 6
     markFrameTiming(FrameSpan::Animation);
     fireHostObserverFrame();                             // 6b
     deliverWebAnimationFinishEvents();
-    drainMicrotasksAndLocalFetches(/*always=*/true);     // 6c
+    drainMicrotasksAndLocalFetches(/*always=*/true, running ? 1.0 : 8.0);   // 6c
     markFrameTiming(FrameSpan::Observers);
     showOffscreenCanvases();
     fireEyeWatchFrame();                                 // 6d, what bro.eye.watch looks at
