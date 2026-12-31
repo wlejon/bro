@@ -186,6 +186,7 @@ outside the build tree:
 scripts/install-local.sh               # build, test, make it the current version
 scripts/install-local.sh --status      # the versions installed, and which is current
 scripts/install-local.sh --rollback    # back to the version before
+scripts/install-local.sh --use <version>   # any installed version
 ```
 
 Each version is a whole runtime in a folder of its own under
@@ -195,8 +196,9 @@ one in use. `current` moves only when the build's state model and tile cache
 tests and the `headless/` tests, run with the staged copy itself, all pass
 (`--test <filter>` runs others instead). The newest three versions are kept.
 
-Start what runs for long, such as `bro-ctl inbox serve`, from
-`current`, never from the build tree: Windows cannot replace a program that is
+Start what runs for long from `current`, never from the build tree. That is
+every `bro-ctl --remote` command too, which leaves its connection running for
+the next one: Windows cannot replace a program that is
 running, so the next build would fail to link it (`LNK1104`). A running program
 keeps the version it was started from until it is started again.
 

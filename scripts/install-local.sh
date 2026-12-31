@@ -7,6 +7,7 @@
 #   scripts/install-local.sh [--build-dir build] [--no-build] [--test <filter>]...
 #   scripts/install-local.sh --status      what is installed, and what is current
 #   scripts/install-local.sh --rollback    make the version before this one current
+#   scripts/install-local.sh --use <version>   make an installed version current
 #
 # Layout, under BRO_INSTALL_DIR (default: %LOCALAPPDATA%/Programs/bro on
 # Windows, ~/.local/opt/bro elsewhere):
@@ -36,7 +37,8 @@ while [[ $# -gt 0 ]]; do
         --test) FILTERS+=("$2"); shift 2 ;;
         --status) ACTION="status"; shift ;;
         --rollback) ACTION="rollback"; shift ;;
-        -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
+        --use) ACTION="use"; USE="$2"; shift 2 ;;
+        -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
         *) echo "unknown arg: $1" >&2; exit 1 ;;
     esac
 done
@@ -81,6 +83,12 @@ if [[ "$ACTION" == "status" ]]; then
     for v in $(installed_versions); do
         [[ "$v" == "$now" ]] && echo "  * $v" || echo "    $v"
     done
+    exit 0
+fi
+
+if [[ "$ACTION" == "use" ]]; then
+    make_current "$USE"
+    echo "current is $USE"
     exit 0
 fi
 
