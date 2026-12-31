@@ -258,6 +258,8 @@ struct MeshDraw {
     /// (kMaskVisible + optional kMaskShadowCaster) and raster shadow passes (e.g.
     /// solid proxy meshes for GaussianSplatNode).
     bool raytraceOnly = false;
+    /// Left out of SceneRayWorld (MeshNode::Rays::None).
+    bool unseenByRays = false;
     /// A coat's shells (MeshNode::Coat): drawn by the camera alone, an instance a shell.
     bool shells = false;
     /// In probe faces at all (MeshNode::probed).

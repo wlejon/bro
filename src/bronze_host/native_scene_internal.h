@@ -258,6 +258,10 @@ inline scene::SceneNode* nodeOf(void* self) {
     return (c && c->tag == kHostSceneNodeTag) ? c->node() : nullptr;
 }
 
+/// A rays option's value: 'none', 'only', anything else 'all'.
+inline scene::MeshNode::Rays raysOf(const std::string& s) {
+    return s == "none" ? scene::MeshNode::Rays::None : s == "only" ? scene::MeshNode::Rays::Only : scene::MeshNode::Rays::All;
+}
 /// A shadowRange option's value: 'near', 'far', anything else 'all'.
 inline scene::ShadowRange shadowRangeOf(const std::string& s) {
     return s == "near" ? scene::ShadowRange::Near : s == "far" ? scene::ShadowRange::Far : scene::ShadowRange::All;

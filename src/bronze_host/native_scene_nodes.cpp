@@ -712,6 +712,19 @@ void installSceneNodeCoreMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
                      &scene::InstancedMeshNode::receivesShadow, &scene::InstancedMeshNode::setReceivesShadow>(sn, "receivesShadow");
     sn.prop<&HostSceneNodeCell::getFollowInstances, &HostSceneNodeCell::setFollowInstances>("followInstances");
     sn.prop<&HostSceneNodeCell::getCastsShadow, &HostSceneNodeCell::setCastsShadow>("castsShadow");
+    sn.rawProp("rays",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            auto r = scene::MeshNode::Rays::All;
+            if (n && n->type() == scene::SceneNode::Type::Mesh) r = static_cast<scene::MeshNode*>(n)->rays();
+            return ev::fromUtf8(r == scene::MeshNode::Rays::None ? "none" : r == scene::MeshNode::Rays::Only ? "only" : "all");
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (n && !args.empty() && n->type() == scene::SceneNode::Type::Mesh)
+                static_cast<scene::MeshNode*>(n)->setRays(raysOf(ev::toUtf8(args[0])));
+            return ev::undefined();
+        });
     sn.rawProp("shadowRange",
         [](Value self, std::span<const Value>) -> Value {
             auto* n = unwrapSceneNode(self);

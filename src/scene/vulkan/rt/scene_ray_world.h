@@ -328,6 +328,14 @@ private:
     // instances, their geometry records and GPU-emitted batches.
     std::vector<std::pair<uint32_t, const MeshNode*>> frameMeshNodes_;
     std::vector<std::pair<uint32_t, const InstancedMeshNode*>> frameInstNodes_;
+    /// One of the many instances of a set (frameSets_) that there may be room for: `far` is how far
+    /// off it is, squared, weighed by what it is worth.
+    struct InstancePick {
+        float far;
+        uint32_t set, row, mask;
+    };
+    std::vector<InstancePick> framePicks_;
+    std::vector<const MeshDraw*> frameSets_;
     std::vector<VkAccelerationStructureInstanceKHR> frameInstances_;
     std::vector<RtGeomGpu> frameGeoms_;
     std::vector<GpuInstanceBatch> frameGpuBatches_;

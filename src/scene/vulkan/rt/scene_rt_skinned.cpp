@@ -17,6 +17,7 @@
 #include "scene/vulkan/frame/scene_vk_device.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace bro::scene::vk {
 
@@ -24,6 +25,9 @@ namespace {
 
 // The palette block the bake reads (SkinBones { bones: array<vec4<f32>, 1024> }).
 constexpr VkDeviceSize kPaletteBytes = 1024 * 4 * sizeof(float);
+// Whoever is nearer than twice this (m) is posed for the rays each frame; three times this, every third; and so on.
+constexpr float kPosedEachFrame = 2.5f;
+constexpr uint64_t kPosedSeldomest = 8;
 
 VkDeviceSize alignUp(VkDeviceSize v, VkDeviceSize align) { return (v + align - 1) & ~(align - 1); }
 
@@ -57,6 +61,14 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::prepareSkinnedBlas(SceneGpu& gpu, VkC
     // A level of detail swapped for another has other vertices: built anew.
     const bool needCreate = entry.as == VK_NULL_HANDLE || entry.vertexCount != draw.vertexCount ||
                             entry.indexCount != draw.indexCount || !entry.bakedVerts.isValid();
+    // Posed anew each frame near by, and in turns the less often the farther off it is: the soft
+    // light off it does not tell. (It goes where it goes every frame: that is its instance's.)
+    const float away = std::hypot(draw.push.model[12], draw.push.model[13], draw.push.model[14]);
+    const uint64_t every = std::clamp<uint64_t>(static_cast<uint64_t>(away / kPosedEachFrame), 1u, kPosedSeldomest);
+    if (!needCreate && (frameIndex + draw.nodeId) % every != 0) {
+        entry.lastUsedFrame = frameIndex;
+        return &entry;
+    }
     if (needCreate) {
         destroyAsDeferred(gpu, entry.as, entry.storage);
         gpu.allocator.destroyBuffer(entry.bakedVerts);

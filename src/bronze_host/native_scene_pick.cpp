@@ -144,6 +144,8 @@ Value sgCullStats(Value self, std::span<const Value>) {
     j.set("shadowCulled", s.shadowCulled);
     j.set("rtTriArena", s.rtTriArena);
     j.set("rtTriLive", s.rtTriLive);
+    j.set("rtInstances", s.rtInstances);
+    j.set("rtLeftOut", s.rtLeftOut);
     j.set("shadowPagesNeeded", s.shadowPagesNeeded);
     j.set("shadowPagesResident", s.shadowPagesResident);
     j.set("shadowPagesDrawn", s.shadowPagesDrawn);

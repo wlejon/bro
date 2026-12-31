@@ -122,6 +122,8 @@ along the motion.
  *   at once, not all it ever held. A mesh that finds no room is left out of what rays meet and casts
  *   no ray-traced shadow; the log says so once
  * @property {number} [rtTriLive]   of those, the triangles the live BLASes hold
+ * @property {number} [rtInstances] things the rays can meet: one for each mesh, and for each instance of an instanced one
+ * @property {number} [rtLeftOut]   those there was no room for (16384 at most): neither bounce light nor reflections know them
  * @property {number} [shadowPagesNeeded]    shadow pages the newest marking of the depth buffer named
  * @property {number} [shadowPagesResident]  of those, the pages drawn and sampled this frame
  * @property {number} [shadowPagesDrawn]     pages drawn into the cache this frame (0 in a still scene;

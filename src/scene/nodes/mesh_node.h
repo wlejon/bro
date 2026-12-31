@@ -349,6 +349,11 @@ public:
     /// Far (the cached pages past the sway level alone).
     void setShadowRange(ShadowRange r) { shadowRange_ = r; }
     ShadowRange shadowRange() const { return shadowRange_; }
+    /// Whether rays (bounce light, reflections, scene raycasts on the GPU) meet it: All; None, for a
+    /// fine mesh another stands in for; or Only, for that stand-in, which no camera draws.
+    enum class Rays : uint8_t { All, None, Only };
+    void setRays(Rays r) { rays_ = r; }
+    Rays rays() const { return rays_; }
 
     /// Whether reflection probes take it in (default true). A probe keeps
     /// what it was shown: what moves on is left out, or its reflection stays.
@@ -812,6 +817,7 @@ private:
     bool shadowOnly_ = false;
     bool probed_ = true;       // setProbed
     ShadowRange shadowRange_ = ShadowRange::All;
+    Rays rays_ = Rays::All;
     bool alphaToCoverage_ = false;
     bool receivesShadow_ = true;
     bool fleeting_ = false;

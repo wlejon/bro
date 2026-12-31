@@ -64,6 +64,7 @@ struct CullStats {
     // The ray world's triangle arena (rt/scene_ray_world.h): its high-water
     // mark and the triangles in it that live BLASes hold.
     int rtTriArena = 0,      rtTriLive = 0;
+    int rtInstances = 0,     rtLeftOut = 0;   // things the rays can meet, and those there was no room for
     // The cached shadow pages (world/shadow_pages.h): pages the newest
     // marking named, those of them sampled this frame, pages redrawn into
     // the cache, pages wanted and left for later frames, pages taken from

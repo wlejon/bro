@@ -282,6 +282,11 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
     instances.reserve(std::min<size_t>(frame.lists.meshes.size() + 64, kMaxTlasInstances));
     geoms.reserve(instances.capacity());
 
+    const auto drawMask = [](const MeshDraw& d) {
+        return (d.shadowOnly && !d.raytraceOnly) ? kMaskShadowCaster
+                                                 : (kMaskVisible | (d.castsShadow ? kMaskShadowCaster : 0u));
+    };
+
     auto makeBaseGeom = [&](const MeshDraw& draw, const MeshNode* node, const InstancedMeshNode* instNode,
                             uint32_t triOffset, const HookBakeFlags& hookFlags) -> RtGeomGpu {
         RtGeomGpu g{};
@@ -325,14 +330,51 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
         return g;
     };
 
-    // 1. Gather meshes into BLAS + TLAS instances.
-    for (const MeshDraw& draw : frame.lists.meshes) {
-        if (instances.size() + reservedGpuSlots >= kMaxTlasInstances) break;
-        if (draw.lines || draw.translucent || draw.shells || streamless(draw.kind)) continue;
-        if (draw.vertices == VK_NULL_HANDLE || draw.indices == VK_NULL_HANDLE) continue;
+    // 1. Gather meshes into BLAS + TLAS instances. There is room for so many only. What stands there
+    // once (walls, whoever walks by) goes in first; of what is there many times over, the nearest;
+    // and grass and leaves as if they were farther off than they are.
+    size_t leftOut = 0;
+    auto& picks = framePicks_;
+    auto& sets = frameSets_;
+    picks.clear();
+    sets.clear();
+    const auto gather = [&](const MeshDraw& draw, std::span<const InstancePick> chosen) {
+        if (draw.unseenByRays || draw.lines || draw.translucent || draw.shells || streamless(draw.kind)) return;
+        if (draw.vertices == VK_NULL_HANDLE || draw.indices == VK_NULL_HANDLE) return;
 
         const MeshNode* node = lookup(meshNodes, draw.nodeId);
         const InstancedMeshNode* instNode = lookup(instNodes, draw.nodeId);
+        if (chosen.empty() && instances.size() + reservedGpuSlots >= kMaxTlasInstances) {
+            leftOut += instNode ? instNode->instanceCount() : 1;
+            return;
+        }
+
+        // One of the many there from the CPU's rows: its instances wait until all are known.
+        const bool rows = (draw.kind == MeshKind::Instanced || draw.kind == MeshKind::InstancedVegetation) && instNode &&
+                          !instNode->instanceRowsBuffer() && !instNode->instanceData().empty();
+        if (rows && chosen.empty()) {
+            // (What its shader moves is not where its rows say, and is left out below: it takes no room.)
+            if (!draw.shadowOnly && draw.custom && draw.custom->hasVertexPos) return;
+            const uint32_t mask = drawMask(draw);
+            const float worth = draw.kind == MeshKind::InstancedVegetation ? 16.0f : 1.0f;   // (of a distance squared)
+            const float* data = instNode->instanceData().data();
+            const size_t nInst = instNode->instanceCount();
+            const size_t step = nInst > 2048 ? (nInst + 2047) / 2048 : 1;
+            const auto set = static_cast<uint32_t>(sets.size());
+            sets.push_back(&draw);
+            for (size_t i = 0; i < nInst; i += step) {
+                const VkTransformMatrixKHR at = composeNodeAndInstance(draw.push.model, data + i * 16);
+                const float x = at.matrix[0][3], y = at.matrix[1][3], z = at.matrix[2][3];
+                const float far2 = x * x + y * y + z * z;
+                // Rays see an instance in the level the eye does; in its others it is there only
+                // to throw a shadow, if that level does. (A finer level stands inside a coarser.)
+                const bool seen = far2 >= draw.rayMinDistance * draw.rayMinDistance &&
+                                  (draw.rayMaxDistance <= 0.0f || far2 < draw.rayMaxDistance * draw.rayMaxDistance);
+                const uint32_t instMask = seen ? mask : (mask & kMaskShadowCaster);
+                if (instMask != 0u) picks.push_back({far2 * worth, set, static_cast<uint32_t>(i), instMask});
+            }
+            return;
+        }
 
         VkDeviceAddress blasAddr = 0;
         uint32_t triOffset = 0;
@@ -363,7 +405,7 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
                 triOffset = db->triOffset;
             } else if (draw.custom->hasVertexPos) {
                 // Displaced vertex hook could not be baked — skip raw un-displaced proxy mesh.
-                continue;
+                return;
             }
         }
         if (draw.custom && draw.custom->isModule() &&
@@ -371,16 +413,14 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
             hookFlags.voxelCarve = true;
         }
         if (!blasAddr) {
-            if (!draw.shadowOnly && draw.custom && draw.custom->hasVertexPos) continue;
+            if (!draw.shadowOnly && draw.custom && draw.custom->hasVertexPos) return;
             StaticBlas* sb = ensureStaticBlas(frame.gpu, cmd, draw, frameSerial_);
-            if (!sb) continue;
+            if (!sb) return;
             blasAddr = sb->deviceAddress;
             triOffset = sb->triOffset;
         }
 
-        const uint32_t mask = (draw.shadowOnly && !draw.raytraceOnly)
-                                  ? kMaskShadowCaster
-                                  : (kMaskVisible | (draw.castsShadow ? kMaskShadowCaster : 0u));
+        const uint32_t mask = drawMask(draw);
         const bool isCutout = draw.push.pbrParams[2] > 0.0f || hookFlags.hookCutout ||
                               (hookFlags.voxelCarve && primaryVoxelWorld != nullptr);
         const VkGeometryInstanceFlagsKHR instFlags =
@@ -421,22 +461,12 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
                     gpuBatches.push_back(batch);
                     reservedGpuSlots += slotCount;
                 }
-                continue;
+                return;
             }
-            if (!instNode->instanceData().empty()) {
-                const size_t nInst = instNode->instanceCount();
+            if (rows) {
                 const float* data = instNode->instanceData().data();
-                const size_t step = nInst > 2048 ? (nInst + 2047) / 2048 : 1;
-                for (size_t i = 0; i < nInst && instances.size() + reservedGpuSlots < kMaxTlasInstances; i += step) {
-                    const float* rec = data + i * 16;
-                    const VkTransformMatrixKHR at = composeNodeAndInstance(draw.push.model, rec);
-                    // Rays see an instance in the level the eye does; in its others it is there only
-                    // to throw a shadow, if that level does. (A finer level stands inside a coarser.)
-                    const float away = std::hypot(at.matrix[0][3], at.matrix[1][3], at.matrix[2][3]);
-                    const bool seen = away >= draw.rayMinDistance &&
-                                      (draw.rayMaxDistance <= 0.0f || away < draw.rayMaxDistance);
-                    const uint32_t instMask = seen ? mask : (mask & kMaskShadowCaster);
-                    if (instMask == 0u) continue;
+                for (const InstancePick& pick : chosen) {
+                    const float* rec = data + static_cast<size_t>(pick.row) * 16;
                     RtGeomGpu ig = baseGeom;
                     ig.baseColorRough[0] *= rec[12];
                     ig.baseColorRough[1] *= rec[13];
@@ -445,15 +475,15 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
                     geoms.push_back(ig);
 
                     VkAccelerationStructureInstanceKHR inst{};
-                    inst.transform = at;
+                    inst.transform = composeNodeAndInstance(draw.push.model, rec);
                     inst.instanceCustomIndex = gi & 0x00FFFFFFu;
-                    inst.mask = instMask;
+                    inst.mask = pick.mask;
                     inst.instanceShaderBindingTableRecordOffset = 0;
                     inst.flags = instFlags;
                     inst.accelerationStructureReference = blasAddr;
                     instances.push_back(inst);
                 }
-                continue;
+                return;
             }
         }
 
@@ -468,7 +498,30 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
         inst.flags = instFlags;
         inst.accelerationStructureReference = blasAddr;
         instances.push_back(inst);
+    };
+    const auto many = [](const MeshDraw& d) { return d.kind == MeshKind::Instanced || d.kind == MeshKind::InstancedVegetation; };
+    for (const MeshDraw& draw : frame.lists.meshes)
+        if (!many(draw)) gather(draw, {});
+    for (const MeshDraw& draw : frame.lists.meshes)
+        if (many(draw)) gather(draw, {});
+    const size_t room = kMaxTlasInstances - std::min<size_t>(kMaxTlasInstances, instances.size() + reservedGpuSlots);
+    if (picks.size() > room) {
+        std::nth_element(picks.begin(), picks.begin() + static_cast<std::ptrdiff_t>(room), picks.end(),
+                         [](const InstancePick& a, const InstancePick& b) { return a.far < b.far; });
+        leftOut += picks.size() - room;
+        picks.resize(room);
     }
+    std::sort(picks.begin(), picks.end(), [](const InstancePick& a, const InstancePick& b) {
+        return a.set != b.set ? a.set < b.set : a.row < b.row;
+    });
+    for (size_t from = 0; from < picks.size();) {
+        size_t to = from;
+        while (to < picks.size() && picks[to].set == picks[from].set) ++to;
+        gather(*sets[picks[from].set], std::span<const InstancePick>(picks).subspan(from, to - from));
+        from = to;
+    }
+    frame.stats.rtInstances = static_cast<int>(instances.size() + reservedGpuSlots);
+    frame.stats.rtLeftOut = static_cast<int>(leftOut);
 
     // 2. Gather VoxelWorldNode regions into procedural AABB BLAS + TLAS instances.
     VkDescriptorBufferInfo voxelRegsInfo{dummySsbo_.buffer, 0, dummySsbo_.size};

@@ -179,6 +179,8 @@ void applyCommonMeshOpts(NodeT* node, Value opts) {
     optFlag(opts, "castsShadow", [&](bool v) { node->setCastsShadow(v); });
     optFlag(opts, "shadowOnly", [&](bool v) { node->setShadowOnly(v); });
     if (Value v = ev::getProperty(opts, "shadowRange"); ev::isString(v)) node->setShadowRange(shadowRangeOf(ev::toUtf8(v)));
+    if constexpr (std::is_base_of_v<scene::MeshNode, NodeT>)
+        if (Value v = ev::getProperty(opts, "rays"); ev::isString(v)) node->setRays(raysOf(ev::toUtf8(v)));
     optFlag(opts, "alphaToCoverage", [&](bool v) { node->setAlphaToCoverage(v); });
     optFlag(opts, "receivesShadow", [&](bool v) { node->setReceivesShadow(v); });
     optFlag(opts, "probed", [&](bool v) { node->setProbed(v); });

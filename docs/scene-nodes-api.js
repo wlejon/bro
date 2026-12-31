@@ -87,6 +87,7 @@
  * @property {boolean} [castsShadow]
  * @property {boolean} [shadowOnly] - Casts its shadow and draws nothing else (`shadowOnly`).
  * @property {'all'|'near'|'far'} [shadowRange] - Which part of its sun shadow it casts (`shadowRange`).
+ * @property {'all'|'none'|'only'} [rays] - Whether rays meet it, or rays alone (`rays`).
  * @property {boolean} [alphaToCoverage] - Alpha as the share of samples covered under MSAA (`alphaToCoverage`).
  * @property {boolean} [receivesShadow]
  * @property {boolean} [probed] - In reflection probes' captures; default true (`probed`).
@@ -594,6 +595,17 @@ class SceneNode {
    * @type {'all'|'near'|'far'}
    */
   shadowRange;
+
+  /**
+   * Mesh: whether rays (bounce light, ray-traced shadows and reflections) meet it.
+   *  - 'all' (default): the camera and rays both.
+   *  - 'none': the camera alone: a fine skinned mesh another stands in for,
+   *    whose tree would be built anew for each pose.
+   *  - 'only': rays alone: that stand-in, coarse, in no colour pass and no
+   *    reflection probe. It still casts a raster shadow unless `castsShadow` is false.
+   * @type {'all'|'none'|'only'}
+   */
+  rays;
   /**
    * Alpha to coverage (a mesh or instanced mesh): under MSAA
    * (`scene.setMSAA`) the surface's alpha, its texture's or a fragment
