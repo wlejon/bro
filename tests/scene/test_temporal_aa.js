@@ -263,6 +263,11 @@ pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface {
     console.log(`moving lines: ${blended} apart on a blended sheet, ${kept} on an instance followed, ${loose} not, ${posed} on one its hook poses`);
     assert(blended > lost + 30, `a blended sheet is followed (${blended} against ${lost})`);
     assert(kept > loose + 30 && posed > loose + 30, `so is an instance, if asked (${kept}, ${posed} against ${loose})`);
+    // One with distance levels is followed as well, posed by its hook or not.
+    const levelled = () => scene.createInstancedMesh({ instances: rows(0), followInstances: true, lods: [{ mesh: Mesh.box(7, 7, 0.02), minDistance: 0, maxDistance: 200 }] });
+    const levels = contrast(still, levelled, place, 10);
+    console.log(`moving lines: ${levels} apart on an instance with levels`);
+    assert(levels > loose + 30, `one with levels too (${levels} against ${loose})`);
     // Rows in a kernel's buffers, two by turns.
     const held = [0, 1].map(() => bro.kernel.createBuffer(64));
     let turn = 0;

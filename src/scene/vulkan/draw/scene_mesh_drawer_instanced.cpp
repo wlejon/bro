@@ -63,9 +63,19 @@ void SceneMeshDrawer::prepareLods(SceneFrame& frame, InstancedMeshNode& node, st
         }
     }
 
+    // Where each row was last render, for all the levels alike.
     VkBuffer instThenBuf = VK_NULL_HANDLE;
+    VkDeviceSize instThenOff = 0;
     if (frame.temporal && (node.followInstances() || !node.hookStill()) && written) {
         instThenBuf = motion_.noteInstanceBuffer(frame, node.id(), node.instanceRowsBuffer(), count);
+    } else if (frame.temporal && node.followInstances() &&
+               motion_.note(frame, node.id(), node.instanceData().data(), count, then_)) {
+        const size_t bytes = count * 16 * sizeof(float);
+        if (const render::UploadSlice then = frame.gpu.device.frameUpload(bytes)) {
+            std::memcpy(then.mapped, then_.data(), bytes);
+            instThenBuf = then.buffer;
+            instThenOff = then.offset;
+        }
     }
 
     float prevFadeOut = 0.0f;
@@ -97,6 +107,7 @@ void SceneMeshDrawer::prepareLods(SceneFrame& frame, InstancedMeshNode& node, st
         draw.instanceCount = static_cast<uint32_t>(count);
         draw.dynamicInstances = (written != nullptr || node.instanceCountBuffer() != nullptr);
         draw.instancesThen = instThenBuf;
+        draw.instancesThenOffset = instThenOff;
 
         if (node.instanceCountBuffer()) {
             draw.countBuffer = node.instanceCountBuffer().get();
