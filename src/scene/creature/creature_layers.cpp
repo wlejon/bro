@@ -76,9 +76,10 @@ void CreatureRig::applySprings(int bone, float dt) {
     const Vec3 arm = bromath::qrotate(turn_[bone], mulEach(scale_[bone], S.tip - def_.bones[bone].rest));
     const Vec3 T = base + arm;
     const float len = bromath::vlen(arm);
-    // (A jump of its target further than a few arms' lengths is the creature put
-    // somewhere new, not moving: it starts over there.)
-    const bool moved = s.live && bromath::vlen(T - s.t) > 4.0f * len;
+    // (A jump of its target further than a few arms' lengths, and faster than any
+    // creature goes, is the creature put somewhere new, not moving: it starts over
+    // there.)
+    const bool moved = s.live && bromath::vlen(T - s.t) > std::max(4.0f * len, 40.0f * dt);
     if (!s.live || dt <= 0.0f || len < 1e-5f || moved) {
         if (dt > 0.0f || !s.live || moved) { s.p = T; s.v = {0, 0, 0}; s.t = T; s.live = true; }
         return;
@@ -91,16 +92,21 @@ void CreatureRig::applySprings(int bone, float dt) {
     const float h = dt / static_cast<float>(steps);
     const Vec3 from = s.t, vT = (T - from) * (1.0f / dt);
     for (int i = 0; i < steps; ++i) {
-        const Vec3 Ti = from + (T - from) * (static_cast<float>(i + 1) / static_cast<float>(steps));
-        s.v += ((Ti - s.p) * S.stiffness + Vec3{0, -S.gravity, 0} - s.v * S.drag) * h;
+        // (Pulled to where its target is now, not to where it will be at the step's
+        // end: that is a pull forward of stiffness·v·h, which grows with speed.)
+        const Vec3 now = from + vT * (h * static_cast<float>(i)), Ti = from + vT * (h * static_cast<float>(i + 1));
+        s.v += ((now - s.p) * S.stiffness + Vec3{0, -S.gravity, 0} - s.v * S.drag) * h;
         s.v = vT + (s.v - vT) * std::exp(-S.damping * h);
         s.p += s.v * h;
-        const Vec3 r = s.p - base;
+        // (Its root goes along with its target: held about where the root ends up,
+        // a body going further in a frame than the bone is long would throw it.)
+        const Vec3 root = Ti - arm;
+        const Vec3 r = s.p - root;
         const float l = bromath::vlen(r);
-        if (l > 1e-6f) s.p = base + r * (len / l);
+        if (l > 1e-6f) s.p = root + r * (len / l);
         if (S.most > 0.0f) {
             // Its stop: what it swings past `most` is taken off, and its way on with it.
-            const Vec3 a = arm * (1.0f / len), u = (s.p - base) * (1.0f / len);
+            const Vec3 a = arm * (1.0f / len), u = (s.p - root) * (1.0f / len);
             const bool oneWay = bromath::vlen(S.toward) > 1e-6f;
             Vec3 n = oneWay ? bromath::qrotate(turn_[bone], S.toward) : u;
             n = n - a * bromath::vdot(n, a);
@@ -111,7 +117,7 @@ void CreatureRig::applySprings(int bone, float dt) {
                 if (c > stop || (along < 0.0f && c > 0.0f)) {
                     const Vec3 side = u - a * along - n * c;
                     Vec3 to = a * std::sqrt(std::max(0.0f, 1.0f - stop * stop - bromath::vdot(side, side))) + n * stop + side;
-                    s.p = base + to * (len / bromath::vlen(to));
+                    s.p = root + to * (len / bromath::vlen(to));
                     const float on = bromath::vdot(s.v - vT, n);
                     if (on > 0.0f) s.v = s.v - n * on;
                 }

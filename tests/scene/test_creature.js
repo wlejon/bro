@@ -144,6 +144,20 @@ if (!scene) {
         assert(both.ahead < 0.102 && both.behind < 0.102, `spring: it stops every way (${both.ahead.toFixed(3)}, ${both.behind.toFixed(3)})`);
     }
 
+    // ── a short bone at a full gallop: further in a frame than it is long, it trails as in finer steps ──
+    {
+        const tail = bones.findIndex((k) => k[0] === 'tail'), root = bones[tail][1], arm = [0, 1, 2].map((k) => 0.1 * (def.springs[0].tip[k] - root[k])), len = Math.hypot(...arm);
+        const trails = (dt) => {
+            const b = scene.createCreature({ ...def, name: 'short', twitches: [], springs: [{ bone: 'tail', tip: root.map((v, k) => v + arm[k]), stiffness: 300, damping: 12, drag: 1 }] });
+            let ways = [0, 0, 0], n = 0, t = 0;
+            for (let s = 0; s * dt < 4; s++) { b.going = 15; b.step(dt); t += dt; if (t > 2) { const m = b.boneWorld(tail); for (let r = 0; r < 3; r++) ways[r] += (m[r] * arm[0] + m[4 + r] * arm[1] + m[8 + r] * arm[2]) / len; n++; } }
+            const speed = b.speed; b.node.destroy(); return { speed, way: ways.map((v) => v / n) };
+        };
+        const fine = trails(1 / 480), coarse = trails(1 / 30), apart = Math.hypot(...fine.way.map((v, k) => v - coarse.way[k]));
+        assert(coarse.speed / 30 > len, `short spring: it goes further in a frame (${(coarse.speed / 30).toFixed(3)} m) than it is long (${len.toFixed(3)} m)`);
+        assert(apart < 0.15, `short spring: in frames of 1/30 s it hangs as in fine steps (${coarse.way.map((v) => v.toFixed(2))} against ${fine.way.map((v) => v.toFixed(2))})`);
+    }
+
     // ── walk: it goes as told, and a standing foot stays put ─────────────
     const dt = 1 / 60;
     c.going = 1.0;
