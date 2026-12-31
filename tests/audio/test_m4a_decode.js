@@ -40,10 +40,21 @@ function waitForStats(id, pred) {
     }, { step: () => {}, wallMs: 5 }) || null;
 }
 
+// The AudioBuffer it resolves with, as interleaved samples.
+function decoded(bytes) {
+    let b = null, why = null;
+    ctx.decodeAudioData(bytes).then((v) => { b = v; }, (e) => { why = e; });
+    assert(b === null, 'decodeAudioData answers later, not inside the call');
+    assert(waitUntil(() => b || why), 'decodeAudioData settles');
+    assert(b, 'decodeAudioData decodes the bytes: ' + (why && why.message));
+    const channels = b.numberOfChannels, numFrames = b.length, samples = new Float32Array(numFrames * channels);
+    for (let c = 0; c < channels; c++) { const d = b.getChannelData(c); for (let i = 0; i < numFrames; i++) samples[i * channels + c] = d[i]; }
+    return { channels, numFrames, sampleRate: b.sampleRate, samples };
+}
+
 // --- decodeAudioData (memory) -------------------------------------------
 {
-    const d = ctx.decodeAudioData(new Uint8Array(fs.readFileSync(FILE)));
-    assert(d, 'decodeAudioData decodes M4A bytes');
+    const d = decoded(new Uint8Array(fs.readFileSync(FILE)));
     assert(d.channels === 1, 'mono M4A has 1 channel, got ' + d.channels);
     assert(d.sampleRate === sr, 'resampled to the engine rate');
     assert(Math.abs(d.numFrames - 2 * sr) <= 4, '2 s exactly after the priming trim, got ' + d.numFrames + ' vs ' + 2 * sr);

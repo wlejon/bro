@@ -158,10 +158,21 @@ const stereoPath = path.join(tmp, 'bro_test_vorbis_stereo.ogg');
 fs.writeFileSync(monoPath, b64bytes(MONO_OGG));
 fs.writeFileSync(stereoPath, b64bytes(STEREO_OGG));
 
+// The AudioBuffer it resolves with, as interleaved samples.
+function decoded(bytes) {
+    let b = null, why = null;
+    ctx.decodeAudioData(bytes).then((v) => { b = v; }, (e) => { why = e; });
+    assert(b === null, 'decodeAudioData answers later, not inside the call');
+    assert(waitUntil(() => b || why), 'decodeAudioData settles');
+    assert(b, 'decodeAudioData decodes the bytes: ' + (why && why.message));
+    const channels = b.numberOfChannels, numFrames = b.length, samples = new Float32Array(numFrames * channels);
+    for (let c = 0; c < channels; c++) { const d = b.getChannelData(c); for (let i = 0; i < numFrames; i++) samples[i * channels + c] = d[i]; }
+    return { channels, numFrames, sampleRate: b.sampleRate, samples };
+}
+
 // --- decodeAudioData: memory-path decode, sample data properties -------------
 {
-    const d = ctx.decodeAudioData(b64bytes(MONO_OGG));
-    assert(d, 'decodeAudioData decodes Vorbis bytes');
+    const d = decoded(b64bytes(MONO_OGG));
     assert(d.channels === 1, 'mono fixture has 1 channel, got ' + d.channels);
     assert(d.sampleRate === sr, 'decodeAudioData resamples to engine rate (' + d.sampleRate + ' vs ' + sr + ')');
     // 0.5 s of audio at the engine rate after resampling from 22050
@@ -172,8 +183,8 @@ fs.writeFileSync(stereoPath, b64bytes(STEREO_OGG));
     const hz = zeroCrossHz(d.samples, sr);
     assert(Math.abs(hz - 440) < 25, 'tone survives the codec: ~440 Hz, got ' + hz);
 
-    const ds = ctx.decodeAudioData(b64bytes(STEREO_OGG));
-    assert(ds && ds.channels === 2, 'stereo fixture has 2 channels');
+    const ds = decoded(b64bytes(STEREO_OGG));
+    assert(ds.channels === 2, 'stereo fixture has 2 channels');
     // Deinterleave and check the channels carry DIFFERENT tones (L=440, R=880)
     const L = new Float32Array(ds.numFrames), R = new Float32Array(ds.numFrames);
     for (let i = 0; i < ds.numFrames; i++) { L[i] = ds.samples[i*2]; R[i] = ds.samples[i*2+1]; }

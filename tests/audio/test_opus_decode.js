@@ -63,10 +63,21 @@ function waitForStats(id, pred, timeoutMs) {
     return null;
 }
 
+// The AudioBuffer it resolves with, as interleaved samples.
+function decoded(bytes) {
+    let b = null, why = null;
+    ctx.decodeAudioData(bytes).then((v) => { b = v; }, (e) => { why = e; });
+    assert(b === null, 'decodeAudioData answers later, not inside the call');
+    assert(waitUntil(() => b || why), 'decodeAudioData settles');
+    assert(b, 'decodeAudioData decodes the bytes: ' + (why && why.message));
+    const channels = b.numberOfChannels, numFrames = b.length, samples = new Float32Array(numFrames * channels);
+    for (let c = 0; c < channels; c++) { const d = b.getChannelData(c); for (let i = 0; i < numFrames; i++) samples[i * channels + c] = d[i]; }
+    return { channels, numFrames, sampleRate: b.sampleRate, samples };
+}
+
 // --- decodeAudioData (memory) -----------------------------------------------
 {
-    const d = ctx.decodeAudioData(new Uint8Array(fs.readFileSync(STEREO)));
-    assert(d, 'decodeAudioData decodes Ogg Opus bytes');
+    const d = decoded(new Uint8Array(fs.readFileSync(STEREO)));
     assert(d.channels === 2, 'stereo Opus has 2 channels, got ' + d.channels);
     assert(d.sampleRate === sr, 'resampled to the engine rate');
     assert(Math.abs(d.numFrames - 3 * sr) <= 4, '3 s exactly after pre-skip trim, got ' + d.numFrames + ' frames vs ' + 3 * sr);
@@ -81,8 +92,8 @@ function waitForStats(id, pred, timeoutMs) {
     assert(Math.abs(hzR - 880) < 30, 'right ~880 Hz, got ' + hzR);
     void n;
 
-    const m = ctx.decodeAudioData(new Uint8Array(fs.readFileSync(MONO)));
-    assert(m && m.channels === 1, 'mono Opus decodes with 1 channel');
+    const m = decoded(new Uint8Array(fs.readFileSync(MONO)));
+    assert(m.channels === 1, 'mono Opus decodes with 1 channel');
     assert(Math.abs(m.numFrames - 2 * sr) <= 4,'mono: 2 s exactly, got ' + m.numFrames);
 }
 
