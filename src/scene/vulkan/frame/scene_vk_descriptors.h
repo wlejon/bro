@@ -1,5 +1,6 @@
 #pragma once
 
+#include "scene/clear_view.h"
 #include "scene/vulkan/shaders/shadow/shadow_pages_layout.h"
 
 #include <vulkan/vulkan.h>
@@ -33,6 +34,8 @@ struct alignas(16) SceneCameraUniforms {
     alignas(16) float drawnSkin[4];  // rgb = skin, w = rim
     alignas(16) float clearView[4];  // ClearView: xyz = the place, eye-relative, w = radius (0: off)
     alignas(16) float clearMore[4];  // x = its floor's height, eye-relative, y = how much of what is in the way goes
+    alignas(16) float clearBox[ClearView::kBoxes][4];   // its boxes: xyz = the middle, eye-relative, w = how much goes (0: none)
+    alignas(16) float clearHalf[ClearView::kBoxes][4];  // xyz = the half sizes, w = the yaw
 };
 
 /// The light and shadow-map capacity of the lighting block (SceneRenderer's

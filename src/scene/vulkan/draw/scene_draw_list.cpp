@@ -8,6 +8,7 @@
 #include "scene/vulkan/frame/scene_view.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace bro::scene::vk {
@@ -15,10 +16,20 @@ namespace bro::scene::vk {
 namespace {
 
 /// Whether a box reaches the box round the cone from the eye to the place the
-/// view is kept clear to.
+/// view is kept clear to, or round a building that goes as a whole.
 bool inClearView(const ClearView& c, const SceneView& view, const bromath::AABB3& b) {
     const double eye[3] = {view.origin[0] + view.eye.x, view.origin[1] + view.eye.y, view.origin[2] + view.eye.z};
     const float lo[3] = {b.min.x, b.min.y, b.min.z}, hi[3] = {b.max.x, b.max.y, b.max.z};
+    for (const ClearView::Box& box : c.boxes) {
+        if (box.gone <= 0.0f) break;
+        const double flat = std::hypot(box.half[0], box.half[2]), half[3] = {flat, box.half[1], flat};
+        bool reaches = true;
+        for (int i = 0; i < 3; ++i) {
+            const double at = box.at[i] - view.origin[i];
+            reaches = reaches && hi[i] >= at - half[i] && lo[i] <= at + half[i];
+        }
+        if (reaches) return true;
+    }
     for (int i = 0; i < 3; ++i) {
         const double r = std::max<double>(c.radius, 0.45);
         const double from = std::min(eye[i], c.at[i]) - r - view.origin[i];

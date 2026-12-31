@@ -159,6 +159,15 @@ SceneCameraUniforms SceneView::uniforms(const SceneRenderer* fog) const {
             cam.clearView[3] = clear.radius;
             cam.clearMore[0] = static_cast<float>(clear.floor - absEyeY);
             cam.clearMore[1] = 1.0f - clear.left;
+            for (int k = 0; k < ClearView::kBoxes; ++k) {
+                const ClearView::Box& b = clear.boxes[k];
+                cam.clearBox[k][0] = static_cast<float>(b.at[0] - absEyeX);
+                cam.clearBox[k][1] = static_cast<float>(b.at[1] - absEyeY);
+                cam.clearBox[k][2] = static_cast<float>(b.at[2] - absEyeZ);
+                cam.clearBox[k][3] = b.gone;
+                for (int i = 0; i < 3; ++i) cam.clearHalf[k][i] = b.half[i];
+                cam.clearHalf[k][3] = b.yaw;
+            }
         }
     }
     return cam;

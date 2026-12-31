@@ -938,6 +938,11 @@ class SceneGraph {
    * whole, and a mesh with `clears = false` (a ground, somebody one looks
    * at) is not taken away.
    *
+   * The cone is narrow at the eye. Where the eye itself comes to be inside a
+   * building, name the building in `boxes`: whatever lies in it goes as a
+   * whole, down to the floor. Let `gone` run up and down over some frames;
+   * the building just left can so come back while the next one goes.
+   *
    * @example
    *   scene.setClearView({ at: [hero.x, hero.y + 1.2, hero.z], radius: 1.6, floor: hero.y + 0.1 });
    *   ground.clears = false;
@@ -945,7 +950,13 @@ class SceneGraph {
    *   at: number[],      // the place, in the world
    *   radius?: number,   // how wide the cone is there, m (1.5)
    *   floor?: number,    // nothing below this height is taken away (none)
-   *   left?: number      // how much of what is in the way is still seen, 0..1 (0.1)
+   *   left?: number,     // how much of what is in the way is still seen, 0..1 (0.1)
+   *   boxes?: {          // what is taken away as a whole, up to 4 of them
+   *     at: number[],    // its middle, in the world
+   *     half: number[],  // half its size along x, y and z, before it is turned
+   *     yaw?: number,    // how it is turned, as a node's rotationY (0)
+   *     gone?: number    // how much of it goes, 0..1 (1)
+   *   }[]
    * }|null} [opts]
    */
   setClearView(opts) {}

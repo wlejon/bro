@@ -203,7 +203,7 @@ Value sgSetDrawn(Value self, std::span<const Value> a) {
 Value sgSetClearView(Value self, std::span<const Value> a) {
     const ev::Persistent selfP(self);
     scene::ClearView view;
-    if (givenOptions(a, "setClearView", "{ at, radius, floor, left } or null")) {
+    if (givenOptions(a, "setClearView", "{ at, radius, floor, left, boxes } or null")) {
         const ev::Persistent opts(a[0]);
         view.radius = 1.5f;
         readOptClamped(opts.get(), "radius", view.radius, 0.01f, 1e4f);
@@ -213,6 +213,20 @@ Value sgSetClearView(Value self, std::span<const Value> a) {
         view.floor = floor;
         const bromath::Vec3 at = requireVec3(ev::getProperty(opts.get(), "at"), "setClearView", "at");
         view.at[0] = at.x; view.at[1] = at.y; view.at[2] = at.z;
+        const ev::Persistent boxes(ev::getProperty(opts.get(), "boxes"));
+        const uint32_t many = ev::isObject(boxes.get()) ? static_cast<uint32_t>(ev::toDouble(ev::getProperty(boxes.get(), "length"))) : 0;
+        for (uint32_t i = 0, k = 0; i < many && k < scene::ClearView::kBoxes; ++i) {
+            const ev::Persistent box(ev::getElement(boxes.get(), i));
+            scene::ClearView::Box b;
+            b.gone = 1.0f;
+            readOptClamped(box.get(), "gone", b.gone, 0.0f, 1.0f);
+            const bromath::Vec3 mid = requireVec3(ev::getProperty(box.get(), "at"), "setClearView", "boxes.at");
+            const bromath::Vec3 half = requireVec3(ev::getProperty(box.get(), "half"), "setClearView", "boxes.half");
+            b.at[0] = mid.x; b.at[1] = mid.y; b.at[2] = mid.z;
+            b.half[0] = half.x; b.half[1] = half.y; b.half[2] = half.z;
+            readOptClamped(box.get(), "yaw", b.yaw, -1e4f, 1e4f);
+            if (b.gone > 0.0f) view.boxes[k++] = b;
+        }
     }
     if (auto* g = unwrapSceneGraph(selfP.get())) g->setClearView(view);
     return ev::undefined();

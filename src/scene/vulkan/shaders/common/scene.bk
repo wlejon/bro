@@ -49,6 +49,10 @@ pub struct Camera {
     // round it, 0 off; and x its floor's height, y how much is taken away.
     clear_view: vec4<f32>,
     clear_more: vec4<f32>,
+    // And boxes that go as a whole: xyz the middle, w how much of it goes, 0
+    // past the last; the half sizes, w the yaw.
+    clear_box: array<vec4<f32>, 4>,
+    clear_half: array<vec4<f32>, 4>,
 }
 
 @binding(0, 0) pub var camera: uniform<Camera>;
@@ -166,17 +170,29 @@ pub fn band_dither(fc: vec2<f32>) -> f32 {
 
 // How much of what stands at world_pos is taken away for the view kept clear:
 // in a tapered window from the eye to the place, softly at its edge and
-// before the place itself, and nothing at the floor or under it.
+// before the place itself, and in the boxes that go as a whole; nothing at
+// the floor or under it.
 pub fn clear_amount(world_pos: vec3<f32>) -> f32 {
     let c = camera.clear_view;
     if (c.w <= 0.0 || world_pos.y < camera.clear_more.x) { return 0.0; }
+    var gone = 0.0;
+    for (var i = 0; i < 4; i = i + 1) {
+        let at = camera.clear_box[i];
+        if (at.w <= 0.0) { break; }
+        let half = camera.clear_half[i];
+        let d = world_pos - at.xyz;
+        let cs = cos(half.w);
+        let sn = sin(half.w);
+        let q = abs(vec3<f32>(d.x * cs - d.z * sn, d.y, d.x * sn + d.z * cs));
+        if (q.x < half.x && q.y < half.y && q.z < half.z) { gone = max(gone, at.w); }
+    }
     let far = max(length(c.xyz), 1e-3);
     let to = c.xyz / far;
     let t = dot(world_pos, to);
-    if (t <= 0.0 || t >= far) { return 0.0; }
+    if (t <= 0.0 || t >= far) { return gone; }
     let wide = max(c.w * (0.45 + 0.55 * (t / far)), 0.45);
     let off = length(world_pos - to * t) / wide;
-    return camera.clear_more.y * (1.0 - smoothstep(0.60, 1.0, off)) * smoothstep(0.25, 0.70, far - t);
+    return max(gone, camera.clear_more.y * (1.0 - smoothstep(0.60, 1.0, off)) * smoothstep(0.25, 0.70, far - t));
 }
 
 // Whether the pixel at `fc` of what stands at world_pos is taken away for the
