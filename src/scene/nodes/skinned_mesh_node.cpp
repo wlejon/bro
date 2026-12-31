@@ -38,6 +38,7 @@ void SkinnedMeshNode::onTick(float dtSec) {
         return;
     }
     if (player_) player_->tick(dtSec);
+    if (glideOver_ > 0.0f && dtSec > 0.0f) glide(dtSec);
 }
 
 bool SkinnedMeshNode::setSkin(const bromesh::SkinData& skin) {
@@ -45,6 +46,8 @@ bool SkinnedMeshNode::setSkin(const bromesh::SkinData& skin) {
     joints_.clear();
     palette_.clear();
     boneCount_ = 0;
+    everPosed_ = false;
+    glideOver_ = 0.0f;
     skinGeneration_ = nextResourceGeneration();
     ++poseGeneration_;
 
@@ -90,6 +93,8 @@ bool SkinnedMeshNode::setSkinnedGeometry(std::shared_ptr<const SharedGeometry> g
     weights_.clear();
     joints_.clear();
     boneCount_ = bones;
+    everPosed_ = false;
+    glideOver_ = 0.0f;
     skinGeneration_ = nextResourceGeneration();
     ++poseGeneration_;
     palette_.assign((size_t)boneCount_ * 16, 0.0f);
@@ -104,12 +109,17 @@ bromath::AABB3 SkinnedMeshNode::posedLocalBounds() const {
     const bromath::AABB3& bind = localBounds();
     if (boneCount_ <= 0 || palette_.size() < (size_t)boneCount_ * 16)
         return bind;
+    if (posedBoundsPose_ == poseGeneration_ && posedBoundsGeometry_ == geometryGeneration())
+        return posedBounds_;
     bromath::AABB3 out = bromath::aempty3();
     for (int b = 0; b < boneCount_; ++b) {
         bromath::Mat4 m;
         std::memcpy(m.data, &palette_[(size_t)b * 16], sizeof(float) * 16);
         out = bromath::amerge(out, bromath::atransform(bind, m));
     }
+    posedBounds_ = out;
+    posedBoundsPose_ = poseGeneration_;
+    posedBoundsGeometry_ = geometryGeneration();
     return out;
 }
 
@@ -183,15 +193,46 @@ const bromesh::MeshBVH& SkinnedMeshNode::posedBvh() const {
     return posed_->bvh;
 }
 
-int SkinnedMeshNode::setSkinningMatrices(const float* mats, size_t count) {
+int SkinnedMeshNode::setSkinningMatrices(const float* mats, size_t count, float glideSec) {
     if (!mats || boneCount_ == 0) return 0;
     size_t n = count < (size_t)boneCount_ ? count : (size_t)boneCount_;
     if (n == 0) return 0;
     const size_t bytes = n * 16 * sizeof(float);
+    if (glideSec > 0.0f && everPosed_) {
+        if (std::memcmp(palette_.data(), mats, bytes) == 0) {
+            glideOver_ = 0.0f;
+            return (int)n;
+        }
+        glideFrom_ = palette_;
+        glideTo_ = palette_;
+        std::memcpy(glideTo_.data(), mats, bytes);
+        glideAt_ = 0.0f;
+        glideOver_ = glideSec;
+        return (int)n;
+    }
+    glideOver_ = 0.0f;
+    everPosed_ = true;
     if (std::memcmp(palette_.data(), mats, bytes) == 0) return (int)n;
     std::memcpy(palette_.data(), mats, bytes);
     ++poseGeneration_;
     return (int)n;
+}
+
+void SkinnedMeshNode::glide(float dtSec) {
+    glideAt_ += dtSec;
+    // (Within a hundredth of its end it is there: a frame's rounding must not
+    // leave a last sliver of the way for the next one.)
+    if (glideAt_ >= glideOver_ * 0.99f || glideTo_.size() != palette_.size()) {
+        if (glideTo_.size() == palette_.size()) palette_.swap(glideTo_);
+        glideOver_ = 0.0f;
+    } else {
+        const float k = glideAt_ / glideOver_;
+        const float* a = glideFrom_.data();
+        const float* b = glideTo_.data();
+        float* p = palette_.data();
+        for (size_t i = 0, n = palette_.size(); i < n; ++i) p[i] = a[i] + (b[i] - a[i]) * k;
+    }
+    ++poseGeneration_;
 }
 
 } // namespace bro::scene

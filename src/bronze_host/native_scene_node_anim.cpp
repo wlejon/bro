@@ -544,7 +544,9 @@ void installSceneNodeAnimMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
         std::vector<float> mats;
         if (!readFloatVector(args[0], mats) || mats.empty() || (mats.size() % 16 != 0))
             return ev::throwTypeError("setSkinningMatrices: expected Float32Array of 4x4 matrices");
-        return ev::fromDouble(sm->setSkinningMatrices(mats.data(), mats.size() / 16));
+        const double glide = args.size() > 1 && ev::isNumber(args[1]) ? ev::toDouble(args[1]) : 0.0;
+        return ev::fromDouble(sm->setSkinningMatrices(mats.data(), mats.size() / 16,
+                                                      glide > 0.0 ? (float)glide : 0.0f));
     });
 
     sn.rawProp("boneCount", [](Value self, std::span<const Value>) -> Value {

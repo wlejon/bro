@@ -734,11 +734,26 @@ bool ShadowPages::settled(uint32_t id) const {
 
 void ShadowPages::markSettling() {
     unsettled_.clear();
+    if (settling_.empty()) return;
+    // Which pages are stale, once for all of them: mostly none is, and a wide
+    // caster lies over thousands.
+    stalePages_.assign(entries_.size(), 0);
+    bool any = false;
+    for (size_t i = 0; i < entries_.size(); ++i) {
+        const Entry& e = entries_[i];
+        if (e.occupied && e.drawn && e.dirty && neededNow(e)) stalePages_[i] = 1, any = true;
+    }
+    if (!any) return;
     for (const auto& [id, box] : settling_) {
         bool stale = false;
-        forPages(box, 0, SP_MAX_LEVELS, false, [&](int i) {
-            const Entry& e = entries_[static_cast<size_t>(i)];
-            if (e.occupied && e.drawn && e.dirty && neededNow(e)) stale = true;
+        forPageRects(box, 0, SP_MAX_LEVELS, false, [&](int mi, int mip, const int64_t* r) {
+            const Map& m = maps_[static_cast<size_t>(mi)];
+            const bool sun = m.kind == SP_KIND_CLIPMAP;
+            const int first = sun ? m.first : m.first + mipFirst(mip), n = SP_LOCAL >> mip;
+            for (int64_t y = r[2]; y <= r[3] && !stale; ++y)
+                for (int64_t x = r[0]; x <= r[1] && !stale; ++x)
+                    stale = stalePages_[static_cast<size_t>(
+                                first + static_cast<int>(sun ? wrap(y) * SP_WINDOW + wrap(x) : y * n + x))] != 0;
         });
         if (stale) unsettled_.push_back(id);
     }

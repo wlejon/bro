@@ -100,7 +100,15 @@ public:
     /// (world(bone) * inverseBind(bone)). Copies min(count, boneCount) — the
     /// GPU upload happens on the next render. Returns the number of matrices
     /// staged. Callable every frame from the JS thread; cheap memcpy.
-    int setSkinningMatrices(const float* mats, size_t count);
+    ///
+    /// With `glideSec` above zero the node goes to that pose from the one it
+    /// shows now over so many seconds of the scene's time, matrix by matrix
+    /// in a straight line: whoever poses many bodies can pose each a few
+    /// times a second and have it move every frame. The first pose a node is
+    /// given is taken at once.
+    int setSkinningMatrices(const float* mats, size_t count, float glideSec = 0.0f);
+    /// Whether the node is still on its way to the pose it was last given.
+    bool gliding() const { return glideOver_ > 0.0f; }
     const std::vector<float>& skinWeights() const {
         const SharedGeometry* s = skinSource();
         return s ? s->skin.weights : weights_;
@@ -152,6 +160,15 @@ private:
     // Palette (boneCount_ * 16 floats).
     std::vector<float> palette_;
     uint64_t poseGeneration_ = 1;
+    bool everPosed_ = false;
+
+    // The way to the pose last given (setSkinningMatrices with a glide).
+    void glide(float dtSec);
+    std::vector<float> glideFrom_, glideTo_;
+    float glideAt_ = 0.0f, glideOver_ = 0.0f;  // seconds; glideOver_ 0: there
+
+    mutable bromath::AABB3 posedBounds_;
+    mutable uint64_t posedBoundsPose_ = 0, posedBoundsGeometry_ = 0;
 
     // The mesh as the palette poses it, for whoever measures it on the CPU.
     struct Posed;

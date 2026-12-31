@@ -224,6 +224,25 @@ if (!scene) {
         `control ground patch unchanged (${controlBefore.toFixed(1)} -> ${controlAfter.toFixed(1)})`);
 
     // ------------------------------------------------------------------
+    // Gliding: the way back to the bind pose taken over 0.1 s. Half way each
+    // matrix is half way, so the strip's top (0, 1.75) is half way between
+    // there and where the bend had it, (-0.75, 1).
+    // ------------------------------------------------------------------
+    const straight = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1,
+                                       1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+    assert(node.setSkinningMatrices(straight, 0.1) === 2, 'a glide takes both matrices');
+    assert(diffCount(imgBent, scene.captureFrame(), 12) < imgBent.width * imgBent.height * 0.01, 'glide: begins at the pose shown');
+    advanceTime(50);
+    const imgHalf = scene.captureFrame(), [hxs, hys] = project(-0.375, 1.375, 0);
+    assert(patchMaxAlpha(imgHalf, hxs, hys, 1) > 128 && patchMaxAlpha(imgHalf, txs, tys, 3) === 0 &&
+           patchMaxAlpha(imgHalf, ...project(-0.9, 1, 0), 2) === 0, 'glide: half way after half the time');
+    advanceTime(60);
+    { const n = diffCount(imgIdentity, scene.captureFrame(), 12); assert(n < imgBent.width * imgBent.height * 0.01, `glide: arrives at the pose given (${n} pixels differ)`); }
+    node.setSkinningMatrices(straight, 0.1); node.setSkinningMatrices(mats);
+    advanceTime(50);
+    { const n = diffCount(imgBent, scene.captureFrame(), 12); assert(n < imgBent.width * imgBent.height * 0.01, `a pose given without a glide ends one (${n} pixels differ)`); }
+
+    // ------------------------------------------------------------------
     // A skin that no longer covers the mesh (the geometry changed under it:
     // one vertex more than the weights) is not ready; the node draws its
     // bind pose through the static path, like the static mesh, whatever

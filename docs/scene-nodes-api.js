@@ -1524,10 +1524,17 @@ class SceneNode {
   resume() {}
 
   /**
+   * The pose of a skinned mesh: one column-major 4x4 per bone, world(bone) * inverseBind(bone).
+   *
+   * With `glide` the node goes there from the pose it shows now, over so many seconds of the
+   * scene's time. So a crowd can be posed a few times a second each and still move every frame:
+   * pass the time until its next pose. The first pose a node is given is taken at once, and one
+   * given without `glide` too.
    * @param {Float32Array} matrices
-   * @returns {number}
+   * @param {number} [glide=0] seconds
+   * @returns {number} how many matrices were taken
    */
-  setSkinningMatrices(matrices) {}
+  setSkinningMatrices(matrices, glide) {}
 
   /**
    * Replace one instance's transform, keeping the node's row-major storage
