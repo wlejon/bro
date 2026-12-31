@@ -735,25 +735,28 @@ bool ShadowPages::settled(uint32_t id) const {
 void ShadowPages::markSettling() {
     unsettled_.clear();
     if (settling_.empty()) return;
-    // Which pages are stale, once for all of them: mostly none is, and a wide
-    // caster lies over thousands.
-    stalePages_.assign(entries_.size(), 0);
-    bool any = false;
+    // Which pages are stale, once for all of them and in order: mostly few are,
+    // and a wide caster lies over thousands, so these are held against its
+    // rectangle, not its pages against them.
+    stalePages_.clear();
     for (size_t i = 0; i < entries_.size(); ++i) {
         const Entry& e = entries_[i];
-        if (e.occupied && e.drawn && e.dirty && neededNow(e)) stalePages_[i] = 1, any = true;
+        if (e.occupied && e.drawn && e.dirty && neededNow(e)) stalePages_.push_back(static_cast<int>(i));
     }
-    if (!any) return;
+    if (stalePages_.empty()) return;
     for (const auto& [id, box] : settling_) {
         bool stale = false;
         forPageRects(box, 0, SP_MAX_LEVELS, false, [&](int mi, int mip, const int64_t* r) {
+            if (stale) return;
             const Map& m = maps_[static_cast<size_t>(mi)];
             const bool sun = m.kind == SP_KIND_CLIPMAP;
-            const int first = sun ? m.first : m.first + mipFirst(mip), n = SP_LOCAL >> mip;
-            for (int64_t y = r[2]; y <= r[3] && !stale; ++y)
-                for (int64_t x = r[0]; x <= r[1] && !stale; ++x)
-                    stale = stalePages_[static_cast<size_t>(
-                                first + static_cast<int>(sun ? wrap(y) * SP_WINDOW + wrap(x) : y * n + x))] != 0;
+            const int first = sun ? m.first : m.first + mipFirst(mip), n = sun ? SP_WINDOW : SP_LOCAL >> mip;
+            for (auto it = std::lower_bound(stalePages_.begin(), stalePages_.end(), first);
+                 it != stalePages_.end() && *it < first + n * n && !stale; ++it) {
+                const int64_t x = (*it - first) % n, y = (*it - first) / n;
+                stale = sun ? wrap(x - r[0]) <= r[1] - r[0] && wrap(y - r[2]) <= r[3] - r[2]
+                            : x >= r[0] && x <= r[1] && y >= r[2] && y <= r[3];
+            }
         });
         if (stale) unsettled_.push_back(id);
     }

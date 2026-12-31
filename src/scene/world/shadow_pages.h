@@ -447,7 +447,7 @@ private:
     std::vector<std::pair<uint32_t, bromath::AABB3>> settling_;   // this frame's (addSettling)
     int fitted_ = -1;                 // the level fitMoving last chose, kept while it does
     std::vector<uint32_t> unsettled_;   // those the last plan found pages still stale for
-    std::vector<uint8_t> stalePages_;  // markSettling: which pages are stale, by entry
+    std::vector<int> stalePages_;       // markSettling: the entries that are stale, in order
     std::vector<int32_t> touched_;    // entries flagged fresh since beginFrame
     std::vector<ShadowWorldBox> invalid_;   // invalidate()s met before endLights(), applied there
     std::vector<int32_t> drawnNow_;   // the entries the last plan drew
