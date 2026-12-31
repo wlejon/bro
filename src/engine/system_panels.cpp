@@ -543,19 +543,22 @@ const std::string& Engine::appTitle() const { return impl_->titleOverride_.empty
 
 bool Engine::runLoopRunning() const { return impl_->running_; }
 
-// The window was resized while the page thread is busy: the panels are laid
+// The window was resized, or went to a display of another scale (its size in
+// CSS px stays), while the page thread is busy: the panels are laid
 // out at the new size now, and the page when it is next safe to (a boot
 // frame, or the run loop's next frame), since its resize runs its listeners.
 void Engine::Impl::syncBusyViewport() {
     int w = 0, h = 0;
     window_->getSize(w, h);
-    if (w <= 0 || h <= 0 || (w == viewportWidth_ && h == viewportHeight_)) return;
+    if (w <= 0 || h <= 0) return;
+    const bool scaled = updateDeviceScale();
+    if (!scaled && w == viewportWidth_ && h == viewportHeight_) return;
     viewportWidth_ = w;
     viewportHeight_ = h;
-    updateDeviceScale();
+    if (scaled) applyMediaResolution();
     systemPanels_->resize(w, h);
     pageResizePending_ = true;
-    util::bootMark("busy resize", std::to_string(w) + "x" + std::to_string(h));
+    util::bootMark("busy resize", std::to_string(w) + "x" + std::to_string(h) + " at " + std::to_string(deviceScale_.render));
 }
 
 void Engine::presentBusySplash(bool advanceFrame) {

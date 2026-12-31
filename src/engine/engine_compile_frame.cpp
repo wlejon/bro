@@ -59,12 +59,12 @@ void Engine::setCompileProgress(bool compiling, double progress) {
 // The page's markup as it stands, laid out and presented: a boot frame.
 void Engine::drawBootFrame() {
     if (!impl_->window_) return;
-    // A resize while booting: the run loop's handler is not installed yet,
-    // so the window's size is read back directly.
+    // A resize while booting, or another display's scale: the run loop's
+    // handler is not installed yet, so the window's are read back directly.
     int winW = 0, winH = 0;
     impl_->window_->getSize(winW, winH);
     if (winW > 0 && winH > 0 &&
-        (impl_->pageResizePending_ || winW != impl_->viewportWidth_ || winH != impl_->viewportHeight_)) {
+        (impl_->updateDeviceScale() || impl_->pageResizePending_ || winW != impl_->viewportWidth_ || winH != impl_->viewportHeight_)) {
         impl_->pageResizePending_ = false;
         handleResize(winW, winH);
     }
