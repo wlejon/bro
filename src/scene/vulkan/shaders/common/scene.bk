@@ -195,6 +195,26 @@ pub fn clear_amount(world_pos: vec3<f32>) -> f32 {
     return max(gone, camera.clear_more.y * (1.0 - smoothstep(0.60, 1.0, off)) * smoothstep(0.25, 0.70, far - t));
 }
 
+// How much daylight a place gets back that a box taken away as a whole stood
+// over: its floor lies open to the eye, and would be black.
+pub fn cleared_floor(world_pos: vec3<f32>) -> f32 {
+    let above = world_pos.y - camera.clear_more.x;
+    if (camera.clear_view.w <= 0.0 || above > 0.25) { return 0.0; }
+    var open = 0.0;
+    for (var i = 0; i < 4; i = i + 1) {
+        let at = camera.clear_box[i];
+        if (at.w <= 0.0) { break; }
+        let half = camera.clear_half[i];
+        let d = world_pos - at.xyz;
+        let cs = cos(half.w);
+        let sn = sin(half.w);
+        let q = abs(vec3<f32>(d.x * cs - d.z * sn, 0.0, d.x * sn + d.z * cs));
+        if (abs(d.y) > half.y + 1.0) { continue; }
+        open = max(open, at.w * (1.0 - smoothstep(-0.8, 0.8, q.x - half.x)) * (1.0 - smoothstep(-0.8, 0.8, q.z - half.z)));
+    }
+    return open * (1.0 - smoothstep(0.0, 0.25, above));
+}
+
 // Whether the pixel at `fc` of what stands at world_pos is taken away for the
 // view kept clear.
 pub fn cleared(world_pos: vec3<f32>, fc: vec2<f32>) -> bool {

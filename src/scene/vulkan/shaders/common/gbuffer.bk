@@ -507,6 +507,12 @@ pub fn light_with(dry: Surface, pos: vec3<f32>, occlusion: f32, blended: bool, s
             let open = lighting::eval_enclosure_at(pos, s.normal).sky_vis * s.sky_visibility;
             least = s.base_color * lighting::sun_light(pos) * tint * (0.40 * 0.90 / scene::PI * deep * open);
         }
+        let bared = scene::cleared_floor(pos);
+        if (bared > 0.0) {
+            // (As in the open shade beside it, whatever stood here.)
+            let sun = dot(lighting::sun_light(pos), vec3<f32>(0.2126, 0.7152, 0.0722));
+            least = max(least, s.base_color * vec3<f32>(0.80, 0.95, 1.25) * (sun * 0.075 / scene::PI * s.ao * occlusion * smoothstep(0.3, 0.8, s.normal.y) * bared));
+        }
         color = direct.all + max(ambient::ambient_with(under, gi, rt_spec, traced, use_spec) * held, least) + s.emissive;
         if (scene::drawn() && !leaf && scene::camera.drawn_skin.w > 0.0) {
             // Light from behind along the edge of the form.
