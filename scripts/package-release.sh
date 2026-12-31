@@ -2,7 +2,7 @@
 # Stage a release directory for zipping and uploading to GitHub.
 #
 # Usage:
-#   scripts/package-release.sh [--version X.Y.Z] [--build-dir build] [--config Release] [--workshop <dir> | --no-workshop]
+#   scripts/package-release.sh [--version X.Y.Z] [--build-dir build] [--config Release] [--workshop <dir> | --no-workshop] [--no-archive]
 #
 # Output: dist/bro-<version>-<platform>-<arch>/
 # Zip it yourself after verifying contents.
@@ -14,6 +14,7 @@ BUILD_DIR="build"
 CONFIG="Release"
 WORKSHOP_DIR=""
 NO_WORKSHOP=0
+ARCHIVED=1
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -22,6 +23,7 @@ while [[ $# -gt 0 ]]; do
         --config) CONFIG="$2"; shift 2 ;;
         --workshop) WORKSHOP_DIR="$2"; shift 2 ;;
         --no-workshop) NO_WORKSHOP=1; shift ;;
+        --no-archive) ARCHIVED=0; shift ;;
         -h|--help)
             sed -n '2,10p' "$0"; exit 0 ;;
         *) echo "unknown arg: $1" >&2; exit 1 ;;
@@ -437,6 +439,11 @@ PLIST
     done
     codesign --force --sign - "$APP"
     codesign --verify --strict --deep "$APP"
+fi
+
+if [[ "$ARCHIVED" == "0" ]]; then
+    echo "Staged: $OUT_DIR"
+    exit 0
 fi
 
 # --- Archive --------------------------------------------------------------
