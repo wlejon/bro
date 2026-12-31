@@ -169,9 +169,9 @@ pub fn band_dither(fc: vec2<f32>) -> f32 {
 }
 
 // How much of what stands at world_pos is taken away for the view kept clear:
-// in a tapered window from the eye to the place, softly at its edge and
-// before the place itself, and in the boxes that go as a whole; nothing at
-// the floor or under it.
+// in a tapered window from the eye to the place, with a crisp edge and tight
+// cutoff before the place itself, and in the boxes that go as a whole; nothing
+// at the floor or under it.
 pub fn clear_amount(world_pos: vec3<f32>) -> f32 {
     let c = camera.clear_view;
     if (c.w <= 0.0 || world_pos.y < camera.clear_more.x) { return 0.0; }
@@ -192,7 +192,7 @@ pub fn clear_amount(world_pos: vec3<f32>) -> f32 {
     if (t <= 0.0 || t >= far) { return gone; }
     let wide = max(c.w * (0.45 + 0.55 * (t / far)), 0.45);
     let off = length(world_pos - to * t) / wide;
-    return max(gone, camera.clear_more.y * (1.0 - smoothstep(0.60, 1.0, off)) * smoothstep(0.25, 0.70, far - t));
+    return max(gone, camera.clear_more.y * (1.0 - smoothstep(0.79, 0.805, off)) * smoothstep(0.46, 0.49, far - t));
 }
 
 // How much daylight a place gets back that a box taken away as a whole stood
