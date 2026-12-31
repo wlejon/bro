@@ -363,8 +363,12 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
             const auto set = static_cast<uint32_t>(sets.size());
             sets.push_back(&draw);
             for (size_t i = 0; i < nInst; i += step) {
-                const VkTransformMatrixKHR at = composeNodeAndInstance(draw.push.model, data + i * 16);
-                const float x = at.matrix[0][3], y = at.matrix[1][3], z = at.matrix[2][3];
+                // (Where it stands: composeNodeAndInstance's last column alone.)
+                const float* m = draw.push.model;
+                const float* o = data + i * 16;
+                const float x = m[0] * o[3] + m[4] * o[7] + m[8] * o[11] + m[12];
+                const float y = m[1] * o[3] + m[5] * o[7] + m[9] * o[11] + m[13];
+                const float z = m[2] * o[3] + m[6] * o[7] + m[10] * o[11] + m[14];
                 const float far2 = x * x + y * y + z * z;
                 // Rays see an instance in the level the eye does; in its others it is there only
                 // to throw a shadow, if that level does. (A finer level stands inside a coarser.)

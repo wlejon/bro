@@ -202,13 +202,14 @@ void buildDrawLists(SceneFrame& frame) {
                 lodDraws.clear();
                 drawer.prepareLods(frame, *inst, lodDraws);
                 for (MeshDraw& ld : lodDraws) {
-                    ld.cameraCulled = culled;
+                    // (A level kept for its shadows alone is culled already.)
+                    ld.cameraCulled |= culled;
                     ld.order = node->drawOrder();
                     clears(inst->clears(), bounds, ld);
                     placeDraw(frame, node, bounds, ld);
                     const auto index = static_cast<uint32_t>(lists.meshes.size());
                     lists.meshes.push_back(ld);
-                    if (culled || ld.shadowOnly) continue;
+                    if (ld.cameraCulled || ld.shadowOnly) continue;
                     (ld.translucent ? lists.translucent : lists.opaque).push_back(index);
                 }
                 continue;

@@ -2,6 +2,7 @@
 
 #include "scene/custom_shader.h"
 #include "scene/nodes/instance_blocks.h"
+#include "scene/nodes/lod_reach.h"
 #include "scene/nodes/mesh_node.h"
 #include "scene/scene_node.h"
 #include "scene/world/shade_map.h"
@@ -554,6 +555,8 @@ public:
         bumpEditGeneration();
     }
     const InstanceBlocks* instanceBlocks() const { return blocks_.get(); }
+    /// Which levels hold a row, kept from render to render (the drawer's).
+    LodReach& lodReach() { return lodReach_; }
 
     const std::shared_ptr<render::ComputeBuffer>& instanceCullSpheres() const { return cullSpheres_; }
     float instanceCullMaxDistance() const { return cullMaxDistance_; }
@@ -694,6 +697,7 @@ private:
     uint32_t countWord_ = 0;
     std::shared_ptr<render::ComputeBuffer> cullSpheres_;   // setInstanceCullSpheres
     std::unique_ptr<const InstanceBlocks> blocks_;          // setInstanceBlocks
+    LodReach lodReach_;
     float cullMaxDistance_ = 0.0f;                          // its maxDistance (0: none)
     float cullFade_ = 0.0f;                                 // and fade
     float thinPixels_ = 0.0f;                               // setThinPixels

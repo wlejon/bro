@@ -108,6 +108,8 @@ if (!scene) {
         0, 0, -1,
         0, 0, -1,
     ]);
+    // (The hook's pose is traced once its kernel is compiled, some frames on when nothing is cached.)
+    if (scene.rayQuery) waitUntil(() => scene.raycastBatch(origins, dirs, 20.0)[18] > 0);
     const hitsOn = scene.raycastBatch(origins, dirs, 20.0);
     console.log('raycastBatch (wall live=1):', JSON.stringify({
         r0Dist: Number(hitsOn[0].toFixed(2)),

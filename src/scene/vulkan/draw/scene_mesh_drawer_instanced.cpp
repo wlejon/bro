@@ -78,20 +78,60 @@ void SceneMeshDrawer::prepareLods(SceneFrame& frame, InstancedMeshNode& node, st
         }
     }
 
+    // Each level's band of distances, and its complementary pixel-exact
+    // band_dither crossfade with the next across [D, 1.35 * D].
+    struct Level {
+        float cullMin, cullMax, rayMin, rayMax, fadeIn = 0.0f, fadeOut = 0.0f, cullFade = 0.0f;
+    };
+    thread_local std::vector<Level> levels;
+    thread_local std::vector<LodReach::Band> bands;
+    levels.clear();
+    bands.clear();
     float prevFadeOut = 0.0f;
     for (size_t k = 0; k < lods.size(); ++k) {
         const auto& lod = lods[k];
-        if (lod.mesh.empty()) {
-            prevFadeOut = 0.0f;
-            continue;
+        Level& l = levels.emplace_back(Level{lod.minDistance, lod.maxDistance, lod.minDistance, lod.maxDistance});
+        if (!lod.mesh.empty()) {
+            if (prevFadeOut > 0.0f && std::abs(lod.minDistance - prevFadeOut) <= 0.5f) {
+                l.fadeIn = prevFadeOut;
+                // The fade is at whole metres, which may be nearer than the band's
+                // own: this level must be there from where the last one thins.
+                l.cullMin = std::min(l.cullMin, l.fadeIn);
+            }
+            const bool hasNext = k + 1 < lods.size();
+            const bool ends = lod.maxDistance > 0.0f && lod.maxDistance < 4095.0f;
+            if (ends && (hasNext ? std::abs(lods[k + 1].minDistance - lod.maxDistance) <= 0.5f : lod.fade > 0.0f)) {
+                l.fadeOut = std::clamp(std::round(lod.maxDistance), 1.0f, 4095.0f);
+                l.cullMax = l.fadeOut * 1.35f;
+            } else if (!hasNext && lod.fade > 0.0f && lod.maxDistance > 0.0f) {
+                l.cullFade = lod.fade;
+            }
+            // (Rays see one level, not both of a crossfade: they change over in
+            // the middle of it. The last ends for them where it does for the eye.)
+            if (l.fadeIn > 0.0f) l.rayMin = l.fadeIn * 1.175f;
+            if (l.fadeOut > 0.0f) l.rayMax = l.fadeOut * 1.175f;
         }
+        prevFadeOut = l.fadeOut;
+        bands.push_back({std::min(l.cullMin, l.rayMin),
+                         l.cullMax > 0.0f && l.rayMax > 0.0f ? std::max(l.cullMax, l.rayMax) : 0.0f});
+    }
+    // Rows of the CPU's say which levels hold any; a kernel's are not known here.
+    const std::span<const uint8_t> reached =
+        autoSpheres ? node.lodReach().reached({node.instanceData().data(), count, node.instanceGeneration(),
+                                               node.lodUnionGeneration(), node.effectiveLocalBounds()},
+                                              node.worldMatrix(), frame.view.eye, bands)
+                    : std::span<const uint8_t>{};
+
+    for (size_t k = 0; k < lods.size(); ++k) {
+        const auto& lod = lods[k];
+        if (lod.mesh.empty()) continue;
+        const Level& level = levels[k];
+        const bool empty = !reached.empty() && !reached[k];
+        if (empty && static_cast<int>(k) != shadowLodIdx) continue;
         // Slot 0 belongs to the base mesh; LOD k occupies slot k + 1.
         const uint32_t slot = static_cast<uint32_t>(k) + 1u;
         const GpuMesh* gm = frame.gpu.resources.repeated(node.id(), slot, lod.geometryGeneration, lod.mesh);
-        if (!gm) {
-            prevFadeOut = 0.0f;
-            continue;
-        }
+        if (!gm) continue;
 
         MeshDraw draw;
         draw.kind = MeshKind::Instanced;
@@ -120,48 +160,23 @@ void SceneMeshDrawer::prepareLods(SceneFrame& frame, InstancedMeshNode& node, st
             draw.cullSpheresSize = autoSpheres->size;
         }
 
-        // Distance band and complementary pixel-exact band_dither crossfade across [D, 1.35 * D].
-        float cullMin = lod.minDistance;
-        float cullMax = lod.maxDistance;
-        float fadeIn = 0.0f;
-        float fadeOut = 0.0f;
-        if (prevFadeOut > 0.0f && std::abs(lod.minDistance - prevFadeOut) <= 0.5f) {
-            fadeIn = prevFadeOut;
-            // The fade is at whole metres, which may be nearer than the band's
-            // own: this level must be there from where the last one thins.
-            cullMin = std::min(cullMin, fadeIn);
-        }
-        const bool hasNext = (k + 1 < lods.size());
-        if (hasNext && lod.maxDistance > 0.0f && lod.maxDistance < 4095.0f &&
-            std::abs(lods[k + 1].minDistance - lod.maxDistance) <= 0.5f) {
-            fadeOut = std::clamp(std::round(lod.maxDistance), 1.0f, 4095.0f);
-            cullMax = fadeOut * 1.35f;
-        } else if (!hasNext && lod.fade > 0.0f && lod.maxDistance > 0.0f) {
-            if (lod.maxDistance < 4095.0f) {
-                fadeOut = std::clamp(std::round(lod.maxDistance), 1.0f, 4095.0f);
-                cullMax = fadeOut * 1.35f;
-            } else {
-                draw.cullFade = lod.fade;
-            }
-        }
-        prevFadeOut = fadeOut;
-
         draw.blocks = node.instanceBlocks();
-        draw.cullMinDistance = cullMin;
-        draw.cullMaxDistance = cullMax;
+        draw.cullMinDistance = level.cullMin;
+        draw.cullMaxDistance = level.cullMax;
+        draw.cullFade = level.cullFade;
         draw.thinPixels = node.thinPixels();
         draw.hasLodBands = true;
-        // (Rays see one level, not both of a crossfade: they change over in the middle of it.)
-        draw.rayMinDistance = fadeIn > 0.0f ? fadeIn * 1.175f : lod.minDistance;
-        draw.rayMaxDistance = fadeOut > 0.0f && hasNext ? fadeOut * 1.175f : (hasNext ? lod.maxDistance : 0.0f);
+        draw.rayMinDistance = level.rayMin;
+        draw.rayMaxDistance = level.rayMax;
+        draw.cameraCulled = empty;
         draw.shadowMaxDistance = node.instanceCullMaxDistance();
 
         const CustomShaderState* cs = lod.customShader ? lod.customShader.get() : baseShader;
         const bool useVtxColor = node.vertexColorTintEnabled() && lod.mesh.hasColors();
         fillInstancedMaterialAndSet(frame, node, lod.mesh.hasTangents(), useVtxColor, cs == nullptr, draw);
 
-        if ((fadeIn > 0.0f || fadeOut > 0.0f) && node.nearClipDist() <= 0.0f) {
-            draw.push.extra[0] = -(fadeIn * 4096.0f + fadeOut);
+        if ((level.fadeIn > 0.0f || level.fadeOut > 0.0f) && node.nearClipDist() <= 0.0f) {
+            draw.push.extra[0] = -(level.fadeIn * 4096.0f + level.fadeOut);
         }
         draw.castsShadow = (static_cast<int>(k) == shadowLodIdx);
         draw.shadowOnly = node.shadowOnly() || lod.shadowOnly;
