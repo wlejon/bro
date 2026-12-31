@@ -38,7 +38,7 @@ while [[ $# -gt 0 ]]; do
         --status) ACTION="status"; shift ;;
         --rollback) ACTION="rollback"; shift ;;
         --use) ACTION="use"; USE="$2"; shift 2 ;;
-        -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
         *) echo "unknown arg: $1" >&2; exit 1 ;;
     esac
 done
