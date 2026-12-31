@@ -290,7 +290,9 @@ static TextureDesc textureDesc(TextureSlot slot) {
     default:
         break;
     }
-    if (slot == TextureSlot::Particle) desc.format = VK_FORMAT_R8G8B8A8_SRGB;
+    // A picture of a colour is painted for a screen: it is sampled as linear light,
+    // as the ray-traced light reads it (rt_common.bk).
+    if (slot == TextureSlot::Particle || slot == TextureSlot::BaseColor) desc.format = VK_FORMAT_R8G8B8A8_SRGB;
     return desc;
 }
 

@@ -94,7 +94,7 @@
  * @property {boolean} [fleeting] - Blended and never twice in a place, such as rain (`fleeting`).
  * @property {boolean} [restless] - Blended, its look changing faster than it moves, such as running water (`restless`).
  * @property {number|Array<number>} [depthBias] - Units, or [factor, units].
- * @property {{width: number, height: number, data: Uint8Array}} [texture] - RGBA8 base colour map;
+ * @property {{width: number, height: number, data: Uint8Array}} [texture] - RGBA8 base colour map, painted for a screen (sRGB; sampled as linear light);
  *   also normalTexture, metallicRoughnessTexture, occlusionTexture, emissiveTexture. A map whose
  *   data is shorter than width*height*4 bytes is ignored.
  * @property {Array<number>} [position]
