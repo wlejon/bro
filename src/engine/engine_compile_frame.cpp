@@ -25,9 +25,7 @@
 #include "util/time.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
-#include <thread>
 
 namespace bro::engine {
 
@@ -61,12 +59,12 @@ void Engine::setCompileProgress(bool compiling, double progress) {
 // The page's markup as it stands, laid out and presented: a boot frame.
 void Engine::drawBootFrame() {
     if (!impl_->window_) return;
-    // A resize while booting: the run loop's handler is not installed yet,
-    // so the window's size is read back directly.
+    // A resize while booting, or another display's scale: the run loop's
+    // handler is not installed yet, so the window's are read back directly.
     int winW = 0, winH = 0;
     impl_->window_->getSize(winW, winH);
     if (winW > 0 && winH > 0 &&
-        (impl_->pageResizePending_ || winW != impl_->viewportWidth_ || winH != impl_->viewportHeight_)) {
+        (impl_->updateDeviceScale() || impl_->pageResizePending_ || winW != impl_->viewportWidth_ || winH != impl_->viewportHeight_)) {
         impl_->pageResizePending_ = false;
         handleResize(winW, winH);
     }
@@ -136,7 +134,6 @@ void Engine::drawBootFrame() {
 void Engine::pumpCompileFrame(double progress) {
     setCompileProgress(true, progress);
     if (impl_->displayMode_ != DisplayMode::Windowed || !impl_->window_ || !impl_->renderer_) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(16));
         util::notePagePump();
         return;
     }
@@ -146,19 +143,12 @@ void Engine::pumpCompileFrame(double progress) {
         platform::pumpEvents();
     }
     util::notePagePump("compile");
-    const double frameStart = util::currentTimeMs();
     if (impl_->splash_->splashVisible()) {
         // The splash covers the window. A compile in the run loop is one a
         // frame's script asked for, inside that frame.
         presentBusySplash(/*advanceFrame=*/!impl_->running_);
     } else {
         drawBootFrame();
-    }
-
-    // About one frame per display refresh; the compile is on another core.
-    const double spent = util::currentTimeMs() - frameStart;
-    if (spent < 16.0) {
-        std::this_thread::sleep_for(std::chrono::microseconds(static_cast<int64_t>((16.0 - spent) * 1000.0)));
     }
 }
 

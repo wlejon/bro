@@ -20,8 +20,9 @@ bool inClearView(const ClearView& c, const SceneView& view, const bromath::AABB3
     const double eye[3] = {view.origin[0] + view.eye.x, view.origin[1] + view.eye.y, view.origin[2] + view.eye.z};
     const float lo[3] = {b.min.x, b.min.y, b.min.z}, hi[3] = {b.max.x, b.max.y, b.max.z};
     for (int i = 0; i < 3; ++i) {
-        const double from = std::min(eye[i], c.at[i] - c.radius) - view.origin[i];
-        const double to = std::max(eye[i], c.at[i] + c.radius) - view.origin[i];
+        const double r = std::max<double>(c.radius, 0.45);
+        const double from = std::min(eye[i], c.at[i]) - r - view.origin[i];
+        const double to = std::max(eye[i], c.at[i]) + r - view.origin[i];
         if (hi[i] < from || lo[i] > to) return false;
     }
     return true;

@@ -509,12 +509,14 @@ run_one_test() {
         if [[ "${BRO_TEST_WINDOW_SYSTEM:-offscreen}" == "wayland" ]]; then
             WS_ENV=(BRO_WINDOW_SYSTEM=native)
         fi
+        local SPLASH=--no-splash
+        [[ "$NAME" == splash* ]] && SPLASH=--splash
         if [[ -n "$TIMEOUT_BIN" ]]; then
             (cd "$RUN_CWD" && env "${WS_ENV[@]}" BROAUDIO_BACKEND=null BRO_CAPTURE_PRESENTS=1 \
-                "$TIMEOUT_BIN" -k 10 "$TEST_TIMEOUT" "$BIN" --no-splash --grant "$ASK_GRANTS" "$APP" >/dev/null 2>&1)
+                "$TIMEOUT_BIN" -k 10 "$TEST_TIMEOUT" "$BIN" $SPLASH --grant "$ASK_GRANTS" "$APP" >/dev/null 2>&1)
         else
             (cd "$RUN_CWD" && env "${WS_ENV[@]}" BROAUDIO_BACKEND=null BRO_CAPTURE_PRESENTS=1 \
-                "$BIN" --no-splash --grant "$ASK_GRANTS" "$APP" >/dev/null 2>&1)
+                "$BIN" $SPLASH --grant "$ASK_GRANTS" "$APP" >/dev/null 2>&1)
         fi
         STATUS=$?
         OUTPUT=$(cat "$RUN_CWD"/bro*.log 2>/dev/null)

@@ -1,16 +1,22 @@
 // What the process is building now, wherever it runs (bronze_host.h's
 // buildingWork): the line the splash and the work status show, and
 // bro.building() (docs/compile-progress.md "What is building"), which a page's
-// own loading screen reads.
+// own loading screen reads; and how far the page says its own loading is
+// (bro.loading()).
 
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_rooted.h"
+#include "bronze_host/host_runtime.h"
+#include "engine/engine.h"
+#include "engine/splash_status.h"
 
 #include "embed/embed.h"
 #include "eval/eval.h"
 
 #include <brokernel/api.h>
 
+#include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -47,6 +53,14 @@ void installBuilding() {
         },
         0, "building"));
     ev::setProperty(bro.value, "building", fn);
+    const Rooted loading(ev::makeFunction(
+        [](bronze::Value, std::span<const bronze::Value> args) -> bronze::Value {
+            const double done = !args.empty() && args[0].isNumber() ? args[0].asNumber() : NAN;
+            if (auto* engine = hostEngine()) engine->splash().setLoadProgress(std::isnan(done) ? -1.0 : std::clamp(done, 0.0, 1.0));
+            return ev::undefined();
+        },
+        1, "loading"));
+    ev::setProperty(bro.value, "loading", loading);
 }
 
 } // namespace bro::bronze_host

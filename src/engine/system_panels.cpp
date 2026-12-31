@@ -251,9 +251,12 @@ void SystemPanels::load(SystemDocument& liveDoc) {
     // Parse HTML — UA defaults at UserAgent origin, inline styles at Author
     liveDoc.document = std::make_unique<dom::Document>();
     // Its transitions and animations, on the engine's clock, as a
-    // sub-document's (engine/sub_doc_animations.h).
+    // sub-document's (engine/sub_doc_animations.h). A window's splash runs on
+    // the real one: the engine's stands still until the first frame, which is
+    // the time the splash is there for (Engine::presentBusySplash).
     liveDoc.animations = std::make_unique<SubDocAnimations>();
-    liveDoc.animations->attach(liveDoc.document.get(), [&engine] { return engine.clock().now(); });
+    const bool realTime = liveDoc.group == "splash" && engine.displayMode() == DisplayMode::Windowed;
+    liveDoc.animations->attach(liveDoc.document.get(), [&engine, realTime] { return realTime ? util::currentTimeMs() : engine.clock().now(); });
     liveDoc.document->setMediaViewport(vpW, vpH);
     liveDoc.document->setMediaColorScheme(engine.effectiveColorScheme());
     liveDoc.document->setViewerPrefs(engine.viewerPrefs(true));
@@ -540,19 +543,22 @@ const std::string& Engine::appTitle() const { return impl_->titleOverride_.empty
 
 bool Engine::runLoopRunning() const { return impl_->running_; }
 
-// The window was resized while the page thread is busy: the panels are laid
+// The window was resized, or went to a display of another scale (its size in
+// CSS px stays), while the page thread is busy: the panels are laid
 // out at the new size now, and the page when it is next safe to (a boot
 // frame, or the run loop's next frame), since its resize runs its listeners.
 void Engine::Impl::syncBusyViewport() {
     int w = 0, h = 0;
     window_->getSize(w, h);
-    if (w <= 0 || h <= 0 || (w == viewportWidth_ && h == viewportHeight_)) return;
+    if (w <= 0 || h <= 0) return;
+    const bool scaled = updateDeviceScale();
+    if (!scaled && w == viewportWidth_ && h == viewportHeight_) return;
     viewportWidth_ = w;
     viewportHeight_ = h;
-    updateDeviceScale();
+    if (scaled) applyMediaResolution();
     systemPanels_->resize(w, h);
     pageResizePending_ = true;
-    util::bootMark("busy resize", std::to_string(w) + "x" + std::to_string(h));
+    util::bootMark("busy resize", std::to_string(w) + "x" + std::to_string(h) + " at " + std::to_string(deviceScale_.render));
 }
 
 void Engine::presentBusySplash(bool advanceFrame) {
@@ -561,13 +567,16 @@ void Engine::presentBusySplash(bool advanceFrame) {
     // the recording renderer the panels lay out and record with.
     if (impl_->layoutPipeline_ && !impl_->layoutPipeline_->isIdle()) return;
     const double now = util::currentTimeMs();
-    if (now - impl_->lastBusySplashMs_ < 15.0) return;
+    // Each display refresh at most, and else a tenth of the time, down to 25 a
+    // second: what it takes here is taken from the work it is waiting for.
+    if (now - impl_->lastBusySplashMs_ < std::max(15.0, 10.0 * impl_->busySplashCostMs_)) return;
     impl_->lastBusySplashMs_ = now;
     // A frame needs a slot begun to draw within.
     if (impl_->vulkanContext_ && impl_->vulkanContext_->frames().frameSerial() == 0) advanceFrame = true;
     impl_->syncBusyViewport();
     impl_->splash_->tickText(now);
     impl_->renderSplashImmediate(advanceFrame);
+    impl_->busySplashCostMs_ = std::min(util::currentTimeMs() - now, 4.0);
     // The frame this one interrupted records the panels again before it ends,
     // not the panels as it last recorded them.
     impl_->systemPanels_->markDirty();

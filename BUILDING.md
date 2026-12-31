@@ -177,6 +177,31 @@ are made from), plus `bro-ctl`, `bromux`, and `bronze`. On Windows they land
 in `build/Debug/` and `build/Release/`; on Linux/macOS directly in the build
 dir. They belong together: copy or package the directory, not one file of it.
 
+## Installing on this machine
+
+`scripts/install-local.sh` builds bro, tests the result and installs it for use
+outside the build tree:
+
+```bash
+scripts/install-local.sh               # build, test, make it the current version
+scripts/install-local.sh --status      # the versions installed, and which is current
+scripts/install-local.sh --rollback    # back to the version before
+scripts/install-local.sh --use <version>   # any installed version
+```
+
+Each version is a whole runtime in a folder of its own under
+`%LOCALAPPDATA%/Programs/bro/versions` (`~/.local/opt/bro/versions` on Linux;
+`BRO_INSTALL_DIR` names another place), and `current` beside them points at the
+one in use. `current` moves only when the build's state model and tile cache
+tests and the `headless/` tests, run with the staged copy itself, all pass
+(`--test <filter>` runs others instead). The newest three versions are kept.
+
+Start what runs for long from `current`, never from the build tree. That is
+every `bro-ctl --remote` command too, which leaves its connection running for
+the next one: Windows cannot replace a program that is
+running, so the next build would fail to link it (`LNK1104`). A running program
+keeps the version it was started from until it is started again.
+
 ## The engine library
 
 All of bro (the static libraries under `src/`, and the sibling libraries
