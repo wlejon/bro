@@ -318,6 +318,14 @@ void CreatureRig::stepFeet(float dt) {
             footfalls_.push_back({li, 0, f.at, speed_});
         }
         if (f.forced) {
+            // (Its gait's pace is that of a hurried step as it is thrown up (`hurry_`), and eases back as
+            // it swings: timed once by that, a walking horse's fore came down a sixth of a cycle early,
+            // stood so much longer, was stretched and thrown up again, and so on every stride: it limped.)
+            if (rate > 0.0f && f.swingT < 1.0f && u > 0.5f * duty) {
+                const float gone = f.swingT * f.swingDur;
+                f.swingDur = std::clamp(gone + (1.0f - u) / rate, 0.15f, 0.45f);
+                f.swingT = gone / f.swingDur;
+            }
             f.swingT += dt / f.swingDur;
             const float t = std::min(1.0f, f.swingT);
             swing(f, li, t, (1.0f - t) * f.swingDur, f.swingDur);
