@@ -306,7 +306,14 @@ std::unique_ptr<bronze::eval::CompiledScript> awaitCompile(
     const std::shared_ptr<std::atomic<double>>& progress) {
     if (engine.displayMode() == engine::DisplayMode::Windowed && engine.window()) {
         engine.splash().setAppCompiling(true);
-        while (future.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
+        // Woken the moment the compile is done, and a frame drawn only when one
+        // is due since the last pump: a program compiled in thousands of short
+        // steps waits for its steps, not for a display refresh at each.
+        const auto untilDue = [] {
+            return std::chrono::duration<double, std::milli>(
+                std::max(0.0, util::kPumpIntervalMs - util::msSinceLastPagePump()));
+        };
+        while (future.wait_for(untilDue()) != std::future_status::ready) {
             engine.pumpCompileFrame(progress->load(std::memory_order_relaxed));
         }
         engine.splash().setAppCompiling(false);

@@ -40,6 +40,8 @@ public:
     bool appCompiling() const { return appCompiling_; }
     void setAppCompiling(bool compiling) { appCompiling_ = compiling; }
     void setCompileProgress(double progress) { compileProgress_ = progress; }  // -1: none
+    // How far the app says its own loading is (bro.loading()), 0 to 1.
+    void setLoadProgress(double progress) { loadProgress_ = progress; }  // -1: it does not say
     // A page script is compiled, run, or done running (eval_jit.cpp): what
     // the splash's phase line says while no compile is under way.
     enum class Script { Compiling, Running, Ran };
@@ -78,6 +80,8 @@ private:
     double readyMs_ = -1.0;          // when only the frames or the work held the splash
     bool appCompiling_ = false;
     double compileProgress_ = -1.0;  // 0..1 while a page script compiles
+    double loadProgress_ = -1.0;     // 0..1 once the app says
+    bool loadsShown_ = false;        // bro-loading is on the splash's page
     Script script_ = Script::Ran;
     bool anyScript_ = false;
     std::string scriptName_;         // the file's name, no directory

@@ -152,6 +152,16 @@ const tick = () => {
 requestAnimationFrame(tick);
 ```
 
+How far the page's own loading is, it says with `bro.loading(done)`, 0 to 1:
+the splash shows it from its next draw, also in the middle of a long stretch of
+script, and its page has it as `--bro-progress` (docs/system-panels.md). Without
+a number, the splash is back to not knowing.
+
+```js
+const land = buildLand(); bro.loading(0.3);
+const town = buildTown(); bro.loading(0.8);
+```
+
 The splash's work line and the corner status panel show the same lines but the
 last, which nothing of this launch waits for
 (docs/system-panels.md "Background work").

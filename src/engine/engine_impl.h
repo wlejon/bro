@@ -98,6 +98,7 @@ struct Engine::Impl {
     std::vector<std::string> failedSheets_;
     bool pageHideFired_ = false;
     double lastBusySplashMs_ = 0.0;
+    double busySplashCostMs_ = 0.0;  // how long its last draw took (presentBusySplash)
     bool nestedPresent_ = false;
     bool pageResizePending_ = false;
     double comfortLastMs_ = -1.0;

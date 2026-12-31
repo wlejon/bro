@@ -195,6 +195,11 @@ void SplashStatus::writeSplash(double nowMs) {
         std::snprintf(text, sizeof(text), "%.3f", compileProgress_);
         progress = text;
         phase += " " + std::to_string(static_cast<int>(std::lround(compileProgress_ * 100.0))) + "%";
+    } else if (loadProgress_ >= 0.0) {
+        char text[16];
+        std::snprintf(text, sizeof(text), "%.3f", loadProgress_);
+        progress = text;
+        phase = "loading " + std::to_string(static_cast<int>(std::lround(loadProgress_ * 100.0))) + "%";
     }
 
     writeText(doc, "bro-app", appText_, engine_.appTitle());
@@ -202,8 +207,13 @@ void SplashStatus::writeSplash(double nowMs) {
     writeText(doc, "bro-busy", busyText_, busy);
     writeText(doc, "bro-work", workText_, join(lines, "\n"));
     writeText(doc, "bro-elapsed", elapsedText_, seconds(sinceStartMs()));
-    if (progress != progressText_) {
+    // (An app's page may show its own loading alone, not a compile before it.)
+    const bool loads = !appCompiling_ && loadProgress_ >= 0.0;
+    if (progress != progressText_ || loads != loadsShown_) {
+        loadsShown_ = loads;
         if (dom::Element* root = doc->document->documentElement()) {
+            if (loads) root->setAttribute("bro-loading", "");
+            else root->removeAttribute("bro-loading");
             if (progress.empty()) {
                 root->removeAttribute("bro-progress");
                 root->style().removeProperty("--bro-progress");

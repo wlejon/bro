@@ -51,8 +51,13 @@ launch. That work is shown, for every app, with no code of its own
   | `#bro-busy` | how long the current stretch has run, once it passes 0.4 s: `script running 3.2 s`, or `frame busy 1.1 s` when the frame is in the engine's own work |
   | `#bro-work` | what `bro.building()` lists, one line each (`compiling shaders 2`, `building pipelines 3`, ...; docs/compile-progress.md "What is building"), except `building native code`, which is for the next launch |
   | `#bro-elapsed` | the time since launch |
-  | `bro-progress` attribute and `--bro-progress` on `<html>` | the compile's estimate, 0 to 1, while the page's script compiles |
+  | `bro-progress` attribute and `--bro-progress` on `<html>` | how far it is, 0 to 1: the compile's estimate while the page's script compiles, then what the app says with `bro.loading(done)` |
+  | `bro-loading` attribute on `<html>` | it is the app's `bro.loading()`, not a compile |
   | `bro-dismiss` attribute on `<html>` | set when the splash starts to go; the page fades out on it |
+- **Its animations** run on real time in a window, so they go on through the
+  whole of a boot, before the page's first frame too. An app's own
+  `system/splash.html` is its loading scene: markup and CSS alone, moving from
+  the first moment while the app's script builds.
 - **What it says** comes after 0.6 s (a delay in the stock page's CSS): an app
   that is there by then shows over the plain ground, with no splash flashing by.
 - **Dismissal** waits for all of: the page's compile done, the run loop
