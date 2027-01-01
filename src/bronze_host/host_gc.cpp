@@ -238,6 +238,11 @@ bool underMemoryPressure() {
         st.bytesAfterLastGc = now;
         return false;
     }
+    // The baseline is taken at a cycle's finish, before its sweep and the
+    // finalizers have given the native memory back: it follows the process
+    // down, or each collection would wait for a quarter more than the last
+    // one's peak (a page with 0.5 MB of wrappers a frame climbed to 21 GB).
+    st.bytesAfterLastGc = std::min(st.bytesAfterLastGc, now);
     const uint64_t growth = std::max(kPressureMinGrowthBytes, st.bytesAfterLastGc / kPressureGrowthDivisor);
     return now > st.bytesAfterLastGc + growth;
 }
