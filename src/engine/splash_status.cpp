@@ -16,6 +16,7 @@
 #include "util/page_pump.h"
 #include "util/time.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -116,6 +117,18 @@ void SplashStatus::showSplash(double nowMs) {
     // Under the splash nothing of the scene is seen: no frame waits for a
     // pipeline (the splash waits for them instead).
     scene::vk::pipeline_async::setCovered(true);
+}
+
+void SplashStatus::setLoadProgress(double progress) {
+    loadProgress_ = progress;
+    loadToldMs_ = util::currentTimeMs();
+}
+
+void SplashStatus::showForLoading() {
+    if (!splashEnabled_ || splashVisible_ || engine_.displayMode() != DisplayMode::Windowed) return;
+    if (!findGroup(engine_.systemPanels().docs(), "splash")) return;
+    showSplash(util::currentTimeMs());
+    engine_.systemPanels().markDirty();
 }
 
 void SplashStatus::dismissSplash() {
@@ -255,8 +268,12 @@ void SplashStatus::tickSplash(double nowMs) {
             readyMs_ = nowMs;
             util::bootMark("splash may go", "once frames come steadily and nothing is building");
         }
-        const bool settled = framesFlowing() && buildingLines().empty();
-        ready = settled || nowMs - readyMs_ >= kWaitCapMs;
+        // (An app that says it is still loading is not there yet; one that says
+        // no more for long is not waited for.)
+        const bool loading = loadProgress_ >= 0.0 && loadProgress_ < 1.0;
+        const double since = std::max(readyMs_, loadToldMs_);
+        const bool settled = !loading && framesFlowing() && buildingLines().empty();
+        ready = settled || nowMs - since >= kWaitCapMs;
     }
     if (ready) {
         util::bootMark("splash dismiss", framesFlowing() ? "" : "waited its longest");

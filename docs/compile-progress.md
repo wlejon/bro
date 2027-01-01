@@ -160,7 +160,22 @@ a number, the splash is back to not knowing.
 ```js
 const land = buildLand(); bro.loading(0.3);
 const town = buildTown(); bro.loading(0.8);
+requestAnimationFrame(() => bro.loading(1));
 ```
+
+A splash that is up stays while the number is under 1, for up to 20 s after the
+last one. `bro.loading(0, { show: true })` puts the splash up again over a page
+that runs: an app opens with a small start page, and loads the rest behind its
+loading scene once something is chosen there:
+
+```js
+play.onclick = () => {
+  bro.loading(0, { show: true });
+  setTimeout(async () => { await import(GAME); bro.loading(1); });
+};
+```
+
+It is nothing in a headless run and in an app with `"splash": false`.
 
 The splash's work line and the corner status panel show the same lines but the
 last, which nothing of this launch waits for

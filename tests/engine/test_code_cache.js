@@ -113,5 +113,23 @@ assert(modFiles().length >= 1, 'native code-cache emitted ' + modExt + ': ' + JS
 nr = bootNative();
 assert(nr.value === 25, 'native code-cache hit runs identically: ' + nr.value);
 
+// What an import() of a path made at run time brings is kept the same way: an
+// app's larger part, loaded once it is wanted.
+fs.writeFileSync(path.join(app, 'js', 'big.js'),
+    'export function twice(n) { return n * 2; }\nexport function more(n) { return twice(n) + 1; }\nglobalThis.__ccBig = more(20);\n');
+fs.writeFileSync(path.join(app, 'js', 'main.js'),
+    'globalThis.__ccValue = 0;\nimport(`./${"big"}${".js"}`).then(() => { globalThis.__ccValue = globalThis.__ccBig; });\n');
+function bootLate() {
+    const env = Object.assign({}, process.env, { BRO_CODE_CACHE_DIR: path.join(root, 'late-cache'), BRONZE_CODE_CACHE_NATIVE: '1', BRONZE_CODE_CACHE_NATIVE_WAIT: '1' });
+    const run = cp.spawnSync(process.execPath, [app, '-e', "waitUntil(() => globalThis.__ccValue); console.log('CCVALUE=' + globalThis.__ccValue);"], { encoding: 'utf8', env });
+    const out = String(run.stdout) + String(run.stderr);
+    assert(run.status === 0 && /CCVALUE=41/.test(out), 'a late part runs: ' + run.status + ' ' + out.slice(-400));
+    return fs.readdirSync(path.join(root, 'late-cache')).filter((n) => n.endsWith(modExt)).length;
+}
+assert(bootLate() === 0, 'no native module of a late part on a first boot');
+const late = bootLate();
+assert(late >= 2, 'the page and its late part both have native modules: ' + late);
+assert(bootLate() === late, 'run from them, nothing more is built');
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log('code cache OK');

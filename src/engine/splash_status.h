@@ -27,6 +27,8 @@ public:
     bool splashEnabled() const { return splashEnabled_; }
 
     bool splashVisible() const { return splashVisible_; }
+    // It is fading out: the page is seen through it.
+    bool splashLeaving() const { return splashVisible_ && dismissTriggered_; }
     bool statusVisible() const { return statusVisible_; }
     // Show the splash from `nowMs` (boot, a reload).
     void showSplash(double nowMs);
@@ -41,7 +43,12 @@ public:
     void setAppCompiling(bool compiling) { appCompiling_ = compiling; }
     void setCompileProgress(double progress) { compileProgress_ = progress; }  // -1: none
     // How far the app says its own loading is (bro.loading()), 0 to 1.
-    void setLoadProgress(double progress) { loadProgress_ = progress; }  // -1: it does not say
+    // -1: it does not say. While it is under 1 the splash stays, for as long
+    // as it goes on being told.
+    void setLoadProgress(double progress);
+    // The splash again over a running page (bro.loading(0, { show: true })): the
+    // app begins a long loading. Nothing where the app has no splash.
+    void showForLoading();
     // A page script is compiled, run, or done running (eval_jit.cpp): what
     // the splash's phase line says while no compile is under way.
     enum class Script { Compiling, Running, Ran };
@@ -81,6 +88,7 @@ private:
     bool appCompiling_ = false;
     double compileProgress_ = -1.0;  // 0..1 while a page script compiles
     double loadProgress_ = -1.0;     // 0..1 once the app says
+    double loadToldMs_ = 0.0;        // when it last said so
     bool loadsShown_ = false;        // bro-loading is on the splash's page
     Script script_ = Script::Ran;
     bool anyScript_ = false;

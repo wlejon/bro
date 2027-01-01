@@ -563,6 +563,8 @@ void Engine::Impl::syncBusyViewport() {
 
 void Engine::presentBusySplash(bool advanceFrame) {
     if (impl_->displayMode_ != DisplayMode::Windowed || !impl_->window_ || !impl_->renderer_ || !impl_->splash_->splashVisible()) return;
+    // (Alone over nothing: while it fades, the frames that have the page under it show it.)
+    if (impl_->splash_->splashLeaving()) return;
     // The page's layout pass may be on its worker, with the text metrics and
     // the recording renderer the panels lay out and record with.
     if (impl_->layoutPipeline_ && !impl_->layoutPipeline_->isIdle()) return;

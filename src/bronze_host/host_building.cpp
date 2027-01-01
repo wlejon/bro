@@ -56,7 +56,12 @@ void installBuilding() {
     const Rooted loading(ev::makeFunction(
         [](bronze::Value, std::span<const bronze::Value> args) -> bronze::Value {
             const double done = !args.empty() && args[0].isNumber() ? args[0].asNumber() : NAN;
-            if (auto* engine = hostEngine()) engine->splash().setLoadProgress(std::isnan(done) ? -1.0 : std::clamp(done, 0.0, 1.0));
+            bool show = false;
+            if (args.size() > 1 && ev::isObject(args[1])) show = ev::toBool(ev::getProperty(args[1], "show"));
+            if (auto* engine = hostEngine()) {
+                engine->splash().setLoadProgress(std::isnan(done) ? -1.0 : std::clamp(done, 0.0, 1.0));
+                if (show) engine->splash().showForLoading();
+            }
             return ev::undefined();
         },
         1, "loading"));
