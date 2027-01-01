@@ -574,6 +574,7 @@ if (bro.kernel.gpu) {
 //
 //   const report = kernel.verify();
 //     // { spirvParsed, memorySafe, barrierUniform,
+//     //   globalBoundsProven, proofTier,
 //     //   sharedAccessesProven, globalAccessesProven, barriersProven,
 //     //   violations, diagnostic }
 //
