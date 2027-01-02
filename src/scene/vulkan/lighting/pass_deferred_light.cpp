@@ -107,10 +107,14 @@ void SceneDeferredLight::cleanup(SceneVkDevice& device) {
     SceneVkShaderModule::destroy(dev, fsRtInject_);
     SceneVkShaderModule::destroy(dev, fsRtMs_);
     vs_ = fs_ = fsMs_ = fsInject_ = fsRtInject_ = fsRtMs_ = VK_NULL_HANDLE;
-    if (rtLayout_) vkDestroyPipelineLayout(dev, rtLayout_, nullptr);
-    if (rtSetLayout_) vkDestroyDescriptorSetLayout(dev, rtSetLayout_, nullptr);
-    if (layout_) vkDestroyPipelineLayout(dev, layout_, nullptr);
-    if (setLayout_) vkDestroyDescriptorSetLayout(dev, setLayout_, nullptr);
+    if (rtLayout_ || rtSetLayout_ || layout_ || setLayout_) {
+        device.defer([dev, rLay = rtLayout_, rSet = rtSetLayout_, lay = layout_, set = setLayout_] {
+            if (rLay) vkDestroyPipelineLayout(dev, rLay, nullptr);
+            if (rSet) vkDestroyDescriptorSetLayout(dev, rSet, nullptr);
+            if (lay) vkDestroyPipelineLayout(dev, lay, nullptr);
+            if (set) vkDestroyDescriptorSetLayout(dev, set, nullptr);
+        });
+    }
     rtLayout_ = layout_ = VK_NULL_HANDLE;
     rtSetLayout_ = setLayout_ = VK_NULL_HANDLE;
 }

@@ -51,11 +51,7 @@ struct alignas(16) TensorQueryPush {
 static_assert(sizeof(TensorQueryPush) == 48);
 
 void deferBuffer(SceneGpu& gpu, SceneVkBuffer& buf) {
-    if (!buf.isValid()) return;
-    SceneVkBuffer old = buf;
-    buf = {};
-    SceneVkAllocator* alloc = &gpu.allocator;
-    gpu.device.defer([alloc, old]() mutable { alloc->destroyBuffer(old); });
+    gpu.allocator.destroyBuffer(buf);
 }
 
 void writePoolBufOrDummy(SceneVkDescriptorWriter& w, uint32_t binding, const SceneVkBuffer& buf,

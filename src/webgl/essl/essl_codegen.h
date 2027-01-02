@@ -44,6 +44,7 @@ struct Layout {
     uint32_t align = 16;
     uint32_t size = 0;
     uint32_t stride = 0;  // of an array's elements
+    bool overflow = false;
 };
 Layout std140(const Type& t, bool rowMajor);
 

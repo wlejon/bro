@@ -170,10 +170,16 @@ void SceneMeshDrawer::cleanup(SceneGpu& gpu) {
         for (auto& i : f)
             for (VkShaderModule& m : i) SceneVkShaderModule::destroy(device_, std::exchange(m, VK_NULL_HANDLE));
     SceneVkShaderModule::destroy(device_, std::exchange(vsVolume_, VK_NULL_HANDLE));
-    if (layout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, std::exchange(layout_, VK_NULL_HANDLE), nullptr);
-    if (nearLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, std::exchange(nearLayout_, VK_NULL_HANDLE), nullptr);
-    if (nearSetLayout_ != VK_NULL_HANDLE)
-        vkDestroyDescriptorSetLayout(device_, std::exchange(nearSetLayout_, VK_NULL_HANDLE), nullptr);
+    const VkPipelineLayout lay = std::exchange(layout_, VK_NULL_HANDLE);
+    const VkPipelineLayout nearLay = std::exchange(nearLayout_, VK_NULL_HANDLE);
+    const VkDescriptorSetLayout nearSet = std::exchange(nearSetLayout_, VK_NULL_HANDLE);
+    if (lay || nearLay || nearSet) {
+        gpu.device.defer([dev = device_, lay, nearLay, nearSet] {
+            if (lay) vkDestroyPipelineLayout(dev, lay, nullptr);
+            if (nearLay) vkDestroyPipelineLayout(dev, nearLay, nullptr);
+            if (nearSet) vkDestroyDescriptorSetLayout(dev, nearSet, nullptr);
+        });
+    }
 }
 
 VkDescriptorSet SceneMeshDrawer::boneSet(SceneFrame& frame, const SkinnedMeshNode& node) {

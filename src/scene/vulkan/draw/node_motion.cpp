@@ -19,11 +19,7 @@ void writeRows(const bromath::Mat4& m, float* out) {
 }
 
 void deferDestroyBuffer(SceneGpu& gpu, SceneVkBuffer& buf) {
-    if (!buf.isValid()) return;
-    SceneVkBuffer old = buf;
-    buf = {};
-    SceneVkAllocator* alloc = &gpu.allocator;
-    gpu.device.defer([alloc, old]() mutable { alloc->destroyBuffer(old); });
+    gpu.allocator.destroyBuffer(buf);
 }
 
 }  // namespace

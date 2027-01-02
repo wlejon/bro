@@ -274,8 +274,12 @@ void PassVoxelDag::cleanup(SceneGpu& gpu) {
     SceneVkShaderModule::destroy(dev, vs_);
     SceneVkShaderModule::destroy(dev, fs_);
     vs_ = fs_ = VK_NULL_HANDLE;
-    if (layout_) vkDestroyPipelineLayout(dev, layout_, nullptr);
-    if (set2Layout_) vkDestroyDescriptorSetLayout(dev, set2Layout_, nullptr);
+    if (layout_ || set2Layout_) {
+        gpu.device.defer([dev, lay = layout_, set2 = set2Layout_] {
+            if (lay) vkDestroyPipelineLayout(dev, lay, nullptr);
+            if (set2) vkDestroyDescriptorSetLayout(dev, set2, nullptr);
+        });
+    }
     layout_ = VK_NULL_HANDLE;
     set2Layout_ = VK_NULL_HANDLE;
 }

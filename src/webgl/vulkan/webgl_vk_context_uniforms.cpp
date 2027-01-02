@@ -140,6 +140,14 @@ void WebGLVkContext::setUniformValues(WebGLUniformLocation loc, GLsizei count, U
     const auto* words = static_cast<const uint32_t*>(data);
     bool changed = false;
     const size_t elemBytes = static_cast<size_t>(components) * 4;
+    if (n > 0) {
+        const uint64_t lastOff = uint64_t{u->offset} + uint64_t{element + n - 1} * uint64_t{u->arrayStride} +
+                                 uint64_t{elemBytes};
+        if (lastOff > prog->uniformBytes.size()) {
+            setSyntheticError(GL_INVALID_OPERATION);
+            return;
+        }
+    }
     if (!isBool) {
         for (uint32_t i = 0; i < n; ++i) {
             uint8_t* dst = prog->uniformBytes.data() + u->offset + (element + i) * u->arrayStride;
@@ -180,6 +188,15 @@ void WebGLVkContext::setUniformMatrices(WebGLUniformLocation loc, GLsizei count,
     }
     const uint32_t n = std::min(static_cast<uint32_t>(count), static_cast<uint32_t>(u->size) - element);
     const uint32_t perMatrix = columns * rows;
+    if (n > 0) {
+        const uint64_t matSpan =
+            (columns > 0 ? uint64_t{columns - 1} * uint64_t{u->matrixStride} : 0ull) + uint64_t{rows} * 4ull;
+        const uint64_t lastOff = uint64_t{u->offset} + uint64_t{element + n - 1} * uint64_t{u->arrayStride} + matSpan;
+        if (lastOff > prog->uniformBytes.size()) {
+            setSyntheticError(GL_INVALID_OPERATION);
+            return;
+        }
+    }
     bool changed = false;
     if (!transpose) {
         // Column by column (one run when the columns are packed): each word

@@ -57,8 +57,12 @@ void PassParticles::cleanup(SceneGpu& gpu) {
     SceneVkShaderModule::destroy(dev, vs_);
     SceneVkShaderModule::destroy(dev, fs_);
     vs_ = fs_ = VK_NULL_HANDLE;
-    if (layout_) vkDestroyPipelineLayout(dev, layout_, nullptr);
-    if (materialLayout_) vkDestroyDescriptorSetLayout(dev, materialLayout_, nullptr);
+    if (layout_ || materialLayout_) {
+        gpu.device.defer([dev, lay = layout_, mat = materialLayout_] {
+            if (lay) vkDestroyPipelineLayout(dev, lay, nullptr);
+            if (mat) vkDestroyDescriptorSetLayout(dev, mat, nullptr);
+        });
+    }
     layout_ = VK_NULL_HANDLE;
     materialLayout_ = VK_NULL_HANDLE;
 }

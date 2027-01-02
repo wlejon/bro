@@ -43,8 +43,12 @@ void PassSSR::cleanup(SceneGpu& gpu) {
     SceneVkShaderModule::destroy(dev, vs_);
     SceneVkShaderModule::destroy(dev, fs_);
     vs_ = fs_ = VK_NULL_HANDLE;
-    if (layout_) vkDestroyPipelineLayout(dev, layout_, nullptr);
-    if (setLayout_) vkDestroyDescriptorSetLayout(dev, setLayout_, nullptr);
+    if (layout_ || setLayout_) {
+        gpu.device.defer([dev, lay = layout_, set = setLayout_] {
+            if (lay) vkDestroyPipelineLayout(dev, lay, nullptr);
+            if (set) vkDestroyDescriptorSetLayout(dev, set, nullptr);
+        });
+    }
     layout_ = VK_NULL_HANDLE;
     setLayout_ = VK_NULL_HANDLE;
 }

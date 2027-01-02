@@ -79,16 +79,14 @@ bool SceneGBufferExport::setup(SceneGpu& gpu) {
 void SceneGBufferExport::cleanup(SceneGpu& gpu) {
     VkDevice dev = gpu.device.device();
     gpu.allocator.destroyBuffer(dummyBuffer_);
-    if (pipeline_) {
-        gpu.device.defer([dev, p = pipeline_] { destroyScenePipeline(dev, p, nullptr); });
+    if (pipeline_ || layout_ || setLayout_) {
+        gpu.device.defer([dev, p = pipeline_, lay = layout_, set = setLayout_] {
+            if (p) destroyScenePipeline(dev, p, nullptr);
+            if (lay) vkDestroyPipelineLayout(dev, lay, nullptr);
+            if (set) vkDestroyDescriptorSetLayout(dev, set, nullptr);
+        });
         pipeline_ = VK_NULL_HANDLE;
-    }
-    if (layout_) {
-        vkDestroyPipelineLayout(dev, layout_, nullptr);
         layout_ = VK_NULL_HANDLE;
-    }
-    if (setLayout_) {
-        vkDestroyDescriptorSetLayout(dev, setLayout_, nullptr);
         setLayout_ = VK_NULL_HANDLE;
     }
 }

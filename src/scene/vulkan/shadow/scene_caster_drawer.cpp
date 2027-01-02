@@ -113,13 +113,17 @@ void SceneCasterDrawer::cleanup(SceneGpu& gpu) {
     VkDevice dev = gpu.device.device();
     std::vector<VkPipeline> pipelines;
     for (auto& [key, p] : custom_) pipelines.push_back(p);
-    gpu.device.defer([dev, pipelines] {
-        for (VkPipeline p : pipelines) {
-            if (p != VK_NULL_HANDLE) destroyScenePipeline(dev, p, nullptr);
-        }
-    });
-    custom_.clear();
     pipelines_.destroy(gpu.device);
+    if (!pipelines.empty() || layout_ != VK_NULL_HANDLE) {
+        gpu.device.defer([dev, pipelines = std::move(pipelines), lay = layout_] {
+            for (VkPipeline p : pipelines) {
+                if (p != VK_NULL_HANDLE) destroyScenePipeline(dev, p, nullptr);
+            }
+            if (lay != VK_NULL_HANDLE) vkDestroyPipelineLayout(dev, lay, nullptr);
+        });
+    }
+    custom_.clear();
+    layout_ = VK_NULL_HANDLE;
     for (VkShaderModule& m : vsCutout_) {
         SceneVkShaderModule::destroy(dev, m);
         m = VK_NULL_HANDLE;
@@ -132,8 +136,6 @@ void SceneCasterDrawer::cleanup(SceneGpu& gpu) {
     }
     SceneVkShaderModule::destroy(dev, fs_);
     fs_ = VK_NULL_HANDLE;
-    if (layout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(dev, layout_, nullptr);
-    layout_ = VK_NULL_HANDLE;
 }
 
 
