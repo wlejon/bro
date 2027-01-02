@@ -176,31 +176,34 @@ void GameInput::dispatchMouseButtonAction(int domButton, bool down) {
 // Gamepad axis-direction action edges (hysteresis latch per pad + direction)
 // ---------------------------------------------------------------------------
 
-void GameInput::evaluateAxisActions(GamepadState& gp, int w3cAxis) {
+void GameInput::evaluateAxisActions(size_t gpIndex, int w3cAxis) {
+    if (gpIndex >= gamepads_.size() || !gamepads_[gpIndex].connected) return;
     Settings* settings = engine_.settings();
     if (!settings) return;
     const char* axisName = gamepadAxisName(w3cAxis);
     if (!axisName) return;
 
-    const float v = gp.axes[w3cAxis];
+    const float v = gamepads_[gpIndex].axes[w3cAxis];
     for (int dir = 0; dir < 2; dir++) {
+        if (gpIndex >= gamepads_.size() || !gamepads_[gpIndex].connected) return;
         std::string key = std::string("gamepad:") + axisName + (dir ? "+" : "-");
         std::string action = settings->getActionForKey(key);
         if (action.empty()) {
-            gp.axisActionPressed[w3cAxis][dir] = false;
+            gamepads_[gpIndex].axisActionPressed[w3cAxis][dir] = false;
             continue;
         }
         const float m = (dir == 1) ? std::max(v, 0.0f) : std::max(-v, 0.0f);
         const float dz = settings->getActionDeadzone(action);
-        const bool was = gp.axisActionPressed[w3cAxis][dir];
+        const bool was = gamepads_[gpIndex].axisActionPressed[w3cAxis][dir];
         // Hysteresis: press at >= deadzone, release only below
         // deadzone * kActionAxisReleaseFactor so threshold jitter can't
         // spam down/up pairs.
         const bool now = was ? (m >= dz * kActionAxisReleaseFactor) : (m >= dz);
         if (now == was) continue;
-        gp.axisActionPressed[w3cAxis][dir] = now;
+        gamepads_[gpIndex].axisActionPressed[w3cAxis][dir] = now;
         const float strength = now ? rescaleAxisMagnitude(v, dir, dz) : 0.0f;
-        dispatchActionEventForKey(key, now ? "down" : "up", strength, gp.index);
+        const int padIdx = gamepads_[gpIndex].index;
+        dispatchActionEventForKey(key, now ? "down" : "up", strength, padIdx);
     }
 }
 

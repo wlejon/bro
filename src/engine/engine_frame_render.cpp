@@ -71,7 +71,12 @@ void Engine::Impl::renderAndPresentFrame(double frameStart, double now, double w
             if (document_ && document_->documentElement()) {
                 std::vector<dom::Element*> reclamped;
                 if (clampScrollOffsets(document_->documentElement(), &reclamped)) {
-                    for (auto* elem : reclamped) dispatchScrollEvent(elem);
+                    std::vector<dom::ElementHandle> handles;
+                    handles.reserve(reclamped.size());
+                    for (auto* elem : reclamped) handles.emplace_back(document_.get(), elem);
+                    for (const auto& h : handles) {
+                        if (dom::Element* elem = h.get()) dispatchScrollEvent(elem);
+                    }
                     markAppBaseDirty();
                 }
             }

@@ -118,7 +118,12 @@ void Engine::flush() {
         if (impl_->document_->documentElement()) {
             std::vector<dom::Element*> reclamped;
             if (clampScrollOffsets(impl_->document_->documentElement(), &reclamped)) {
-                for (auto* elem : reclamped) impl_->dispatchScrollEvent(elem);
+                std::vector<dom::ElementHandle> handles;
+                handles.reserve(reclamped.size());
+                for (auto* elem : reclamped) handles.emplace_back(impl_->document_.get(), elem);
+                for (const auto& h : handles) {
+                    if (dom::Element* elem = h.get()) impl_->dispatchScrollEvent(elem);
+                }
                 impl_->markAppBaseDirty();
             }
         }

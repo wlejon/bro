@@ -224,10 +224,15 @@ void DrawTraversal::drawCollapsedTableBorders(dom::Element* table, float tableCo
     auto hAt = [&](size_t r, size_t c) -> CollapsedEdge& { return hEdges[r * nCols + c]; };
     auto vAt = [&](size_t r, size_t c) -> CollapsedEdge& { return vEdges[r * (nCols + 1) + c]; };
 
-    // Sort cells visually top-to-bottom, left-to-right so ties keep top/left cell.
-    std::sort(cells.begin(), cells.end(), [](const PlacedBox& a, const PlacedBox& b) {
-        if (std::abs(a.y0 - b.y0) > 0.35f) return a.y0 < b.y0;
-        return a.x0 < b.x0;
+    // Sort cells visually top-to-bottom, left-to-right by snapped grid indices
+    // (strict weak order) so ties keep top/left cell.
+    std::sort(cells.begin(), cells.end(), [&](const PlacedBox& a, const PlacedBox& b) {
+        const size_t ay = snapGridCoord(ys, a.y0);
+        const size_t by = snapGridCoord(ys, b.y0);
+        if (ay != by) return ay < by;
+        const size_t ax = snapGridCoord(xs, a.x0);
+        const size_t bx = snapGridCoord(xs, b.x0);
+        return ax < bx;
     });
 
     auto applyBox = [&](const PlacedBox& pb) {
@@ -293,8 +298,15 @@ void DrawTraversal::drawCollapsedTableBorders(dom::Element* table, float tableCo
     }
     // Paint lower-priority segments first so higher-priority borders cleanly
     // win corner and T-junction pixels.
-    std::stable_sort(segs.begin(), segs.end(), [](const SegDraw& a, const SegDraw& b) {
-        if (std::abs(a.edge.width - b.edge.width) > 0.01f) return a.edge.width < b.edge.width;
+    auto widthKey = [](float w) -> int64_t {
+        if (!std::isfinite(w)) return 0;
+        const double scaled = std::clamp(static_cast<double>(w) * 100.0, -9e18, 9e18);
+        return static_cast<int64_t>(std::llround(scaled));
+    };
+    std::stable_sort(segs.begin(), segs.end(), [&](const SegDraw& a, const SegDraw& b) {
+        const int64_t wa = widthKey(a.edge.width);
+        const int64_t wb = widthKey(b.edge.width);
+        if (wa != wb) return wa < wb;
         if (a.edge.styleRank != b.edge.styleRank) return a.edge.styleRank < b.edge.styleRank;
         return a.edge.specificity < b.edge.specificity;
     });

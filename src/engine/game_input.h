@@ -70,9 +70,9 @@ private:
     GamepadState& allocateGamepadSlot();
     void gamepadButtonChanged(GamepadState& gp, int w3cIndex, float value);
     void gamepadAxisChanged(GamepadState& gp, int w3cAxis, float value);
-    void evaluateAxisActions(GamepadState& gp, int w3cAxis);
+    void evaluateAxisActions(size_t gpIndex, int w3cAxis);
     // The logical stick (0 left, 1 right) shaped from its pad stick.
-    void shapeGamepadStick(GamepadState& gp, int stick);
+    void shapeGamepadStick(size_t gpIndex, int stick);
     void dispatchGamepadConnectionEvent(const GamepadState& gp, bool connected);
 
     Engine& engine_;

@@ -128,11 +128,12 @@ bool Engine::Impl::terminalTextInput(const std::string& text) {
     dom::Element* el = nullptr;
     layout::ElTerminal* t = focusedTerminal(&el);
     if (!t) return false;
+    const dom::ElementHandle keep(document_.get(), el);
     const bool wasComposing = t->composing();
     t->textInput(text);
     if (wasComposing) {
-        dispatchCompositionEvent(el, "compositionupdate", text);
-        dispatchCompositionEvent(el, "compositionend", text);
+        if (dom::Element* e = keep.get()) dispatchCompositionEvent(e, "compositionupdate", text);
+        if (dom::Element* e = keep.get()) dispatchCompositionEvent(e, "compositionend", text);
     }
     uiDirty_ = true;
     return true;
@@ -142,12 +143,17 @@ bool Engine::Impl::terminalTextEditing(const std::string& text) {
     dom::Element* el = nullptr;
     layout::ElTerminal* t = focusedTerminal(&el);
     if (!t) return false;
+    const dom::ElementHandle keep(document_.get(), el);
     const bool wasComposing = t->composing();
     if (text.empty() && !wasComposing) return true;
     t->setPreedit(text);
-    if (!wasComposing) dispatchCompositionEvent(el, "compositionstart", "");
-    dispatchCompositionEvent(el, "compositionupdate", text);
-    if (text.empty()) dispatchCompositionEvent(el, "compositionend", "");
+    if (!wasComposing) {
+        if (dom::Element* e = keep.get()) dispatchCompositionEvent(e, "compositionstart", "");
+    }
+    if (dom::Element* e = keep.get()) dispatchCompositionEvent(e, "compositionupdate", text);
+    if (text.empty()) {
+        if (dom::Element* e = keep.get()) dispatchCompositionEvent(e, "compositionend", "");
+    }
     uiDirty_ = true;
     updateTextInputArea();
     return true;
@@ -185,10 +191,14 @@ void Engine::Impl::pumpTerminals() {
     layout::ElTerminal::forEach([&](layout::ElTerminal& t) {
         dom::Element* el = t.element();
         dom::Document* doc = el ? el->document() : nullptr;
+        const dom::ElementHandle elH(doc, el);
+        const uint64_t termId = t.layerId();
         const bool focused = windowFocused_ && doc && doc->activeElement() == el;
         // A repaint is the terminal's own layer: the page is not re-recorded.
         if (t.pump(now, focused, deviceScale_.render)) repaint = true;
-        if (t.takeCursorChanged() && el && input_.hoveredElement.get() == el) updateCursorFromHover(el);
+        if (auto* still = layout::ElTerminal::byId(termId); still && still->takeCursorChanged()) {
+            if (dom::Element* e = elH.get(); e && input_.hoveredElement.get() == e) updateCursorFromHover(e);
+        }
     });
     // Sessions a page parked (terminal.park, for the next page to adopt)
     // that no one took within the grace period are ended here.

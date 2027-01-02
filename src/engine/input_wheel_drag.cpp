@@ -148,6 +148,7 @@ void Engine::handleWheel(float x, float y, float dx, float dy) {
     flushLayoutForRead(impl_->document_.get());
     float docX = x, docY = y - static_cast<float>(contentTop()) + impl_->scrollY_;
     dom::Element* target = hitTest(docX, docY);
+    const dom::ElementHandle targetH(impl_->document_.get(), target);
 
     platform::shiftWheelToHorizontal(dx, dy, (currentModState() & platform::kmod::Shift) != 0);
     const float pxPerTick = impl_->input_.config.scrollSpeed;
@@ -155,6 +156,7 @@ void Engine::handleWheel(float x, float y, float dx, float dy) {
     const float pxY = platform::wheelDeltaToPixels(dy, pxPerTick);
 
     if (target && target->iframeDoc() && impl_->iframeHandleWheel(target, docX, docY, pxX, pxY, currentModState())) return;
+    target = targetH.get();
 
     if (target) {
         dom::WheelEvent wheelEvt("wheel", true, true);
@@ -174,8 +176,9 @@ void Engine::handleWheel(float x, float y, float dx, float dy) {
         if (wheelEvt.defaultPrevented()) {
             return;
         }
+        target = targetH.get();
         // A <terminal> scrolls its history (or reports the wheel to the program).
-        if (impl_->terminalWheel(target, docX, docY, platform::verticalWheelDelta(dx, dy))) {
+        if (target && impl_->terminalWheel(target, docX, docY, platform::verticalWheelDelta(dx, dy))) {
             impl_->uiDirty_ = true;
             return;
         }
@@ -188,11 +191,12 @@ void Engine::handleWheel(float x, float y, float dx, float dy) {
     dom::Element* scrolledX = nullptr;
     if (pxX != 0.0f) {
         bool movedX = false;
-        scrolledX = wheelScrollChain(target, true, pxX, movedX);
+        scrolledX = wheelScrollChain(targetH.get(), true, pxX, movedX);
+        const bool absorbedX = scrolledX && movedX && scrolledX->scrollAbsorbed();
         if (movedX) impl_->noteUserScroll(scrolledX);
         if (movedX) impl_->dispatchScrollEvent(scrolledX);
         // A scroll the compositor took (Element::scrollAbsorbed) records nothing.
-        if (scrolledX && !(movedX && scrolledX->scrollAbsorbed())) impl_->markAppBaseDirty();
+        if (scrolledX && !absorbedX) impl_->markAppBaseDirty();
     }
     // A horizontal delta nothing took may still be a vertical swipe in
     // disguise (platform::verticalWheelDelta); one that was taken is not.
@@ -200,7 +204,7 @@ void Engine::handleWheel(float x, float y, float dx, float dy) {
         : platform::wheelDeltaToPixels(platform::verticalWheelDelta(dx, dy), pxPerTick);
     if (scrolledX && pxV == 0.0f) return;
 
-    auto* activeEl = impl_->document_->activeElement();
+    auto* activeEl = impl_->document_ ? impl_->document_->activeElement() : nullptr;
     auto* textarea = getElTextarea(activeEl);
     if (textarea && textarea->isFocused()) {
         float scroll = textarea->scrollY() - pxV;
@@ -210,22 +214,24 @@ void Engine::handleWheel(float x, float y, float dx, float dy) {
         return;
     }
 
-    auto* hoverTa = getElTextarea(target);
+    dom::Element* liveTarget = targetH.get();
+    auto* hoverTa = getElTextarea(liveTarget);
     if (hoverTa) {
         float scroll = hoverTa->scrollY() - pxV;
         scroll = std::max(scroll, 0.0f);
         hoverTa->setScrollY(scroll);
-        target->notePaintChanged();  // an unfocused textarea's paint is cached
+        liveTarget->notePaintChanged();  // an unfocused textarea's paint is cached
         impl_->markAppBaseDirty();
         return;
     }
 
     {
         bool movedY = false;
-        if (dom::Element* el = wheelScrollChain(target, false, -pxV, movedY)) {
+        if (dom::Element* el = wheelScrollChain(liveTarget, false, -pxV, movedY)) {
+            const bool absorbedY = movedY && el->scrollAbsorbed();
             if (movedY) impl_->noteUserScroll(el);
             if (movedY) impl_->dispatchScrollEvent(el);
-            if (!(movedY && el->scrollAbsorbed())) impl_->markAppBaseDirty();
+            if (!absorbedY) impl_->markAppBaseDirty();
             return;
         }
     }
@@ -299,11 +305,14 @@ void Engine::handleDropFile(const std::vector<std::string>& paths, float x, floa
 
     // The user handed these to the app: the powerbox (app_permissions.h).
     appPermissions().grantPicked(paths);
+    const dom::ElementHandle targetH(impl_->document_.get(), target);
     for (const char* type : { "dragenter", "dragover", "drop" }) {
+        dom::Element* live = targetH.get();
+        if (!live) break;
         dom::DragEvent evt(type, true, true);
         for (const auto& p : paths) evt.addFile(p);
         evt.setIsTrusted(true);
-        impl_->dispatchEvent(target, evt);
+        impl_->dispatchEvent(live, evt);
     }
 }
 

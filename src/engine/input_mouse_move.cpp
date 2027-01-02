@@ -126,40 +126,43 @@ void Engine::Impl::setAppHover(dom::Element* target, float x, float y, float xre
         if (type[0] == 'p') describePointer(evt);
         dispatchEvent(el, evt);
     };
-    std::vector<dom::Element*> left, entered;
-    for (dom::Element* e = prevHover; e; e = e->parentElement()) left.push_back(e);
-    for (dom::Element* e = target; e; e = e->parentElement()) entered.push_back(e);
+    std::vector<dom::ElementHandle> left, entered;
+    for (dom::Element* e = prevHover; e; e = e->parentElement()) left.emplace_back(document_.get(), e);
+    for (dom::Element* e = target; e; e = e->parentElement()) entered.emplace_back(document_.get(), e);
     // Drop the shared ancestors (the pointer is still inside them).
-    while (!left.empty() && !entered.empty() && left.back() == entered.back()) {
+    while (!left.empty() && !entered.empty() && left.back().get() == entered.back().get()) {
         left.pop_back();
         entered.pop_back();
     }
+    const dom::ElementHandle prevH(document_.get(), prevHover);
+    const dom::ElementHandle targetH(document_.get(), target);
 
-    if (prevHover) {
-        fire("pointerout", prevHover, true, target);
-        fire("mouseout", prevHover, true, target);
+    if (dom::Element* p = prevH.get()) {
+        fire("pointerout", p, true, targetH.get());
+        if (dom::Element* p2 = prevH.get()) fire("mouseout", p2, true, targetH.get());
     }
-    for (dom::Element* e : left) {
-        fire("pointerleave", e, false, target);
-        fire("mouseleave", e, false, target);
+    for (const dom::ElementHandle& eh : left) {
+        if (dom::Element* e = eh.get()) fire("pointerleave", e, false, targetH.get());
+        if (dom::Element* e = eh.get()) fire("mouseleave", e, false, targetH.get());
     }
-    if (target) {
-        fire("pointerover", target, true, prevHover);
-        fire("mouseover", target, true, prevHover);
+    if (dom::Element* t = targetH.get()) {
+        fire("pointerover", t, true, prevH.get());
+        if (dom::Element* t2 = targetH.get()) fire("mouseover", t2, true, prevH.get());
     }
     for (auto it = entered.rbegin(); it != entered.rend(); ++it) {
-        fire("pointerenter", *it, false, prevHover);
-        fire("mouseenter", *it, false, prevHover);
+        if (dom::Element* e = it->get()) fire("pointerenter", e, false, prevH.get());
+        if (dom::Element* e = it->get()) fire("mouseenter", e, false, prevH.get());
     }
 
+    dom::Element* liveTarget = targetH.get();
     if (document_ && document_->cascade().usesHoverPseudo()) {
-        markHoverChainDirty(document_->cascade(), input_.hoveredElement.get(), target);
+        markHoverChainDirty(document_->cascade(), input_.hoveredElement.get(), liveTarget);
         uiDirty_ = true;
     }
-    input_.hoveredElement.assign(document_.get(), target);
+    input_.hoveredElement.assign(document_.get(), liveTarget);
     // Script's selector queries (matches(':hover'), querySelector) run on
     // this thread and read its hovered element.
-    layout::ElementRefAdapter::setHoveredElement(target);
+    layout::ElementRefAdapter::setHoveredElement(liveTarget);
 }
 
 bool Engine::Impl::hoverRecheckDue() const {
@@ -179,14 +182,21 @@ void Engine::Impl::recheckHover() {
     input_.hoverRecheckPending = false;
     if (document_) input_.hoverScrollGen = document_->scrollGeneration();
 
-    for (auto& hp : windowHosts_->all()) {
+    std::vector<uint64_t> winIds;
+    winIds.reserve(windowHosts_->all().size());
+    for (const auto& hp : windowHosts_->all()) {
+        if (hp && hp->id != 0) winIds.push_back(hp->id);
+    }
+    for (uint64_t id : winIds) {
         if (!input_.pointerCaptures.empty()) break;
+        WindowHost* hp = windowHosts_->byId(id);
         if (!hp || hp->pendingClose || !hp->document || !hp->pointerIn || hp->pressedButtons != 0 ||
             hp->controlDragElement.get())
             continue;
-        WindowHost& h = *hp;
-        hostSetHover(h, windowHostHitTest(h, h.lastMouseX, h.lastMouseY), h.lastMouseX, h.lastMouseY, 0.0f, 0.0f);
-        windowHostUpdateCursor(h, h.hoveredElement.get());
+        hostSetHover(*hp, windowHostHitTest(*hp, hp->lastMouseX, hp->lastMouseY), hp->lastMouseX, hp->lastMouseY, 0.0f, 0.0f);
+        if (WindowHost* still = windowHosts_->byId(id); still && !still->pendingClose) {
+            windowHostUpdateCursor(*still, still->hoveredElement.get());
+        }
     }
 
     if (!input_.pointerInWindow || input_.pressedButtons != 0 || !input_.pointerCaptures.empty() || input_.lockedElement.held()) return;
@@ -227,6 +237,7 @@ void Engine::handleMouseMove(float x, float y, float xrel, float yrel) {
 
     if (dom::Element* locked = impl_->input_.lockedElement.get()) {
         if (impl_->document_) {
+            const dom::ElementHandle lockedH(impl_->document_.get(), locked);
             int mod = currentModState();
             dom::MouseEvent moveEvt("mousemove", true, true);
             populateMouseEvent(moveEvt, impl_->input_.lockedMouseX, impl_->input_.lockedMouseY, -1,
@@ -234,7 +245,7 @@ void Engine::handleMouseMove(float x, float y, float xrel, float yrel) {
                                static_cast<float>(contentTop()));
             applyMouseOffset(moveEvt, locked);
             impl_->dispatchPointerAlias("pointermove", locked, moveEvt);
-            impl_->dispatchEvent(locked, moveEvt);
+            if (dom::Element* locked2 = lockedH.get()) impl_->dispatchEvent(locked2, moveEvt);
         }
         impl_->input_.lastMouseX = impl_->input_.lockedMouseX;
         impl_->input_.lastMouseY = impl_->input_.lockedMouseY;
@@ -267,6 +278,7 @@ void Engine::handleMouseMove(float x, float y, float xrel, float yrel) {
 
         if (!impl_->input_.controlDragIsPanel && impl_->document_) {
             if (dom::Element* target = hitTest(docX, docY)) {
+                const dom::ElementHandle targetH(impl_->document_.get(), target);
                 int mod = currentModState();
                 dom::MouseEvent moveEvt("mousemove", true, true);
                 populateMouseEvent(moveEvt, x, y, -1, impl_->input_.pressedButtons,
@@ -274,7 +286,7 @@ void Engine::handleMouseMove(float x, float y, float xrel, float yrel) {
                                    static_cast<float>(contentTop()));
                 applyMouseOffset(moveEvt, target);
                 impl_->dispatchPointerAlias("pointermove", target, moveEvt);
-                impl_->dispatchEvent(target, moveEvt);
+                if (dom::Element* target2 = targetH.get()) impl_->dispatchEvent(target2, moveEvt);
             }
         }
         impl_->input_.lastMouseX = x;
@@ -435,18 +447,20 @@ void Engine::handleMouseMove(float x, float y, float xrel, float yrel) {
 
     if (impl_->document_ && !overlayActive) {
         dom::Element* target = hitTest(docX, docY);
+        const dom::ElementHandle targetH(impl_->document_.get(), target);
 
         if (target && target->iframeDoc()) {
             impl_->iframeHandleMouseMove(target, docX, docY, xrel, yrel,
                                   currentModState());
+            target = targetH.get();
         }
 
-        dom::Element* prevHover = impl_->input_.hoveredElement.get();
+        const dom::ElementHandle prevHoverH(impl_->document_.get(), impl_->input_.hoveredElement.get());
         impl_->setAppHover(target, x, y, xrel, yrel);
 
         // Selection drags, reports and link hover (before the cursor, which
         // follows the link under the pointer).
-        impl_->terminalMouseMove(target, prevHover, docX, docY);
+        impl_->terminalMouseMove(targetH.get(), prevHoverH.get(), docX, docY);
         impl_->updateCursorFromHover(impl_->input_.hoveredElement.get());
 
         scene::HtmlNode* hnNode = nullptr;
@@ -456,54 +470,64 @@ void Engine::handleMouseMove(float x, float y, float xrel, float yrel) {
         // page's: crossing a node on the way neither hovers it nor takes the
         // moves from the element that has the press.
         const bool pageDrag = impl_->input_.pressedButtons != 0 && !impl_->input_.htmlNodeMouseDownNode;
-        bool hnHit = (target && !pageDrag && impl_->pickHtmlNodeUnderMouse(target, docX, docY,
+        dom::Element* liveTarget = targetH.get();
+        bool hnHit = (liveTarget && !pageDrag && impl_->pickHtmlNodeUnderMouse(liveTarget, docX, docY,
                                                                     hnNode, hnEl, hnPxX, hnPxY));
+        dom::Document* hnDoc = hnNode ? hnNode->document() : nullptr;
+        const dom::ElementHandle hnElH(hnDoc, hnEl);
         dom::Element* prevHnEl = impl_->input_.hoveredHtmlElement.get();
+        const dom::ElementHandle prevHnElH(prevHnEl ? prevHnEl->document() : nullptr, prevHnEl);
         if (hnEl != prevHnEl) {
             int mod = currentModState();
-            if (prevHnEl) {
-                impl_->dispatchHtmlNodeMouseEvent("mouseout", prevHnEl,
+            if (dom::Element* p = prevHnElH.get()) {
+                impl_->dispatchHtmlNodeMouseEvent("mouseout", p,
                                             hnPxX, hnPxY, -1, impl_->input_.pressedButtons,
                                             mod, xrel, yrel, /*bubbles=*/true,
-                                            hnEl);
-                impl_->dispatchHtmlNodeMouseEvent("mouseleave", prevHnEl,
-                                            hnPxX, hnPxY, -1, impl_->input_.pressedButtons,
-                                            mod, xrel, yrel, /*bubbles=*/false,
-                                            hnEl);
+                                            hnElH.get());
+                if (dom::Element* p2 = prevHnElH.get()) {
+                    impl_->dispatchHtmlNodeMouseEvent("mouseleave", p2,
+                                                hnPxX, hnPxY, -1, impl_->input_.pressedButtons,
+                                                mod, xrel, yrel, /*bubbles=*/false,
+                                                hnElH.get());
+                }
                 if (auto* ph = impl_->input_.hoveredHtmlElement.get()) ph->markDirty();
             }
-            if (hnEl) {
-                impl_->dispatchHtmlNodeMouseEvent("mouseover", hnEl,
+            if (dom::Element* cur = hnElH.get()) {
+                impl_->dispatchHtmlNodeMouseEvent("mouseover", cur,
                                             hnPxX, hnPxY, -1, impl_->input_.pressedButtons,
                                             mod, xrel, yrel, /*bubbles=*/true,
-                                            prevHnEl);
-                impl_->dispatchHtmlNodeMouseEvent("mouseenter", hnEl,
-                                            hnPxX, hnPxY, -1, impl_->input_.pressedButtons,
-                                            mod, xrel, yrel, /*bubbles=*/false,
-                                            prevHnEl);
-                hnEl->markDirty();
+                                            prevHnElH.get());
+                if (dom::Element* cur2 = hnElH.get()) {
+                    impl_->dispatchHtmlNodeMouseEvent("mouseenter", cur2,
+                                                hnPxX, hnPxY, -1, impl_->input_.pressedButtons,
+                                                mod, xrel, yrel, /*bubbles=*/false,
+                                                prevHnElH.get());
+                }
+                if (dom::Element* cur3 = hnElH.get()) cur3->markDirty();
             }
-            impl_->input_.hoveredHtmlElement.assign(hnNode ? hnNode->document() : nullptr, hnEl);
-            impl_->input_.hoveredHtmlNode = hnNode;
+            impl_->input_.hoveredHtmlElement.assign(hnDoc, hnElH.get());
+            impl_->input_.hoveredHtmlNode = hnElH.get() ? hnNode : nullptr;
             impl_->uiDirty_ = true;
         }
 
         if (hnHit) {
-            int mod = currentModState();
-            impl_->dispatchHtmlNodeMouseEvent("mousemove", hnEl, hnPxX, hnPxY,
-                                        -1, impl_->input_.pressedButtons, mod,
-                                        xrel, yrel, /*bubbles=*/true);
-        } else if (target) {
+            if (dom::Element* cur = hnElH.get()) {
+                int mod = currentModState();
+                impl_->dispatchHtmlNodeMouseEvent("mousemove", cur, hnPxX, hnPxY,
+                                            -1, impl_->input_.pressedButtons, mod,
+                                            xrel, yrel, /*bubbles=*/true);
+            }
+        } else if (dom::Element* curT = targetH.get()) {
             int mod = currentModState();
             dom::MouseEvent moveEvt("mousemove", true, true);
             populateMouseEvent(moveEvt, x, y, -1, impl_->input_.pressedButtons,
                               xrel, yrel, impl_->scrollY_, mod, static_cast<float>(contentTop()));
-            applyMouseOffset(moveEvt, target);
-            impl_->dispatchPointerAlias("pointermove", target, moveEvt);
-            impl_->dispatchEvent(target, moveEvt);
+            applyMouseOffset(moveEvt, curT);
+            impl_->dispatchPointerAlias("pointermove", curT, moveEvt);
+            if (dom::Element* curT2 = targetH.get()) impl_->dispatchEvent(curT2, moveEvt);
         }
 
-        impl_->input_.dragDrop.update(target, x, y, impl_->input_.pressedButtons);
+        impl_->input_.dragDrop.update(targetH.get(), x, y, impl_->input_.pressedButtons);
         if (impl_->input_.dragDrop.takeStarted()) beginNativeDrag();
     }
 
@@ -615,13 +639,14 @@ void Engine::Impl::dispatchHtmlNodeMouseEvent(const std::string& type,
     evt.setOffsetX(static_cast<double>(localPxX));
     evt.setOffsetY(static_cast<double>(localPxY));
 
+    const dom::ElementHandle targetH(target->document(), target);
     const char* pointerType = (type == "mousedown") ? "pointerdown"
                             : (type == "mouseup")   ? "pointerup"
                             : (type == "mousemove") ? "pointermove"
                             : nullptr;
     if (pointerType) dispatchPointerAlias(pointerType, target, evt);
 
-    dispatchEvent(target, evt);
+    if (dom::Element* live = targetH.get()) dispatchEvent(live, evt);
 }
 
 } // namespace bro::engine

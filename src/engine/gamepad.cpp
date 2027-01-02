@@ -175,49 +175,53 @@ void GameInput::gamepadAxisChanged(GamepadState& gp, int w3cAxis, float value) {
     if (gp.rawAxes[w3cAxis] == value) return;
     gp.rawAxes[w3cAxis] = value;
     const int padStick = w3cAxis / 2;
-    shapeGamepadStick(gp, engine_.inputAssist().swapSticks ? 1 - padStick : padStick);
+    shapeGamepadStick(static_cast<size_t>(gp.index), engine_.inputAssist().swapSticks ? 1 - padStick : padStick);
 }
 
 // The viewer's stick settings (input_assist.h) between the pad and the page:
 // which pad stick drives the logical one, its Y inverted, then the radial
 // deadzone and curve. navigator.getGamepads() and the axis action bindings
 // both read the shaped axes.
-void GameInput::shapeGamepadStick(GamepadState& gp, int stick) {
+void GameInput::shapeGamepadStick(size_t gpIndex, int stick) {
+    if (gpIndex >= gamepads_.size() || !gamepads_[gpIndex].connected) return;
     const InputAssistConfig& c = engine_.inputAssist();
     const int pad = c.swapSticks ? 1 - stick : stick;
-    float x = gp.rawAxes[pad * 2], y = gp.rawAxes[pad * 2 + 1];
+    float x = gamepads_[gpIndex].rawAxes[pad * 2], y = gamepads_[gpIndex].rawAxes[pad * 2 + 1];
     if (stick == 0 ? c.invertLeftY : c.invertRightY) y = -y;
     shapeStick(x, y, c.stickDeadzone, c.stickCurve);
     const float shaped[2] = {x, y};
     for (int i = 0; i < 2; i++) {
+        if (gpIndex >= gamepads_.size() || !gamepads_[gpIndex].connected) return;
         const int axis = stick * 2 + i;
-        if (gp.axes[axis] == shaped[i]) continue;
-        gp.axes[axis] = shaped[i];
-        gp.timestampMs = util::currentTimeMs();
-        evaluateAxisActions(gp, axis);
+        if (gamepads_[gpIndex].axes[axis] == shaped[i]) continue;
+        gamepads_[gpIndex].axes[axis] = shaped[i];
+        gamepads_[gpIndex].timestampMs = util::currentTimeMs();
+        evaluateAxisActions(gpIndex, axis);
     }
 }
 
 void GameInput::inputAssistChanged() {
-    for (auto& gp : gamepads_) {
-        if (!gp.connected) continue;
-        shapeGamepadStick(gp, 0);
-        shapeGamepadStick(gp, 1);
+    const size_t nPads = gamepads_.size();
+    for (size_t i = 0; i < nPads && i < gamepads_.size(); ++i) {
+        if (!gamepads_[i].connected) continue;
+        shapeGamepadStick(i, 0);
+        if (i < gamepads_.size() && gamepads_[i].connected) shapeGamepadStick(i, 1);
     }
-    const auto& toggles = engine_.inputAssist().toggleActions;
+    const auto toggles = engine_.inputAssist().toggleActions;
+    std::vector<std::string> releaseKeys;
     for (auto it = toggled_.begin(); it != toggled_.end();) {
         if (toggles.count(it->first)) { ++it; continue; }
         // No longer toggled: an action left on lets go.
         if (it->second) {
             if (Settings* s = engine_.settings()) {
                 const auto keys = s->getKeysForAction(it->first);
-                if (!keys.empty()) {
-                    it->second = false;
-                    dispatchActionEventForKey(keys.front(), "up", 0.0f);
-                }
+                if (!keys.empty()) releaseKeys.push_back(keys.front());
             }
         }
         it = toggled_.erase(it);
+    }
+    for (const std::string& key : releaseKeys) {
+        dispatchActionEventForKey(key, "up", 0.0f);
     }
 }
 

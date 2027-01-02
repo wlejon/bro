@@ -289,9 +289,10 @@ void Engine::handleTextEditing(const std::string& text, int start,
             dom::Element* host = nullptr;
             impl_->tellComposition(impl_->input_.editComp.host.get(), "");
             if (!impl_->editableCompositionCancel(host)) return;
-            impl_->dispatchCompositionEvent(host, "compositionupdate", "");
-            impl_->dispatchInputEvent(host, "", "insertCompositionText", true);
-            impl_->dispatchCompositionEvent(host, "compositionend", "");
+            const dom::ElementHandle hostH(impl_->document_.get(), host);
+            if (dom::Element* h = hostH.get()) impl_->dispatchCompositionEvent(h, "compositionupdate", "");
+            if (dom::Element* h = hostH.get()) impl_->dispatchInputEvent(h, "", "insertCompositionText", true);
+            if (dom::Element* h = hostH.get()) impl_->dispatchCompositionEvent(h, "compositionend", "");
         } else {
             bool wasComposing = false;
             std::string replacedSel;
@@ -311,8 +312,9 @@ void Engine::handleTextEditing(const std::string& text, int start,
             impl_->tellComposition(host, text);
             if (!impl_->editableCompositionUpdate(text, start, wasComposing,
                                            replacedSel, host)) return;
-            impl_->dispatchCompositionEvent(host, "compositionupdate", text);
-            impl_->dispatchInputEvent(host, text, "insertCompositionText", true);
+            const dom::ElementHandle hostH(impl_->document_.get(), host);
+            if (dom::Element* h = hostH.get()) impl_->dispatchCompositionEvent(h, "compositionupdate", text);
+            if (dom::Element* h = hostH.get()) impl_->dispatchInputEvent(h, text, "insertCompositionText", true);
         }
         impl_->markAppBaseDirty();
         impl_->uiDirty_ = true;
@@ -341,9 +343,9 @@ void Engine::handleTextEditing(const std::string& text, int start,
         layout::KeyHandleResult r = inputOk ? input->compositionCancel(activeEl)
                                             : ta->compositionCancel(activeEl);
         if (!r.handled) return;
-        impl_->dispatchCompositionEvent(activeEl, "compositionupdate", "");
-        impl_->dispatchInputEvent(activeEl, "", "insertCompositionText", true);
-        impl_->dispatchCompositionEvent(activeEl, "compositionend", "");
+        if (dom::Element* e = keep.get()) impl_->dispatchCompositionEvent(e, "compositionupdate", "");
+        if (dom::Element* e = keep.get()) impl_->dispatchInputEvent(e, "", "insertCompositionText", true);
+        if (dom::Element* e = keep.get()) impl_->dispatchCompositionEvent(e, "compositionend", "");
         impl_->markAppBaseDirty();
         impl_->uiDirty_ = true;
         impl_->updateTextInputArea();
@@ -355,8 +357,8 @@ void Engine::handleTextEditing(const std::string& text, int start,
                 : ta->compositionUpdate(activeEl, text, start);
     if (!r.handled) return;
 
-    impl_->dispatchCompositionEvent(activeEl, "compositionupdate", text);
-    impl_->dispatchInputEvent(activeEl, text, "insertCompositionText", true);
+    if (dom::Element* e = keep.get()) impl_->dispatchCompositionEvent(e, "compositionupdate", text);
+    if (dom::Element* e = keep.get()) impl_->dispatchInputEvent(e, text, "insertCompositionText", true);
     impl_->markAppBaseDirty();
     impl_->uiDirty_ = true;
     impl_->updateTextInputArea();
@@ -368,9 +370,9 @@ void Engine::Impl::commitActiveComposition() {
     auto* activeEl = document_->activeElement();
     layout::KeyHandleResult r;
     std::string data;
+    const dom::ElementHandle keep(document_.get(), activeEl);
     {
         // Told first; a listener that ends the composition leaves nothing here.
-        const dom::ElementHandle keep(document_.get(), activeEl);
         auto* input = getElInput(activeEl);
         auto* ta = getElTextarea(activeEl);
         if (input && input->isFocused() && input->isComposing()) tellComposition(activeEl, input->compositionText());
@@ -392,9 +394,10 @@ void Engine::Impl::commitActiveComposition() {
         data = input_.editComp.preedit;
         dom::Element* host = nullptr;
         if (!editableCompositionCommit(data, host)) return;
-        dispatchCompositionEvent(host, "compositionupdate", data);
-        dispatchInputEvent(host, data, "insertCompositionText", true);
-        dispatchCompositionEvent(host, "compositionend", data);
+        const dom::ElementHandle hostH(document_.get(), host);
+        if (dom::Element* h = hostH.get()) dispatchCompositionEvent(h, "compositionupdate", data);
+        if (dom::Element* h = hostH.get()) dispatchInputEvent(h, data, "insertCompositionText", true);
+        if (dom::Element* h = hostH.get()) dispatchCompositionEvent(h, "compositionend", data);
         markAppBaseDirty();
         uiDirty_ = true;
         updateTextInputArea();
@@ -403,9 +406,9 @@ void Engine::Impl::commitActiveComposition() {
         return;
     }
     if (!r.handled) return;
-    dispatchCompositionEvent(activeEl, "compositionupdate", data);
-    dispatchInputEvent(activeEl, data, "insertCompositionText", true);
-    dispatchCompositionEvent(activeEl, "compositionend", data);
+    if (dom::Element* e = keep.get()) dispatchCompositionEvent(e, "compositionupdate", data);
+    if (dom::Element* e = keep.get()) dispatchInputEvent(e, data, "insertCompositionText", true);
+    if (dom::Element* e = keep.get()) dispatchCompositionEvent(e, "compositionend", data);
     markAppBaseDirty();
     uiDirty_ = true;
     updateTextInputArea();
@@ -459,9 +462,9 @@ void Engine::handleTextInput(const std::string& text) {
             commit = input->compositionCommit(activeEl, text);
         }
         if (commit.handled) {
-            impl_->dispatchCompositionEvent(activeEl, "compositionupdate", text);
-            impl_->dispatchInputEvent(activeEl, text, "insertCompositionText", true);
-            impl_->dispatchCompositionEvent(activeEl, "compositionend", text);
+            if (dom::Element* e = keep.get()) impl_->dispatchCompositionEvent(e, "compositionupdate", text);
+            if (dom::Element* e = keep.get()) impl_->dispatchInputEvent(e, text, "insertCompositionText", true);
+            if (dom::Element* e = keep.get()) impl_->dispatchCompositionEvent(e, "compositionend", text);
             impl_->markAppBaseDirty();
             impl_->uiDirty_ = true;
             impl_->updateTextInputArea();
@@ -470,9 +473,10 @@ void Engine::handleTextInput(const std::string& text) {
         if (impl_->input_.editComp.active) {
             dom::Element* host = nullptr;
             if (impl_->editableCompositionCommit(text, host)) {
-                impl_->dispatchCompositionEvent(host, "compositionupdate", text);
-                impl_->dispatchInputEvent(host, text, "insertCompositionText", true);
-                impl_->dispatchCompositionEvent(host, "compositionend", text);
+                const dom::ElementHandle hostH(impl_->document_.get(), host);
+                if (dom::Element* h = hostH.get()) impl_->dispatchCompositionEvent(h, "compositionupdate", text);
+                if (dom::Element* h = hostH.get()) impl_->dispatchInputEvent(h, text, "insertCompositionText", true);
+                if (dom::Element* h = hostH.get()) impl_->dispatchCompositionEvent(h, "compositionend", text);
                 impl_->markAppBaseDirty();
                 impl_->uiDirty_ = true;
                 impl_->updateTextInputArea();

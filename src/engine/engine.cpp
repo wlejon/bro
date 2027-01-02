@@ -367,7 +367,7 @@ static void pumpDocumentVideos(dom::Document* doc, bool& anyPlaying,
                                bool advancePicture, bool advanceClock) {
     dom::Element* root = doc->documentElement();
     if (!root || doc->videoElements().empty()) return;
-    struct Found { std::vector<uint32_t> path; dom::Element* el; };
+    struct Found { std::vector<uint32_t> path; dom::ElementHandle el; };
     std::vector<Found> found;
     std::vector<dom::Element*> stale, chain;
     for (dom::Element* el : doc->videoElements()) {
@@ -375,7 +375,7 @@ static void pumpDocumentVideos(dom::Document* doc, bool& anyPlaying,
             stale.push_back(el);
             continue;
         }
-        Found f{{}, el};
+        Found f{{}, dom::ElementHandle(doc, el)};
         // One out of the document (`new Audio(url)`) plays as any other, after those in it.
         if (!dom::composedPathFrom(root, el, chain, f.path)) f.path = {UINT32_MAX};
         found.push_back(std::move(f));
@@ -384,19 +384,23 @@ static void pumpDocumentVideos(dom::Document* doc, bool& anyPlaying,
     std::sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.path < b.path; });
     for (const Found& f : found) {
         // An event handler before it may have freed it, taken its control or
-        // taken it out of the document.
-        if (!doc->ownsNode(f.el)) continue;
-        auto* v = f.el->videoControl();
+        // replaced the document.
+        if (!dom::Document::isLiveDocument(doc)) return;
+        dom::Element* curRoot = doc->documentElement();
+        if (!curRoot) return;
+        dom::Element* el = f.el.get();
+        if (!el || !doc->ownsNode(el)) continue;
+        auto* v = el->videoControl();
         if (!v) continue;
         std::vector<uint32_t> path;
-        const bool here = dom::composedPathFrom(root, f.el, chain, path);
+        const bool here = dom::composedPathFrom(curRoot, el, chain, path);
         if (v->inDocument && !here && v->isPlaying()) {
             // Taken out of the document, it stops.
             v->inDocument = false;
             v->pause();
             dom::Event evt("pause", false, false);
             evt.setIsTrusted(true);
-            dom::dispatchDomEvent(f.el, evt);
+            dom::dispatchDomEvent(el, evt);
             continue;
         }
         v->inDocument = here;
@@ -417,7 +421,11 @@ static void pumpDocumentVideos(dom::Document* doc, bool& anyPlaying,
         // which ends and pauses it.
         if (v->takeFirstPicture() || landing || v->isPlaying()) anyPlaying = true;
         v->pumpEvents(advanceClock);
-        if (v->isPlaying()) anyPlaying = true;
+        if (dom::Document::isLiveDocument(doc)) {
+            if (dom::Element* still = f.el.get()) {
+                if (auto* v2 = still->videoControl(); v2 && v2->isPlaying()) anyPlaying = true;
+            }
+        }
     }
 }
 void Engine::Impl::pumpVideoEvents() {
@@ -448,7 +456,7 @@ void Engine::Impl::pumpVideoEvents() {
     // mark the document dirty. Force a re-raster each frame while any video
     // is advancing so ElVideo::draw() keeps calling pipeline_->advance() and
     // presenting new frames.
-    if (anyPlaying) {
+    if (anyPlaying && document_) {
         // Paint-dirty: a playing video changes pixels, never geometry, so it
         // must not drag the document through a layout pass on every frame.
         document_->markPaintDirty();
