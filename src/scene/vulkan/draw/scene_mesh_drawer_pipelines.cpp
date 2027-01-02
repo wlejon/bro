@@ -89,10 +89,15 @@ VkPipeline SceneMeshDrawer::builtinPipeline(const MeshDraw& draw, const TargetFo
 }
 
 SceneMeshDrawer::CustomProgram* SceneMeshDrawer::program(const CustomShaderState& cs, MeshKind kind) {
-    // (Asked for every hooked draw every frame: the key is built in this
-    // thread's kept string, and copied only for a new program.)
-    thread_local std::string probe;
-    probe.assign(cs.key);
+    const uint64_t reload = kernelHookReloadGeneration();
+    const uint32_t variant = static_cast<uint32_t>(kind) | static_cast<uint32_t>(instrument()) << 8;
+    if (!cs.drawn.is(customCache_, reload, variant))
+        cs.drawn = {customCache_, reload, variant, programByKey(cs, kind)};
+    return static_cast<CustomProgram*>(cs.drawn.what);
+}
+
+SceneMeshDrawer::CustomProgram* SceneMeshDrawer::programByKey(const CustomShaderState& cs, MeshKind kind) {
+    std::string probe = cs.key;
     probe += '\x1e';
     probe += static_cast<char>('0' + static_cast<int>(kind));
     probe += instrumentKey();
@@ -102,7 +107,7 @@ SceneMeshDrawer::CustomProgram* SceneMeshDrawer::program(const CustomShaderState
     }
     auto it = custom_.find(probe);
     if (it != custom_.end()) return it->second->failed ? nullptr : it->second.get();
-    std::string key = probe;
+    std::string key = std::move(probe);
 
     auto prog = std::make_unique<CustomProgram>();
     std::string err;

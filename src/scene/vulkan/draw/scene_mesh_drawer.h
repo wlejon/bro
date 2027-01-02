@@ -248,6 +248,9 @@ struct MeshDraw {
     const std::vector<MeshChunk>* chunks = nullptr;
     VkBuffer chunkIndices = VK_NULL_HANDLE;
     VkBuffer skin = VK_NULL_HANDLE;              // Skinned
+    /// Instanced, its rows as they are (no `instanceIds`): its set 3 once a
+    /// pass has made it (drawSet), the same one in every view of the frame.
+    mutable VkDescriptorSet rowsSet = VK_NULL_HANDLE;
     VkDescriptorSet vertexSet = VK_NULL_HANDLE;  // set 3: Skinned bones, Scatter/Tube segments, where a moved Static was
     VkDescriptorSet materialSet = VK_NULL_HANDLE;// null: the default material
     VkDescriptorSet customSet = VK_NULL_HANDLE;  // set 4 when `custom`
@@ -403,6 +406,7 @@ private:
         return probeActive_ ? "\x1eprobe" : profileActive_ ? "\x1eprofile" : "";
     }
     struct CustomProgram {
+        uint64_t serial = nextProgramCache();   // (never another program's, CustomShaderState::placesOf)
         bool failed = false;
         bool variantFailed = false;
         bool hasLight = false;
@@ -495,6 +499,8 @@ private:
     VkShaderModule vsVolume_ = VK_NULL_HANDLE;
     PipelineVariants builtin_;
     std::unordered_map<std::string, std::unique_ptr<CustomProgram>> custom_;
+    uint64_t customCache_ = nextProgramCache();   // (CustomShaderState::Made)
+    CustomProgram* programByKey(const CustomShaderState& cs, MeshKind kind);
     std::shared_ptr<render::ComputeBuffer> zeroBuffer_;
     // This frame's custom sets by what they hold (customSet), so meshes alike
     // share one: each set's key bytes in sharedKeys_, found by its hash.

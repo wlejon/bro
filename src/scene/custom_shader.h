@@ -7,6 +7,7 @@
 #include "scene/kernel_source_scan.h"
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -52,7 +53,32 @@ inline void bindCustomShaderBuffer(std::vector<CustomShaderBuffer>& list,
     if (buffer) list.push_back({name, std::move(buffer)});
 }
 
+/// A number no other call has given: what a cache of programs is known by
+/// (CustomShaderState::Made), anew whenever it drops one.
+inline uint64_t nextProgramCache() {
+    static std::atomic<uint64_t> last{0};
+    return last.fetch_add(1, std::memory_order_relaxed) + 1;
+}
+
 struct CustomShaderState {
+    /// What a cache made of the hook as it is now, kept here so that a draw
+    /// finds it without its key's text. Good while the cache, the variant and
+    /// the engine modules' reload are the same.
+    struct Made {
+        uint64_t cache = 0;     // nextProgramCache(); 0: nothing kept
+        uint64_t reload = 0;
+        uint32_t variant = 0;
+        void* what = nullptr;
+        bool is(uint64_t c, uint64_t r, uint32_t v) const { return cache == c && reload == r && variant == v; }
+    };
+    mutable Made drawn;        // SceneMeshDrawer's CustomProgram
+    mutable Made cast;         // SceneCasterDrawer's VkPipeline
+    /// By each uniform field of `placesOf` (a program's interface), which of
+    /// `uniforms` it takes, or -1; of as many uniforms as there then were.
+    mutable std::vector<int32_t> places;
+    mutable uint64_t placesOf = 0;
+    mutable size_t placesGiven = 0;
+
     std::string module;       // a brokernel hook module
     std::string moduleFile;   // its filename in compile errors
     /// Modules the hook imports beside the engine's (name, source).
@@ -69,6 +95,8 @@ struct CustomShaderState {
     bool isModule() const { return !module.empty(); }
 
     void rebuildKey() {
+        drawn = cast = {};
+        placesOf = 0;
         vertexReads_.clear();
         const KernelVertexScan scan = scanKernelVertex(module);
         hasVertex = scan.hasVertex;

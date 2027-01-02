@@ -50,28 +50,34 @@ VkDescriptorSet SceneMeshDrawer::customSet(SceneFrame& frame, uint32_t nodeId, c
     // allocates nothing once they have grown.)
     thread_local std::vector<uint8_t> ubo;
     ubo.assign(prog.iface.uboSize(), 0);
-    // (Looked for from behind the last one found: they are mostly set in the block's own order.)
+    // (Which value each field takes is found by name once, and kept with the
+    // hook: uniforms are only ever added to it.)
     const size_t given = cs.uniforms.size();
-    size_t from = 0;
-    for (const CustomShaderInterface::Uniform& slot : prog.iface.uniforms()) {
-        for (size_t k = 0; k < given; ++k) {
-            const size_t at = from + k < given ? from + k : from + k - given;
-            const auto& u = cs.uniforms[at];
-            if (u.name != slot.name) continue;
-            from = at + 1 < given ? at + 1 : 0;
-            u.matched = true;
-            // The field's own components: a value's past them are not its.
-            const int comps = std::clamp(std::min(u.comps, static_cast<int>(slot.lanes)), 1, 4);
-            if (slot.offset + comps * 4 > ubo.size()) break;
-            for (int c = 0; c < comps; ++c) {
-                if (slot.integer) {
-                    const int32_t v = static_cast<int32_t>(std::lround(u.v[c]));
-                    std::memcpy(ubo.data() + slot.offset + c * 4, &v, 4);
-                } else {
-                    std::memcpy(ubo.data() + slot.offset + c * 4, &u.v[c], 4);
-                }
+    const auto& fields = prog.iface.uniforms();
+    if (cs.placesOf != prog.serial || cs.placesGiven != given) {
+        cs.places.assign(fields.size(), -1);
+        for (size_t f = 0; f < fields.size(); ++f) {
+            for (size_t k = 0; k < given && cs.places[f] < 0; ++k)
+                if (cs.uniforms[k].name == fields[f].name) cs.places[f] = static_cast<int32_t>(k);
+        }
+        cs.placesOf = prog.serial;
+        cs.placesGiven = given;
+    }
+    for (size_t f = 0; f < fields.size(); ++f) {
+        if (cs.places[f] < 0) continue;
+        const CustomShaderInterface::Uniform& slot = fields[f];
+        const auto& u = cs.uniforms[static_cast<size_t>(cs.places[f])];
+        u.matched = true;
+        // The field's own components: a value's past them are not its.
+        const int comps = std::clamp(std::min(u.comps, static_cast<int>(slot.lanes)), 1, 4);
+        if (slot.offset + comps * 4 > ubo.size()) continue;
+        for (int c = 0; c < comps; ++c) {
+            if (slot.integer) {
+                const int32_t v = static_cast<int32_t>(std::lround(u.v[c]));
+                std::memcpy(ubo.data() + slot.offset + c * 4, &v, 4);
+            } else {
+                std::memcpy(ubo.data() + slot.offset + c * 4, &u.v[c], 4);
             }
-            break;
         }
     }
     // A uniform no program has a field for, whose name the hook's sources do

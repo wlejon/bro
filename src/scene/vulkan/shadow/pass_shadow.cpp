@@ -65,6 +65,7 @@ void PassShadow::drawView(SceneFrame& frame, int index) {
         "shadow:pages:tube",   "shadow:pages:veg",       "shadow:pages:instancedVeg"};
     const char* run = nullptr;
     int bias = -1;   // the sidedness it is set for
+    SceneCasterDrawer::Bound bound;
     for (const MeshDraw& draw : frame.lists.meshes) {
         if (!draw.castsShadow || !shadowCastsInto(view, draw.shadowMotion, draw.shadowRange)) continue;
         if (draw.emptyIn(1 + index) ||
@@ -80,9 +81,11 @@ void PassShadow::drawView(SceneFrame& frame, int index) {
         bias = draw.twoSided;
         // (A culled draw casts the instances this view holds.)
         if (draw.culledIn(1 + index))
-            frame.gpu.casters.draw(frame, cmd, lightViewProj, draw.inView(1 + index), culling ? &view.frustum : nullptr);
+            frame.gpu.casters.draw(frame, cmd, lightViewProj, draw.inView(1 + index), culling ? &view.frustum : nullptr,
+                                   SceneCasterDrawer::Mode::Caster, &bound);
         else
-            frame.gpu.casters.draw(frame, cmd, lightViewProj, draw, culling ? &view.frustum : nullptr);
+            frame.gpu.casters.draw(frame, cmd, lightViewProj, draw, culling ? &view.frustum : nullptr,
+                                   SceneCasterDrawer::Mode::Caster, &bound);
     }
     if (frame.timer && run) frame.timer->mark(cmd, run);
 }

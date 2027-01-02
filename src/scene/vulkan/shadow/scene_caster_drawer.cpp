@@ -123,6 +123,7 @@ void SceneCasterDrawer::cleanup(SceneGpu& gpu) {
         });
     }
     custom_.clear();
+    customCache_ = nextProgramCache();
     layout_ = VK_NULL_HANDLE;
     for (VkShaderModule& m : vsCutout_) {
         SceneVkShaderModule::destroy(dev, m);
@@ -197,6 +198,17 @@ VkPipeline SceneCasterDrawer::cutoutPipeline(MeshKind kind, bool twoSided) {
 }
 
 VkPipeline SceneCasterDrawer::customPipeline(const CustomShaderState& cs, MeshKind kind, bool twoSided, ShadowCut cut) {
+    const uint64_t reload = kernelHookReloadGeneration();
+    const uint32_t variant = static_cast<uint32_t>(kind) | (twoSided ? 1u << 8 : 0u) | static_cast<uint32_t>(cut) << 9;
+    if (!cs.cast.is(customCache_, reload, variant)) {
+        const VkPipeline made = customPipelineByKey(cs, kind, twoSided, cut);   // (may renew customCache_)
+        cs.cast = {customCache_, reload, variant, reinterpret_cast<void*>(made)};
+    }
+    return reinterpret_cast<VkPipeline>(cs.cast.what);
+}
+
+VkPipeline SceneCasterDrawer::customPipelineByKey(const CustomShaderState& cs, MeshKind kind, bool twoSided,
+                                                  ShadowCut cut) {
     const ShadowCaster caster = kind == MeshKind::Skinned     ? ShadowCaster::Skinned
                               : kind == MeshKind::Instanced ? ShadowCaster::Instanced
                                                             : ShadowCaster::Static;
@@ -233,6 +245,7 @@ VkPipeline SceneCasterDrawer::customPipeline(const CustomShaderState& cs, MeshKi
             if (p != VK_NULL_HANDLE) dead.push_back(p);
         }
         custom_.clear();
+        customCache_ = nextProgramCache();
         VkDevice dev = device_->device();
         device_->defer([dev, dead = std::move(dead)] {
             for (VkPipeline p : dead) destroyScenePipeline(dev, p, nullptr);
@@ -243,7 +256,7 @@ VkPipeline SceneCasterDrawer::customPipeline(const CustomShaderState& cs, MeshKi
 }
 
 void SceneCasterDrawer::draw(SceneFrame& frame, VkCommandBuffer cmd, const bromath::Mat4& viewProj,
-                             const MeshDraw& draw, const bromath::Frustum* frustum, Mode mode) {
+                             const MeshDraw& draw, const bromath::Frustum* frustum, Mode mode, Bound* bound) {
     VkPipeline pipeline = VK_NULL_HANDLE;
     const bool twoSided = draw.twoSided || mode == Mode::Capture;
     const uint32_t flags = static_cast<uint32_t>(draw.push.pbrParams[3]);
@@ -264,8 +277,13 @@ void SceneCasterDrawer::draw(SceneFrame& frame, VkCommandBuffer cmd, const broma
         pipeline = cutout ? cutoutPipeline(draw.kind, twoSided) : builtinPipeline(draw.kind, twoSided);
     if (!pipeline) return;
 
-    bindScenePipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-    if (draw.kind != MeshKind::Instanced || customBound)
+    if (!bound || bound->pipeline != pipeline) bindScenePipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    const bool camera = (draw.kind != MeshKind::Instanced || customBound) && !(bound && bound->camera);
+    if (bound) {
+        bound->pipeline = pipeline;
+        bound->camera |= camera;
+    }
+    if (camera)
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &frame.cameraSet, 0, nullptr);
     if (cutout)
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 2, 1, &draw.materialSet, 0, nullptr);

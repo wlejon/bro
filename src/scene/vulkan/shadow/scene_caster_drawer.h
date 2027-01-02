@@ -39,6 +39,12 @@ public:
         Capture,   // both faces, still
     };
 
+    /// What a run of draws into one view has bound, which the next need not again.
+    struct Bound {
+        VkPipeline pipeline = VK_NULL_HANDLE;
+        bool camera = false;
+    };
+
     bool setup(SceneGpu& gpu);
     /// Start compiling the built-in stages setup takes (prewarmKernelShadowStages).
     static void prewarmStages();
@@ -47,9 +53,10 @@ public:
     /// Record `draw` into `cmd`, inside a rendering with a SceneTargets::
     /// kDepthFormat depth attachment, through `viewProj` (camera-relative
     /// positions to Vulkan clip space). `frustum`: a chunked mesh draws the
-    /// chunks inside it (null: all of them).
+    /// chunks inside it (null: all of them). `bound`: the run it is one of,
+    /// with no other pipeline or set bound in between.
     void draw(SceneFrame& frame, VkCommandBuffer cmd, const bromath::Mat4& viewProj, const MeshDraw& draw,
-              const bromath::Frustum* frustum, Mode mode = Mode::Caster);
+              const bromath::Frustum* frustum, Mode mode = Mode::Caster, Bound* bound = nullptr);
 
 private:
     /// ShadowPush in shaders/draw/mesh.bk.
@@ -63,6 +70,7 @@ private:
     VkPipeline builtinPipeline(MeshKind kind, bool twoSided);
     VkPipeline cutoutPipeline(MeshKind kind, bool twoSided);
     VkPipeline customPipeline(const CustomShaderState& cs, MeshKind kind, bool twoSided, ShadowCut cut);
+    VkPipeline customPipelineByKey(const CustomShaderState& cs, MeshKind kind, bool twoSided, ShadowCut cut);
     /// `fs`: a hook's own cutting stage, entered at `fsEntry` (null: the built-in one for `cutout`).
     VkPipeline buildPipeline(VkShaderModule vs, MeshKind kind, bool custom, bool twoSided, bool cutout, const char* vsEntry,
                              VkShaderModule fs = VK_NULL_HANDLE, const char* fsEntry = nullptr);
@@ -90,6 +98,7 @@ private:
     // remembers a failed compile, so it is reported once and the caster
     // falls back to its undisplaced silhouette.
     std::unordered_map<std::string, VkPipeline> custom_;
+    uint64_t customCache_ = nextProgramCache();   // (CustomShaderState::Made)
 };
 
 }  // namespace bro::scene::vk

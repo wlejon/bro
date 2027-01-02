@@ -163,6 +163,7 @@ void SceneMeshDrawer::cleanup(SceneGpu& gpu) {
             SceneVkShaderModule::destroy(device_, m);
     }
     custom_.clear();
+    customCache_ = nextProgramCache();
     zeroBuffer_.reset();
     for (VkShaderModule& m : vs_) SceneVkShaderModule::destroy(device_, std::exchange(m, VK_NULL_HANDLE));
     for (VkShaderModule& m : vsPassthrough_) SceneVkShaderModule::destroy(device_, std::exchange(m, VK_NULL_HANDLE));
@@ -771,6 +772,7 @@ void SceneMeshDrawer::record(VkCommandBuffer cmd, const TargetFormat& target, Vk
 VkDescriptorSet SceneMeshDrawer::drawSet(SceneVkDevice& device, const SceneDefaults& defaults, const MeshDraw& draw,
                                          bool& ok) {
     if (draw.kind != MeshKind::Instanced) return draw.vertexSet;
+    if (!draw.instanceIds && draw.rowsSet) return draw.rowsSet;
     // draw/mesh.bk's InstancesUBO.
     constexpr uint32_t kOwnPlace = 0xffffffffu, kUnmoved = 0xffffffffu;
     const uint32_t u[8] = {draw.copies, draw.vertexCount, static_cast<uint32_t>(draw.instanceOffset / 16),
@@ -788,6 +790,7 @@ VkDescriptorSet SceneMeshDrawer::drawSet(SceneVkDevice& device, const SceneDefau
     w.writeBuffer(5, draw.instancesThen ? draw.instancesThen : defaults.dummyStorage.buffer, VK_WHOLE_SIZE, 0,
                   VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     w.updateSet(device.device(), set);
+    if (!draw.instanceIds) draw.rowsSet = set;
     return set;
 }
 
