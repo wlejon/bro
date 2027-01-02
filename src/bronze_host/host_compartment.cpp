@@ -196,6 +196,7 @@ void finishDestroy(std::unique_ptr<Compartment> owned) {
         ev::Realm* deadRealm = c->realm;
         compState().byRealm.erase(c->realm);
         forgetRealmKeys(c->realm);
+        brokit::api::dropAsyncContextHost(c->id + 1);
         ev::destroyRealm(c->realm);
         c->realm = nullptr;
         clearReloadedModulesForRealm(deadRealm);
@@ -415,6 +416,7 @@ void revokeCompartmentAccess(Compartment* c, const std::string& why) {
 static void dropHostTables(uint64_t id) {
     dropRealmHooks(id);
     dropBrokitPumpsForCompartment(id);
+    brokit::api::dropAsyncContextHost(id + 1);
     clearDynamicFunctionsForCompartment(id);
     clearWindowName(id);
     clearParsedDocumentsForCompartment(id);
