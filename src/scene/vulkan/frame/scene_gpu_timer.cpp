@@ -28,6 +28,7 @@ void addPass(SceneGpuTimer::Passes& passes, const char* name, double ms) {
 }  // namespace
 
 bool SceneGpuTimer::timePasses(bool on) { return g_timePasses.exchange(on, std::memory_order_relaxed); }
+bool SceneGpuTimer::timingPasses() { return g_timePasses.load(std::memory_order_relaxed); }
 
 SceneGpuTimer::~SceneGpuTimer() {
     VkDevice device = context_.device();
@@ -122,7 +123,8 @@ void SceneGpuTimer::begin(VkCommandBuffer cmd) {
     vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, pool_, kPerSlot * pair);
     recordingPair_ = pair;
     markCount_[pair] = 0;
-    spanMask_[pair] = spanApart_[pair] = spanOpen_[pair] = 0;
+    spanMask_[pair] = spanApart_[pair] = 0;
+    for (uint32_t& open : spanOpen_[pair]) open = 0;
     computeTimed_[pair] = false;
     computeCmd_ = VK_NULL_HANDLE;
 }
@@ -130,8 +132,9 @@ void SceneGpuTimer::begin(VkCommandBuffer cmd) {
 bool SceneGpuTimer::beginSpan(VkCommandBuffer cmd, uint32_t id, bool apart) {
     if (recordingPair_ == UINT32_MAX || id >= kMaxSpans || cmd == VK_NULL_HANDLE) return false;
     if (apart && cmd != computeCmd_) return false;   // the compute stream is untimed
-    const uint32_t pair = recordingPair_, bit = 1u << id;
-    if (spanOpen_[pair] & bit) return false;
+    const uint32_t pair = recordingPair_, bit = 1u << id, lane = render::VulkanFrames::lane();
+    std::lock_guard<std::mutex> lock(spanMutex_);
+    if (spanOpen_[pair][lane] & bit) return false;
     if (spanMask_[pair] & bit) {
         // (Its later segments: on its queue, while it has one left.)
         if (spanSegments_[pair][id] >= kSpanSegments || ((spanApart_[pair] & bit) != 0) != apart) return false;
@@ -144,16 +147,19 @@ bool SceneGpuTimer::beginSpan(VkCommandBuffer cmd, uint32_t id, bool apart) {
     const uint32_t seg = spanSegments_[pair][id]++;
     vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, apart ? computePool_ : pool_,
                         kPerSlot * pair + kSpanBase + 2 * (id * kSpanSegments + seg));
-    spanOpen_[pair] |= bit;
+    spanOpen_[pair][lane] |= bit;
+    spanSegment_[lane][id] = seg;
     return true;
 }
 
 void SceneGpuTimer::endSpan(VkCommandBuffer cmd, uint32_t id, bool apart, double units) {
-    if (recordingPair_ == UINT32_MAX || id >= kMaxSpans || !((spanOpen_[recordingPair_] >> id) & 1u)) return;
-    const uint32_t pair = recordingPair_, seg = spanSegments_[pair][id] - 1;
+    const uint32_t lane = render::VulkanFrames::lane();
+    if (recordingPair_ == UINT32_MAX || id >= kMaxSpans || !((spanOpen_[recordingPair_][lane] >> id) & 1u)) return;
+    std::lock_guard<std::mutex> lock(spanMutex_);
+    const uint32_t pair = recordingPair_, seg = spanSegment_[lane][id];
     vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, apart ? computePool_ : pool_,
                         kPerSlot * pair + kSpanBase + 2 * (id * kSpanSegments + seg) + 1);
-    spanOpen_[pair] &= ~(1u << id);
+    spanOpen_[pair][lane] &= ~(1u << id);
     spanUnits_[pair][id] += units;
 }
 
@@ -286,7 +292,9 @@ double SceneGpuTimer::harvest(uint32_t pair) {
         // (A segment left open has no end: the span is dropped.)
         const uint32_t segs = spanSegments_[pair][id];
         uint64_t s[2 * kSpanSegments] = {};
-        if ((spanOpen_[pair] >> id) & 1u ||
+        uint32_t open = 0;
+        for (const uint32_t lane : spanOpen_[pair]) open |= lane;
+        if ((open >> id) & 1u ||
             vkGetQueryPoolResults(context_.device(), apart ? computePool_ : pool_,
                                   kPerSlot * pair + kSpanBase + 2 * id * kSpanSegments, 2 * segs, sizeof(s), s,
                                   sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) != VK_SUCCESS)

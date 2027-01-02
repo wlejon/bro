@@ -115,6 +115,17 @@ public:
     virtual void declare(const SceneFrame& /*frame*/, PassIO& /*io*/) const {}
     virtual void record(SceneFrame& frame) = 0;
 
+    /// Whether the pass may be recorded on a thread of its own, beside the
+    /// passes after it up to where the graph joins them (SceneFrameGraph::
+    /// together): then recordApart() is called on that lane with the command
+    /// buffer to record into, never the frame's `cmd`, and joined() on the
+    /// frame's thread once it is done. Such a pass draws no HDR scope, and
+    /// neither writes what those passes read of the CPU's state nor reads
+    /// what they write.
+    virtual bool apart(const SceneFrame& /*frame*/) const { return false; }
+    virtual void recordApart(SceneFrame& /*frame*/, VkCommandBuffer /*cmd*/) {}
+    virtual void joined(SceneFrame& /*frame*/) {}
+
     /// Nodes were destroyed: drop what the pass holds for them (deferred
     /// through the frame core, never waited for).
     virtual void releaseNodes(SceneGpu& /*gpu*/, std::span<const uint32_t> /*ids*/) {}

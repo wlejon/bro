@@ -13,11 +13,16 @@ namespace {
 constexpr VkDeviceSize kUploadChunkSize = 4ull * 1024 * 1024;
 constexpr uint32_t kDescriptorSetsPerPool = 256;
 
+thread_local uint32_t t_lane = 0;
+
 VkDeviceSize alignUp(VkDeviceSize v, VkDeviceSize a) {
     return (v + a - 1) / a * a;
 }
 
 } // namespace
+
+void VulkanFrames::setLane(uint32_t lane) { t_lane = lane; }
+uint32_t VulkanFrames::lane() { return t_lane; }
 
 VulkanFrames::~VulkanFrames() {
     shutdown();
@@ -36,7 +41,7 @@ bool VulkanFrames::init(VulkanContext& context) {
         poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
         poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
         poolInfo.queueFamilyIndex = static_cast<uint32_t>(context.queueFamilies().graphicsFamily);
-        if (vkCreateCommandPool(context.device(), &poolInfo, nullptr, &slot.commandPool) != VK_SUCCESS) {
+        if (vkCreateCommandPool(context.device(), &poolInfo, nullptr, &slot.arenas[0].commandPool) != VK_SUCCESS) {
             LOG_ERROR("VulkanFrames: failed to create a frame command pool");
             return false;
         }
@@ -74,15 +79,14 @@ void VulkanFrames::shutdown() {
         auto deferred = std::move(slot.deferred);
         slot.deferred.clear();
         for (auto& fn : deferred) fn();
-        for (auto& chunk : slot.uploads) destroyUploadChunk(chunk);
-        slot.uploads.clear();
-        for (VkDescriptorPool pool : slot.descriptorPools) vkDestroyDescriptorPool(device, pool, nullptr);
-        slot.descriptorPools.clear();
-        for (VkCommandPool* pool : {&slot.commandPool, &slot.computePool}) {
-            if (*pool != VK_NULL_HANDLE) vkDestroyCommandPool(device, *pool, nullptr);
-            *pool = VK_NULL_HANDLE;
+        for (Arena& arena : slot.arenas) {
+            for (auto& chunk : arena.uploads) destroyUploadChunk(chunk);
+            for (VkDescriptorPool pool : arena.descriptorPools) vkDestroyDescriptorPool(device, pool, nullptr);
+            if (arena.commandPool != VK_NULL_HANDLE) vkDestroyCommandPool(device, arena.commandPool, nullptr);
+            arena = Arena{};
         }
-        slot.commandBuffers.clear();
+        if (slot.computePool != VK_NULL_HANDLE) vkDestroyCommandPool(device, slot.computePool, nullptr);
+        slot.computePool = VK_NULL_HANDLE;
         slot.computeBuffers.clear();
     }
     context_ = nullptr;
@@ -110,7 +114,7 @@ void VulkanFrames::beginFrame() {
             return;
         if (closing.openCommandBuffers > 0) {
             LOG_ERROR("VulkanFrames: frame %llu ended with %u command buffer(s) never submitted",
-                      static_cast<unsigned long long>(serial_), closing.openCommandBuffers);
+                      static_cast<unsigned long long>(serial_), closing.openCommandBuffers.load());
         }
         // Sealed, not lazy: the next submission is the next frame's work, and
         // waiting on that when this slot comes round again would hold the CPU
@@ -158,8 +162,10 @@ void VulkanFrames::recycle(Slot& slot) {
     slot.computeUsed = false;
 
     VkDevice device = context_->device();
-    vkResetCommandPool(device, slot.commandPool, 0);
-    slot.nextCommandBuffer = 0;
+    for (Arena& arena : slot.arenas) {
+        if (arena.commandPool != VK_NULL_HANDLE) vkResetCommandPool(device, arena.commandPool, 0);
+        arena.nextCommandBuffer = 0;
+    }
     if (slot.computePool != VK_NULL_HANDLE) vkResetCommandPool(device, slot.computePool, 0);
     slot.nextComputeBuffer = 0;
     slot.openCommandBuffers = 0;
@@ -168,23 +174,26 @@ void VulkanFrames::recycle(Slot& slot) {
     // A frame that needed more than one upload chunk gets one chunk big
     // enough for all of it next time (up to 4 chunks), so the arena settles
     // at one buffer without pinning a huge transient burst forever.
-    if (slot.uploads.size() > 1 || (slot.uploads.size() == 1 && slot.uploads[0].size > kUploadChunkSize * 4)) {
-        VkDeviceSize total = 0;
-        for (auto& chunk : slot.uploads) {
-            total += chunk.size;
-            destroyUploadChunk(chunk);
+    for (Arena& arena : slot.arenas) {
+        auto& uploads = arena.uploads;
+        if (uploads.size() > 1 || (uploads.size() == 1 && uploads[0].size > kUploadChunkSize * 4)) {
+            VkDeviceSize total = 0;
+            for (auto& chunk : uploads) {
+                total += chunk.size;
+                destroyUploadChunk(chunk);
+            }
+            uploads.clear();
+            addUploadChunk(arena, std::min(total, kUploadChunkSize * 4));
         }
-        slot.uploads.clear();
-        addUploadChunk(slot, std::min(total, kUploadChunkSize * 4));
-    }
-    for (auto& chunk : slot.uploads) {
-        // (An address or an index that a frame read here and never wrote is then told by the look of it.)
-        if (trackAddresses() && chunk.mapped) std::memset(chunk.mapped, 0xDB, static_cast<size_t>(chunk.used));
-        chunk.used = 0;
-    }
+        for (auto& chunk : uploads) {
+            // (An address or an index that a frame read here and never wrote is then told by the look of it.)
+            if (trackAddresses() && chunk.mapped) std::memset(chunk.mapped, 0xDB, static_cast<size_t>(chunk.used));
+            chunk.used = 0;
+        }
 
-    for (VkDescriptorPool pool : slot.descriptorPools) vkResetDescriptorPool(device, pool, 0);
-    slot.activeDescriptorPool = 0;
+        for (VkDescriptorPool pool : arena.descriptorPools) vkResetDescriptorPool(device, pool, 0);
+        arena.activeDescriptorPool = 0;
+    }
 }
 
 void VulkanFrames::retire(Slot& slot) {
@@ -194,18 +203,23 @@ void VulkanFrames::retire(Slot& slot) {
     r.computePool = slot.computePool;
     r.computeBuffers = std::move(slot.computeBuffers);
     r.deferred = std::move(slot.deferred);
-    r.uploads = std::move(slot.uploads);
-    r.descriptorPools = std::move(slot.descriptorPools);
+    for (Arena& arena : slot.arenas) {
+        r.uploads.insert(r.uploads.end(), arena.uploads.begin(), arena.uploads.end());
+        r.descriptorPools.insert(r.descriptorPools.end(), arena.descriptorPools.begin(), arena.descriptorPools.end());
+    }
     retired_.push_back(std::move(r));
 
     // The graphics half is done: its pool resets as ever. The rest is new
     // (the uploads and descriptor pools made as they are next wanted).
-    vkResetCommandPool(device, slot.commandPool, 0);
-    slot.nextCommandBuffer = 0;
+    for (Arena& arena : slot.arenas) {
+        if (arena.commandPool != VK_NULL_HANDLE) vkResetCommandPool(device, arena.commandPool, 0);
+        arena.nextCommandBuffer = 0;
+        arena.uploads.clear();
+        arena.descriptorPools.clear();
+        arena.activeDescriptorPool = 0;
+    }
     slot.computeBuffers.clear();
     slot.deferred.clear();
-    slot.uploads.clear();
-    slot.descriptorPools.clear();
     slot.computePool = VK_NULL_HANDLE;
     if (!spareComputePools_.empty()) {
         slot.computePool = spareComputePools_.back().first;
@@ -226,7 +240,6 @@ void VulkanFrames::retire(Slot& slot) {
     slot.computeUsed = false;
     slot.openCommandBuffers = 0;
     slot.used = false;
-    slot.activeDescriptorPool = 0;
 }
 
 void VulkanFrames::releaseRetired(bool all) {
@@ -303,28 +316,48 @@ uint64_t VulkanFrames::submitCompute(VkCommandBuffer cmd, std::vector<SemaphoreW
     return compute->submit(batch);
 }
 
-VkCommandBuffer VulkanFrames::beginCommands() {
+VkCommandBuffer VulkanFrames::beginCommands(uint32_t lane) {
     ensureFrame();
-    Slot& slot = slots_[frameIndex()];
-    return nextBuffer(slot.commandPool, slot.commandBuffers, slot.nextCommandBuffer);
+    Arena& arena = slots_[frameIndex()].arenas[lane];
+    if (arena.commandPool == VK_NULL_HANDLE) {
+        VkCommandPoolCreateInfo poolInfo{};
+        poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+        poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+        poolInfo.queueFamilyIndex = static_cast<uint32_t>(context_->queueFamilies().graphicsFamily);
+        if (vkCreateCommandPool(context_->device(), &poolInfo, nullptr, &arena.commandPool) != VK_SUCCESS) {
+            LOG_ERROR("VulkanFrames: failed to create lane %u's command pool", lane);
+            arena.commandPool = VK_NULL_HANDLE;
+            return VK_NULL_HANDLE;
+        }
+    }
+    return nextBuffer(arena.commandPool, arena.commandBuffers, arena.nextCommandBuffer);
 }
 
 uint64_t VulkanFrames::submit(VkCommandBuffer cmd, std::vector<SemaphoreWait> waits,
                               std::vector<SemaphoreSignal> signals) {
+    return submit(std::vector<VkCommandBuffer>{cmd}, std::move(waits), std::move(signals));
+}
+
+uint64_t VulkanFrames::submit(const std::vector<VkCommandBuffer>& cmds, std::vector<SemaphoreWait> waits,
+                              std::vector<SemaphoreSignal> signals) {
     Slot& slot = slots_[frameIndex()];
-    if (slot.openCommandBuffers > 0) --slot.openCommandBuffers;
-    if (vkEndCommandBuffer(cmd) != VK_SUCCESS) {
+    bool ended = true;
+    for (VkCommandBuffer cmd : cmds) {
+        if (slot.openCommandBuffers > 0) --slot.openCommandBuffers;
+        ended = vkEndCommandBuffer(cmd) == VK_SUCCESS && ended;
+    }
+    if (!ended) {
         LOG_ERROR("VulkanFrames: vkEndCommandBuffer failed");
         return 0;
     }
     QueueSubmit batch;
-    batch.commandBuffers.push_back(cmd);
+    batch.commandBuffers = cmds;
     batch.waits = std::move(waits);
     batch.signals = std::move(signals);
     return queue().submit(batch);
 }
 
-bool VulkanFrames::addUploadChunk(Slot& slot, VkDeviceSize minSize) {
+bool VulkanFrames::addUploadChunk(Arena& arena, VkDeviceSize minSize) {
     UploadChunk chunk;
     chunk.size = std::max(kUploadChunkSize, alignUp(minSize, kUploadChunkSize));
     const VkBufferUsageFlags usage =
@@ -341,7 +374,7 @@ bool VulkanFrames::addUploadChunk(Slot& slot, VkDeviceSize minSize) {
         destroyUploadChunk(chunk);
         return false;
     }
-    slot.uploads.push_back(chunk);
+    arena.uploads.push_back(chunk);
     return true;
 }
 
@@ -355,10 +388,11 @@ UploadSlice VulkanFrames::allocUpload(VkDeviceSize size, VkDeviceSize alignment)
     ensureFrame();
     Slot& slot = slots_[frameIndex()];
     const VkDeviceSize align = std::max(alignment, minUploadAlignment_);
-    UploadChunk* chunk = slot.uploads.empty() ? nullptr : &slot.uploads.back();
+    Arena& arena = slot.arenas[lane()];
+    UploadChunk* chunk = arena.uploads.empty() ? nullptr : &arena.uploads.back();
     if (!chunk || alignUp(chunk->used, align) + size > chunk->size) {
-        if (!addUploadChunk(slot, size)) return {};
-        chunk = &slot.uploads.back();
+        if (!addUploadChunk(arena, size)) return {};
+        chunk = &arena.uploads.back();
     }
     UploadSlice slice;
     slice.buffer = chunk->buffer;
@@ -402,16 +436,17 @@ VkDescriptorSet VulkanFrames::allocDescriptorSet(VkDescriptorSetLayout layout) {
     ensureFrame();
     Slot& slot = slots_[frameIndex()];
     slot.used = true;
+    Arena& arena = slot.arenas[lane()];
     for (;;) {
-        const bool fresh = slot.activeDescriptorPool == slot.descriptorPools.size();
+        const bool fresh = arena.activeDescriptorPool == arena.descriptorPools.size();
         if (fresh) {
             VkDescriptorPool pool = createDescriptorPool();
             if (pool == VK_NULL_HANDLE) return VK_NULL_HANDLE;
-            slot.descriptorPools.push_back(pool);
+            arena.descriptorPools.push_back(pool);
         }
         VkDescriptorSetAllocateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-        info.descriptorPool = slot.descriptorPools[slot.activeDescriptorPool];
+        info.descriptorPool = arena.descriptorPools[arena.activeDescriptorPool];
         info.descriptorSetCount = 1;
         info.pSetLayouts = &layout;
         VkDescriptorSet set = VK_NULL_HANDLE;
@@ -421,11 +456,12 @@ VkDescriptorSet VulkanFrames::allocDescriptorSet(VkDescriptorSetLayout layout) {
             LOG_ERROR("VulkanFrames: vkAllocateDescriptorSets failed (%d)", res);
             return VK_NULL_HANDLE;
         }
-        ++slot.activeDescriptorPool;  // this pool is full; move to (or make) the next
+        ++arena.activeDescriptorPool;  // this pool is full; move to (or make) the next
     }
 }
 
 void VulkanFrames::defer(std::function<void()> destroy) {
+    std::lock_guard<std::mutex> lock(pendingMutex_);
     pending_.push_back(std::move(destroy));
 }
 

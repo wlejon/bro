@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render/vulkan_context.h"
+#include "render/vulkan_frames.h"
 
 #include <vulkan/vulkan.h>
 #include <algorithm>
@@ -50,6 +51,11 @@ public:
     /// graphics (the part before its join, then `cmd`). Returns false on
     /// failure.
     bool submitFrame(VkCommandBuffer cmd);
+    /// The frame's graphics goes on in another command buffer: `cmd`, left
+    /// open, is submitted ahead of it, then `apart`, which a lane records
+    /// (VulkanFrames::beginCommands(lane)). `cmd` itself, with `apart` null,
+    /// when there is none to be had.
+    VkCommandBuffer cut(VkCommandBuffer cmd, uint32_t lane, VkCommandBuffer& apart);
     /// The ticket of the last frame submission (0 before the first).
     uint64_t lastFrameTicket() const { return lastFrameTicket_; }
 
@@ -78,7 +84,7 @@ public:
     /// The ticket (on computeQueue()) of the last frame's compute, 0 for none.
     uint64_t lastComputeTicket() const { return lastComputeTicket_; }
 
-    /// This frame's upload command buffer, begun on first use.
+    /// This frame's upload command buffer (the calling lane's), begun on first use.
     VkCommandBuffer uploadCommands();
     /// Submit the upload command buffer if anything was recorded.
     void flushUploads();
@@ -125,10 +131,12 @@ private:
     render::VulkanContext& context_;
     bool initialized_ = false;
     VkSampler shadowCompareSampler_ = VK_NULL_HANDLE;
-    VkCommandBuffer uploadCmd_ = VK_NULL_HANDLE;
+    VkCommandBuffer uploadCmds_[render::VulkanFrames::kLanes] = {};   // (each lane's, submitted in lane order)
     uint64_t lastFrameTicket_ = 0;
     VkCommandBuffer computeCmd_ = VK_NULL_HANDLE;   // this frame's compute stream (async)
-    VkCommandBuffer headCmd_ = VK_NULL_HANDLE;      // the graphics before the join
+    std::vector<VkCommandBuffer> headCmds_;         // the graphics before the join
+    std::vector<VkCommandBuffer> doneCmds_;         // the graphics since, before the open command buffer (cut)
+    bool joined_ = false;
     bool computeAfterGraphics_ = false;
     uint64_t computeAfterTicket_ = 0;
     uint64_t lastComputeTicket_ = 0;

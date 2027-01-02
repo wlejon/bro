@@ -3,8 +3,10 @@
 #include "render/vulkan_queue.h"
 
 #include <vulkan/vulkan.h>
+#include <atomic>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -44,10 +46,19 @@ struct UploadSlice {
 /// Contract: commands that use a deferred resource are submitted within the
 /// frame defer() was called in (a frame's command buffers never outlive it).
 ///
-/// Main thread only; the queue it submits through is the thread-safe part.
+/// Main thread only, but for what a lane does: a thread that records part of
+/// the open frame (setLane, 1 ... kLanes - 1) begins command buffers and takes
+/// uploads and descriptor sets from arenas of its own, and may defer(). The
+/// main thread begins and submits frames only while no lane is at work. The
+/// queue submitted through is thread-safe.
 class VulkanFrames {
 public:
     static constexpr uint32_t kFramesInFlight = 2;
+    /// The threads that may record a frame at once: the main one (0) and its lanes.
+    static constexpr uint32_t kLanes = 3;
+    /// The calling thread records as `lane` from here on.
+    static void setLane(uint32_t lane);
+    static uint32_t lane();
 
     VulkanFrames() = default;
     ~VulkanFrames();
@@ -78,10 +89,18 @@ public:
 
     /// A primary command buffer from this frame's pool, already begun
     /// (ONE_TIME_SUBMIT). It must be submitted before the frame ends.
-    VkCommandBuffer beginCommands();
+    VkCommandBuffer beginCommands() { return beginCommands(lane()); }
+    /// The same from `lane`'s pool, for that lane to record: begun here while
+    /// the lane is idle.
+    VkCommandBuffer beginCommands(uint32_t lane);
     /// End `cmd` (from beginCommands) and submit it through the queue.
     /// Returns the ticket, 0 on failure.
     uint64_t submit(VkCommandBuffer cmd, std::vector<SemaphoreWait> waits = {},
+                    std::vector<SemaphoreSignal> signals = {});
+
+    /// End each of `cmds` (from beginCommands) and submit them as one batch,
+    /// run in that order. Returns the ticket, 0 on failure.
+    uint64_t submit(const std::vector<VkCommandBuffer>& cmds, std::vector<SemaphoreWait> waits = {},
                     std::vector<SemaphoreSignal> signals = {});
 
     /// A primary command buffer from this frame's compute-family pool, begun
@@ -134,22 +153,26 @@ private:
         VkDeviceSize size = 0;
         VkDeviceSize used = 0;
     };
-    struct Slot {
-        VkCommandPool commandPool = VK_NULL_HANDLE;
+    // What one lane takes of a slot.
+    struct Arena {
+        VkCommandPool commandPool = VK_NULL_HANDLE;   // (a lane's past the first: made when first used)
         std::vector<VkCommandBuffer> commandBuffers;
         size_t nextCommandBuffer = 0;
+        std::vector<UploadChunk> uploads;
+        std::vector<VkDescriptorPool> descriptorPools;
+        size_t activeDescriptorPool = 0;
+    };
+    struct Slot {
+        Arena arenas[kLanes];
         VkCommandPool computePool = VK_NULL_HANDLE;   // the async compute family's
         std::vector<VkCommandBuffer> computeBuffers;
         size_t nextComputeBuffer = 0;
-        uint32_t openCommandBuffers = 0;
-        bool used = false;    // a command buffer, upload or descriptor set taken this frame
+        std::atomic<uint32_t> openCommandBuffers{0};
+        std::atomic<bool> used{false};    // a command buffer, upload or descriptor set taken this frame
         uint64_t ticket = 0;  // retires every queue op of this slot's previous frame
         uint64_t computeTicket = 0;   // the same on the async compute queue
         bool computeUsed = false;     // a compute command buffer taken this frame
         std::vector<std::function<void()>> deferred;
-        std::vector<UploadChunk> uploads;
-        std::vector<VkDescriptorPool> descriptorPools;
-        size_t activeDescriptorPool = 0;
     };
 
     // A slot's part still in use by the async compute queue, released once
@@ -169,7 +192,7 @@ private:
     // when `all`: the queue is known idle).
     void releaseRetired(bool all);
     VkCommandBuffer nextBuffer(VkCommandPool pool, std::vector<VkCommandBuffer>& buffers, size_t& next);
-    bool addUploadChunk(Slot& slot, VkDeviceSize minSize);
+    bool addUploadChunk(Arena& arena, VkDeviceSize minSize);
     void destroyUploadChunk(UploadChunk& chunk);
     VkDescriptorPool createDescriptorPool();
 
@@ -177,6 +200,7 @@ private:
     Slot slots_[kFramesInFlight];
     uint64_t serial_ = 0;
     std::vector<std::function<void()>> pending_;  // deferred during the open frame
+    std::mutex pendingMutex_;                     // (a lane may defer beside the others)
     std::vector<Retired> retired_;                // in ticket order
     // Compute pools released from retirement, reset, with their buffers.
     std::vector<std::pair<VkCommandPool, std::vector<VkCommandBuffer>>> spareComputePools_;

@@ -28,9 +28,11 @@
 // its spans for takeFrames(), apart from takeMs(): the world service reads
 // its frames there whatever perf.gpuFrameMs reads.
 #include "render/vulkan_context.h"
+#include "render/vulkan_frames.h"
 
 #include <vulkan/vulkan.h>
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -66,6 +68,7 @@ public:
     /// Every timer's renders from now on write their passes' marks, or with
     /// `on` false write none (process-wide). Whether they did before.
     static bool timePasses(bool on = true);
+    static bool timingPasses();
 
     /// False when the queue cannot write timestamps (the timer then stays off).
     bool init();
@@ -147,7 +150,9 @@ private:
     // and units.
     uint32_t spanMask_[8] = {};
     uint32_t spanApart_[8] = {};
-    uint32_t spanOpen_[8] = {};
+    uint32_t spanOpen_[8][render::VulkanFrames::kLanes] = {};   // (by the lane recording it)
+    uint32_t spanSegment_[render::VulkanFrames::kLanes][kMaxSpans] = {};   // which of its segments that is
+    std::mutex spanMutex_;
     uint32_t spanSegments_[8][kMaxSpans] = {};
     double spanUnits_[8][kMaxSpans] = {};
     // The renders read for takeFrames, oldest first.

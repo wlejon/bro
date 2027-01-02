@@ -93,13 +93,17 @@ bool SceneVkDevice::submitFrame(VkCommandBuffer cmd) {
         computeTicket = frames.submitCompute(computeCmd_, std::move(waits));
         if (computeTicket == 0) LOG_ERROR("SceneVkDevice: Failed to submit the frame's compute");
     }
-    if (headCmd_ != VK_NULL_HANDLE && frames.submit(headCmd_) == 0)
+    if (joined_ && frames.submit(headCmds_) == 0)
         LOG_ERROR("SceneVkDevice: Failed to submit the frame's graphics before its compute join");
     std::vector<render::SemaphoreWait> waits;
     if (computeTicket != 0)
         waits.push_back({computeQueue().timeline(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, computeTicket});
-    const uint64_t ticket = frames.submit(cmd, std::move(waits));
-    computeCmd_ = headCmd_ = VK_NULL_HANDLE;
+    doneCmds_.push_back(cmd);
+    const uint64_t ticket = frames.submit(doneCmds_, std::move(waits));
+    computeCmd_ = VK_NULL_HANDLE;
+    headCmds_.clear();
+    doneCmds_.clear();
+    joined_ = false;
     computeAfterGraphics_ = false;
     computeAfterTicket_ = 0;
     lastFrameSerial_ = frames.frameSerial();
@@ -124,32 +128,48 @@ VkCommandBuffer SceneVkDevice::computeCommands(VkCommandBuffer frameCmd) {
 }
 
 VkCommandBuffer SceneVkDevice::joinCompute(VkCommandBuffer cmd) {
-    if (computeCmd_ == VK_NULL_HANDLE || headCmd_ != VK_NULL_HANDLE) return cmd;
+    if (computeCmd_ == VK_NULL_HANDLE || joined_) return cmd;
     VkCommandBuffer rest = context_.frames().beginCommands();
     if (rest == VK_NULL_HANDLE) return cmd;
-    headCmd_ = cmd;
+    headCmds_ = std::move(doneCmds_);
+    headCmds_.push_back(cmd);
+    doneCmds_.clear();
+    joined_ = true;
+    return rest;
+}
+
+VkCommandBuffer SceneVkDevice::cut(VkCommandBuffer cmd, uint32_t lane, VkCommandBuffer& apart) {
+    render::VulkanFrames& frames = context_.frames();
+    apart = VK_NULL_HANDLE;
+    VkCommandBuffer rest = frames.beginCommands();
+    if (rest == VK_NULL_HANDLE) return cmd;
+    apart = frames.beginCommands(lane);
+    doneCmds_.push_back(cmd);
+    if (apart != VK_NULL_HANDLE) doneCmds_.push_back(apart);
     return rest;
 }
 
 VkCommandBuffer SceneVkDevice::uploadCommands() {
-    if (uploadCmd_ != VK_NULL_HANDLE) return uploadCmd_;
-    uploadCmd_ = context_.frames().beginCommands();
-    if (uploadCmd_ == VK_NULL_HANDLE) return VK_NULL_HANDLE;
+    VkCommandBuffer& upload = uploadCmds_[render::VulkanFrames::lane()];
+    if (upload != VK_NULL_HANDLE) return upload;
+    upload = context_.frames().beginCommands();
+    if (upload == VK_NULL_HANDLE) return VK_NULL_HANDLE;
     // Copies into resources earlier submissions still read or wrote.
-    render::cmdMemoryBarrier(uploadCmd_, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT,
+    render::cmdMemoryBarrier(upload, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT,
                              VK_PIPELINE_STAGE_TRANSFER_BIT,
                              VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
-    return uploadCmd_;
+    return upload;
 }
 
 void SceneVkDevice::flushUploads() {
-    if (uploadCmd_ == VK_NULL_HANDLE) return;
-    // Uploaded data is visible to every later reader.
-    render::cmdMemoryBarrier(uploadCmd_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
-                             VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT);
-    if (context_.frames().submit(uploadCmd_) == 0)
-        LOG_ERROR("SceneVkDevice: Failed to submit scene uploads");
-    uploadCmd_ = VK_NULL_HANDLE;
+    for (VkCommandBuffer& upload : uploadCmds_) {
+        if (upload == VK_NULL_HANDLE) continue;
+        // Uploaded data is visible to every later reader.
+        render::cmdMemoryBarrier(upload, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                                 VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT);
+        if (context_.frames().submit(upload) == 0) LOG_ERROR("SceneVkDevice: Failed to submit scene uploads");
+        upload = VK_NULL_HANDLE;
+    }
 }
 
 render::UploadSlice SceneVkDevice::frameUpload(VkDeviceSize size, VkDeviceSize alignment) {

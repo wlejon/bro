@@ -7,6 +7,8 @@
 #include "scene/vulkan/shadow/scene_caster_drawer.h"
 #include "scene/vulkan/shadow/scene_shadow_pages.h"
 
+#include <algorithm>
+
 namespace bro::scene::vk {
 
 namespace {
@@ -42,8 +44,7 @@ void PassShadow::declare(const SceneFrame& frame, PassIO& io) const {
     if (frame.renderer.shadowPlan().movingSize > 0) io.depthTarget(frame.gpu.shadows.moving);
 }
 
-void PassShadow::drawView(SceneFrame& frame, int index) {
-    VkCommandBuffer cmd = frame.cmd;
+void PassShadow::drawView(SceneFrame& frame, VkCommandBuffer cmd, int index) {
     const ShadowPlan& plan = frame.renderer.shadowPlan();
     const ShadowViewPlan& view = plan.views[index];
     const VkRect2D rect = viewRect(view);
@@ -91,7 +92,22 @@ void PassShadow::drawView(SceneFrame& frame, int index) {
 }
 
 void PassShadow::record(SceneFrame& frame) {
-    VkCommandBuffer cmd = frame.cmd;
+    recordApart(frame, frame.cmd);
+    joined(frame);
+}
+
+bool PassShadow::apart(const SceneFrame& frame) const {
+    // (A voxel world's shadow draws into the same targets, next.)
+    return std::none_of(frame.lists.nodes.begin(), frame.lists.nodes.end(),
+                        [](const SceneNode* n) { return n->type() == SceneNode::Type::VoxelWorld; });
+}
+
+void PassShadow::joined(SceneFrame& frame) {
+    if (lacking_) frame.renderer.shadowPages().drewLacking();
+    lacking_ = false;
+}
+
+void PassShadow::recordApart(SceneFrame& frame, VkCommandBuffer cmd) {
     const ShadowPlan& plan = frame.renderer.shadowPlan();
 
     // Depth into `target`, cleared whole first (the moving atlas) or rect
@@ -116,7 +132,7 @@ void PassShadow::record(SceneFrame& frame) {
     if (plan.movingSize > 0) {
         begin(frame.gpu.shadows.moving, true);
         for (int v = 0; v < plan.viewCount; ++v)
-            if (plan.views[v].kind != ShadowViewKind::Pages) drawView(frame, v);
+            if (plan.views[v].kind != ShadowViewKind::Pages) drawView(frame, cmd, v);
         frame.gpu.device.cmdEndRendering(cmd);
         if (frame.timer) frame.timer->mark(cmd, "shadow:moving");
     }
@@ -143,7 +159,7 @@ void PassShadow::record(SceneFrame& frame) {
                 if (plan.views[v].kind != ShadowViewKind::Pages || (plan.views[v].plants == ShadowPlants::All) != plants)
                     continue;
                 if (plan.views[v].part != ShadowPart::Over) clearView(v);   // (else its still depth is there)
-                drawView(frame, v);
+                drawView(frame, cmd, v);
             }
             if (stamped) frame.timer->endSpan(cmd, static_cast<uint32_t>(kind), false, units);
         };
@@ -153,7 +169,7 @@ void PassShadow::record(SceneFrame& frame) {
         const int skipsBefore = pipeline_async::skips();
         drawKind(frame.gpu.shadows.stillKind(), false, stillPages, plan.stillUnits);
         drawKind(frame.gpu.shadows.kind(), true, plan.plantPages, plan.plantUnits);
-        if (pipeline_async::skips() != skipsBefore) frame.renderer.shadowPages().drewLacking();
+        if (pipeline_async::skips() != skipsBefore) lacking_ = true;
         if (frame.timer) frame.timer->mark(cmd, "shadow:pages");
     }
 

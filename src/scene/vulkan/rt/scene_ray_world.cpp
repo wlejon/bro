@@ -15,11 +15,13 @@
 #include "scene/vulkan/frame/scene_vk_descriptors.h"
 #include "scene/vulkan/frame/scene_vk_device.h"
 #include "util/log.h"
+#include "util/parallel.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <string_view>
 #include <unordered_map>
 
 #include "rt_bake_vert.bk.src.h"
@@ -28,6 +30,11 @@
 namespace bro::scene::vk {
 
 namespace {
+
+// An instance farther off than this (m), and smaller than this for how far it
+// is, is left out of the picture's rays: what one meets of it is no more than a
+// speck of one pixel's light.
+constexpr float kSmallNear = 30.0f, kSmallShare = 0.02f;
 
 // Convert column-major 4x4 float matrix `m` into row-major 3x4 VkTransformMatrixKHR.
 VkTransformMatrixKHR mat4ToVkTransform(const float m[16]) {
@@ -64,16 +71,13 @@ VkDeviceAddress alignUp(VkDeviceAddress addr, VkDeviceSize align) {
     return (addr + align - 1) & ~(align - 1);
 }
 
+// (Asked of each mesh, each frame: nothing is allocated for it.)
 bool isGlassLikeName(const std::string& name) {
-    if (name.empty()) return false;
-    std::string lower;
-    lower.reserve(name.size());
-    for (char c : name) lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-    return lower.find("glass") != std::string::npos ||
-           lower.find("window") != std::string::npos ||
-           lower.find("pane") != std::string::npos ||
-           lower.find("glazing") != std::string::npos ||
-           lower.find("skylight") != std::string::npos;
+    static constexpr std::string_view kWords[] = {"glass", "window", "pane", "glazing", "skylight"};
+    const auto same = [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == b; };
+    for (const std::string_view word : kWords)
+        if (std::search(name.begin(), name.end(), word.begin(), word.end(), same) != name.end()) return true;
+    return false;
 }
 
 uint32_t packRtMeta3(uint32_t vcolMode, float transmission, uint32_t nodeId) {
@@ -221,7 +225,7 @@ void SceneRayWorld::releaseNodes(SceneGpu& gpu, std::span<const uint32_t> ids) {
     }
 }
 
-void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
+void SceneRayWorld::buildFrame(SceneFrame& frame, VkCommandBuffer cmd, PassVoxelDag& voxelDag) {
     frame.rtSet = VK_NULL_HANDLE;
     tlasInstanceCount_ = 0;
     persistentRtReady_ = false;
@@ -259,7 +263,6 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
     if (!ensureWorldResources(frame.gpu)) return;
 
     ++frameSerial_;
-    VkCommandBuffer cmd = frame.cmd;
     {
         uint32_t freed = 0;
         for (const auto& [_, n] : triFree_->ranges) freed += n;
@@ -329,6 +332,8 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
     // once (walls, whoever walks by) goes in first; of what is there many times over, the nearest;
     // and grass and leaves as if they were farther off than they are.
     size_t leftOut = 0;
+    bool unmet = false;   // some instances were too far off and small for the picture's rays
+    const bool all = frame.renderer.raysAsked();
     auto& picks = framePicks_;
     auto& sets = frameSets_;
     picks.clear();
@@ -356,6 +361,14 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
             const size_t nInst = instNode->instanceCount();
             const size_t step = nInst > 2048 ? (nInst + 2047) / 2048 : 1;
             const auto set = static_cast<uint32_t>(sets.size());
+            // How large one of them is, as its rows say (half its box across, squared).
+            const bromath::AABB3& box = instNode->effectiveLocalBounds();
+            const float half = bromath::vlen(box.max - box.min) * 0.5f;
+            const float* dm = draw.push.model;
+            const float nodeSize2 = std::max({dm[0] * dm[0] + dm[1] * dm[1] + dm[2] * dm[2],
+                                              dm[4] * dm[4] + dm[5] * dm[5] + dm[6] * dm[6],
+                                              dm[8] * dm[8] + dm[9] * dm[9] + dm[10] * dm[10]});
+            const float half2 = half * half * nodeSize2;
             sets.push_back(&draw);
             for (size_t i = 0; i < nInst; i += step) {
                 // (Where it stands: composeNodeAndInstance's last column alone.)
@@ -370,7 +383,17 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
                 const bool seen = far2 >= draw.rayMinDistance * draw.rayMinDistance &&
                                   (draw.rayMaxDistance <= 0.0f || far2 < draw.rayMaxDistance * draw.rayMaxDistance);
                 const uint32_t instMask = seen ? mask : (mask & kMaskShadowCaster);
-                if (instMask != 0u) picks.push_back({far2 * worth, set, static_cast<uint32_t>(i), instMask});
+                if (instMask == 0u) continue;
+                if (!all && far2 > kSmallNear * kSmallNear) {
+                    const float size2 = half2 * std::max({o[0] * o[0] + o[4] * o[4] + o[8] * o[8],
+                                                          o[1] * o[1] + o[5] * o[5] + o[9] * o[9],
+                                                          o[2] * o[2] + o[6] * o[6] + o[10] * o[10]});
+                    if (size2 < kSmallShare * kSmallShare * far2) {
+                        unmet = true;
+                        continue;
+                    }
+                }
+                picks.push_back({far2 * worth, set, static_cast<uint32_t>(i), instMask});
             }
             return;
         }
@@ -464,14 +487,19 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
             }
             if (rows) {
                 const float* data = instNode->instanceData().data();
-                for (const InstancePick& pick : chosen) {
+                const size_t firstGeom = geoms.size(), firstInst = instances.size();
+                geoms.resize(firstGeom + chosen.size());
+                instances.resize(firstInst + chosen.size());
+                constexpr size_t kAtOnce = 1024;
+                const auto put = [&](size_t k) {
+                    const InstancePick& pick = chosen[k];
                     const float* rec = data + static_cast<size_t>(pick.row) * 16;
                     RtGeomGpu ig = baseGeom;
                     ig.baseColorRough[0] *= rec[12];
                     ig.baseColorRough[1] *= rec[13];
                     ig.baseColorRough[2] *= rec[14];
-                    const uint32_t gi = static_cast<uint32_t>(geoms.size());
-                    geoms.push_back(ig);
+                    const uint32_t gi = static_cast<uint32_t>(firstGeom + k);
+                    geoms[gi] = ig;
 
                     VkAccelerationStructureInstanceKHR inst{};
                     inst.transform = composeNodeAndInstance(draw.push.model, rec);
@@ -480,7 +508,14 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
                     inst.instanceShaderBindingTableRecordOffset = 0;
                     inst.flags = instFlags;
                     inst.accelerationStructureReference = blasAddr;
-                    instances.push_back(inst);
+                    instances[firstInst + k] = inst;
+                };
+                if (chosen.size() < 2 * kAtOnce) {
+                    for (size_t k = 0; k < chosen.size(); ++k) put(k);
+                } else {
+                    util::parallelFor((chosen.size() + kAtOnce - 1) / kAtOnce, 1, [&](size_t part) {
+                        for (size_t k = part * kAtOnce, to = std::min(chosen.size(), k + kAtOnce); k < to; ++k) put(k);
+                    });
                 }
                 return;
             }
@@ -503,6 +538,7 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
         if (!many(draw)) gather(draw, {});
     for (const MeshDraw& draw : frame.lists.meshes)
         if (many(draw)) gather(draw, {});
+    if (unmet) frame.renderer.noteRayWorldShort(true);
     const size_t room = kMaxTlasInstances - std::min<size_t>(kMaxTlasInstances, instances.size() + reservedGpuSlots);
     if (picks.size() > room) {
         // The nearest are kept in the order they were gathered in (by set, then row), which is the
@@ -824,7 +860,17 @@ bool PassRtBuild::active(const SceneFrame& frame) const {
 void PassRtBuild::declare(const SceneFrame&, PassIO&) const {}
 
 void PassRtBuild::record(SceneFrame& frame) {
-    frame.gpu.rt.buildFrame(frame, voxelDag_);
+    recordApart(frame, frame.cmd);
+}
+
+bool PassRtBuild::apart(const SceneFrame& frame) const {
+    // (A voxel world's nodes go to the GPU here, which its own passes do too.)
+    return std::none_of(frame.lists.nodes.begin(), frame.lists.nodes.end(),
+                        [](const SceneNode* n) { return n->type() == SceneNode::Type::VoxelWorld; });
+}
+
+void PassRtBuild::recordApart(SceneFrame& frame, VkCommandBuffer cmd) {
+    frame.gpu.rt.buildFrame(frame, cmd, voxelDag_);
 }
 
 void PassRtBuild::releaseNodes(SceneGpu& gpu, std::span<const uint32_t> ids) {

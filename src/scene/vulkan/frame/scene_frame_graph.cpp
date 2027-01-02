@@ -11,7 +11,11 @@
 #include "util/log.h"
 #include "util/page_pump.h"
 
+#include <algorithm>
 #include <atomic>
+#include <cstdlib>
+#include <optional>
+#include <thread>
 #include <unordered_map>
 
 namespace bro::scene::vk {
@@ -120,6 +124,18 @@ VkRenderingAttachmentInfo attachment(const SceneVkImage& drawn, const SceneVkIma
     return a;
 }
 
+/// How many draws a frame has before its passes are recorded apart: waking a
+/// thread costs as much as recording a few dozen. BRO_SCENE_LANES=0: never,
+/// =1: always.
+size_t apartFrom() {
+    static const size_t from = [] {
+        const char* set = std::getenv("BRO_SCENE_LANES");
+        if (set && *set) return *set == '0' ? SIZE_MAX : size_t{0};
+        return std::thread::hardware_concurrency() >= 4 ? size_t{192} : SIZE_MAX;
+    }();
+    return from;
+}
+
 }  // namespace
 
 VkCommandBuffer SceneFrame::computeStream() {
@@ -223,8 +239,12 @@ void SceneFrameGraph::run(SceneFrame& frame) {
                              dstStage, 0, 1, &mb, 0, nullptr, 0, nullptr);
     }
 
+    // (Timed passes are recorded in order on one thread: each mark is the
+    // time since the one before.)
+    const bool mayPart = frame.lists.meshes.size() >= apartFrom() && !SceneGpuTimer::timingPasses();
     for (size_t i = 0; i < passes_.size(); ++i) {
         ScenePass& pass = *passes_[i];
+        if (std::find(joinAt_.begin(), joinAt_.end(), i) != joinAt_.end()) joinApart(frame);
         if (!pass.active(frame)) continue;
         if (!pass.isSetupDone()) {
             if (pass.isSetupFailed()) continue;
@@ -257,6 +277,12 @@ void SceneFrameGraph::run(SceneFrame& frame) {
         if (io.drawsHdr() && !scopeOpen_) openScope(frame, io.scope());
 
         if (stalls::RenderClock* clock = stalls::current()) clock->step("between passes");
+        if (mayPart && pass.apart(frame) && recordApart(frame, pass, renderNo)) {
+            for (const auto& use : io.uses()) {
+                if (isWritableAccess(use.access)) pendingWrites_[use.image] = use.access;
+            }
+            continue;
+        }
         const uint32_t crumb = render::gpuCrumbBegin(frame.cmd, pass.name(), renderNo);
         pass.record(frame);
         render::gpuCrumbEnd(frame.cmd, crumb);
@@ -267,8 +293,47 @@ void SceneFrameGraph::run(SceneFrame& frame) {
             if (isWritableAccess(use.access)) pendingWrites_[use.image] = use.access;
         }
     }
+    joinApart(frame);
     if (scopeOpen_) closeScope(frame);
     frame.gpu.meshes.recordMotionCopies(frame.cmd);
+}
+
+bool SceneFrameGraph::recordApart(SceneFrame& frame, ScenePass& pass, uint64_t renderNo) {
+    uint32_t lane = 1;
+    while (lane <= SceneLanes::kHands && onLane_[lane - 1]) ++lane;
+    if (lane > SceneLanes::kHands) return false;
+    VkCommandBuffer cmd = VK_NULL_HANDLE;
+    frame.cmd = frame.gpu.device.cut(frame.cmd, lane, cmd);
+    if (cmd == VK_NULL_HANDLE) return false;
+    ScenePass* p = &pass;
+    SceneFrame* f = &frame;
+    // (A frame that waits for its pipelines does so on every lane.)
+    const bool holds = pipeline_async::held();
+    const auto record = [p, f, cmd, renderNo, holds] {
+        std::optional<pipeline_async::Hold> hold;
+        if (holds) hold.emplace();
+        const uint32_t crumb = render::gpuCrumbBegin(cmd, p->name(), renderNo);
+        p->recordApart(*f, cmd);
+        render::gpuCrumbEnd(cmd, crumb);
+    };
+    if (!lanes_.start(lane, record)) {
+        record();
+        pass.joined(frame);
+        return true;
+    }
+    onLane_[lane - 1] = p;
+    return true;
+}
+
+void SceneFrameGraph::joinApart(SceneFrame& frame) {
+    for (uint32_t lane = 1; lane <= SceneLanes::kHands; ++lane) {
+        ScenePass*& pass = onLane_[lane - 1];
+        if (!pass) continue;
+        lanes_.wait(lane);
+        pass->joined(frame);
+        pass = nullptr;
+    }
+    if (stalls::RenderClock* clock = stalls::current()) clock->step("passes apart");
 }
 
 void SceneFrameGraph::prepareImage(VkCommandBuffer cmd, SceneVkImage& image, ImageAccess access,

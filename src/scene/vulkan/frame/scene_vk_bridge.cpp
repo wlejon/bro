@@ -71,6 +71,7 @@ SceneVkBridge::SceneVkBridge(render::VulkanContext& context)
     graph_.add(std::make_unique<PassShadowCopy>());
     graph_.add(std::make_unique<PassLightCull>());
     graph_.add(std::make_unique<PassFrameUniforms>());
+    graph_.add(std::make_unique<PassRtBuild>(voxelDagPass));   // (its hooks read the frame's uniforms alone)
     graph_.add(std::make_unique<PassWorldService>());
     graph_.add(std::make_unique<PassAtmosphere>());
     graph_.add(std::make_unique<PassReflectionProbe>());
@@ -93,7 +94,7 @@ SceneVkBridge::SceneVkBridge(render::VulkanContext& context)
     graph_.add(std::make_unique<PassDecal>());
     auto& ssao = static_cast<PassSSAO&>(graph_.add(std::make_unique<PassSSAO>()));
     auto& shadowHistory = static_cast<PassShadowHistory&>(graph_.add(std::make_unique<PassShadowHistory>()));
-    graph_.add(std::make_unique<PassRtBuild>(voxelDagPass));
+    graph_.together();   // (the rays' world, and the shadows, are written by here)
     auto& rtGi = static_cast<PassRtGi&>(graph_.add(std::make_unique<PassRtGi>()));
     auto& rtRefl = static_cast<PassRtReflections&>(graph_.add(std::make_unique<PassRtReflections>(rtGi)));
     graph_.add(std::make_unique<PassDeferredLight>(ssao, shadowHistory, &rtGi, &rtRefl));

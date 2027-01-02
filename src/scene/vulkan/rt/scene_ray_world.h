@@ -111,7 +111,7 @@ public:
 
     /// Build/update BLASes, bake dynamic skinned geometry, build camera-relative TLAS,
     /// and write `frame.rtSet`.
-    void buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag);
+    void buildFrame(SceneFrame& frame, VkCommandBuffer cmd, PassVoxelDag& voxelDag);
 
     /// Whether a live hardware TLAS and persistent descriptor set exist for ray queries.
     bool hasQueryWorld() const { return available_ && persistentRtReady_ && tlas_ != VK_NULL_HANDLE && tlasInstanceCount_ > 0; }
@@ -460,6 +460,8 @@ public:
     bool active(const SceneFrame& frame) const override;
     void declare(const SceneFrame& frame, PassIO& io) const override;
     void record(SceneFrame& frame) override;
+    bool apart(const SceneFrame& frame) const override;
+    void recordApart(SceneFrame& frame, VkCommandBuffer cmd) override;
     void releaseNodes(SceneGpu& gpu, std::span<const uint32_t> ids) override;
     void cleanup(SceneGpu&) override {}
 

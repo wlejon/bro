@@ -34,6 +34,8 @@ namespace pipeline_async {
 void setAsync(bool on);
 /// setAsync's policy, unless a Hold is open on this thread.
 bool async();
+/// The calling thread has a Hold: it waits for its pipelines.
+bool held();
 /// Nothing the scene draws is seen: the window is covered (the engine's
 /// splash). Every pipeline a PipelineVariants builds is then built off the
 /// frame thread, the ones a frame otherwise waits for (the deferred light's)

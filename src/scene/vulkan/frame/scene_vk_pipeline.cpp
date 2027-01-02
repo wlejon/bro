@@ -289,6 +289,7 @@ thread_local int t_holds = 0;
 }
 void setAsync(bool on) { s_async.store(on, std::memory_order_relaxed); }
 bool async() { return t_holds == 0 && s_async.load(std::memory_order_relaxed); }
+bool held() { return t_holds > 0; }
 namespace {
 std::atomic<bool> s_covered{false};
 }

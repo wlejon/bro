@@ -34,11 +34,15 @@ public:
     bool active(const SceneFrame& frame) const override;
     void declare(const SceneFrame& frame, PassIO& io) const override;
     void record(SceneFrame& frame) override;
+    bool apart(const SceneFrame& frame) const override;
+    void recordApart(SceneFrame& frame, VkCommandBuffer cmd) override;
+    void joined(SceneFrame& frame) override;
     void cleanup(SceneGpu&) override {}
 
 private:
     /// View `index`'s casters (its rect's viewport).
-    void drawView(SceneFrame& frame, int index);
+    void drawView(SceneFrame& frame, VkCommandBuffer cmd, int index);
+    bool lacking_ = false;   // a caster of this frame's pages was skipped
 };
 
 }  // namespace bro::scene::vk

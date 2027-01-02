@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <string>
 #include <tuple>
@@ -123,7 +124,11 @@ public:
     const GpuMesh* sharedMesh(const std::shared_ptr<const SharedGeometry>& geometry, bool chunked = false);
     /// The vertex buffers freed since this was last asked, for what was built
     /// of them (the ray world's BLASes) to go with them.
-    std::vector<VkBuffer> takeFreedVertices() { return std::exchange(freedVertices_, {}); }
+    /// (The ray world takes them on its lane, beside passes that may free more.)
+    std::vector<VkBuffer> takeFreedVertices() {
+        std::lock_guard<std::mutex> lock(freedMutex_);
+        return std::exchange(freedVertices_, {});
+    }
     /// Drop the copies of shared geometry nothing holds any more.
     void pruneShared();
 
@@ -217,6 +222,7 @@ private:
     void buildChunks(GpuMesh& entry, const bromesh::MeshData& data);
     void destroy(GpuMesh& m);
     std::vector<VkBuffer> freedVertices_;
+    std::mutex freedMutex_;
 
     static uint64_t key(uint32_t id, uint32_t slot) { return (static_cast<uint64_t>(id) << 32) | slot; }
     template <typename Map, typename Destroy>

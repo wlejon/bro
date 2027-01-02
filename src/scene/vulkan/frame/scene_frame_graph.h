@@ -18,7 +18,14 @@
 // readsCompute) is where the frame's graphics splits when the compute runs on
 // its own queue (SceneFrame::joinCompute): the passes before it run beside
 // the compute, it and the passes after it wait for the compute's timeline.
+//
+// A pass that may be recorded apart (ScenePass::apart) is, on a busy frame:
+// the frame's command buffer is cut there, a thread of SceneLanes records the
+// pass into one of its own, and the frame's goes on in a third, the three
+// submitted in that order. The GPU runs the same commands in the same order
+// either way; only who writes them down differs.
 
+#include "scene/vulkan/frame/scene_lanes.h"
 #include "scene/vulkan/frame/scene_pass.h"
 
 #include <memory>
@@ -35,6 +42,9 @@ class SceneFrameGraph {
 public:
     /// Append a pass; passes run in the order they were added.
     ScenePass& add(std::unique_ptr<ScenePass> pass);
+
+    /// The passes added from here on run once all before them are recorded.
+    void together() { joinAt_.push_back(passes_.size()); }
 
     bool setup(SceneGpu& gpu);
     void resize(SceneGpu& gpu, uint32_t width, uint32_t height);
@@ -53,8 +63,15 @@ private:
     void closeScope(SceneFrame& frame);
     void prepareImage(VkCommandBuffer cmd, SceneVkImage& image, ImageAccess access, VkImageLayout targetLayout);
     bool needsScopeCloseForIO(const PassIO& io) const;
+    /// Hand `pass` to a free lane. False: the frame's thread records it.
+    bool recordApart(SceneFrame& frame, ScenePass& pass, uint64_t renderNo);
+    /// Wait for every pass apart.
+    void joinApart(SceneFrame& frame);
 
     std::vector<std::unique_ptr<ScenePass>> passes_;
+    std::vector<size_t> joinAt_;   // together()'s places
+    SceneLanes lanes_;
+    ScenePass* onLane_[SceneLanes::kHands] = {};   // what each lane is recording
     std::unordered_map<const SceneVkImage*, ImageAccess> pendingWrites_;
     uint32_t lastWidth_ = 0;
     uint32_t lastHeight_ = 0;
