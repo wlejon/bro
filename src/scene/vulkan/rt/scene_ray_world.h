@@ -336,6 +336,7 @@ private:
         uint32_t set, row, mask;
     };
     std::vector<InstancePick> framePicks_;
+    std::vector<float> framePickFars_;
     std::vector<const MeshDraw*> frameSets_;
     std::vector<VkAccelerationStructureInstanceKHR> frameInstances_;
     std::vector<RtGeomGpu> frameGeoms_;

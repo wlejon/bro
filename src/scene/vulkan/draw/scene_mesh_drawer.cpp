@@ -660,7 +660,7 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, InstancedMeshNode& node, MeshDr
         out.instancesThen = motion_.noteInstanceBuffer(frame, node.id(), node.instanceRowsBuffer(), rowCount);
     } else if (frame.temporal && node.followInstances() && !batched && !vegetation) {
         const size_t bytes = rowCount * 16 * sizeof(float);
-        if (motion_.note(frame, node.id(), node.instanceData().data(), rowCount, then_)) {
+        if (motion_.note(frame, node.id(), node.instanceData().data(), rowCount, node.instanceGeneration(), then_)) {
             if (const render::UploadSlice then = frame.gpu.device.frameUpload(bytes)) {
                 std::memcpy(then.mapped, then_.data(), bytes);
                 out.instancesThen = then.buffer;

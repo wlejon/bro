@@ -157,15 +157,20 @@ VkBuffer NodeMotion::noteInstanceBuffer(SceneFrame& frame, uint32_t nodeId,
     return VK_NULL_HANDLE;
 }
 
-bool NodeMotion::note(const SceneFrame& frame, uint32_t nodeId, const float* rows, size_t count, std::vector<float>& then) {
+bool NodeMotion::note(const SceneFrame& frame, uint32_t nodeId, const float* rows, size_t count, uint64_t generation,
+                      std::vector<float>& then) {
     const uint32_t render = frame.view.frameIndex;
     prune(render);
     Record& rec = rows_[nodeId];
     const size_t floats = count * 16;
-    if (rec.now.empty() || rec.render != render) {
+    if (rec.render != render && rec.generation == generation && !rec.now.empty() && rec.now.size() == floats) {
+        rec.moved = false;
+        rec.render = render;
+    } else if (rec.now.empty() || rec.render != render) {
         const bool known = !rec.now.empty() && render - rec.render == 1 && rec.now.size() == floats;
         std::swap(rec.now, rec.then);
         rec.now.assign(rows, rows + floats);
+        rec.generation = generation;
         rec.moved = known && std::memcmp(rec.then.data(), rec.now.data(), floats * sizeof(float)) != 0;
         rec.render = render;
     }
