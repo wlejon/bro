@@ -114,6 +114,7 @@ namespace bro::scene {
 
 struct ShadowPagesConfig {
     float finestTexel = 1.0f / 1024.0f;   // the sun's level 0 texel (m)
+    float steadyTurn = 0.0017f;           // radians it turns while the next one is drawn, where it turns on and on
     int levels = SP_MAX_LEVELS;           // the sun's clipmap levels
     int poolColumns = 80, poolRows = 80;  // the pool, pages a side (two clipmaps of a wide view)
     int staleNow = 128;                   // stale needed pages redrawn the frame they go stale, at most
@@ -265,6 +266,10 @@ public:
     float footprintScale() const { return std::ldexp(1.0f, bias_); }
     /// Never finer than `levels` levels coarser than a pixel (the viewer's
     /// low shadow quality: a quarter of the near pages a level).
+    /// The viewer's lower shadow qualities, 1 or more: as much farther the sun
+    /// turns from one clipmap to the next while it turns on and on, and as
+    /// many fewer stale pages (staleNow) are redrawn in one frame.
+    void setThrift(float s) { thrift_ = s < 1.0f ? 1.0f : s; }
     void setLeastBias(int levels) { least_ = levels < 0 ? 0 : levels > kMaxBias ? kMaxBias : levels; }
     int entryCount() const { return static_cast<int>(entries_.size()); }
     uint64_t serial() const { return serial_; }
@@ -472,6 +477,8 @@ private:
     static constexpr int kBiasHold = 8;   // frames
     static constexpr int kMaxSlow = 2;
     int bias_ = 0;
+    float thrift_ = 1.0f;                 // setThrift
+    static constexpr int kSpreadMost = 240;   // frames one clipmap's drawing is spread over at most
     int least_ = 0;                       // setLeastBias
     int slow_ = 0;                        // the least bias_ while the sun turns on: builds came late
     bool late_ = false;                   // the one built now did (or began late: a jump of the sun)

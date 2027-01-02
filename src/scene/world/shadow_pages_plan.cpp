@@ -272,7 +272,7 @@ void ShadowPages::plan(ShadowPlan& out) {
         if (e.base == serial_ && (!e.drawn || stale(e))) keys.push_back(i);
         else if (e.drawn && stale(e) && neededNow(e)) staleKeys.push_back(i);
     }
-    if (const size_t most = static_cast<size_t>(std::max(config_.staleNow, 0)); staleKeys.size() > most) {
+    if (const size_t most = static_cast<size_t>(static_cast<float>(std::max(config_.staleNow, 0)) / thrift_); staleKeys.size() > most) {
         std::stable_sort(staleKeys.begin(), staleKeys.end(), [this](uint64_t a, uint64_t b) {
             return entries_[a].waited > entries_[b].waited;
         });
@@ -634,7 +634,32 @@ void ShadowPages::planNext() {
     // in what it leaves.
     const float error = until < kTurnSoon ? kTurnError : kNextError;
     const int sway = swayLevel();
+    // While the sun turns on and on a whole clipmap is drawn for every turn:
+    // no faster than the turn needs, its pages spread over the frames until
+    // the sun has turned steadyTurn past the one shown (each frame its share
+    // of what is left), not as many as there is room for.
+    size_t offered = pages.size();
+    if (steady && !outgrown_ && turnRate_ > 1e-9) {
+        const double due = std::min((static_cast<double>(config_.steadyTurn) * thrift_ - behind_) / turnRate_,
+                                    static_cast<double>(kSpreadMost) - elapsed);
+        if (due > 1.0) offered = std::min(offered, static_cast<size_t>(std::ceil(static_cast<double>(pages.size()) / due)) + 1);
+    }
+    if (offered < pages.size()) {
+        // The coarsest first, along the curve: what lies together shares a view.
+        std::vector<std::pair<uint64_t, int>> byPlace;
+        byPlace.reserve(pages.size());
+        for (const int i : pages) {
+            const Entry& e = entries_[static_cast<size_t>(i)];
+            const int level = (i - first) / SP_LEVEL_ENTRIES;
+            byPlace.emplace_back(static_cast<uint64_t>(SP_MAX_LEVELS - level) << 32 |
+                                     blockOrder(e.x - next_.ox[level], e.y - next_.oy[level]), i);
+        }
+        std::partial_sort(byPlace.begin(), byPlace.begin() + static_cast<std::ptrdiff_t>(offered), byPlace.end());
+        for (size_t k = 0; k < offered; ++k) pages[k] = byPlace[k].second;
+    }
+    size_t put = 0;
     for (const int i : pages) {
+        if (put++ >= offered) break;
         Entry& e = entries_[static_cast<size_t>(i)];
         e.needed = std::max(e.needed, newestRequest_);   // (an ancestor may not have been asked for)
         const int level = (i - first) / SP_LEVEL_ENTRIES;

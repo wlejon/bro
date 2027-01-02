@@ -174,6 +174,7 @@ void SceneRenderer::prepareShadows(const std::vector<LightNode*>& lights) {
     ShadowPlan& plan = shadowPlan_;
     plan.pcfTaps = shadowPCFTaps();
     pages.setLeastBias(qualityOverride().shadowCoarser);
+    pages.setThrift(qualityOverride().shadowThrift);
     // A pixel's footprint on the target the frame renders at (as the paging
     // takes it: coarser while the pool is short).
     const float rows = static_cast<float>(std::max(targetHeight(), 1)) / pages.footprintScale();

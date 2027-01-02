@@ -26,6 +26,7 @@ struct QualityOverride {
     float resolution = 1.0f;         // scales the app's render scale (0.25 - 2 after)
     int shadowTaps = -1;             // > 0: the shadow filter's taps (1, 3, 5)
     int shadowCoarser = 0;           // levels coarser than a texel a pixel the shadows are drawn
+    float shadowThrift = 1.0f;       // ShadowPages::setThrift
     float contactShadows = -1.0f;    // >= 0: contact shadow length in pixels (0 off)
     float bloom = 1.0f;              // scales the app's bloom (0 off)
     bool rayTracing = true;          // ray-traced lighting and reflections where the GPU has them

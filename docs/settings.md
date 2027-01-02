@@ -147,7 +147,7 @@ An app turns parts off with `bro.json`'s `videoOutput` (below) or
 | `graphics.quality.upscale` | float | 0 | With temporal AA, the fraction of the size drawn before it fills in the rest (0.5 - 1; 0 = the app's) |
 | `graphics.quality.sharpness` | float | -1 | Temporal AA's sharpening (0 - 1; -1 = the app's) |
 | `graphics.quality.resolution` | float | 1 | Render resolution as a multiple of the window (0.25 - 2) |
-| `graphics.quality.shadows` | text | `"app"` | `low` (1 tap, no contact shadows, a texel two pixels wide), `medium` (3), `high` (5), `ultra` (5 and contact shadows) |
+| `graphics.quality.shadows` | text | `"app"` | `low` (1 tap, no contact shadows, a texel two pixels wide, redrawn a third as often), `medium` (3, half as often), `high` (5), `ultra` (5 and contact shadows) |
 | `graphics.quality.ambientOcclusion`, `.reflections`, `.bounce`, `.dither` | text | `"app"` | `app`, `off` or `on` each (SSAO, screen-space reflections, bounce light, dither) |
 | `graphics.quality.rayTracing` | bool | true | Ray tracing where the GPU has it |
 | `graphics.quality.bloom` | float | 1 | Scales the app's bloom (0 - 3; 0 turns it off) |

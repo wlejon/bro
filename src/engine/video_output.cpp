@@ -236,8 +236,8 @@ scene::QualityOverride buildQualityOverride(const Settings& settings, const Vide
         q.sharpness = r.num("graphics.quality.sharpness", -1.0f, -1.0f, 1.0f);
         q.resolution = r.num("graphics.quality.resolution", 1.0f, 0.25f, 2.0f);
         const std::string sh = r.text("graphics.quality.shadows");
-        if (sh == "low") { q.shadowTaps = 1; q.contactShadows = 0.0f; q.shadowCoarser = 1; }
-        else if (sh == "medium") { q.shadowTaps = 3; }
+        if (sh == "low") { q.shadowTaps = 1; q.contactShadows = 0.0f; q.shadowCoarser = 1; q.shadowThrift = 3.0f; }
+        else if (sh == "medium") { q.shadowTaps = 3; q.shadowThrift = 2.0f; }
         else if (sh == "high") { q.shadowTaps = 5; }
         else if (sh == "ultra") { q.shadowTaps = 5; q.contactShadows = 32.0f; }
         q.ssao = r.choice("graphics.quality.ambientOcclusion");
