@@ -6,9 +6,15 @@
 // or recorded. The rows are measured once, and again only when the eye has
 // come so far that the answer for some level may be another: no row's
 // distance changes by more than the eye has moved.
+//
+// Where few rows are in or near a level's band they are remembered, and the
+// level can be asked whether a view holds any of them: a node's rows may stand
+// all over the land, so that its own box is in every view.
 
 #include <bromath/aabb.h>
+#include <bromath/frustum.h>
 #include <bromath/mat.h>
+#include <bromath/sphere.h>
 #include <bromath/vec.h>
 
 #include <cstddef>
@@ -39,13 +45,27 @@ public:
     std::span<const uint8_t> reached(const Rows& rows, const bromath::Mat4& world, bromath::Vec3 eye,
                                      std::span<const Band> bands);
 
+    /// Whether `view` may hold a row of band k, as reached() was last asked:
+    /// never false for one that does. `margin`: how far past its bounds a row
+    /// may draw.
+    bool seen(size_t k, const bromath::Frustum& view, float margin) const;
+
     /// How often the rows were measured (for tests).
     uint32_t measured() const { return measured_; }
 
 private:
     void measure(const Rows& rows, const bromath::Mat4& world, bromath::Vec3 eye);
 
+    /// The rows in a band or within kAbout of it, if they are kFew at most.
+    struct Near {
+        std::vector<bromath::Sphere> rows;
+        bool few = true;
+    };
+    static constexpr size_t kFew = 64;
+    static constexpr float kAbout = 30.0f;
+
     std::vector<Band> bands_;
+    std::vector<Near> near_;
     std::vector<uint8_t> reached_;
     bromath::Mat4 world_{};
     bromath::Vec3 eye_{};

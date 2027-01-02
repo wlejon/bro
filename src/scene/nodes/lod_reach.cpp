@@ -41,6 +41,11 @@ void LodReach::measure(const Rows& rows, const bromath::Mat4& world, Vec3 eye) {
     constexpr float kNone = -std::numeric_limits<float>::infinity();
     thread_local std::vector<float> depth;
     depth.assign(bands_.size(), kNone);
+    near_.resize(bands_.size());
+    for (Near& n : near_) {
+        n.rows.clear();
+        n.few = true;
+    }
     for (size_t i = 0; i < rows.count; ++i) {
         const float* o = rows.data + i * 16;
         const float x = o[0] * mid.x + o[1] * mid.y + o[2] * mid.z + o[3];
@@ -49,12 +54,19 @@ void LodReach::measure(const Rows& rows, const bromath::Mat4& world, Vec3 eye) {
         const float scale2 = std::max({o[0] * o[0] + o[4] * o[4] + o[8] * o[8],
                                        o[1] * o[1] + o[5] * o[5] + o[9] * o[9],
                                        o[2] * o[2] + o[6] * o[6] + o[10] * o[10]});
-        const float away = bromath::vlen(cx * x + cy * y + cz * z + t), r = radius * std::sqrt(scale2);
+        const Vec3 from = cx * x + cy * y + cz * z + t;
+        const float away = bromath::vlen(from), r = radius * std::sqrt(scale2);
         for (size_t k = 0; k < bands_.size(); ++k) {
             const Band& b = bands_[k];
             float in = b.from > 0.0f ? away + r - b.from : std::numeric_limits<float>::max();
             if (b.to > 0.0f) in = std::min(in, b.to - (away - r));
             depth[k] = std::max(depth[k], in);
+            Near& n = near_[k];
+            // (Not a number: near, and seen by every view.)
+            if (n.few && !(in < -kAbout)) {
+                n.few = n.rows.size() < kFew;
+                if (n.few) n.rows.push_back({from + eye, r});
+            }
         }
     }
     // (A little is kept back for rounding, a world's width from its origin.)
@@ -65,7 +77,18 @@ void LodReach::measure(const Rows& rows, const bromath::Mat4& world, Vec3 eye) {
         // (Not a number: a row that is none says nothing, and is drawn.)
         reached_[k] = !(depth[k] < -slack);
         if (depth[k] != kNone) good_ = std::min(good_, std::max(std::abs(depth[k]) - slack, 0.0f));
+        // (Farther on, a row not remembered may be in the band.)
+        if (near_[k].few) good_ = std::min(good_, std::max(kAbout - slack, 0.0f));
     }
+}
+
+bool LodReach::seen(size_t k, const bromath::Frustum& view, float margin) const {
+    if (k >= near_.size() || !near_[k].few) return true;
+    for (const bromath::Sphere& s : near_[k].rows) {
+        const float slack = 0.01f + 1e-5f * bromath::vlen(s.center);
+        if (bromath::fintersects(view, bromath::Sphere{s.center, s.radius + margin + slack})) return true;
+    }
+    return false;
 }
 
 }  // namespace bro::scene

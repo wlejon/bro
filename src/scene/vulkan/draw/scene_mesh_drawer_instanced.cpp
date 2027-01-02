@@ -122,6 +122,7 @@ void SceneMeshDrawer::prepareLods(SceneFrame& frame, InstancedMeshNode& node, st
                                               node.worldMatrix(), frame.view.eye, bands)
                     : std::span<const uint8_t>{};
 
+    const bromath::Frustum* view = frame.renderer.cullingFrustum();
     for (size_t k = 0; k < lods.size(); ++k) {
         const auto& lod = lods[k];
         if (lod.mesh.empty()) continue;
@@ -168,7 +169,7 @@ void SceneMeshDrawer::prepareLods(SceneFrame& frame, InstancedMeshNode& node, st
         draw.hasLodBands = true;
         draw.rayMinDistance = level.rayMin;
         draw.rayMaxDistance = level.rayMax;
-        draw.cameraCulled = empty;
+        draw.cameraCulled = empty || (view && !reached.empty() && !node.lodReach().seen(k, *view, node.cullMargin()));
         draw.shadowMaxDistance = node.instanceCullMaxDistance();
 
         const CustomShaderState* cs = lod.customShader ? lod.customShader.get() : baseShader;
