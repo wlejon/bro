@@ -53,6 +53,12 @@ if (!scene) {
     const lone = scene.createMesh({ mesh: Mesh.box(), color: 'blue' });
     lone.setPosition(0, 500, -400);
 
+    // (The picture's own rays leave out what is far off and small, until somebody asks with theirs.
+    // The first who ask are answered by the CPU, which finds everything.)
+    advanceTime(16); flush();
+    const first = scene.raycastBatch([0, 0, 0], [0, 500, -400], 900);
+    assert(first[0] > 0, `asked before the rays' world is whole, it is found all the same (${first[0]})`);
+    advanceTime(16); flush();
     assert(waitUntil(() => { advanceTime(16); flush(); return scene.cullStats().rtInstances === 16384; }),
            `the ray world fills its room (${scene.cullStats().rtInstances})`);
     const left = scene.cullStats().rtLeftOut;

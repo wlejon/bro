@@ -675,6 +675,12 @@ public:
     bool hasGpuRayWorld() const;
     /// The sample count frames draw with: msaaSamples() clamped to what the device supports (1 off the GPU).
     int msaaSamplesInUse() const;
+    /// The rays of the picture need not meet all there is: a render may leave
+    /// out of their world what is far off and small (buildDrawLists), and says
+    /// so here. Once somebody asks with rays of their own it leaves out nothing
+    /// again; a question before the next render is refused, and answered by the CPU.
+    bool raysAsked() const { return raysAsked_; }
+    void noteRayWorldShort(bool isShort) { rayWorldShort_ = isShort; }
     bool raycastBatchGpu(const double* origins, const float* dirs, const float* maxDists, size_t maxDistStride,
                          size_t count, uint32_t mask, float* outHits9, render::ComputeBuffer* outGpuBuf = nullptr);
     bool raycastTensorGpu(const render::ComputeBuffer& originsBuf, uint32_t origCols,
@@ -950,6 +956,7 @@ private:
     // The voxel worlds' casting regions, keyed by node and region id.
     ShadowCasters voxelCasterStates_;
     ShadowPlan shadowPlan_;
+    bool raysAsked_ = false, rayWorldShort_ = false;
     // This frame's casters that are not still (ShadowMotion), by node id.
     std::unordered_map<uint32_t, ShadowMotion> shadowMotion_;
 

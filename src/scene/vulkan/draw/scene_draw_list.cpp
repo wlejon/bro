@@ -3,6 +3,7 @@
 #include "scene/nodes/gaussian_splat_node.h"
 #include "scene/nodes/instanced_mesh_node.h"
 #include "scene/nodes/mesh_node.h"
+#include "scene/nodes/reflection_probe_node.h"
 #include "scene/scene_graph.h"
 #include "scene/vulkan/frame/scene_frame.h"
 #include "scene/vulkan/frame/scene_view.h"
@@ -104,6 +105,56 @@ bool drawsContent(const SceneFrame& frame, const SceneNode& node) {
     }
 }
 
+// A node the camera does not see is in the lists for what else may meet it:
+// the shadow views drawn this frame, and the rays. One that none of them can
+// is left out, which in a town is most of what stands behind and around one.
+class Unmet {
+public:
+    explicit Unmet(const SceneFrame& frame) : frame_(frame), plan_(frame.renderer.shadowPlan()) {
+        // (A probe's faces look every way.)
+        for (const SceneNode* n : frame.lists.nodes)
+            if (n->type() == SceneNode::Type::ReflectionProbe &&
+                static_cast<const ReflectionProbeNode*>(n)->captureRequested())
+                off_ = true;
+    }
+
+    /// `node` is out of the camera's view, all of it within `box`.
+    template <typename Node>
+    bool operator()(const Node& node, const bromath::AABB3& box) const {
+        if (off_) return false;
+        if (frame_.rtActive && (frame_.renderer.raysAsked() || metByRays(box))) return false;
+        if (!node.castsShadow()) return true;
+        const ShadowMotion motion = frame_.renderer.shadowMotion(node.id());
+        for (int v = 0; v < plan_.viewCount; ++v)
+            if (shadowCastsInto(plan_.views[v], motion, node.shadowRange()) &&
+                bromath::fintersects(plan_.views[v].frustum, box))
+                return false;
+        return true;
+    }
+
+    /// Whether an unmet node is readied all the same this frame: each is once
+    /// in a while, so that its mesh, program and textures are there when the
+    /// camera turns to it.
+    bool readied(uint32_t id) const { return (id + frame_.view.frameIndex) % kReadyEvery == 0; }
+
+private:
+    static constexpr uint32_t kReadyEvery = 32;
+    static constexpr float kRayNear = 80.0f;    // rays meet whatever is this near (m),
+    static constexpr float kRayShare = 0.25f;   // and past it what is this large for how far it is
+
+    bool metByRays(const bromath::AABB3& box) const {
+        const bromath::Vec3& eye = frame_.view.eye;
+        const bromath::Vec3 closest{std::clamp(eye.x, box.min.x, box.max.x), std::clamp(eye.y, box.min.y, box.max.y),
+                                    std::clamp(eye.z, box.min.z, box.max.z)};
+        const float away = bromath::vlen(closest - eye);
+        return away < kRayNear || bromath::vlen(box.max - box.min) * 0.5f > kRayShare * away;
+    }
+
+    const SceneFrame& frame_;
+    const ShadowPlan& plan_;
+    bool off_ = false;
+};
+
 }  // namespace
 
 void buildDrawLists(SceneFrame& frame) {
@@ -131,6 +182,8 @@ void buildDrawLists(SceneFrame& frame) {
         draw.push.pbrParams[3] = static_cast<float>(static_cast<uint32_t>(draw.push.pbrParams[3]) | mesh_flags::kClears);
     };
 
+    const Unmet unmet(frame);
+    bool anyLeft = false;
     for (SceneNode* node : lists.nodes) {
         if (drawsContent(frame, *node)) frame.drewContent = true;
 
@@ -188,7 +241,10 @@ void buildDrawLists(SceneFrame& frame) {
             } else {
                 stats.meshDrawn++;
             }
-            if (!drawer.prepare(frame, *mesh, draw)) continue;
+            const bool left = culled && unmet(*mesh, *bounds);
+            anyLeft |= left;
+            if (left && !unmet.readied(mesh->id())) continue;
+            if (!drawer.prepare(frame, *mesh, draw) || left) continue;
             overlay = mesh->effectiveUnlit();
         } else {
             auto* inst = static_cast<InstancedMeshNode*>(node);
@@ -197,10 +253,14 @@ void buildDrawLists(SceneFrame& frame) {
             } else {
                 stats.instancedDrawn++;
             }
+            const bool left = culled && unmet(*inst, *bounds);
+            anyLeft |= left;
+            if (left && !unmet.readied(inst->id())) continue;
             if (inst->hasLods()) {
                 thread_local std::vector<MeshDraw> lodDraws;
                 lodDraws.clear();
                 drawer.prepareLods(frame, *inst, lodDraws);
+                if (left) continue;
                 for (MeshDraw& ld : lodDraws) {
                     // (A level kept for its shadows alone is culled already.)
                     ld.cameraCulled |= culled;
@@ -214,7 +274,7 @@ void buildDrawLists(SceneFrame& frame) {
                 }
                 continue;
             }
-            if (!drawer.prepare(frame, *inst, draw)) continue;
+            if (!drawer.prepare(frame, *inst, draw) || left) continue;
         }
 
         const bool restless = frame.temporal && draw.translucent &&
@@ -247,6 +307,8 @@ void buildDrawLists(SceneFrame& frame) {
         if (type == SceneNode::Type::Mesh && draw.kind == MeshKind::Skinned && !draw.translucent && !overlay)
             addShells(frame, *static_cast<MeshNode*>(node), draw, lists);
     }
+
+    frame.renderer.noteRayWorldShort(anyLeft);
 
     // Near and solid first (MeshDraw::order, then nearest first within an
     // order), so what is behind it fails the early depth test rather than
