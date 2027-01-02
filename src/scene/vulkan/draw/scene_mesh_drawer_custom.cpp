@@ -50,9 +50,15 @@ VkDescriptorSet SceneMeshDrawer::customSet(SceneFrame& frame, uint32_t nodeId, c
     // allocates nothing once they have grown.)
     thread_local std::vector<uint8_t> ubo;
     ubo.assign(prog.iface.uboSize(), 0);
+    // (Looked for from behind the last one found: they are mostly set in the block's own order.)
+    const size_t given = cs.uniforms.size();
+    size_t from = 0;
     for (const CustomShaderInterface::Uniform& slot : prog.iface.uniforms()) {
-        for (const auto& u : cs.uniforms) {
+        for (size_t k = 0; k < given; ++k) {
+            const size_t at = from + k < given ? from + k : from + k - given;
+            const auto& u = cs.uniforms[at];
             if (u.name != slot.name) continue;
+            from = at + 1 < given ? at + 1 : 0;
             u.matched = true;
             // The field's own components: a value's past them are not its.
             const int comps = std::clamp(std::min(u.comps, static_cast<int>(slot.lanes)), 1, 4);
