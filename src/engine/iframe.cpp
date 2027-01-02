@@ -417,7 +417,7 @@ void Iframes::create(dom::Element* el, const std::string& srcAttr) {
 
 void Iframes::ensure(dom::Element* el) {
     if (!el || !isIframe(el) || forElement(el) || !dom::isConnected(el)) return;
-    if (!engine_.impl_->aotBuildDir_.empty()) return;  // compiling the app, not showing it
+    if (engine_.impl_->isBuildOnly()) return;  // compiling the app, not showing it
     const dom::ElementHandle handle(el->document(), el);
     // The raster thread walks the list of sub-documents this adds to.
     engine_.impl_->quiesceRasterForCapture();

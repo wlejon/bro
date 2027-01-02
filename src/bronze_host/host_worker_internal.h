@@ -72,6 +72,16 @@ struct WorkerAotBuild {
     bronze::eval::ModuleBuildResult result;
 };
 
+// `bro-headless --build-code-cache <dir>` compiles a worker script into the
+// code cache in a worker realm set up identically to runtime, without running it.
+struct WorkerCodeCacheBuild {
+    std::string outDir;
+    size_t buildThreads = 0;
+    // Out:
+    bool scriptRead = false;
+    bronze::eval::CodeCacheBuildResult result;
+};
+
 // A worker's run of its ahead-of-time unit (app_aot.h, loadWorkerAotUnit):
 // worker thread only.
 struct WorkerAotRun {
@@ -119,6 +129,8 @@ public:
     // Build mode (WorkerAotBuild): set before start(); the thread builds and
     // ends by itself, and waitForExit() joins it.
     void setAotBuild(WorkerAotBuild* build) { aotBuild_ = build; }
+    // Compile-only code-cache build mode (WorkerCodeCacheBuild): before start().
+    void setCodeCacheBuild(WorkerCodeCacheBuild* build) { codeCacheBuild_ = build; }
     // {confined: true} (host_confine.h): set before start().
     void setConfined(bool confined) { confined_ = confined; }
     // Whether an OffscreenCanvas of its may draw with the GPU: before start().
@@ -253,6 +265,7 @@ private:
     std::string url_;
     std::string name_;
     WorkerAotBuild* aotBuild_ = nullptr;
+    WorkerCodeCacheBuild* codeCacheBuild_ = nullptr;
     WorkerAotRun workerAot_;
 
     std::thread workerThread_;

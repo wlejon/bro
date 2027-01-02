@@ -218,6 +218,7 @@ static void printUsage() {
         "       bro --version\n"
         "       bro --install <app-directory> [--link] [--system] [--exec <bro>] [--no-exe]\n"
         "       bro --build-exe <app-directory | app-id> [--out <exe>] [--force]\n"
+        "       bro <app-directory> --build-code-cache <dir> [code-cache flags]\n"
         "       bro --exe-info <exe>\n"
         "       bro --uninstall <app-id> [--system]\n"
         "       bro --list-apps\n"
@@ -333,6 +334,15 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
     // command line: all of its arguments are the app's. So it is with a version
     // a launcher started (engine/update_layout.h), whose bro.json names the app.
     const bool ownExe = exe || bro::engine::isLauncherVersion();
+    if (!ownExe) {
+        for (const std::string& a : args) {
+            if (a == "--") break;
+            if (a == "--build-code-cache") {
+                attachParentConsole();
+                return bro::runtime::runHeadlessMain(argc, argv);
+            }
+        }
+    }
     if (!ownExe)
         if (int status = bro::engine::runAppCommand(args, hooks.defaultExecPath); status >= 0) return status;
 

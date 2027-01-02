@@ -37,7 +37,7 @@
 namespace bro::engine {
 
 void Engine::Impl::initAppRealm() {
-    if (aotBuildDir_.empty() && appHtmlOverride_.empty()) hostBridge().preparePage(engine_);
+    if (!isBuildOnly() && appHtmlOverride_.empty()) hostBridge().preparePage(engine_);
     // Read again on every reload and navigation; at launch, construct's read.
     if (!manifestFresh_) manifest_ = loadPageManifest();
     manifestFresh_ = false;
@@ -179,6 +179,10 @@ void Engine::Impl::initAppRealm() {
             // `bro-headless --aot-build`: this realm is the one the units are
             // compiled against, and none of them runs.
             if (!hostBridge().buildAppAot(engine_, units, aotBuildDir_)) engine_.setTestFailure(true);
+        } else if (!codeCacheBuild_.outDir.empty()) {
+            // `--build-code-cache`: compile every unit's `.bzc` + `.mod` with
+            // launch-identical keys without running any script.
+            if (!hostBridge().buildAppCodeCache(engine_, units, codeCacheBuild_)) engine_.setTestFailure(true);
         } else {
             hostBridge().beginAotUnitRuns();
             // The classic scripts run while the document is loading; parsing
@@ -215,14 +219,14 @@ void Engine::Impl::beginPageCompile() {
     // access policy: install it now, so a script over http is asked of the
     // app's `net` like every later load rather than fetched unasked.
     hostBridge().installAccessPolicy();
-    if (aotBuildDir_.empty() && hostBridge().pageWaitsForRealm(engine_)) return;
+    if (!isBuildOnly() && hostBridge().pageWaitsForRealm(engine_)) return;
     manifest_ = loadPageManifest();
     manifestFresh_ = true;
     util::setAssetPathContext(manifest_.basePath, &assetMounts_);
     // Before the script's globals and compile: the device takes ~90 ms, and
     // the page's first <video> asks for it as soon as the GPU is up.
     beginAudioWarmup();
-    if (!aotBuildDir_.empty()) return;
+    if (isBuildOnly()) return;
     const std::vector<PageScriptUnit> units = engine_.pageScriptUnits();
     if (units.empty()) return;
     hostBridge().startAppScriptCompile(engine_, units[0].code, units[0].name, units[0].moduleFile,
@@ -292,7 +296,7 @@ const std::string& Engine::documentReadyState() const {
 void Engine::dispatchDocumentReadyEvents() {
     if (!impl_->document_ || impl_->document_->readyState() == "complete") return;
     dom::completeDocumentLoad(impl_->document_.get(), [this] {
-        if (!impl_->aotBuildDir_.empty()) return;
+        if (impl_->isBuildOnly()) return;
         hostBridge().runQueuedTasks();
         if (impl_->document_) impl_->iframes_->syncDocument(impl_->document_.get());
     });

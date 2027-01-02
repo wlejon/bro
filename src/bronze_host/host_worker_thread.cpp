@@ -3,6 +3,7 @@
 #include "bronze_host/host_offscreen_canvas.h"
 #include "bronze_host/host_offscreen_webgl.h"
 #include "bronze_host/app_aot.h"
+#include "bronze_host/code_cache_build.h"
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_access.h"
 #include "bronze_host/host_compartment.h"
@@ -520,9 +521,10 @@ void WorkerInstance::threadFunc() {
     // the way the page's do.
     if (role_) {
         role_->install();
-    } else if (!confined_ && !aotBuild_ && inlineSource_.empty()) {
+    } else if (!confined_ && !aotBuild_ && !codeCacheBuild_ && inlineSource_.empty()) {
         const std::u8string file = resolvedPath.u8string();
         attachServiceWorkerToWorker(std::string(file.begin(), file.end()));
+        recordCodeCacheWorker(appDir_, std::string(file.begin(), file.end()), workerBase, moduleScript_);
     }
 
     std::string scriptCode = inlineSource_;
@@ -640,6 +642,18 @@ void WorkerInstance::threadFunc() {
                 aotBuild_->result =
                     bronze::eval::buildModule(scriptCode, opts, aotBuild_->modulePath, aotBuild_->recordPath);
             }
+        }
+        terminated_.store(true, std::memory_order_release);
+    } else if (codeCacheBuild_) {
+        // `--build-code-cache`: compile `<key>.bzc` + `.mod` into `outDir`
+        // with this worker realm's exact runtime options, without running it.
+        if (!scriptCode.empty()) {
+            codeCacheBuild_->scriptRead = true;
+            opts.codeCacheDir = codeCacheBuild_->outDir;
+            opts.codeCacheBrought.clear();
+            opts.codeCacheMaxBytes = std::numeric_limits<uint64_t>::max();
+            opts.buildThreads = codeCacheBuild_->buildThreads;
+            codeCacheBuild_->result = bronze::eval::buildCodeCacheEntry(scriptCode, opts);
         }
         terminated_.store(true, std::memory_order_release);
     } else if (scriptCode.empty()) {

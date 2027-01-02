@@ -1,6 +1,7 @@
 #include "bronze_host/host_runtime_bridge.h"
 
 #include "bronze_host/app_aot.h"
+#include "bronze_host/code_cache_build.h"
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/eval.h"
 #include "bronze_host/eval_jit.h"
@@ -57,6 +58,11 @@ public:
                      const std::vector<engine::PageScriptUnit>& units,
                      const std::string& dir) override {
         return bro::bronze_host::buildAppAot(engine, units, dir);
+    }
+    bool buildAppCodeCache(engine::Engine& engine,
+                           const std::vector<engine::PageScriptUnit>& units,
+                           const engine::CodeCacheBuildConfig& cfg) override {
+        return bro::bronze_host::buildAppCodeCache(engine, units, cfg);
     }
     void beginAotUnitRuns() override { bro::bronze_host::beginAotUnitRuns(); }
     bool evalAppScript(engine::Engine& engine, const std::string& code,

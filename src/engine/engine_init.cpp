@@ -261,6 +261,7 @@ void Engine::Impl::construct(const EngineConfig& config) {
     aotDir_ = config.aotDir;
     aotRequired_ = config.aotRequired;
     aotBuildDir_ = config.aotBuildDir;
+    codeCacheBuild_ = config.codeCacheBuild;
     server_.script = config.serverScript;
     appDir_ = config.appDir;
     appFolder_ = appDir_;
@@ -726,7 +727,7 @@ void Engine::Impl::construct(const EngineConfig& config) {
     // a page to compile), and initAppRealm, just below, takes it too. Each read
     // walks the page for its scripts and sheets, ~12 ms for a large one.
     if (!manifestFresh_) {
-        if (aotBuildDir_.empty() && appHtmlOverride_.empty()) hostBridge().preparePage(engine_);
+        if (!isBuildOnly() && appHtmlOverride_.empty()) hostBridge().preparePage(engine_);
         manifest_ = loadPageManifest();
     }
     manifestFresh_ = true;

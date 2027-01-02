@@ -76,6 +76,12 @@ size_t compiledHandlerTexts();
 /// `attributeType` is not empty. `mounts`: this realm's mount prefixes, or
 /// null. `run` compiles and runs the unit that imports it (its text, and the
 /// name it resolves from) with this realm's options.
+/// Formats the synthetic wrapper code and stand-in filename used by
+/// `answerDynamicImport` and the offline code-cache builder so both always
+/// produce identical keys.
+void makeDynamicImportUnit(const std::string& referrer, const std::string& specifier,
+                           const std::string& attributeType, std::string& outCode, std::string& outStandIn);
+
 using ImportUnitRunner = std::function<bronze::embed::CallResult(const std::string& code, const std::string& standIn)>;
 bronze::Value answerDynamicImport(bronze::Value specifier, const std::string& referrerUrl, const std::string& attributeType,
                                   const util::AssetMounts* mounts, const ImportUnitRunner& run);

@@ -211,6 +211,8 @@ struct Engine::Impl {
     std::string aotDir_;
     bool aotRequired_ = false;
     std::string aotBuildDir_;
+    CodeCacheBuildConfig codeCacheBuild_;
+    bool isBuildOnly() const { return !aotBuildDir_.empty() || !codeCacheBuild_.outDir.empty(); }
     std::vector<uint64_t> appModuleHandles_;
     bool appAlwaysOnTop_ = false;           // the manifest's own
     double audioFrameCarry_ = 0.0;

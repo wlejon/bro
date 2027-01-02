@@ -23,6 +23,19 @@ An installed app's unit on its first run (no ahead-of-time module yet; [apps.md]
 
 An app's folder may hold `.code/`: entries of a code cache with their native modules (`<key>.bzc`, `<key>.mod.dll`), which are looked at first and never written. They match where the engine is the same build and the app lies at the path it was compiled at, so they are made with the app in the folder it will be installed to (`bro.app.sharedDir` is the same on every Windows computer). Any other entry, or one without its module, is passed over and the app compiles as it would without.
 
+To populate `.code/` without running the app, opening a window, or initializing the GPU:
+
+```bash
+bro-headless <app-dir> --build-code-cache <app-dir>/.code \
+  [--code-cache-import <referrer>:<specifier>]... \
+  [--code-cache-worker <script>]... \
+  [--code-cache-classic-worker <script>]... \
+  [--code-cache-units <file>] \
+  [--code-cache-jobs <n>]
+```
+
+`bro <app-dir> --build-code-cache ...` accepts the same flags and runs in headless compile-only mode. Static `new Worker(...)` calls across all loaded JS files are auto-discovered (including nested workers). Runtime-path `import()` calls and dynamically created workers observed during normal runs are recorded under `<code-cache>/units/<hash>.txt` (or `BRO_CODE_CACHE_RECORD_UNITS=<file>`) and picked up automatically, along with `<app-dir>/.code-units` if present. Each line in a units file is tab-separated: `import\t<referrer>\t<specifier>[\t<type>[\t<runningCsv>]]` or `worker\t<script>[\t<1|0>[\t<base>]]`.
+
 ## Location and knobs
 
 `<user cache dir>/code-cache/`: `%LOCALAPPDATA%\bro\code-cache`, `~/Library/Caches/bro/code-cache`, `$XDG_CACHE_HOME/bro/code-cache`. Held to 2 GB of disk space (whole 4 KiB units, warm lists `.bzw`, optimized programs `.bzo` and native modules `.mod.{so,dylib,dll}` included): a store that takes it past the limit has a background thread delete the least recently used entries, each with what belongs to it, down to 7/8 of the limit. The page thread never walks the directory; engine shutdown waits for a trim in progress. Deleting it is always safe.

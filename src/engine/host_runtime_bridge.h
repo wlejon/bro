@@ -16,6 +16,7 @@ namespace bro::engine {
 class Engine;
 struct ScriptEntry;
 struct PageScriptUnit;
+struct CodeCacheBuildConfig;
 
 enum class ScriptGoal { Module, Unit, ClassicScript, ClassicScripts };
 
@@ -43,6 +44,9 @@ public:
 
     // Script compilation & execution
     virtual bool buildAppAot(Engine&, const std::vector<PageScriptUnit>&, const std::string&) { return false; }
+    virtual bool buildAppCodeCache(Engine&, const std::vector<PageScriptUnit>&, const CodeCacheBuildConfig&) {
+        return false;
+    }
     virtual void beginAotUnitRuns() {}
     virtual bool evalAppScript(Engine&, const std::string&, const std::string&, bool, ScriptGoal) { return false; }
     virtual bool evalScript(Engine&, const std::string&, const std::string& = {}, ScriptGoal = ScriptGoal::Unit) { return false; }

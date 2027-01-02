@@ -215,6 +215,7 @@ bool resolveLaunchTarget(const std::string& target, EngineConfig& config) {
             ensureProjectsUserDir();
             const char* noAot = std::getenv("BRO_NO_AOT");
             if (config.aotDir.empty() && config.aotBuildDir.empty() &&
+                config.codeCacheBuild.outDir.empty() &&
                 !(noAot && std::strcmp(noAot, "1") == 0)) {
                 config.aotDir = appDirsFor("bro.projects").cache + "/aot";
             }

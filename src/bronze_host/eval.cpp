@@ -1,4 +1,5 @@
 #include "bronze_host/eval.h"
+#include "bronze_host/code_cache_build.h"
 #include "bronze_host/eval_jit.h"
 #include "bronze_host/eval_reads.h"
 #include "bronze_host/host_access.h"
@@ -325,8 +326,23 @@ Value dynamicImport(Value specifierValue, const std::string& referrerUrl, const 
         ev::rejectPromise(promise.get(), err.get());
         return promise.get();
     }
-    return answerDynamicImport(specifierValue, referrerUrl, attributeType, &activeEngine->assetMounts(),
+    // Root `specifierValue` across allocations and avoid double `toUtf8()` conversion.
+    const ev::Persistent specRoot(specifierValue);
+    std::string specStr;
+    if (codeCacheUnitRecordingEnabled(activeEngine->appDir())) {
+        specStr = ev::toUtf8(specRoot.get());
+    }
+    return answerDynamicImport(specRoot.get(), referrerUrl, attributeType, &activeEngine->assetMounts(),
                                [&](const std::string& code, const std::string& standIn) {
+                                   if (codeCacheUnitRecordingEnabled(activeEngine->appDir())) {
+                                       bronze::eval::EvalOptions probe;
+                                       probe.moduleRegistry = true;
+                                       probe.hostGlobals = {"-"};
+                                       probe.nativeManifestJson = std::string();
+                                       bronze::eval::captureThreadInputs(probe);
+                                       recordCodeCacheImport(activeEngine->appDir(), referrerPath(referrerUrl),
+                                                             specStr, attributeType, probe.runningModules);
+                                   }
                                    return evalScriptJitResult(*activeEngine, code, standIn, nullptr, false,
                                                               ScriptGoal::Module, /*allowAot=*/true,
                                                               /*keepFunctions=*/true);
@@ -334,6 +350,18 @@ Value dynamicImport(Value specifierValue, const std::string& referrerUrl, const 
 }
 
 } // namespace
+
+void makeDynamicImportUnit(const std::string& referrer, const std::string& specifier,
+                           const std::string& attributeType, std::string& outCode, std::string& outStandIn) {
+    const std::string with = attributeType.empty() ? "" : " with { type: " + util::jsonQuote(attributeType) + " }";
+    outCode = "import * as __broDynamicImport from " + util::jsonQuote(specifier) + with + ";\n__broDynamicImport\n";
+    outStandIn = referrer;
+    if (!referrer.empty()) {
+        std::string what = specifier;
+        std::replace_if(what.begin(), what.end(), [](char c) { return c == '/' || c == '\\'; }, '|');
+        outStandIn += " import() " + what;
+    }
+}
 
 Value answerDynamicImport(Value specifierValue, const std::string& referrerUrl, const std::string& attributeType,
                           const util::AssetMounts* mounts, const ImportUnitRunner& run) {
@@ -404,22 +432,9 @@ Value answerDynamicImport(Value specifierValue, const std::string& referrerUrl, 
         }
     }
 
-    const std::string with = attributeType.empty() ? "" : " with { type: " + util::jsonQuote(attributeType) + " }";
-    const std::string code =
-        "import * as __broDynamicImport from " + util::jsonQuote(specifier) + with + ";\n__broDynamicImport\n";
-    // The stand-in entry is named beside the referrer, never AS it: relative
-    // specifiers resolve from the same folder, but a module it loads that
-    // imports the referrer back (a registry that loads its members, each of
-    // which imports the registry) reaches the referrer's published instance,
-    // not this entry, which has the referrer's path and no exports.
-    // It names what is imported (as one file name): the realm tells programs
-    // apart by it, and one of two from the same referrer can fail alone.
-    std::string standIn = referrer;
-    if (!referrer.empty()) {
-        std::string what = specifier;
-        std::replace_if(what.begin(), what.end(), [](char c) { return c == '/' || c == '\\'; }, '|');
-        standIn += " import() " + what;
-    }
+    std::string code;
+    std::string standIn;
+    makeDynamicImportUnit(referrer, specifier, attributeType, code, standIn);
     auto res = run(code, standIn);
     ev::Persistent value(res.value);
     if (res.thrown) {

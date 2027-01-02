@@ -50,6 +50,30 @@ struct InputConfig {
     float doubleClickDistancePx = 5.0f;    // max movement between clicks for dblclick
 };
 
+/// One runtime-path `import()` unit for `--build-code-cache`.
+struct CodeCacheImportUnit {
+    std::string referrer;
+    std::string specifier;
+    std::string attributeType;
+    std::vector<std::string> runningModules;
+};
+
+/// One Worker unit for `--build-code-cache`.
+struct CodeCacheWorkerUnit {
+    std::string script;
+    std::string base;
+    bool moduleScript = true;
+};
+
+/// Configuration for compile-only offline code-cache builds (`--build-code-cache`).
+struct CodeCacheBuildConfig {
+    std::string outDir;
+    std::string unitsFile;
+    std::vector<CodeCacheImportUnit> imports;
+    std::vector<CodeCacheWorkerUnit> workers;
+    size_t jobs = 0;  // 0 = auto (half hardware concurrency, clamped 1..8)
+};
+
 struct EngineConfig {
     std::string appDir;
     std::string title;   // window title override (empty = use <title> from HTML)
@@ -79,6 +103,10 @@ struct EngineConfig {
     // into `aotDir`'s layout at <dir> instead of running them
     // (bronze_host/app_aot.h), then stop.
     std::string aotBuildDir;
+    // `bro-headless <app> --build-code-cache <dir>` (or `bro` with the same flag):
+    // compile every unit's `.bzc` + `.mod` into `codeCacheBuild.outDir` without
+    // running the app, opening a window, or initializing the GPU.
+    CodeCacheBuildConfig codeCacheBuild;
     // bro-server: the server script (absolute), run as the app's one script
     // unit in place of its page, so it compiles, and with aotDir is
     // harvested and built, as a page's units are. Empty: the app's own

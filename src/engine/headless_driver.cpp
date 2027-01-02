@@ -163,6 +163,7 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
     std::string launchNotification;
     std::string aotBuildDir;
     std::string aotRunDir;
+    bro::engine::CodeCacheBuildConfig codeCacheBuild;
     std::vector<std::string> hostGrants;
     bool devTools = false;
 
@@ -286,7 +287,23 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
                 "  --aot <dir>\n"
                 "                  Run the page's scripts from the modules an --aot-build\n"
                 "                  wrote to <dir>, as an installed app's executable does;\n"
-                "                  a module out of date fails the run (tests of AOT code)\n",
+                "                  a module out of date fails the run (tests of AOT code)\n"
+                "  --build-code-cache <dir>\n"
+                "                  Compile every unit's .bzc and .mod into <dir> (e.g.\n"
+                "                  <app>/.code) with launch-identical keys, without running\n"
+                "                  the app, opening a window, or initializing the GPU\n"
+                "  --code-cache-units <file>\n"
+                "                  Tab-separated list of import/worker units for\n"
+                "                  --build-code-cache\n"
+                "  --code-cache-import <referrer>:<specifier>\n"
+                "                  Add a runtime-path import() unit (repeatable)\n"
+                "  --code-cache-worker <script>\n"
+                "                  Add a module Worker script (repeatable; static\n"
+                "                  new Worker(...) calls are auto-discovered)\n"
+                "  --code-cache-classic-worker <script>\n"
+                "                  Add a classic Worker script (repeatable)\n"
+                "  --code-cache-jobs <n>\n"
+                "                  Compiler threads per unit for --build-code-cache\n",
                 hooks.programName.c_str(), hooks.tagline.c_str(), hooks.programName.c_str());
             return 0;
         } else if (strcmp(argv[i], "--") == 0) {
@@ -340,6 +357,31 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
             completeScheduledLaunch(argv[++i]);
         } else if (strcmp(argv[i], "--aot-build") == 0 && i + 1 < argc) {
             aotBuildDir = argv[++i];
+        } else if (strcmp(argv[i], "--build-code-cache") == 0 && i + 1 < argc) {
+            codeCacheBuild.outDir = argv[++i];
+        } else if (strcmp(argv[i], "--code-cache-units") == 0 && i + 1 < argc) {
+            codeCacheBuild.unitsFile = argv[++i];
+        } else if (strcmp(argv[i], "--code-cache-import") == 0 && i + 1 < argc) {
+            const std::string spec = argv[++i];
+            size_t start = 0;
+            if (spec.size() >= 3 && std::isalpha(static_cast<unsigned char>(spec[0])) && spec[1] == ':' &&
+                (spec[2] == '\\' || spec[2] == '/')) {
+                start = 2;
+            }
+            const size_t colon = spec.find(':', start);
+            if (colon == std::string::npos || colon == 0 || colon + 1 >= spec.size()) {
+                fprintf(stderr, "Error: --code-cache-import expects <referrer>:<specifier>, got '%s'\n",
+                        spec.c_str());
+                return 1;
+            }
+            codeCacheBuild.imports.push_back({spec.substr(0, colon), spec.substr(colon + 1), {}, {}});
+        } else if (strcmp(argv[i], "--code-cache-worker") == 0 && i + 1 < argc) {
+            codeCacheBuild.workers.push_back({argv[++i], {}, true});
+        } else if (strcmp(argv[i], "--code-cache-classic-worker") == 0 && i + 1 < argc) {
+            codeCacheBuild.workers.push_back({argv[++i], {}, false});
+        } else if (strcmp(argv[i], "--code-cache-jobs") == 0 && i + 1 < argc) {
+            const int n = atoi(argv[++i]);
+            if (n > 0) codeCacheBuild.jobs = static_cast<size_t>(n);
         } else if (strcmp(argv[i], "--aot") == 0 && i + 1 < argc) {
             aotRunDir = argv[++i];
         } else if (strncmp(argv[i], "--remote-debugging-port=", 24) == 0) {
@@ -536,7 +578,7 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
 
         config.displayMode = bro::engine::DisplayMode::Headless;
         config.realAudio = realAudio;
-        config.noGpu = noGpu || !aotBuildDir.empty();
+        config.noGpu = noGpu || !aotBuildDir.empty() || !codeCacheBuild.outDir.empty();
         config.graphics.width = width;
         config.graphics.height = height;
         config.deviceScaleFactor = deviceScale;
@@ -548,6 +590,7 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
         config.onShutdownForReload = hooks.onShutdownForReload;
         config.endsWithProcess = true;
         config.aotBuildDir = aotBuildDir;
+        config.codeCacheBuild = codeCacheBuild;
         if (!aotRunDir.empty()) {
             std::ifstream summary(aotRunDir + "/aot.txt");
             if (!summary.good()) {
@@ -560,7 +603,7 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
         config.hostGrants = hooks.hostGrants;
         config.hostGrants.insert(config.hostGrants.end(), hostGrants.begin(), hostGrants.end());
         if (!hooks.enabledPacks.empty()) config.enabledPacks = hooks.enabledPacks;
-        if (!aotBuildDir.empty()) config.showSplash = false;
+        if (!aotBuildDir.empty() || !codeCacheBuild.outDir.empty()) config.showSplash = false;
 
         if (profiling && !hooks.startProfile(profile)) return 1;
         // process.exit() leaves from inside the script, by the CRT's exit: what
@@ -582,7 +625,7 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
         // --aot-build: the engine's page load compiled the units instead of
         // running them (bronze_host/app_aot.h). Nothing else is to happen in
         // this realm, so the run ends here, with the build's verdict.
-        if (!aotBuildDir.empty()) {
+        if (!aotBuildDir.empty() || !codeCacheBuild.outDir.empty()) {
             int status = (hostRuntimeBridge().hasTestFailure() || engine->hasTestFailure()) ? 1 : 0;
             if (profiling && !hooks.finishProfile()) status = 1;
             engine.reset();
