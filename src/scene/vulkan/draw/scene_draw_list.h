@@ -19,6 +19,7 @@ class SceneNode;
 namespace bro::scene::vk {
 
 struct SceneFrame;
+class SceneLanes;
 
 struct SceneDrawLists {
     std::vector<SceneNode*> nodes;         // shown nodes, tree (pre)order
@@ -31,6 +32,8 @@ struct SceneDrawLists {
 };
 
 /// Fill frame.lists from the graph and count the forward-pass culling stats.
-void buildDrawLists(SceneFrame& frame);
+/// Many nodes are readied on `lanes` too, a block each in turn; the lists come
+/// out the same, in tree order.
+void buildDrawLists(SceneFrame& frame, SceneLanes& lanes);
 
 }  // namespace bro::scene::vk

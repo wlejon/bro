@@ -3,6 +3,7 @@
 // whose sets would hold the same.
 #include "scene/vulkan/draw/scene_mesh_drawer.h"
 #include "scene/vulkan/draw/scene_vk_custom_shader.h"
+#include "scene/vulkan/frame/scene_aside.h"
 #include "scene/vulkan/frame/scene_defaults.h"
 #include "scene/vulkan/frame/scene_frame.h"
 #include "scene/vulkan/frame/scene_gpu_resources.h"
@@ -55,6 +56,7 @@ VkDescriptorSet SceneMeshDrawer::customSet(SceneFrame& frame, uint32_t nodeId, c
     const size_t given = cs.uniforms.size();
     const auto& fields = prog.iface.uniforms();
     if (cs.placesOf != prog.serial || cs.placesGiven != given) {
+        if (aside::refuse()) return VK_NULL_HANDLE;
         cs.places.assign(fields.size(), -1);
         for (size_t f = 0; f < fields.size(); ++f) {
             for (size_t k = 0; k < given && cs.places[f] < 0; ++k)
@@ -67,7 +69,10 @@ VkDescriptorSet SceneMeshDrawer::customSet(SceneFrame& frame, uint32_t nodeId, c
         if (cs.places[f] < 0) continue;
         const CustomShaderInterface::Uniform& slot = fields[f];
         const auto& u = cs.uniforms[static_cast<size_t>(cs.places[f])];
-        u.matched = true;
+        if (!u.matched) {
+            if (aside::refuse()) return VK_NULL_HANDLE;
+            u.matched = true;
+        }
         // The field's own components: a value's past them are not its.
         const int comps = std::clamp(std::min(u.comps, static_cast<int>(slot.lanes)), 1, 4);
         if (slot.offset + comps * 4 > ubo.size()) continue;
@@ -84,6 +89,7 @@ VkDescriptorSet SceneMeshDrawer::customSet(SceneFrame& frame, uint32_t nodeId, c
     // not mention at all, is most likely a misspelling: said once.
     for (const auto& u : cs.uniforms) {
         if (u.matched || u.warned) continue;
+        if (aside::refuse()) return VK_NULL_HANDLE;
         if (cs.mentions(u.name)) {
             u.matched = true;   // (read by a stage of its own; not looked for again)
             continue;
@@ -151,14 +157,15 @@ VkDescriptorSet SceneMeshDrawer::customSet(SceneFrame& frame, uint32_t nodeId, c
     // profiling, whose records are each node's.
     const bool share = !probeActive_ && !profileActive_;
     thread_local std::vector<uint8_t> key;
+    SharedSets& shared = shared_[render::VulkanFrames::lane()];
     uint64_t hash = 0;
     if (share) {
         const uint64_t serial = frame.gpu.device.frames().frameSerial();
-        if (serial != sharedSerial_) {
-            sharedSerial_ = serial;
-            sharedSets_.clear();
-            sharedKeys_.clear();
-            sharedByHash_.clear();
+        if (serial != shared.serial) {
+            shared.serial = serial;
+            shared.sets.clear();
+            shared.keys.clear();
+            shared.byHash.clear();
         }
         key.clear();
         const CustomProgram* p = &prog;
@@ -168,9 +175,9 @@ VkDescriptorSet SceneMeshDrawer::customSet(SceneFrame& frame, uint32_t nodeId, c
         append(key, bound, sizeof(bound));
         append(key, boundSize, sizeof(boundSize));
         hash = keyHash(key);
-        if (auto it = sharedByHash_.find(hash); it != sharedByHash_.end()) {
-            const SharedSet& s = sharedSets_[it->second];
-            if (s.len == key.size() && std::memcmp(sharedKeys_.data() + s.off, key.data(), key.size()) == 0)
+        if (auto it = shared.byHash.find(hash); it != shared.byHash.end()) {
+            const SharedSet& s = shared.sets[it->second];
+            if (s.len == key.size() && std::memcmp(shared.keys.data() + s.off, key.data(), key.size()) == 0)
                 return s.set;
             hash = 0;   // a collision: this one goes unshared
         }
@@ -222,9 +229,9 @@ VkDescriptorSet SceneMeshDrawer::customSet(SceneFrame& frame, uint32_t nodeId, c
     }
     writer.updateSet(device_, set);
     if (share && hash) {
-        sharedByHash_.emplace(hash, static_cast<uint32_t>(sharedSets_.size()));
-        sharedSets_.push_back({static_cast<uint32_t>(sharedKeys_.size()), static_cast<uint32_t>(key.size()), set});
-        sharedKeys_.insert(sharedKeys_.end(), key.begin(), key.end());
+        shared.byHash.emplace(hash, static_cast<uint32_t>(shared.sets.size()));
+        shared.sets.push_back({static_cast<uint32_t>(shared.keys.size()), static_cast<uint32_t>(key.size()), set});
+        shared.keys.insert(shared.keys.end(), key.begin(), key.end());
     }
     return set;
 }

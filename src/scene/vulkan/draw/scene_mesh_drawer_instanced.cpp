@@ -69,10 +69,10 @@ void SceneMeshDrawer::prepareLods(SceneFrame& frame, InstancedMeshNode& node, st
     if (frame.temporal && (node.followInstances() || !node.hookStill()) && written) {
         instThenBuf = motion_.noteInstanceBuffer(frame, node.id(), node.instanceRowsBuffer(), count);
     } else if (frame.temporal && node.followInstances() &&
-               motion_.note(frame, node.id(), node.instanceData().data(), count, node.instanceGeneration(), then_)) {
+               motion_.note(frame, node.id(), node.instanceData().data(), count, node.instanceGeneration(), was())) {
         const size_t bytes = count * 16 * sizeof(float);
         if (const render::UploadSlice then = frame.gpu.device.frameUpload(bytes)) {
-            std::memcpy(then.mapped, then_.data(), bytes);
+            std::memcpy(then.mapped, was().data(), bytes);
             instThenBuf = then.buffer;
             instThenOff = then.offset;
         }

@@ -298,6 +298,8 @@ void SceneFrameGraph::run(SceneFrame& frame) {
     frame.gpu.meshes.recordMotionCopies(frame.cmd);
 }
 
+bool SceneFrameGraph::worthLanes(size_t draws) { return draws >= apartFrom(); }
+
 bool SceneFrameGraph::recordApart(SceneFrame& frame, ScenePass& pass, uint64_t renderNo) {
     uint32_t lane = 1;
     while (lane <= SceneLanes::kHands && onLane_[lane - 1]) ++lane;

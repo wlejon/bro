@@ -1,4 +1,5 @@
 #include "scene/vulkan/draw/scene_mesh_drawer.h"
+#include "scene/vulkan/frame/scene_aside.h"
 #include "scene/vulkan/draw/scene_mesh_drawer_internal.h"
 
 #include "render/vulkan_pipeline_cache.h"
@@ -91,8 +92,10 @@ VkPipeline SceneMeshDrawer::builtinPipeline(const MeshDraw& draw, const TargetFo
 SceneMeshDrawer::CustomProgram* SceneMeshDrawer::program(const CustomShaderState& cs, MeshKind kind) {
     const uint64_t reload = kernelHookReloadGeneration();
     const uint32_t variant = static_cast<uint32_t>(kind) | static_cast<uint32_t>(instrument()) << 8;
-    if (!cs.drawn.is(customCache_, reload, variant))
+    if (!cs.drawn.is(customCache_, reload, variant)) {
+        if (aside::refuse()) return nullptr;
         cs.drawn = {customCache_, reload, variant, programByKey(cs, kind)};
+    }
     return static_cast<CustomProgram*>(cs.drawn.what);
 }
 

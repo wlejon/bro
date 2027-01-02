@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <unordered_map>
 #include <vector>
 
@@ -29,6 +30,8 @@ struct SceneGpu;
 class NodeMotion {
 public:
     void cleanup(SceneGpu& gpu);
+    /// A render begins: what was not drawn in the last goes (now and then).
+    void beginRender(uint32_t render, SceneGpu& gpu) { prune(render, &gpu); }
 
     /// Record queued end-of-frame GPU snapshots (previous-frame vertex / instance buffers).
     void recordCopies(VkCommandBuffer cmd);
@@ -104,6 +107,7 @@ private:
     GpuHistories gpuRows_;                               // and of in-place instance rows
     GpuHistories gpuHooks_;                              // and of vertex hooks' buffers, by buffer
     std::vector<PendingCopy> pendingCopies_;
+    std::mutex snapshots_;                               // the three above and the copies: nodes noted on lanes share them
     uint32_t pruned_ = 0;                                // the render they were last cleared of old nodes
 };
 

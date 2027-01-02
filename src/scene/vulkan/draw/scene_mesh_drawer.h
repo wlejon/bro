@@ -28,6 +28,8 @@
 #include "scene/vulkan/frame/scene_vk_target_format.h"
 #include "scene/vulkan/shaders/shadow/shadow_pages_layout.h"
 
+#include "render/vulkan_frames.h"
+
 #include <vulkan/vulkan.h>
 
 #include <cstdint>
@@ -318,6 +320,11 @@ public:
     /// Record end-of-frame GPU buffer snapshots for temporal motion vectors.
     void recordMotionCopies(VkCommandBuffer cmd) { motion_.recordCopies(cmd); }
 
+    /// Before any node is readied this frame: what prepare() then only looks
+    /// at, so that it may run on the lanes (scene_aside.h). False: this frame
+    /// its records are each node's, in turn (a probe, a profile).
+    bool beginPrepare(SceneFrame& frame);
+
     /// Fill `out` for this frame. False when the node has nothing to draw.
     bool prepare(SceneFrame& frame, MeshNode& node, MeshDraw& out);
     bool prepare(SceneFrame& frame, InstancedMeshNode& node, MeshDraw& out);
@@ -503,14 +510,19 @@ private:
     CustomProgram* programByKey(const CustomShaderState& cs, MeshKind kind);
     std::shared_ptr<render::ComputeBuffer> zeroBuffer_;
     // This frame's custom sets by what they hold (customSet), so meshes alike
-    // share one: each set's key bytes in sharedKeys_, found by its hash.
+    // share one: each set's key bytes in `keys`, found by its hash. A lane
+    // that readies nodes has its own.
     struct SharedSet { uint32_t off, len; VkDescriptorSet set; };
-    std::vector<SharedSet> sharedSets_;
-    std::vector<uint8_t> sharedKeys_;
-    std::unordered_map<uint64_t, uint32_t> sharedByHash_;
-    uint64_t sharedSerial_ = 0;
+    struct SharedSets {
+        std::vector<SharedSet> sets;
+        std::vector<uint8_t> keys;
+        std::unordered_map<uint64_t, uint32_t> byHash;
+        uint64_t serial = 0;
+    };
+    SharedSets shared_[render::VulkanFrames::kLanes];
     NodeMotion motion_;
-    std::vector<float> then_;   // what motion_ last gave
+    std::vector<float>& was() { return then_[render::VulkanFrames::lane()]; }
+    std::vector<float> then_[render::VulkanFrames::kLanes];   // what motion_ last gave, a lane
 
     struct ProbeRecord {
         uint32_t nodeId = 0;

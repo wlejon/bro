@@ -54,6 +54,11 @@ public:
     void submitted(SceneGpu& gpu, uint64_t ticket);
     void cleanup(SceneGpu& gpu);
 
+    /// The lanes the passes apart are recorded on, idle until run().
+    SceneLanes& lanes() { return lanes_; }
+    /// Whether `draws` are enough to be worth waking a lane for.
+    static bool worthLanes(size_t draws);
+
     /// Move `image` (every mip and layer) into `layout`, recording the barrier
     /// when it is not there already.
     static void transition(VkCommandBuffer cmd, SceneVkImage& image, VkImageLayout layout);

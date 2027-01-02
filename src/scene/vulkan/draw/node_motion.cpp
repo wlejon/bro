@@ -1,4 +1,5 @@
 #include "scene/vulkan/draw/node_motion.h"
+#include "scene/vulkan/frame/scene_aside.h"
 
 #include "render/vulkan_compute.h"
 #include "scene/vulkan/frame/scene_frame.h"
@@ -90,7 +91,11 @@ VkBuffer NodeMotion::snapshotGpuBuffer(SceneFrame& frame, GpuHistories& map, uin
     if (src == VK_NULL_HANDLE || bytes == 0) return VK_NULL_HANDLE;
     const uint32_t render = frame.view.frameIndex;
     prune(render, &frame.gpu);
-    GpuHistory& h = map[key];
+    std::lock_guard<std::mutex> lock(snapshots_);
+    const auto known = map.find(key);
+    if ((known == map.end() || !known->second.snapshot.isValid() || known->second.bytes != bytes) && aside::refuse())
+        return VK_NULL_HANDLE;
+    GpuHistory& h = known != map.end() ? known->second : map[key];
     if (!h.snapshot.isValid() || h.bytes != bytes) {
         deferDestroyBuffer(frame.gpu, h.snapshot);
         const VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
@@ -131,7 +136,9 @@ VkBuffer NodeMotion::noteInstanceBuffer(SceneFrame& frame, uint32_t nodeId,
     if (!rows || !rows->buffer() || count == 0) return VK_NULL_HANDLE;
     const uint32_t render = frame.view.frameIndex;
     prune(render, &frame.gpu);
-    Written& rec = written_[nodeId];
+    const auto known = written_.find(nodeId);
+    if (known == written_.end() && aside::refuse()) return VK_NULL_HANDLE;
+    Written& rec = known != written_.end() ? known->second : written_[nodeId];
     bool sameInPlace = false;
     if (!rec.now || rec.render != render) {
         const bool consecutive = rec.now && render - rec.render == 1 && rec.count == count;
@@ -161,7 +168,9 @@ bool NodeMotion::note(const SceneFrame& frame, uint32_t nodeId, const float* row
                       std::vector<float>& then) {
     const uint32_t render = frame.view.frameIndex;
     prune(render);
-    Record& rec = rows_[nodeId];
+    const auto known = rows_.find(nodeId);
+    if (known == rows_.end() && aside::refuse()) return false;
+    Record& rec = known != rows_.end() ? known->second : rows_[nodeId];
     const size_t floats = count * 16;
     if (rec.render != render && rec.generation == generation && !rec.now.empty() && rec.now.size() == floats) {
         rec.moved = false;
@@ -183,7 +192,9 @@ bool NodeMotion::note(const SceneFrame& frame, uint32_t nodeId, const bromath::M
     const uint32_t render = frame.view.frameIndex;
     prune(render);
 
-    Record& rec = records_[nodeId];
+    const auto found = records_.find(nodeId);
+    if (found == records_.end() && aside::refuse()) return false;
+    Record& rec = found != records_.end() ? found->second : records_[nodeId];
     const size_t floats = (bones ? bones : 1) * kRows;
     const bool fresh = rec.now.empty();
     if (fresh || rec.render != render) {

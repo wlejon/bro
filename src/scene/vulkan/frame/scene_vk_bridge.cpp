@@ -262,7 +262,7 @@ bool SceneVkBridge::render3D(SceneGraph& graph, SceneRenderer& renderer, CullSta
     frame.tilt = renderer.tiltShiftEnabled() && renderer.debugView() == 0;
     frame.fxaa = renderer.fxaaEnabled() && renderer.debugView() == 0;
     clock.step("lighting");
-    buildDrawLists(frame);
+    buildDrawLists(frame, graph_.lanes());
     timer_.mark(cmd, "setup");
     clock.step("draw lists");
 

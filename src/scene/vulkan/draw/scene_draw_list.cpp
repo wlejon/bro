@@ -5,16 +5,78 @@
 #include "scene/nodes/mesh_node.h"
 #include "scene/nodes/reflection_probe_node.h"
 #include "scene/scene_graph.h"
+#include "scene/vulkan/frame/scene_aside.h"
 #include "scene/vulkan/frame/scene_frame.h"
+#include "scene/vulkan/frame/scene_frame_graph.h"
+#include "scene/vulkan/frame/scene_lanes.h"
 #include "scene/vulkan/frame/scene_view.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 
 namespace bro::scene::vk {
 
 namespace {
+
+/// What readying nodes came to: draws, which of them go in which list, and
+/// what was counted.
+struct Readied {
+    std::vector<MeshDraw> meshes, volumes;
+    std::vector<uint32_t> opaque, translucent, fleeting, overlay;
+    int meshDrawn = 0, meshCulled = 0, instancedDrawn = 0, instancedCulled = 0;
+    bool anyLeft = false, drewContent = false;
+
+    struct Mark {
+        size_t meshes = 0, volumes = 0, opaque = 0, translucent = 0, fleeting = 0, overlay = 0;
+    };
+    Mark mark() const {
+        return {meshes.size(), volumes.size(), opaque.size(), translucent.size(), fleeting.size(), overlay.size()};
+    }
+    void backTo(const Mark& m) {
+        meshes.resize(m.meshes);
+        volumes.resize(m.volumes);
+        opaque.resize(m.opaque);
+        translucent.resize(m.translucent);
+        fleeting.resize(m.fleeting);
+        overlay.resize(m.overlay);
+    }
+    void clear() {
+        backTo({});
+        meshDrawn = meshCulled = instancedDrawn = instancedCulled = 0;
+        anyLeft = drewContent = false;
+    }
+    /// What lies between two marks, at the end of the frame's lists.
+    void into(SceneDrawLists& lists, const Mark& a, const Mark& b) const {
+        const auto base = static_cast<uint32_t>(lists.meshes.size());
+        const auto from = static_cast<uint32_t>(a.meshes);
+        const auto at = [](const auto& v, size_t i) { return v.begin() + static_cast<std::ptrdiff_t>(i); };
+        lists.meshes.insert(lists.meshes.end(), at(meshes, a.meshes), at(meshes, b.meshes));
+        lists.volumes.insert(lists.volumes.end(), at(volumes, a.volumes), at(volumes, b.volumes));
+        const auto indices = [&](const std::vector<uint32_t>& src, size_t i, size_t end, std::vector<uint32_t>& dst) {
+            for (; i < end; ++i) dst.push_back(src[i] - from + base);
+        };
+        indices(opaque, a.opaque, b.opaque, lists.opaque);
+        indices(translucent, a.translucent, b.translucent, lists.translucent);
+        indices(fleeting, a.fleeting, b.fleeting, lists.fleeting);
+        indices(overlay, a.overlay, b.overlay, lists.overlay);
+    }
+};
+
+/// Nodes in a row readied by one lane, from one mark of its Readied to
+/// another; then, if it was refused (scene_aside.h), one left to do.
+struct Run {
+    size_t first = 0;
+    Readied::Mark from, to;
+    SceneNode* refused = nullptr;
+};
+struct Lane {
+    Readied out;
+    std::vector<Run> runs;
+};
+constexpr size_t kBlock = 24;   // nodes a lane takes at a time
+
 
 /// Whether a box reaches the box round the cone from the eye to the place the
 /// view is kept clear to, or round a building that goes as a whole.
@@ -45,7 +107,7 @@ bool inClearView(const ClearView& c, const SceneView& view, const bromath::AABB3
 // shorten over the last third of the way out to maxDist, so the coat does
 // not come and go at once. Its fade out (far past any coat) is left off the
 // shells, whose extra[0] is the coat's; a node fading in or clipped near has none.
-void addShells(const SceneFrame& frame, const MeshNode& node, const MeshDraw& base, SceneDrawLists& lists) {
+void addShells(const SceneFrame& frame, const MeshNode& node, const MeshDraw& base, Readied& lists) {
     if (!node.hasCoat() || (node.hasLodChain() && node.selectedLod() != 0)) return;
     if (base.push.extra[0] > 0.0f || (base.push.extra[0] < 0.0f && -base.push.extra[0] >= 4096.0f)) return;
     const MeshNode::Coat& c = node.coat();
@@ -155,26 +217,9 @@ private:
     bool off_ = false;
 };
 
-}  // namespace
-
-void buildDrawLists(SceneFrame& frame) {
-    SceneDrawLists& lists = frame.lists;
+/// Ready one node: its draws (none, one, a level of detail's each) into `lists`.
+void readyNode(SceneFrame& frame, const Unmet& unmet, SceneNode* node, Readied& lists) {
     SceneMeshDrawer& drawer = frame.gpu.meshes;
-    CullStats& stats = frame.stats;
-
-    const size_t approxNodes = frame.graph.nodes().size() + 1;
-    lists.nodes.reserve(approxNodes);
-
-    // A hidden node hides its subtree; a node off the root is not drawn.
-    auto walk = [&](auto& self, SceneNode* n) -> void {
-        if (!n || !n->renderVisible()) return;
-        lists.nodes.push_back(n);
-        for (SceneNode* child : n->children()) self(self, child);
-    };
-    walk(walk, frame.graph.root());
-
-    lists.meshes.reserve(lists.nodes.size());
-    lists.opaque.reserve(lists.nodes.size());
     const bromath::Frustum* frustum = frame.renderer.cullingFrustum();
     const ClearView& clear = frame.renderer.clearView();
     const auto clears = [&](const bool nodeClears, const auto& bounds, MeshDraw& draw) {
@@ -182,10 +227,8 @@ void buildDrawLists(SceneFrame& frame) {
         draw.push.pbrParams[3] = static_cast<float>(static_cast<uint32_t>(draw.push.pbrParams[3]) | mesh_flags::kClears);
     };
 
-    const Unmet unmet(frame);
-    bool anyLeft = false;
-    for (SceneNode* node : lists.nodes) {
-        if (drawsContent(frame, *node)) frame.drewContent = true;
+    {
+        if (drawsContent(frame, *node)) lists.drewContent = true;
 
         const SceneNode::Type type = node->type();
         if (type == SceneNode::Type::GaussianSplat) {
@@ -218,17 +261,17 @@ void buildDrawLists(SceneFrame& frame) {
                     lists.meshes.push_back(draw);
                 }
             }
-            continue;
+            return;
         }
         if (type != SceneNode::Type::Mesh && type != SceneNode::Type::InstancedMesh) {
-            continue;
+            return;
         }
 
         if (type == SceneNode::Type::Mesh && static_cast<MeshNode*>(node)->isVolume()) {
             // Over the whole view, so never culled, and drawn by no mesh pass.
             MeshDraw draw;
             if (drawer.prepare(frame, *static_cast<MeshNode*>(node), draw)) lists.volumes.push_back(draw);
-            continue;
+            return;
         }
         const auto bounds = frame.renderer.nodeWorldBounds(node);
         const bool culled = frustum && bounds && !bromath::fintersects(*frustum, *bounds);
@@ -237,30 +280,30 @@ void buildDrawLists(SceneFrame& frame) {
         if (type == SceneNode::Type::Mesh) {
             auto* mesh = static_cast<MeshNode*>(node);
             if (culled) {
-                stats.meshCulled++;
+                lists.meshCulled++;
             } else {
-                stats.meshDrawn++;
+                lists.meshDrawn++;
             }
             const bool left = culled && unmet(*mesh, *bounds);
-            anyLeft |= left;
-            if (left && !unmet.readied(mesh->id())) continue;
-            if (!drawer.prepare(frame, *mesh, draw) || left) continue;
+            lists.anyLeft |= left;
+            if (left && !unmet.readied(mesh->id())) return;
+            if (!drawer.prepare(frame, *mesh, draw) || left) return;
             overlay = mesh->effectiveUnlit();
         } else {
             auto* inst = static_cast<InstancedMeshNode*>(node);
             if (culled) {
-                stats.instancedCulled++;
+                lists.instancedCulled++;
             } else {
-                stats.instancedDrawn++;
+                lists.instancedDrawn++;
             }
             const bool left = culled && unmet(*inst, *bounds);
-            anyLeft |= left;
-            if (left && !unmet.readied(inst->id())) continue;
+            lists.anyLeft |= left;
+            if (left && !unmet.readied(inst->id())) return;
             if (inst->hasLods()) {
                 thread_local std::vector<MeshDraw> lodDraws;
                 lodDraws.clear();
                 drawer.prepareLods(frame, *inst, lodDraws);
-                if (left) continue;
+                if (left) return;
                 for (MeshDraw& ld : lodDraws) {
                     // (A level kept for its shadows alone is culled already.)
                     ld.cameraCulled |= culled;
@@ -272,9 +315,9 @@ void buildDrawLists(SceneFrame& frame) {
                     if (ld.cameraCulled || ld.shadowOnly) continue;
                     (ld.translucent ? lists.translucent : lists.opaque).push_back(index);
                 }
-                continue;
+                return;
             }
-            if (!drawer.prepare(frame, *inst, draw) || left) continue;
+            if (!drawer.prepare(frame, *inst, draw) || left) return;
         }
 
         const bool restless = frame.temporal && draw.translucent &&
@@ -299,7 +342,7 @@ void buildDrawLists(SceneFrame& frame) {
         placeDraw(frame, node, bounds, draw);
         const auto index = static_cast<uint32_t>(lists.meshes.size());
         lists.meshes.push_back(draw);
-        if (culled || draw.shadowOnly || draw.raytraceOnly) continue;
+        if (culled || draw.shadowOnly || draw.raytraceOnly) return;
         const bool fleeting = frame.temporal && (type == SceneNode::Type::Mesh ? static_cast<MeshNode*>(node)->fleeting()
                                                      : static_cast<InstancedMeshNode*>(node)->fleeting());
         (overlay ? lists.overlay : !draw.translucent ? lists.opaque : fleeting ? lists.fleeting : lists.translucent)
@@ -307,7 +350,115 @@ void buildDrawLists(SceneFrame& frame) {
         if (type == SceneNode::Type::Mesh && draw.kind == MeshKind::Skinned && !draw.translucent && !overlay)
             addShells(frame, *static_cast<MeshNode*>(node), draw, lists);
     }
+}
 
+/// Every node in turn, on this thread.
+void readyAll(SceneFrame& frame, const Unmet& unmet, Lane& lane) {
+    Run run;
+    for (SceneNode* node : frame.lists.nodes) readyNode(frame, unmet, node, lane.out);
+    run.to = lane.out.mark();
+    lane.runs.push_back(run);
+}
+
+/// Blocks of nodes until there are none left, looking only.
+void readyBlocks(SceneFrame& frame, const Unmet& unmet, std::atomic<size_t>& next, Lane& lane) {
+    const aside::Looking looking;
+    const std::vector<SceneNode*>& nodes = frame.lists.nodes;
+    for (size_t at; (at = next.fetch_add(kBlock, std::memory_order_relaxed)) < nodes.size();) {
+        Run run;
+        run.first = at;
+        run.from = lane.out.mark();
+        for (size_t i = at; i < std::min(at + kBlock, nodes.size()); ++i) {
+            const Readied::Mark before = lane.out.mark();
+            const int drawn[4] = {lane.out.meshDrawn, lane.out.meshCulled, lane.out.instancedDrawn,
+                                  lane.out.instancedCulled};
+            readyNode(frame, unmet, nodes[i], lane.out);
+            if (!aside::Looking::refused()) continue;
+            lane.out.backTo(before);
+            lane.out.meshDrawn = drawn[0];
+            lane.out.meshCulled = drawn[1];
+            lane.out.instancedDrawn = drawn[2];
+            lane.out.instancedCulled = drawn[3];
+            run.to = before;
+            run.refused = nodes[i];
+            lane.runs.push_back(run);
+            run = Run{};
+            run.first = i + 1;
+            run.from = before;
+        }
+        run.to = lane.out.mark();
+        lane.runs.push_back(run);
+    }
+}
+
+}  // namespace
+
+void buildDrawLists(SceneFrame& frame, SceneLanes& lanes) {
+    SceneDrawLists& lists = frame.lists;
+    lists.nodes.reserve(frame.graph.nodes().size() + 1);
+
+    // A hidden node hides its subtree; a node off the root is not drawn.
+    // (World matrices are made as they are asked for, from the parents': all
+    // are here, before lanes ask for them side by side.)
+    auto walk = [&](auto& self, SceneNode* n) -> void {
+        if (!n || !n->renderVisible()) return;
+        lists.nodes.push_back(n);
+        n->worldMatrix();
+        for (SceneNode* child : n->children()) self(self, child);
+    };
+    walk(walk, frame.graph.root());
+
+    // (Kept between frames: the draws are large, and their lists grow once.)
+    thread_local Lane work[1 + SceneLanes::kHands];
+    for (Lane& lane : work) {
+        lane.out.clear();
+        lane.runs.clear();
+    }
+    const Unmet unmet(frame);
+    const bool looks = frame.gpu.meshes.beginPrepare(frame);
+    if (!looks || !SceneFrameGraph::worthLanes(lists.nodes.size())) {
+        readyAll(frame, unmet, work[0]);
+    } else {
+        std::atomic<size_t> next{0};
+        bool started[SceneLanes::kHands] = {};
+        for (uint32_t l = 1; l <= SceneLanes::kHands; ++l) {
+            Lane* lane = &work[l];
+            started[l - 1] = lanes.start(l, [&frame, &unmet, &next, lane] { readyBlocks(frame, unmet, next, *lane); });
+        }
+        readyBlocks(frame, unmet, next, work[0]);
+        for (uint32_t l = 1; l <= SceneLanes::kHands; ++l)
+            if (started[l - 1]) lanes.wait(l);
+    }
+
+    // The runs in tree order, and what was refused in its place.
+    std::vector<std::pair<const Run*, const Lane*>> runs;
+    size_t draws = 0;
+    for (const Lane& lane : work) {
+        for (const Run& r : lane.runs) runs.emplace_back(&r, &lane);
+        draws += lane.out.meshes.size();
+    }
+    std::sort(runs.begin(), runs.end(), [](const auto& a, const auto& b) { return a.first->first < b.first->first; });
+    lists.meshes.reserve(draws + 16);
+    lists.opaque.reserve(draws + 16);
+    Readied late;
+    for (const auto& [run, lane] : runs) {
+        lane->out.into(lists, run->from, run->to);
+        if (!run->refused) continue;
+        const Readied::Mark before = late.mark();
+        readyNode(frame, unmet, run->refused, late);
+        late.into(lists, before, late.mark());
+    }
+    bool anyLeft = false;
+    const auto count = [&](const Readied& r) {
+        frame.stats.meshDrawn += r.meshDrawn;
+        frame.stats.meshCulled += r.meshCulled;
+        frame.stats.instancedDrawn += r.instancedDrawn;
+        frame.stats.instancedCulled += r.instancedCulled;
+        frame.drewContent = frame.drewContent || r.drewContent;
+        anyLeft = anyLeft || r.anyLeft;
+    };
+    for (const Lane& lane : work) count(lane.out);
+    count(late);
     frame.renderer.noteRayWorldShort(anyLeft);
 
     // Near and solid first (MeshDraw::order, then nearest first within an

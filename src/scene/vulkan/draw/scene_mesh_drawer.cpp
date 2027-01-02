@@ -1,4 +1,5 @@
 #include "scene/vulkan/draw/scene_mesh_drawer.h"
+#include "scene/vulkan/frame/scene_aside.h"
 #include "scene/vulkan/draw/scene_mesh_drawer_internal.h"
 #include "scene/vulkan/frame/scene_shader_sets.h"
 
@@ -185,8 +186,8 @@ void SceneMeshDrawer::cleanup(SceneGpu& gpu) {
 
 VkDescriptorSet SceneMeshDrawer::boneSet(SceneFrame& frame, const SkinnedMeshNode& node) {
     const std::vector<float>& palette = node.skinPalette();
-    motion_.note(frame, node.id(), node.worldMatrix(), palette.data(), palette.size() / 16, then_);
-    const VkDescriptorBufferInfo then = frame.gpu.device.frameStorage(then_.data(), then_.size() * sizeof(float));
+    motion_.note(frame, node.id(), node.worldMatrix(), palette.data(), palette.size() / 16, was());
+    const VkDescriptorBufferInfo then = frame.gpu.device.frameStorage(was().data(), was().size() * sizeof(float));
     // The block is the whole cap; only the node's bones are written (its joints name no others).
     const VkDescriptorBufferInfo ubo = frame.gpu.device.frameUniform(
         palette.data(), std::min<size_t>(palette.size(), kBonePaletteSize * 16) * sizeof(float),
@@ -207,13 +208,13 @@ VkDescriptorSet SceneMeshDrawer::movedSet(SceneFrame& frame, const MeshNode& nod
     VkDeviceSize vbBytes = 0;
     if (dynamicVb != VK_NULL_HANDLE && vertexCount > 0) {
         vbBytes = static_cast<VkDeviceSize>(vertexCount) * SceneGpuResources::kVertexStride;
-        prevVb = motion_.noteGpuVertices(frame, node.id(), dynamicVb, vbBytes, node.worldMatrix(), then_);
+        prevVb = motion_.noteGpuVertices(frame, node.id(), dynamicVb, vbBytes, node.worldMatrix(), was());
         if (prevVb == VK_NULL_HANDLE) return VK_NULL_HANDLE;
         outVertexMoved = true;
-    } else if (!motion_.note(frame, node.id(), node.worldMatrix(), nullptr, 0, then_)) {
+    } else if (!motion_.note(frame, node.id(), node.worldMatrix(), nullptr, 0, was())) {
         return VK_NULL_HANDLE;
     }
-    const VkDescriptorBufferInfo then = frame.gpu.device.frameStorage(then_.data(), then_.size() * sizeof(float));
+    const VkDescriptorBufferInfo then = frame.gpu.device.frameStorage(was().data(), was().size() * sizeof(float));
     VkDescriptorSet set = frame.gpu.device.frameSet(defaults_->boneLayout);
     if (!then.buffer || !set) return VK_NULL_HANDLE;
     SceneVkDescriptorWriter writer;
@@ -257,6 +258,12 @@ VkDescriptorSet SceneMeshDrawer::segmentSet(SceneFrame& frame, float (&header)[1
     writer.writeBuffer(1, slice.buffer, bytes, slice.offset, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     writer.updateSet(device_, set);
     return set;
+}
+
+bool SceneMeshDrawer::beginPrepare(SceneFrame& frame) {
+    zeroBufferAddress(frame);
+    motion_.beginRender(frame.view.frameIndex, frame.gpu);
+    return !probeActive_ && !profileActive_;
 }
 
 uint64_t SceneMeshDrawer::zeroBufferAddress(SceneFrame& frame) {
@@ -312,7 +319,8 @@ template <typename Node>
 uint32_t SceneMeshDrawer::resolveShade(const Node& node, MeshDraw& out) {
     const ShadeMapProvider* provider = node.shadeMap();
     ShadeMapBinding binding{};
-    if (!provider || !*provider || !(*provider)(binding) || !binding.pixels || binding.width <= 0 ||
+    // (A provider is the app's, and may make its map when asked.)
+    if (!provider || !*provider || aside::refuse() || !(*provider)(binding) || !binding.pixels || binding.width <= 0 ||
         binding.height <= 0) {
         return 0;
     }
@@ -484,7 +492,7 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, MeshNode& node, MeshDraw& out) 
     if (!images.albedo && node.hasExternalBaseColorTexture()) {
         // Another scene's output as the base colour, sampled in place: that
         // scene rendered earlier this frame, in queue order.
-        SceneGraph* other = node.externalSceneGraph();
+        SceneGraph* other = aside::refuse() ? nullptr : node.externalSceneGraph();
         if (other && other != &frame.graph) {
             const render::LayerImage img = other->renderer().outputImage();
             if (img) {
@@ -662,9 +670,9 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, InstancedMeshNode& node, MeshDr
         out.instancesThen = motion_.noteInstanceBuffer(frame, node.id(), node.instanceRowsBuffer(), rowCount);
     } else if (frame.temporal && node.followInstances() && !batched && !vegetation) {
         const size_t bytes = rowCount * 16 * sizeof(float);
-        if (motion_.note(frame, node.id(), node.instanceData().data(), rowCount, node.instanceGeneration(), then_)) {
+        if (motion_.note(frame, node.id(), node.instanceData().data(), rowCount, node.instanceGeneration(), was())) {
             if (const render::UploadSlice then = frame.gpu.device.frameUpload(bytes)) {
-                std::memcpy(then.mapped, then_.data(), bytes);
+                std::memcpy(then.mapped, was().data(), bytes);
                 out.instancesThen = then.buffer;
                 out.instancesThenOffset = then.offset;
             }

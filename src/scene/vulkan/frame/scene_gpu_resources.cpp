@@ -1,4 +1,5 @@
 #include "scene/vulkan/frame/scene_gpu_resources.h"
+#include "scene/vulkan/frame/scene_aside.h"
 
 #include "render/vulkan_compute.h"
 #include "scene/gpu_upload_stats.h"
@@ -129,8 +130,12 @@ const GpuMesh* SceneGpuResources::repeated(uint32_t id, uint32_t slot, uint64_t 
 const GpuMesh* SceneGpuResources::mesh(uint32_t id, uint32_t slot, uint64_t generation,
                                        const bromesh::MeshData& data, uint32_t copies) {
     if (data.empty()) return nullptr;
+    if (auto it = meshes_.find(key(id, slot)); it != meshes_.end()) {
+        const GpuMesh& held = it->second;
+        if (held.generation == generation && held.copies == copies && held.vertices.isValid()) return &held;
+    }
+    if (aside::refuse()) return nullptr;
     GpuMesh& entry = meshes_[key(id, slot)];
-    if (entry.generation == generation && entry.copies == copies && entry.vertices.isValid()) return &entry;
     if (!upload(entry, generation, data, copies)) {
         LOG_ERROR("SceneGpuResources: Failed uploading mesh of node %u (%zu vertices)", id, data.vertexCount());
         meshes_.erase(key(id, slot));
@@ -141,6 +146,11 @@ const GpuMesh* SceneGpuResources::mesh(uint32_t id, uint32_t slot, uint64_t gene
 
 const GpuMesh* SceneGpuResources::sharedMesh(const std::shared_ptr<const SharedGeometry>& geometry, bool chunked) {
     if (!geometry || geometry->mesh.empty()) return nullptr;
+    if (auto it = shared_.find(geometry->generation); it != shared_.end()) {
+        const GpuMesh& held = it->second.mesh;
+        if (held.vertices.isValid() && (!chunked || held.chunksTried)) return &held;
+    }
+    if (aside::refuse()) return nullptr;
     Shared& s = shared_[geometry->generation];
     if (!s.mesh.vertices.isValid()) {
         if (!upload(s.mesh, geometry->generation, geometry->mesh)) {
@@ -206,7 +216,7 @@ bool SceneGpuResources::upload(GpuMesh& entry, uint64_t generation, const bromes
 const GpuMesh* SceneGpuResources::chunked(uint32_t id, uint32_t slot, uint64_t generation,
                                           const bromesh::MeshData& data) {
     const GpuMesh* m = mesh(id, slot, generation, data);
-    if (!m || m->chunksTried) return m;
+    if (!m || m->chunksTried || aside::refuse()) return m;
     GpuMesh& entry = meshes_[key(id, slot)];
     buildChunks(entry, data);
     return &entry;
@@ -303,14 +313,18 @@ const SceneVkImage* SceneGpuResources::texture(uint32_t id, TextureSlot slot, co
     const uint64_t k = key(id, static_cast<uint32_t>(slot));
     if (tex.empty()) {
         auto it = textures_.find(k);
-        if (it != textures_.end()) {
+        if (it != textures_.end() && !aside::refuse()) {
             allocator_.destroyImage(it->second.image);
             textures_.erase(it);
         }
         return nullptr;
     }
+    if (auto it = textures_.find(k);
+        it != textures_.end() && it->second.generation == tex.generation && it->second.image.isValid()) {
+        return &it->second.image;
+    }
+    if (aside::refuse()) return nullptr;
     Texture& entry = textures_[k];
-    if (entry.generation == tex.generation && entry.image.isValid()) return &entry.image;
 
     const VkDeviceSize bytes = static_cast<VkDeviceSize>(tex.width) * tex.height * 4;
     if (entry.image.isValid() && entry.image.width == static_cast<uint32_t>(tex.width) &&
@@ -354,6 +368,9 @@ VkBuffer SceneGpuResources::skinAttributes(const SkinnedMeshNode& node, size_t v
     // Skinned geometry: one copy for every node drawing it, made with its mesh's.
     if (const SharedGeometry* source = node.skinSource()) {
         if (!sharedMesh(node.currentGeometryRef())) return VK_NULL_HANDLE;
+        const auto held = shared_.find(source->generation);
+        if (held != shared_.end() && held->second.skin.isValid()) return held->second.skin.buffer;
+        if (aside::refuse()) return VK_NULL_HANDLE;
         Shared& s = shared_[source->generation];
         if (!s.skin.isValid()) {
             const std::vector<uint8_t> bytes = packSkin(source->skin.joints, source->skin.weights, vertexCount);
@@ -364,9 +381,13 @@ VkBuffer SceneGpuResources::skinAttributes(const SkinnedMeshNode& node, size_t v
         }
         return s.skin.buffer;
     }
+    if (auto it = skins_.find(node.id()); it != skins_.end()) {
+        const Skin& held = it->second;
+        if (held.buffer.isValid() && held.generation == node.skinGeneration() && held.vertexCount == vertexCount)
+            return held.buffer.buffer;
+    }
+    if (aside::refuse()) return VK_NULL_HANDLE;
     Skin& entry = skins_[node.id()];
-    if (entry.buffer.isValid() && entry.generation == node.skinGeneration() && entry.vertexCount == vertexCount)
-        return entry.buffer.buffer;
 
     allocator_.destroyBuffer(entry.buffer);
     const std::vector<uint8_t> bytes = packSkin(node.skinJoints(), node.skinWeights(), vertexCount);
@@ -474,6 +495,12 @@ void SceneGpuResources::beginRender() {
 const SceneVkImage* SceneGpuResources::bufferTexture(MeshNode::UserTexture& tex) {
     const BufferImageKey key{tex.source.get(), tex.w, tex.h, tex.layers, tex.channels, tex.volume,
                              tex.repeat, tex.mipmap, static_cast<int>(tex.encoding), tex.atlas};
+    if (auto it = bufferImages_.find(key); it != bufferImages_.end()) {
+        const BufferImage& held = it->second;
+        if (held.copiedRender == render_ && held.tex.image.isValid() && held.owner.lock() == tex.source)
+            return &held.tex.image;
+    }
+    if (aside::refuse()) return nullptr;
     BufferImage& entry = bufferImages_[key];
     // (An address freed and used again is another buffer's.)
     if (!entry.tex.image.isValid() || entry.owner.lock() != tex.source) {
@@ -531,9 +558,13 @@ const SceneVkImage* SceneGpuResources::bufferTexture(MeshNode::UserTexture& tex)
 }
 
 const SceneVkImage* SceneGpuResources::sharedTexture(MeshNode::UserTexture& tex) {
-    SharedImage& entry = sharedImages_[tex.texels.get()];
     // (An address freed and used again is another's texels.)
-    if (entry.tex.image.isValid() && entry.owner.lock() == tex.texels) return &entry.tex.image;
+    if (auto it = sharedImages_.find(tex.texels.get()); it != sharedImages_.end()) {
+        const SharedImage& held = it->second;
+        if (held.tex.image.isValid() && held.owner.lock() == tex.texels) return &held.tex.image;
+    }
+    if (aside::refuse()) return nullptr;
+    SharedImage& entry = sharedImages_[tex.texels.get()];
     allocator_.destroyImage(entry.tex.image);
     if (!createUserTexture(tex, entry.tex)) {
         LOG_ERROR("SceneGpuResources: Failed allocating shared shader texture %s (%dx%d)", tex.name.c_str(), tex.w, tex.h);
@@ -554,12 +585,21 @@ const SceneVkImage* SceneGpuResources::userTexture(uint32_t id, MeshNode::UserTe
         // (What the slot held of its own goes.)
         if (auto node = userTextures_.find(id); node != userTextures_.end()) {
             if (auto own = node->second.find(tex.name); own != node->second.end()) {
+                if (aside::refuse()) return nullptr;
                 allocator_.destroyImage(own->second.image);
                 node->second.erase(own);
             }
         }
         return tex.source ? bufferTexture(tex) : sharedTexture(tex);
     }
+    if (auto node = userTextures_.find(id); node != userTextures_.end()) {
+        const auto own = node->second.find(tex.name);
+        if (own != node->second.end() && own->second.generation == tex.generation && own->second.image.isValid() &&
+            tex.subUpdates.empty() && tex.sliceUpdates.empty()) {
+            return &own->second.image;
+        }
+    }
+    if (aside::refuse()) return nullptr;
     UserTexture& entry = userTextures_[id][tex.name];
 
     // 3-channel data is widened to RGBA (no RGB32F sampling guarantee).
@@ -638,6 +678,8 @@ void SceneGpuResources::pruneUserTextures(uint32_t id, const std::vector<MeshNod
                                          [&](const MeshNode::UserTexture& t) { return t.name == it->first; });
         if (present) {
             ++it;
+        } else if (aside::refuse()) {
+            return;
         } else {
             allocator_.destroyImage(it->second.image);
             it = node->second.erase(it);
@@ -686,10 +728,16 @@ void SceneGpuResources::retainShadeMaps(const std::vector<const uint8_t*>& live)
 
 const GpuInstances* SceneGpuResources::instances(uint32_t id, uint64_t generation, const float* rows, size_t count,
                                                  size_t held) {
-    GpuInstances& e = instances_[id];
+    const auto known = instances_.find(id);
+    if (known == instances_.end() && aside::refuse()) return nullptr;
+    GpuInstances& e = known != instances_.end() ? known->second : instances_[id];
     if (e.seen != generation) { e.seen = generation; e.stableRenders = 0; }
     if (e.generation == generation && e.count >= count && e.rows.buffer != VK_NULL_HANDLE) return &e;
-    if (++e.stableRenders < kInstancesStable || count == 0) return nullptr;
+    if (e.stableRenders + 1 < kInstancesStable || count == 0) {
+        ++e.stableRenders;
+        return nullptr;
+    }
+    if (aside::refuse()) return nullptr;
     count = std::max(count, held);
     allocator_.destroyBuffer(e.rows);
     e.generation = 0;
@@ -711,11 +759,15 @@ const SceneVkBuffer* SceneGpuResources::autoInstanceSpheres(uint32_t id, uint64_
                                                             const bromath::AABB3& localBounds, const float* rows,
                                                             size_t count) {
     if (!rows || count == 0) return nullptr;
-    AutoSpheres& e = autoSpheres_[id];
-    if (e.buffer.buffer != VK_NULL_HANDLE && e.instanceGen == instanceGen && e.boundsGen == boundsGen &&
-        e.count >= count) {
-        return &e.buffer;
+    if (auto it = autoSpheres_.find(id); it != autoSpheres_.end()) {
+        const AutoSpheres& held = it->second;
+        if (held.buffer.buffer != VK_NULL_HANDLE && held.instanceGen == instanceGen && held.boundsGen == boundsGen &&
+            held.count >= count) {
+            return &held.buffer;
+        }
     }
+    if (aside::refuse()) return nullptr;
+    AutoSpheres& e = autoSpheres_[id];
     allocator_.destroyBuffer(e.buffer);
     e.count = 0;
     e.instanceGen = 0;
