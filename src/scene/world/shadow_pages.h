@@ -263,6 +263,9 @@ public:
     /// view needs more pages than the pool holds, so it falls short a level
     /// coarser everywhere rather than its grants going undrawn.
     float footprintScale() const { return std::ldexp(1.0f, bias_); }
+    /// Never finer than `levels` levels coarser than a pixel (the viewer's
+    /// low shadow quality: a quarter of the near pages a level).
+    void setLeastBias(int levels) { least_ = levels < 0 ? 0 : levels > kMaxBias ? kMaxBias : levels; }
     int entryCount() const { return static_cast<int>(entries_.size()); }
     uint64_t serial() const { return serial_; }
 
@@ -469,6 +472,7 @@ private:
     static constexpr int kBiasHold = 8;   // frames
     static constexpr int kMaxSlow = 2;
     int bias_ = 0;
+    int least_ = 0;                       // setLeastBias
     int slow_ = 0;                        // the least bias_ while the sun turns on: builds came late
     bool late_ = false;                   // the one built now did (or began late: a jump of the sun)
     int lates_ = 0;                       // how many did in a row

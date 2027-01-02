@@ -571,15 +571,16 @@ void ShadowPages::plan(ShadowPlan& out) {
     // coarser for a pixel, and finer again once a level finer would fit
     // (a level finer about quadruples the near pages). Held a few frames
     // after each step, while the requests that read it come back.
+    const int least = std::max(least_, slow_);
     if (biasHeld_ > 0) {
         --biasHeld_;
     } else if (held > pool * 9 / 10 && bias_ < kMaxBias) {
         ++bias_;
         biasHeld_ = kBiasHold;
-    } else if (bias_ < slow_) {
-        bias_ = slow_;
+    } else if (bias_ < least) {
+        bias_ = least;
         biasHeld_ = kBiasHold;
-    } else if (held < pool / 5 && bias_ > slow_) {
+    } else if (held < pool / 5 && bias_ > least) {
         --bias_;
         biasHeld_ = kBiasHold;
     }

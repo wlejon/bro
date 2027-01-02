@@ -258,6 +258,12 @@ void testPoolShort() {
     check(p.footprintScale() == 2.0f, "one needed: a level finer again");
     for (int f = 0; f < 10; ++f) frame(p, plan, eye, {many[0]});
     check(p.footprintScale() == 1.0f, "and back to a pixel");
+    p.setLeastBias(1);
+    for (int f = 0; f < 10; ++f) frame(p, plan, eye, {many[0]});
+    check(p.footprintScale() == 2.0f, "the viewer's low shadows: a level coarser, and no finer");
+    p.setLeastBias(0);
+    for (int f = 0; f < 10; ++f) frame(p, plan, eye, {many[0]});
+    check(p.footprintScale() == 1.0f, "and a pixel again without");
 
     // Needed past the pool: no page is required (each would be granted
     // every frame and find no page); within it the tops of chains are.

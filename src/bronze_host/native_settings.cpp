@@ -237,6 +237,12 @@ engine::SettingsScope scopeFrom(ev::Value opts, engine::SettingsScope fallback, 
     return fallback;
 }
 
+bool isVideoOutputKey(const std::string& key) {
+    for (const char* part : {"graphics.quality.", "graphics.picture.", "graphics.comfort.", "graphics.colorVision."})
+        if (key.rfind(part, 0) == 0) return true;
+    return false;
+}
+
 void writeSetting(bool isDefault, ev::Value keyV, ev::Value valV,
                   engine::SettingsScope scope = engine::SettingsScope::App) {
     ev::Persistent kp(keyV);
@@ -269,6 +275,9 @@ void writeSetting(bool isDefault, ev::Value keyV, ev::Value valV,
         if (isDefault) s->setDefault(key, json);
         else s->setUser(key, json, scope);
     }
+    // (A user's write is applied by the settings' change callback; an app's default has none.)
+    if (isDefault && isVideoOutputKey(key))
+        if (auto* eng = hostEngine()) eng->applyVideoSettings();
 }
 
 // ---- the bindings ----------------------------------------------------------

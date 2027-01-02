@@ -40,7 +40,7 @@ let all = bro.settings.getAll("audio");
 | Function | Description |
 |----------|-------------|
 | `bro.settings.set(key, value, {scope})` | Set a user override (persisted, takes effect immediately). `scope`: `"app"` (the default: this app's own layer), `"all"` (the profile every app shares), or `"auto"` (this app's own where it already sets the key, else the scope the Preferences header shows; what the panels write). Another scope is a `TypeError`; a key that is each app's own goes to this app's layer whatever the scope |
-| `bro.settings.setDefault(key, value)` | Set an app-level default (not persisted, overridden by user settings) |
+| `bro.settings.setDefault(key, value)` | Set an app-level default (not persisted, overridden by user settings). The video output's keys (`graphics.quality.*`, `.picture.*`, `.comfort.*`, `.colorVision.*`) take effect at once, so an app can lower its own quality while it runs and leave what the user chose alone |
 | `bro.settings.declare(key, spec)` | Describe one of the app's own settings for Preferences: the app's panel shows it ([The app's own settings](#the-apps-own-settings)). `spec.default`, when given, is set as `setDefault` would. An unknown `spec.type`, or a `choice` without `options`, is a `TypeError` |
 
 ```js
@@ -147,7 +147,7 @@ An app turns parts off with `bro.json`'s `videoOutput` (below) or
 | `graphics.quality.upscale` | float | 0 | With temporal AA, the fraction of the size drawn before it fills in the rest (0.5 - 1; 0 = the app's) |
 | `graphics.quality.sharpness` | float | -1 | Temporal AA's sharpening (0 - 1; -1 = the app's) |
 | `graphics.quality.resolution` | float | 1 | Render resolution as a multiple of the window (0.25 - 2) |
-| `graphics.quality.shadows` | text | `"app"` | `low` (1 tap, no contact shadows), `medium` (3), `high` (5), `ultra` (5 and contact shadows) |
+| `graphics.quality.shadows` | text | `"app"` | `low` (1 tap, no contact shadows, a texel two pixels wide), `medium` (3), `high` (5), `ultra` (5 and contact shadows) |
 | `graphics.quality.ambientOcclusion`, `.reflections`, `.bounce`, `.dither` | text | `"app"` | `app`, `off` or `on` each (SSAO, screen-space reflections, bounce light, dither) |
 | `graphics.quality.rayTracing` | bool | true | Ray tracing where the GPU has it |
 | `graphics.quality.bloom` | float | 1 | Scales the app's bloom (0 - 3; 0 turns it off) |
