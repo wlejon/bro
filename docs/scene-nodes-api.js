@@ -1242,7 +1242,8 @@ class SceneNode {
    * `InstancedMeshNode`:
    * - On a `MeshNode`, each frame the level whose `maxDist` first exceeds the
    *   camera distance to the node's origin draws; the base mesh stays the
-   *   raycast source.
+   *   raycast source. A level is a `mesh`, or shared `geometry`
+   *   (`createGeometry`), of which there is one copy for all nodes drawing it.
    * - On an `InstancedMeshNode`, each entry specifies a `mesh` (a `Mesh`,
    *   primitive name, or `{ positions, indices, ... }`), distance band
    *   `[minDistance, maxDistance]` (`maxDistance = 0` unbounded), optional
@@ -1256,7 +1257,7 @@ class SceneNode {
    *
    * An empty array (or `null`) clears the chain.
    *
-   * @param {Array<{maxDist?: number, minDistance?: number, maxDistance?: number, fade?: number, castsShadow?: boolean, shadowOnly?: boolean, mesh: Mesh|string|{positions: ArrayLike<number>, normals?: ArrayLike<number>, indices: ArrayLike<number>}, shader?: string|Object, knobs?: Object<string, number|boolean>}>|null} lods
+   * @param {Array<{maxDist?: number, minDistance?: number, maxDistance?: number, fade?: number, castsShadow?: boolean, shadowOnly?: boolean, geometry?: SceneGeometry, mesh?: Mesh|string|{positions: ArrayLike<number>, normals?: ArrayLike<number>, indices: ArrayLike<number>}, shader?: string|Object, knobs?: Object<string, number|boolean>}>|null} lods
    * @returns {SceneNode}
    */
   setLodMeshes(lods) {}

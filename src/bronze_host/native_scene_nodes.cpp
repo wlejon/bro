@@ -306,7 +306,7 @@ Value nodeSetLodMeshes(Value self, std::span<const Value> args) {
         return applyInstancedLodMeshes(self, args.empty() ? ev::undefined() : args[0]);
     }
     std::vector<scene::MeshNode::LodLevel> levels;
-    const auto unread = [] { ev::throwTypeError("setLodMeshes: expected an array of { mesh, distance }, or null to clear them"); };
+    const auto unread = [] { ev::throwTypeError("setLodMeshes: expected an array of { mesh or geometry, maxDist }, or null to clear them"); };
     if (!args.empty() && !ev::isUndefined(args[0]) && !ev::isNull(args[0])) {
         if (!hostIsArray(args[0])) unread();
         const ev::Persistent arr(args[0]);
@@ -321,6 +321,17 @@ Value nodeSetLodMeshes(Value self, std::span<const Value> args) {
                 Value mdV = ev::getProperty(itemP.get(), "maxDist");
                 if (ev::isUndefined(mdV) || !ev::toBool(mdV)) mdV = ev::getProperty(itemP.get(), "distance");
                 lvl.maxDist = ev::isNumber(mdV) ? static_cast<float>(ev::toDouble(mdV)) : 0.0f;
+                // Shared geometry: no copy of it, one on the card for every node that draws it.
+                const Value shared = ev::getProperty(itemP.get(), "geometry");
+                if (!ev::isUndefined(shared)) {
+                    const Value geoId = ev::isObject(shared) ? ev::getProperty(shared, "id") : ev::undefined();
+                    auto* cell = unwrapSceneNodeCell(self);
+                    if (auto* graph = cell ? cell->graph() : nullptr; graph && ev::isNumber(geoId))
+                        lvl.geometry = graph->geometry(static_cast<uint32_t>(ev::toDouble(geoId)));
+                    if (!lvl.geometry) ev::throwTypeError("setLodMeshes: 'geometry' must be a SceneGeometry not yet released");
+                    levels.push_back(std::move(lvl));
+                    continue;
+                }
                 const ev::Persistent meshP(ev::getProperty(itemP.get(), "mesh"));
                 if (!ev::isObject(meshP.get())) unread();
                 readFloatVector(ev::getProperty(meshP.get(), "positions"), lvl.mesh.positions);
