@@ -218,7 +218,9 @@ void ElTerminal::feed(std::string_view output) { impl_->session->feed(output); }
 void ElTerminal::kill() { impl_->session->kill(); }
 void ElTerminal::revoke(const std::string& message) {
     if (!impl_->session->running()) return;
+    const std::shared_ptr<bool> alive = impl_->alive;
     termDispatch(elem_, "permissionrevoked", "{\"message\":" + termJsonString(message) + "}");
+    if (!*alive) return;
     feed("\r\n\x1b[0m[" + message + "]\r\n");
     impl_->session->kill();
 }

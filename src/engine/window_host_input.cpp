@@ -122,31 +122,33 @@ void Engine::Impl::windowHostDispatchComposition(WindowHost& h, dom::Element* el
 void Engine::Impl::windowHostDispatchFocus(WindowHost& h, dom::Element* oldEl,
                                      dom::Element* newEl) {
     if (oldEl == newEl) return;
+    const dom::ElementHandle oldH(oldEl ? oldEl->document() : nullptr, oldEl);
+    const dom::ElementHandle newH(newEl ? newEl->document() : nullptr, newEl);
     // Same four-event order as the app document's dispatchFocusEvents:
     // blur → focusout → focus → focusin.
-    if (oldEl) {
+    if (dom::Element* o = oldH.get()) {
         dom::FocusEvent evt("blur", false, false);
-        evt.setRelatedTarget(newEl);
+        evt.setRelatedTarget(newH.get());
         evt.setIsTrusted(true);
-        windowHostDispatch(h, oldEl, evt);
+        windowHostDispatch(h, o, evt);
     }
-    if (oldEl) {
+    if (dom::Element* o = oldH.get()) {
         dom::FocusEvent evt("focusout", true, false);
-        evt.setRelatedTarget(newEl);
+        evt.setRelatedTarget(newH.get());
         evt.setIsTrusted(true);
-        windowHostDispatch(h, oldEl, evt);
+        windowHostDispatch(h, o, evt);
     }
-    if (newEl) {
+    if (dom::Element* n = newH.get()) {
         dom::FocusEvent evt("focus", false, false);
-        evt.setRelatedTarget(oldEl);
+        evt.setRelatedTarget(oldH.get());
         evt.setIsTrusted(true);
-        windowHostDispatch(h, newEl, evt);
+        windowHostDispatch(h, n, evt);
     }
-    if (newEl) {
+    if (dom::Element* n = newH.get()) {
         dom::FocusEvent evt("focusin", true, false);
-        evt.setRelatedTarget(oldEl);
+        evt.setRelatedTarget(oldH.get());
         evt.setIsTrusted(true);
-        windowHostDispatch(h, newEl, evt);
+        windowHostDispatch(h, n, evt);
     }
 }
 

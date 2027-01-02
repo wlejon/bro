@@ -211,9 +211,12 @@ void runActivationBehavior(dom::Element* el, const dom::MouseEvent& click, dom::
     }
     if (t == "checkbox" || t == "radio") {
         if (!dom::isConnected(el)) return;
+        const dom::ElementHandle keep(el->document(), el);
         dom::InputEvent inputEvt("input");
         inputEvt.setIsTrusted(true);
         dom::dispatchDomEvent(el, inputEvt);
+        el = keep.get();
+        if (!el) return;
         dom::Event changeEvt("change", true, false);
         changeEvt.setIsTrusted(true);
         dom::dispatchDomEvent(el, changeEvt);
@@ -397,9 +400,13 @@ bool implicitSubmission(dom::Element* field) {
 bool checkFormValidity(dom::Element* form) {
     std::vector<dom::Element*> items;
     layout::collectFormElements(form, items);
+    std::vector<dom::ElementHandle> handles;
+    handles.reserve(items.size());
+    for (dom::Element* c : items) handles.emplace_back(c->document(), c);
     bool allValid = true;
-    for (dom::Element* c : items) {
-        if (!layout::willValidate(c) || layout::computeValidity(c).valid()) continue;
+    for (const dom::ElementHandle& h : handles) {
+        dom::Element* c = h.get();
+        if (!c || !layout::willValidate(c) || layout::computeValidity(c).valid()) continue;
         allValid = false;
         dom::Event evt("invalid", false, true);
         evt.setIsTrusted(true);
@@ -463,12 +470,15 @@ void requestFormSubmit(dom::Element* form, dom::Element* submitter) {
 
 void resetForm(dom::Element* form) {
     if (!form) return;
+    const dom::ElementHandle formHandle(form->document(), form);
     const BusyForm busy(s_resetting, form);
     if (!busy.entered()) return;
     dom::Event resetEvt("reset", true, true);
     resetEvt.setIsTrusted(true);
     dom::dispatchDomEvent(form, resetEvt);
     if (resetEvt.defaultPrevented()) return;
+    form = formHandle.get();
+    if (!form) return;
 
     std::vector<dom::Element*> items;
     layout::collectFormElements(form, items);

@@ -176,7 +176,12 @@ ElTerminal::MouseResult ElTerminal::mouseDown(float docX, float docY, int button
         if (auto link = m.session->linkAt(h.cell)) {
             const std::string detail = "{\"uri\":" + termJsonString(link->target) + ",\"kind\":" +
                                        termJsonString(link->kind) + ",\"text\":" + termJsonString(link->text) + "}";
+            const std::shared_ptr<bool> alive = m.alive;
             if (termDispatch(elem_, "linkactivate", detail, /*cancelable=*/true)) {
+                if (!*alive) {
+                    res.handled = true;
+                    return res;
+                }
                 const Host& host = ElTerminal::host();
                 if (host.openLink) host.openLink(openTarget(*link, m.session->cwd()), link->kind);
             }

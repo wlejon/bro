@@ -237,7 +237,9 @@ void Engine::handleMouseDown(float x, float y, int button) {
         // A locked pointer has no place on the page: its buttons go to the
         // element that holds the lock, as its motion does.
         dom::Element* target = locked ? locked : hitTest(docX, docY);
+        const dom::ElementHandle targetHandle(target ? target->document() : nullptr, target);
         hostRuntimeBridge().dismissPopovers(impl_->document_.get(), target);
+        target = targetHandle.get();
         if (target && target->iframeDoc() &&
             impl_->iframeHandleMouseDown(target, docX, docY, button,
                                   movX, movY, mod)) {

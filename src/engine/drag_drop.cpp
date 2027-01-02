@@ -91,7 +91,15 @@ bool DragDrop::update(dom::Element* under, float x, float y, int buttons) {
         dom::dragDataStore().reset();
         if (offer) offer();
         selection_ = static_cast<bool>(offer);
+        const dom::ElementHandle srcH(src->document(), src);
+        const dom::ElementHandle underH(under ? under->document() : nullptr, under);
         if (fireDrag(src, "dragstart", x, y)) {
+            dom::dragDataStore().reset();
+            return false;
+        }
+        src = srcH.get();
+        under = underH.get();
+        if (!src) {
             dom::dragDataStore().reset();
             return false;
         }
@@ -114,15 +122,23 @@ void DragDrop::holdOutside() {
 
 void DragDrop::carry(dom::Element* under, float x, float y) {
     if (!active_) return;
+    const dom::ElementHandle underH(under ? under->document() : nullptr, under);
     if (dom::Element* src = source_.get())
         fireDrag(src, "drag", x, y);
+    under = underH.get();
 
     dom::Element* prev = target_.get();
     if (under != prev) {
         if (prev) fireDrag(prev, "dragleave", x, y);
+        under = underH.get();
         if (under) {
             dropAllowed_ = fireDrag(under, "dragenter", x, y);
-            target_.assign(under->document(), under);
+            under = underH.get();
+            if (under) target_.assign(under->document(), under);
+            else {
+                target_.reset();
+                dropAllowed_ = false;
+            }
         } else {
             target_.reset();
             dropAllowed_ = false;

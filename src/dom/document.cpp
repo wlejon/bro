@@ -124,7 +124,11 @@ Document::~Document() {
     selection_.reset();
     auto ranges = std::move(liveRanges_);
     for (auto* r : ranges) {
-        if (r) r->setDocument(nullptr);
+        if (r) {
+            r->onNodeDestroyed(r->startContainer());
+            r->onNodeDestroyed(r->endContainer());
+            r->setDocument(nullptr);
+        }
     }
 }
 

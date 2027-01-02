@@ -228,9 +228,12 @@ bool stepClosedSelect(dom::Element* el, int keycode) {
     }
     if (next < 0 || next == current) return true;
     layout::setSelectedIndex(el, next);
+    const dom::ElementHandle keep(el->document(), el);
     dom::InputEvent inputEvt("input");
     inputEvt.setIsTrusted(true);
     dom::dispatchDomEvent(el, inputEvt);
+    el = keep.get();
+    if (!el) return true;
     dom::Event changeEvt("change", true, false);
     changeEvt.setIsTrusted(true);
     dom::dispatchDomEvent(el, changeEvt);

@@ -151,30 +151,32 @@ void dispatchInputEvent(const ControlContext& ctx, dom::Element* el,
 void dispatchFocusEvents(const ControlContext& ctx,
                          dom::Element* oldTarget, dom::Element* newTarget) {
     if (oldTarget == newTarget) return;
+    const dom::ElementHandle oldH(oldTarget ? oldTarget->document() : nullptr, oldTarget);
+    const dom::ElementHandle newH(newTarget ? newTarget->document() : nullptr, newTarget);
 
-    if (oldTarget) {
+    if (dom::Element* o = oldH.get()) {
         dom::FocusEvent blurEvt("blur", false, false);
-        blurEvt.setRelatedTarget(newTarget);
+        blurEvt.setRelatedTarget(newH.get());
         blurEvt.setIsTrusted(true);
-        dispatchControlEvent(ctx, oldTarget, blurEvt);
+        dispatchControlEvent(ctx, o, blurEvt);
     }
-    if (oldTarget) {
+    if (dom::Element* o = oldH.get()) {
         dom::FocusEvent focusoutEvt("focusout", true, false);
-        focusoutEvt.setRelatedTarget(newTarget);
+        focusoutEvt.setRelatedTarget(newH.get());
         focusoutEvt.setIsTrusted(true);
-        dispatchControlEvent(ctx, oldTarget, focusoutEvt);
+        dispatchControlEvent(ctx, o, focusoutEvt);
     }
-    if (newTarget) {
+    if (dom::Element* n = newH.get()) {
         dom::FocusEvent focusEvt("focus", false, false);
-        focusEvt.setRelatedTarget(oldTarget);
+        focusEvt.setRelatedTarget(oldH.get());
         focusEvt.setIsTrusted(true);
-        dispatchControlEvent(ctx, newTarget, focusEvt);
+        dispatchControlEvent(ctx, n, focusEvt);
     }
-    if (newTarget) {
+    if (dom::Element* n = newH.get()) {
         dom::FocusEvent focusinEvt("focusin", true, false);
-        focusinEvt.setRelatedTarget(oldTarget);
+        focusinEvt.setRelatedTarget(oldH.get());
         focusinEvt.setIsTrusted(true);
-        dispatchControlEvent(ctx, newTarget, focusinEvt);
+        dispatchControlEvent(ctx, n, focusinEvt);
     }
 }
 
@@ -408,7 +410,10 @@ void focusNewControl(
                     snprintf(buf, sizeof(buf), "%g", static_cast<double>(v));
                     dom::setEditText(target, buf);
                     newInput->setCursorPos(static_cast<int>(strlen(buf)));
+                    const dom::ElementHandle spinH(ctx.document, target);
                     dispatchInputEvent(ctx, target);
+                    target = spinH.get();
+                    if (!target) return;
                 }
             }
             if (layout::isDateKind(layout::valueKindOf(target))) {
@@ -661,16 +666,27 @@ bool dispatchDocMousePress(
             focusEl = clickFocusTarget(target);
             ctx.document->setActiveElement(focusEl);
         }
+        const dom::ElementHandle targetH(ctx.document, target);
+        const dom::ElementHandle focusH(ctx.document, focusEl);
         dispatchFocusEvents(ctx, prevActive, focusEl);
         // What the departure will be measured against next time.
-        armValueChange(focusEl);
+        focusEl = focusH.get();
+        if (focusEl) armValueChange(focusEl);
+        target = targetH.get();
+        if (!target) {
+            state.mouseDownTarget.reset();
+            if (ctx.dirtyFlag) *ctx.dirtyFlag = true;
+            return false;
+        }
         intent.arriving = true;
     }
 
     intent.primary = evt.button() == 0;
+    const dom::ElementHandle pressTargetH(ctx.document, target);
     focusNewControl(ctx, state, target, focusX, focusY, intent);
-
-    state.mouseDownTarget.assign(ctx.document, target);
+    target = pressTargetH.get();
+    if (target) state.mouseDownTarget.assign(ctx.document, target);
+    else state.mouseDownTarget.reset();
     if (ctx.dirtyFlag) *ctx.dirtyFlag = true;
     return false;
 }
@@ -716,6 +732,7 @@ void dispatchDocMouseRelease(
     if (target) {
         upEvt.setDetail(pressOrdinal(state, target, clientX, clientY, nowMs, dblThresholdMs, dblDistPx));
         dom::dispatchDomEvent(target, upEvt);
+        target = releaseTarget.get();
     }
 
     // A click is on the nearest element containing both the press and the
@@ -795,6 +812,7 @@ void dispatchDocMouseRelease(
         // followed or downloaded, a label forwards to its control, a
         // <summary> opens its <details> — the one path element.click() and
         // the keyboard take too.
+        dom::ElementHandle clickHandle(ctx.document, target);
         dom::MouseEvent clickEvt("click");
         populate(clickEvt);
         clickEvt.setDetail(state.clickCount);
@@ -803,11 +821,14 @@ void dispatchDocMouseRelease(
         if (ctx.dirtyFlag) *ctx.dirtyFlag = true;
 
         if (state.clickCount == 2) {
-            dom::MouseEvent dblEvt("dblclick", true, true);
-            populate(dblEvt);
-            dblEvt.setDetail(2);
-            if (target) applyMouseOffset(dblEvt, target);
-            dom::dispatchDomEvent(target, dblEvt);
+            target = clickHandle.get();
+            if (target) {
+                dom::MouseEvent dblEvt("dblclick", true, true);
+                populate(dblEvt);
+                dblEvt.setDetail(2);
+                applyMouseOffset(dblEvt, target);
+                dom::dispatchDomEvent(target, dblEvt);
+            }
         }
     }
 
@@ -820,7 +841,7 @@ void dispatchDocMouseRelease(
     if (button == 2) {
         dom::Element* ctxTarget = releaseTarget.get();
         if (ctxTarget && !isAttached(ctx.document, ctxTarget)) ctxTarget = nullptr;
-        if (!ctxTarget && target && hitAgain) ctxTarget = hitAgain();
+        if (!ctxTarget && releaseTarget.held() && hitAgain) ctxTarget = hitAgain();
         if (ctxTarget) {
             dom::MouseEvent ctxEvt("contextmenu", true, true);
             populate(ctxEvt);
