@@ -265,7 +265,7 @@ bool awaitPageModules(engine::Engine& engine, const std::string& filename) {
 
 // The on-disk code cache (bronze src/eval/code_cache.h, docs/code-cache.md):
 // in the per-user cache directory unless BRO_CODE_CACHE=0 turns it off;
-// BRO_CODE_CACHE_DIR moves it. It is held to 512 MB.
+// BRO_CODE_CACHE_DIR moves it. It is held to 2 GB.
 void configureCodeCache(bronze::eval::EvalOptions& opts) {
     static const std::string dir = [] {
         const char* off = std::getenv("BRO_CODE_CACHE");
@@ -284,7 +284,7 @@ void configureCodeCache(bronze::eval::EvalOptions& opts) {
         return std::string(s.begin(), s.end());
     }();
     opts.codeCacheBrought = brought;
-    opts.codeCacheMaxBytes = uint64_t{512} << 20;
+    opts.codeCacheMaxBytes = uint64_t{2} << 30;  // (one large app has 500 MB: a smaller store would drop its first module for its last)
     // A large app's native module takes minutes to build, and the next edit
     // of any of its files throws it away: only what came back unchanged gets
     // one.

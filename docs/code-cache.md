@@ -25,7 +25,7 @@ An app's folder may hold `.code/`: entries of a code cache with their native mod
 
 ## Location and knobs
 
-`<user cache dir>/code-cache/`: `%LOCALAPPDATA%\bro\code-cache`, `~/Library/Caches/bro/code-cache`, `$XDG_CACHE_HOME/bro/code-cache`. Held to 512 MB of disk space (whole 4 KiB units, warm lists `.bzw`, optimized programs `.bzo` and native modules `.mod.{so,dylib,dll}` included): a store that takes it past the limit has a background thread delete the least recently used entries, each with what belongs to it, down to 7/8 of the limit. The page thread never walks the directory; engine shutdown waits for a trim in progress. Deleting it is always safe.
+`<user cache dir>/code-cache/`: `%LOCALAPPDATA%\bro\code-cache`, `~/Library/Caches/bro/code-cache`, `$XDG_CACHE_HOME/bro/code-cache`. Held to 2 GB of disk space (whole 4 KiB units, warm lists `.bzw`, optimized programs `.bzo` and native modules `.mod.{so,dylib,dll}` included): a store that takes it past the limit has a background thread delete the least recently used entries, each with what belongs to it, down to 7/8 of the limit. The page thread never walks the directory; engine shutdown waits for a trim in progress. Deleting it is always safe.
 
 | Variable | Effect |
 |---|---|
@@ -62,7 +62,7 @@ An entry misses when any of these differs:
   for one shader leaves every other entry a hit;
 - every compile option, knob overrides included.
 
-It lives in `<user cache dir>/kernel-cache/` and has the same 512 MB limit
+It lives in `<user cache dir>/kernel-cache/` and has a 512 MB limit
 and least-recently-used trim as the code cache. Besides, each compiler build
 lists what it stored (`builds/`), and starting `bro` deletes the entries of
 every build but the two run last. Deleting it is always safe.
