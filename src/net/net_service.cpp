@@ -476,7 +476,10 @@ bool NetService::delayed(Connection& c, const NetAddress& from, bool out, std::s
     if (s.loss <= 0 && s.delayMost <= 0) return false;
     if (static_cast<double>(randomId()) / 4294967296.0 < static_cast<double>(s.loss)) return true;
     if (s.delayMost <= 0) return false;
-    const Micros late = s.delayLeast + static_cast<Micros>(randomId() % static_cast<uint32_t>(s.delayMost - s.delayLeast + 1));
+    const Micros lo = std::max<Micros>(0, s.delayLeast);
+    const Micros hi = std::max<Micros>(lo, s.delayMost);
+    const uint64_t span = static_cast<uint64_t>(hi - lo) + 1u;
+    const Micros late = lo + static_cast<Micros>(static_cast<uint64_t>(randomId()) % span);
     delayed_.emplace(now + late, Delayed{c.id, out, from, {datagram.begin(), datagram.end()}});
     return true;
 }

@@ -357,9 +357,11 @@ double TileTree::error(const Node& n, const View& view, const Cull& cull, bool* 
     const double sphere = length(sub(view.position, b.center)) - b.radius;
     const double dist = std::max({sphere, std::sqrt(dh * dh + dv * dv), n.cell * 1e-3});
     const double cells = std::max(n.cell / dist * view.projScale / std::max(config_.pixelsPerCell, 1e-9), focusError);
-    if (config_.pixelsPerDetail > 0 && n.detail >= 0)
-        return std::max(cells, n.detail / dist * view.projScale / config_.pixelsPerDetail);
-    return cells;
+    double err = cells;
+    if (config_.pixelsPerDetail > 0 && n.detail >= 0) {
+        err = std::max(cells, n.detail / dist * view.projScale / config_.pixelsPerDetail);
+    }
+    return std::isfinite(err) ? err : 0.0;
 }
 
 uint32_t TileTree::select(const View& view) {

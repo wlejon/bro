@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <unordered_map>
 #include <vector>
 
@@ -18,6 +19,24 @@ struct CachedInstanceBody {
     b3BodyId bodyId = b3_nullBodyId;
     std::uint64_t lastUsed = 0;
 };
+
+std::size_t rowStrideForShape(InstanceShape shape) {
+    if (shape == InstanceShape::Box) return 10;
+    if (shape == InstanceShape::Sphere) return 4;
+    return 7;  // YawBox or Capsule
+}
+
+bool instanceRowsFinite(InstanceShape shape, const double* rows, std::size_t count) {
+    if (count == 0) return true;
+    if (!rows) return false;
+    const std::size_t stride = rowStrideForShape(shape);
+    if (count > std::numeric_limits<std::size_t>::max() / stride) return false;
+    const std::size_t total = count * stride;
+    for (std::size_t i = 0; i < total; ++i) {
+        if (!std::isfinite(rows[i])) return false;
+    }
+    return true;
+}
 
 void parseInstanceRows(InstanceShape shape, const double* rows, std::size_t count,
                        std::vector<InstancePrim>& out) {
@@ -385,7 +404,7 @@ void World::Impl::raycastTables(const double origin[3], const double dirUnit[3],
 
 std::uint32_t World::addInstanceTable(const BodyDesc& d, InstanceShape shape, const double* rows,
                                       std::size_t count, int maxCachedBodies) {
-    if (count > 0 && !rows) return kWorld;
+    if (!instanceRowsFinite(shape, rows, count)) return kWorld;
     auto state = std::make_shared<InstanceTableState>();
     state->bodyDesc = d;
     state->maxCached = std::clamp(maxCachedBodies, 16, 32768);
@@ -401,7 +420,7 @@ std::uint32_t World::addInstanceTable(const BodyDesc& d, InstanceShape shape, co
 
 void World::updateInstanceTable(std::uint32_t body, InstanceShape shape, const double* rows, std::size_t count) {
     InstanceTableState* t = findTable(impl_->instanceTables, body);
-    if (!t || (count > 0 && !rows)) return;
+    if (!t || !instanceRowsFinite(shape, rows, count)) return;
     t->clearCache();
     t->geom = buildInstanceGeom(shape, rows, count);
     t->active = std::make_shared<std::vector<std::uint8_t>>(count, 1u);

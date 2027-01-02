@@ -119,8 +119,9 @@ std::size_t World::applyImpulsesBatch(const float* rows, std::size_t rowCount,
             !std::isfinite(r[4]) || !std::isfinite(r[5]) || !std::isfinite(r[6]) || !std::isfinite(r[7])) {
             continue;
         }
+        if (r[0] < 0.0f || static_cast<double>(r[0]) >= static_cast<double>(impl_->bodies.size())) continue;
         const long long raw = std::llround(static_cast<double>(r[0]));
-        if (raw < 0) continue;
+        if (raw < 0 || static_cast<std::uint64_t>(raw) >= impl_->bodies.size()) continue;
         const std::uint32_t slot = static_cast<std::uint32_t>(raw);
         if (!hasBody(slot)) continue;
         const BodyRec& rec = impl_->bodies[slot];

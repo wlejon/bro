@@ -135,11 +135,19 @@ void Wakes::make(double dt, double g) {
             const double a = static_cast<double>(std::min(i, many - i)), b = static_cast<double>(std::min(j, many - j));
             const double k = 2 * pi / (n * cell) * std::sqrt(a * a + b * b);
             if (!(k > 0)) continue;   // (the sea as a whole stands no higher for it)
-            const double omega = std::sqrt(g * k), s = water::sineOf(omega * dt), is = k * cell / pi, short4 = is * is * is * is;
+            const double omega = std::sqrt(g * k), is = k * cell / pi, short4 = is * is * is * is;
             const double left = water::fadeOf(std::min(40.0, dt * kCalm * short4)) / static_cast<double>(many * many);
-            keeps[j * many + i] = static_cast<float>(left * water::cosineOf(omega * dt));
-            lifts[j * many + i] = static_cast<float>(left * k / omega * s);
-            falls[j * many + i] = static_cast<float>(left * g / omega * s);
+            if (omega > 0.0) {
+                const double s = water::sineOf(omega * dt);
+                keeps[j * many + i] = static_cast<float>(left * water::cosineOf(omega * dt));
+                lifts[j * many + i] = static_cast<float>(left * k / omega * s);
+                falls[j * many + i] = static_cast<float>(left * g / omega * s);
+            } else {
+                // Zero-gravity limit: omega -> 0 gives cos(0)=1, sin(omega*dt)/omega -> dt.
+                keeps[j * many + i] = static_cast<float>(left);
+                lifts[j * many + i] = static_cast<float>(left * k * dt);
+                falls[j * many + i] = 0.0f;
+            }
         }
 }
 

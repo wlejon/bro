@@ -85,13 +85,13 @@ std::int32_t ThinSolve::bodyOf(std::uint32_t slot) {
     if (r.alive && b3Body_IsValid(r.id)) {
         b.id = r.id;
         b.end = b3Body_GetTransform(r.id);
-        const b3AABB box = b3Body_ComputeAABB(r.id);
-        for (int e = 0; e < 8; e++) {
-            const D3 c{e & 1 ? box.upperBound.x : box.lowerBound.x, e & 2 ? box.upperBound.y : box.lowerBound.y, e & 4 ? box.upperBound.z : box.lowerBound.z};
-            b.size = std::max(b.size, length(c - b.center));
-        }
         const b3Pos c = b3Body_GetWorldCenter(r.id);
         b.center = {c.x, c.y, c.z};
+        const b3AABB box = b3Body_ComputeAABB(r.id);
+        for (int e = 0; e < 8; e++) {
+            const D3 corner{e & 1 ? box.upperBound.x : box.lowerBound.x, e & 2 ? box.upperBound.y : box.lowerBound.y, e & 4 ? box.upperBound.z : box.lowerBound.z};
+            b.size = std::max(b.size, length(corner - b.center));
+        }
         if (b3Body_GetType(r.id) != b3_staticBody) {
             b.vel = of(b3Body_GetLinearVelocity(r.id));
             b.spin = of(b3Body_GetAngularVelocity(r.id));

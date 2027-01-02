@@ -491,14 +491,23 @@ bool Match::takeState(uint32_t peer, std::span<const uint8_t> body) {
     Inputs value{};
     if (players != cfg_.players) return false;
     for (uint32_t p = 0; p < players; ++p) { real[p] = in.u32(); value[p] = static_cast<int32_t>(in.u32()); }
-    if (!in.ok || !game_->unpack(body.subspan(in.at), frame)) return false;
+    if (!in.ok || frame == UINT32_MAX || !game_->unpack(body.subspan(in.at), frame)) return false;
 
-    if (frame + 1 > rowBase_ + rows_.size()) { rows_.clear(); rowBase_ = frame + 1; }
-    while (rowBase_ <= frame) { rows_.pop_front(); ++rowBase_; }
+    const uint64_t nextFrame = static_cast<uint64_t>(frame) + 1u;
+    if (nextFrame > static_cast<uint64_t>(rowBase_) + rows_.size()) {
+        rows_.clear();
+        rowBase_ = static_cast<uint32_t>(nextFrame);
+    }
+    while (!rows_.empty() && rowBase_ <= frame) { rows_.pop_front(); ++rowBase_; }
     // A state older than what was settled here: the host tells those frames again, and what
     // was pressed since may not have reached it yet.
-    if (rowBase_ - (frame + 1) > cfg_.history) { rows_.clear(); rowBase_ = frame + 1; mineTop_ = frame; }
-    while (rowBase_ > frame + 1) { rows_.emplace_front(); --rowBase_; }
+    if (static_cast<uint64_t>(rowBase_) > nextFrame &&
+        static_cast<uint64_t>(rowBase_) - nextFrame > cfg_.history) {
+        rows_.clear();
+        rowBase_ = static_cast<uint32_t>(nextFrame);
+        mineTop_ = frame;
+    }
+    while (static_cast<uint64_t>(rowBase_) > nextFrame) { rows_.emplace_front(); --rowBase_; }
     mineTop_ = std::max(mineTop_, frame);
     now_ = clean_ = frame;
     final_.fill(frame);

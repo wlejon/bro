@@ -450,9 +450,10 @@ void World::Impl::publishSnapshotNow() const {
 }
 
 std::shared_ptr<const WorldSnapshot> World::Impl::loadSnapshot() const noexcept {
-    // Only refresh lazily when the background stepper is idle; never race stepAsync
-    // or a concurrent snapshot reader.
-    if (!inFlight.load(std::memory_order_acquire)) {
+    // Only refresh lazily on the owner thread when the background stepper is
+    // idle; other threads read the last published snapshot without racing
+    // main-thread mutations or stepAsync.
+    if (std::this_thread::get_id() == ownerThread && !inFlight.load(std::memory_order_acquire)) {
         std::lock_guard<std::mutex> pubLock(publishMutex);
         if (!inFlight.load(std::memory_order_acquire) && snapshotDirty) {
             publishSnapshotNow();

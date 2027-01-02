@@ -360,6 +360,7 @@ struct World::Impl {
     double simTime = 0.0;
     WorldTap tap;
     std::vector<std::uint32_t> prevMovedSlots;
+    const std::thread::id ownerThread = std::this_thread::get_id();
     mutable std::mutex snapshotMutex;
     mutable std::mutex publishMutex;
     mutable std::shared_ptr<const snap_detail::WorldSnapshot> publishedSnapshot;
