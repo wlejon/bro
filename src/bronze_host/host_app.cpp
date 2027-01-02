@@ -491,6 +491,10 @@ Value makeBroAppValue() {
     o.accessor("dataDir", [](Value, std::span<const Value>) -> Value {
         return ev::fromUtf8(ensureDir(compartmentApp().dirs.data));
     }, nullptr);
+    o.accessor("sharedDir", [](Value, std::span<const Value>) -> Value {
+        const auto& dirs = compartmentApp().dirs;
+        return ev::fromUtf8(ensureDir(dirs.shared.empty() ? dirs.data : dirs.shared));
+    }, nullptr);
     o.accessor("cacheDir", [](Value, std::span<const Value>) -> Value {
         return ev::fromUtf8(ensureDir(compartmentApp().dirs.cache));
     }, nullptr);

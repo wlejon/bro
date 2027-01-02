@@ -286,7 +286,7 @@ void AppPermissions::configure(const PermissionsSetup& setup) {
     derived_.clear();
     std::error_code ec;
     const std::string temp = u8str(fs::temp_directory_path(ec));
-    for (const std::string& d : {setup.dirs.config, setup.dirs.data, setup.dirs.cache, setup.dirs.logDir, temp})
+    for (const std::string& d : {setup.dirs.config, setup.dirs.data, setup.dirs.cache, setup.dirs.logDir, setup.dirs.shared, temp})
         addRoot(writeRoots_, d);
     readRoots_ = writeRoots_;
     addRoot(readRoots_, setup.appDir);

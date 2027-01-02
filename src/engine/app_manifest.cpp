@@ -305,6 +305,7 @@ AppDirs appDirsFor(const std::string& idIn) {
         d.data = u8str(h / "data");
         d.cache = u8str(h / "cache");
         d.logDir = u8str(h / "log");
+        d.shared = u8str(h / "shared");
     } else {
 #if defined(_WIN32)
         std::string roaming = getEnv("APPDATA");
@@ -318,6 +319,8 @@ AppDirs appDirsFor(const std::string& idIn) {
         d.data = u8str(u8path(roaming) / u8path(id) / "data");
         d.cache = u8str(u8path(local) / u8path(id) / "cache");
         d.logDir = u8str(u8path(local) / u8path(id));
+        const std::string all = getEnv("ProgramData");
+        d.shared = all.empty() ? d.data : u8str(u8path(all) / u8path(id));
 #elif defined(__APPLE__)
         std::string h = getEnv("HOME");
         fs::path lib = u8path(h.empty() ? std::string(".bro") : h) / "Library";
@@ -325,6 +328,7 @@ AppDirs appDirsFor(const std::string& idIn) {
         d.data = u8str(lib / "Application Support" / u8path(id) / "data");
         d.cache = u8str(lib / "Caches" / u8path(id));
         d.logDir = u8str(lib / "Logs" / u8path(id));
+        d.shared = u8str(u8path("/Users/Shared") / u8path(id));
 #else
         auto under = [&](const char* var, const char* rel) {
             std::string base = xdgDir(var, rel);
@@ -334,6 +338,7 @@ AppDirs appDirsFor(const std::string& idIn) {
         d.data = under("XDG_DATA_HOME", ".local/share");
         d.cache = under("XDG_CACHE_HOME", ".cache");
         d.logDir = under("XDG_STATE_HOME", ".local/state");
+        d.shared = d.data;  // (a user may write nowhere that is everybody's)
 #endif
     }
     // Normal form whatever the environment held (BRO_APP_HOME or a TMPDIR
@@ -351,6 +356,7 @@ AppDirs appDirsFor(const std::string& idIn) {
     normal(d.data);
     normal(d.cache);
     normal(d.logDir);
+    normal(d.shared);
     d.logFile = u8str(u8path(d.logDir) / u8path(id + ".log"));
     return d;
 }

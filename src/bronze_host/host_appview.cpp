@@ -317,6 +317,7 @@ void prepareAppView(engine::Engine& engine, CompartmentSetup& setup) {
     info->manifest = d;
     info->cwd = engine::currentWorkingDirectory();
     info->dirs = engine::appDirsFor(info->id);
+    info->dirs.shared.clear();  // (an app shown inside another has nothing of everybody's)
     const std::string hostDir = engine::canonicalPath(engine.appDir());
     const std::string viewDir = engine::canonicalPath(dir);
     const auto& hostApp = engine::currentApp();

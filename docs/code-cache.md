@@ -8,7 +8,7 @@ It need not be finished in one launch. It begins five seconds after the start, o
 
 Any of these differs from the stored entry:
 
-- the bro/bronze executable (path, size, mtime): any rebuild starts a new key space;
+- the bro/bronze executable: any rebuild starts a new key space. On Windows it is known by its image (size and headers), wherever it lies; elsewhere by path, size and mtime;
 - the entry script, its resolution path, the asset mounts, the host globals and natives manifest;
 - any `BRONZE_*` environment variable except `BRONZE_TIMINGS`;
 - any source file the module graph read, the file list of an `import()` glob directory, or a bare specifier's resolution.
@@ -18,6 +18,10 @@ On a reload each script unit is looked up separately: the classic scripts of a p
 The log (`bro.log`, or stderr headless) says per compile whether it hit and why not: `compiled D:/app/index.html in 212 ms (code cache hit)`.
 
 An installed app's unit on its first run (no ahead-of-time module yet; [apps.md](apps.md), "Ahead-of-time scripts") compiles to be harvested: lowered as its module build lowers, with counters in its code. That compile is neither served from the cache nor stored in it, so it never takes another compile's IL and no other compile takes its.
+
+## Code that comes with an app
+
+An app's folder may hold `.code/`: entries of a code cache with their native modules (`<key>.bzc`, `<key>.mod.dll`), which are looked at first and never written. They match where the engine is the same build and the app lies at the path it was compiled at, so they are made with the app in the folder it will be installed to (`bro.app.sharedDir` is the same on every Windows computer). Any other entry, or one without its module, is passed over and the app compiles as it would without.
 
 ## Location and knobs
 

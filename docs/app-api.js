@@ -218,6 +218,16 @@ bro.app.configDir;
 bro.app.dataDir;
 
 /**
+ * The app's own, but everybody's on this computer, at a path that is the same on
+ * every one: `%ProgramData%\<id>` (Windows), `/Users/Shared/<id>` (macOS);
+ * `dataDir` on Linux. What one user puts there others can read but not change on
+ * Windows, so be ready for a write that is refused. Created on first read. With
+ * BRO_APP_HOME set, `$BRO_APP_HOME/shared`.
+ * @readonly @type {string}
+ */
+bro.app.sharedDir;
+
+/**
  * Data the app can rebuild. `$XDG_CACHE_HOME/<id>`,
  * `%LOCALAPPDATA%\<id>\cache`, `~/Library/Caches/<id>`. Created on first read.
  * @readonly @type {string}

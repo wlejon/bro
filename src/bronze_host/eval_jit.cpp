@@ -274,6 +274,16 @@ void configureCodeCache(bronze::eval::EvalOptions& opts) {
         return util::userCacheDir() + "/code-cache";
     }();
     opts.codeCacheDir = dir;
+    // What was compiled before the app was given away comes with it (docs/code-cache.md).
+    static const std::string brought = [] {
+        const std::string& app = engine::currentApp().dir;
+        std::error_code ec;
+        const std::filesystem::path at = std::filesystem::path(std::u8string(app.begin(), app.end())) / ".code";
+        if (app.empty() || dir.empty() || !std::filesystem::is_directory(at, ec)) return std::string();
+        const std::u8string s = at.u8string();
+        return std::string(s.begin(), s.end());
+    }();
+    opts.codeCacheBrought = brought;
     opts.codeCacheMaxBytes = uint64_t{512} << 20;
     // A large app's native module takes minutes to build, and the next edit
     // of any of its files throws it away: only what came back unchanged gets

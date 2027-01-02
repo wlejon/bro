@@ -109,6 +109,8 @@ struct AppDirs {
     std::string cache;
     std::string logDir;
     std::string logFile;
+    /// Everybody's on this computer, at the same path on every one of its kind (Windows, macOS).
+    std::string shared;
 };
 AppDirs appDirsFor(const std::string& id);
 
