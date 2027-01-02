@@ -535,6 +535,13 @@ void installSceneApi(Value broRoot) {
     sg.rawProp("frustumCulling",
         [](Value self, std::span<const Value>) -> Value { auto* g = unwrapSceneGraph(self); return ev::fromBool(g ? g->frustumCulling() : true); },
         [](Value self, std::span<const Value> a) -> Value { if (!a.empty()) if (auto* g = unwrapSceneGraph(self)) g->setFrustumCulling(ev::toBool(a[0])); return ev::undefined(); });
+    // (What a page reads every frame, without cullStats()'s lists of names.)
+    sg.rawProp("exposureScale",
+        [](Value self, std::span<const Value>) -> Value { auto* g = unwrapSceneGraph(self); return ev::fromDouble(g ? g->cullStats().exposureScale : 0.0); },
+        nullptr);
+    sg.rawProp("exposureEv",
+        [](Value self, std::span<const Value>) -> Value { auto* g = unwrapSceneGraph(self); return ev::fromDouble(g ? g->cullStats().exposureEv : 0.0); },
+        nullptr);
     sg.rawProp("renderScale",
         [](Value self, std::span<const Value>) -> Value { auto* g = unwrapSceneGraph(self); return ev::fromDouble(g ? g->renderScale() : 1.0); },
         [](Value self, std::span<const Value> a) -> Value {

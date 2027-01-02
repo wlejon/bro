@@ -478,6 +478,22 @@ class SceneGraph {
   frustumCulling;
 
   /**
+   * The multiplier the last frame got before the tone curve, as
+   * `cullStats().exposureScale`: to be read every frame, where `cullStats()`
+   * makes lists of names each time.
+   * @type {number}
+   * @readonly
+   */
+  exposureScale;
+
+  /**
+   * The exposure applied (EV100), as `cullStats().exposureEv`, for reading every frame.
+   * @type {number}
+   * @readonly
+   */
+  exposureEv;
+
+  /**
    * @type {number}
    */
   renderScale;

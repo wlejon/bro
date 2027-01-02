@@ -165,17 +165,22 @@ void SceneNode::setRotation(const Quat& q) {
 }
 
 void SceneNode::setRotationEuler(float rx, float ry, float rz) {
-    rotation_ = bromath::qfromEuler(rx, ry, rz);
+    const Quat q = bromath::qfromEuler(rx, ry, rz);
     euler_ = {rx, ry, rz};
     eulerValid_ = true;
+    // (Turned to where it is already, it has not moved: its shadow stands.)
+    if (q.x == rotation_.x && q.y == rotation_.y && q.z == rotation_.z && q.w == rotation_.w) return;
+    rotation_ = q;
     localDirty_ = true;
     markDirty();
 }
 
 void SceneNode::setRotationZ(float radians) {
-    rotation_ = bromath::qaxisAngle({0, 0, 1}, radians);
+    const Quat q = bromath::qaxisAngle({0, 0, 1}, radians);
     euler_ = {0, 0, radians};
     eulerValid_ = true;
+    if (q.x == rotation_.x && q.y == rotation_.y && q.z == rotation_.z && q.w == rotation_.w) return;
+    rotation_ = q;
     localDirty_ = true;
     markDirty();
 }
@@ -198,6 +203,7 @@ void SceneNode::setScale(const Vec3& s) {
 }
 
 void SceneNode::setScale2D(float sx, float sy) {
+    if (sx == scale_.x && sy == scale_.y) return;
     scale_.x = sx;
     scale_.y = sy;
     localDirty_ = true;
