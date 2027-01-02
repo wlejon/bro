@@ -35,9 +35,9 @@ void SkinnedMeshNode::setCreature(std::unique_ptr<creature::CreatureRig> rig) {
 void SkinnedMeshNode::onTick(float dtSec) {
     if (creature_) {
         if (creatureAuto_) creature_->step(dtSec);
-        return;
+    } else if (player_) {
+        player_->tick(dtSec);
     }
-    if (player_) player_->tick(dtSec);
     if (glideOver_ > 0.0f && dtSec > 0.0f) glide(dtSec);
 }
 

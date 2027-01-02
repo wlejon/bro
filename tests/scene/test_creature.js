@@ -292,6 +292,20 @@ if (!scene) {
     advanceTime(1000);
     assert(auto.z > 0.3, `scene step: the tick walks it (${auto.z.toFixed(2)})`);
 
+    // ── stepped with a glide, its body goes to the new pose over that time ──
+    // Turned a quarter round it is as long in x as it was in z, by its posed body's own points, once the time is over.
+    const glider = scene.createCreature({ ...def, name: 'glider', step: 'manual', at: [-9, 0] });
+    const long = () => { const { boundsMin: a, boundsMax: b } = bro.eye.form(scene, { focus: 'glider', render: false }).mass; return (b[0] - a[0]) / (b[2] - a[2]); };
+    glider.step(1 / 60);
+    const before = long();
+    assert(before < 0.6, `glide: it stands along z at first (${before.toFixed(2)})`);
+    glider.place(-9, 0, Math.PI / 2);
+    glider.step(0.2, 0.2);
+    assert(Math.abs(long() - before) < 0.01, `glide: the pose shown is the old one still (${long().toFixed(2)})`);
+    advanceTime(400);
+    assert(waitUntil(() => long() > 1 / 0.6), `glide: its body has come round (${long().toFixed(2)})`);
+    glider.node.destroy();
+
     // ── one body, shared, at levels of detail ────────────────────────────
     // Two creatures drawing the same skinned geometry: each draws the level
     // its distance picks, posed by its own rig.
