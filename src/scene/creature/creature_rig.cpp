@@ -183,7 +183,7 @@ Quat CreatureRig::bodyTurn() const {
     return qmul(about(kUp, yaw_), qmul(about(kLeft, pitch_ + lean_ + gaitPitch_ + tilt), about(kFore, groundRoll_ + bank_ + roll)));
 }
 
-void CreatureRig::step(float dt, const Vec3* eye) {
+void CreatureRig::step(float dt, const Vec3* eye, float glide) {
     if (dt > 0.0f) {
         t_ += dt;
         if (drive == Drive::Walk) {
@@ -224,7 +224,7 @@ void CreatureRig::step(float dt, const Vec3* eye) {
     forward(true, dt);
     composePalette();
     node_.setPosition(nodeAt_);
-    node_.setSkinningMatrices(palette_.data(), palette_.size() / 16);
+    node_.setSkinningMatrices(palette_.data(), palette_.size() / 16, glide);
     posed_ = true;
 }
 

@@ -328,10 +328,15 @@ class Creature {
    * Go on dt seconds and pose it. Only for `step: 'manual'`; otherwise the
    * scene's tick does this. Far from the camera and standing still it is posed
    * every `farEvery` steps.
+   *
+   * With `glide` its bones go there from the pose shown now over so many seconds of the
+   * scene's time (SceneNode.setSkinningMatrices): stepped a few times a second it still moves
+   * every frame. Its node's position is taken at once.
    * @param {number} dt
+   * @param {number} [glide=0] seconds
    * @returns {Creature}
    */
-  step(dt) {}
+  step(dt, glide) {}
 
   /**
    * Stand it at (x, z) facing yaw, at once, its feet under it and still.

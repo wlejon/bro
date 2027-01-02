@@ -91,7 +91,7 @@ Value creatureStep(Value self, std::span<const Value> a) {
     if (!r) return self;
     auto* g = c->graph();
     const cr::Vec3 eye = g ? g->cameraEye() : cr::Vec3{0, 0, 0};
-    r->step(std::max(0.0f, argF(a, 0)), g ? &eye : nullptr);
+    r->step(std::max(0.0f, argF(a, 0)), g ? &eye : nullptr, std::max(0.0f, argF(a, 1)));
     return self;
 }
 

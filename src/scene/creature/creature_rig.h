@@ -156,7 +156,8 @@ public:
 
     /// Go on dt s and pose it. `eye` (world) lets a far, still one be posed
     /// less often; pass null to pose every step.
-    void step(float dt, const Vec3* eye = nullptr);
+    /// glide: seconds its bones take from the pose shown to this one (SkinnedMeshNode::setSkinningMatrices).
+    void step(float dt, const Vec3* eye = nullptr, float glide = 0.0f);
 
 private:
     // creature_gait.cpp
