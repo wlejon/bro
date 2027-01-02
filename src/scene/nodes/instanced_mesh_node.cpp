@@ -477,4 +477,18 @@ void InstancedMeshNode::worldInstanceBoxes(float pad, size_t most, std::vector<b
     }
 }
 
+bool InstancedMeshNode::instancesMeet(const bromath::Frustum& view, uint32_t render) const {
+    if (scatterMode_ || tubeMode_ || cullBounds_ || rowsBuffer_ || instanceCount_ == 0 || !vegetation_.empty() ||
+        instanceData_.size() < size_t(instanceCount_) * 16 || (mesh_.empty() && lods_.empty()))
+        return true;
+    bool hooked = customShader_ && customShader_->hasVertexPos;
+    for (const auto& lod : lods_) hooked = hooked || (lod.customShader && lod.customShader->hasVertexPos);
+    if (hooked && !hookStill_) return true;
+    const bromath::AABB3& each = effectiveLocalBounds();
+    // (A hook may push what stands there past its mesh's own bounds: by half their width.)
+    const float past = hooked ? 0.5f * bromath::vlen(each.max - each.min) : 0.0f;
+    return cells_.meet({instanceData_.data(), static_cast<size_t>(instanceCount_), instanceGeneration_, each},
+                       worldMatrix(), view, cullMargin() + past, render);
+}
+
 } // namespace bro::scene

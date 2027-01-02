@@ -9,6 +9,7 @@
 // the eye, what each view takes), a moving caster's local pages, and
 // the rect covers.
 
+#include "scene/nodes/instance_cells.h"
 #include "scene/tests/shadow_check.h"
 #include "scene/world/shadow_pages.h"
 
@@ -135,6 +136,73 @@ void testRequestsWantsAndGrants() {
     p.request(p.serial(), bitsOf(p, {}));
     p.plan(plan);
     check(!p.entry(fine).needed, "a page the newest requests do not name is not needed");
+}
+
+void testInstanceCells() {
+    // A view said to hold no instance holds none of them, by each one's own box.
+    uint32_t seed = 7;
+    const auto rnd = [&seed](float lo, float hi) {
+        seed = seed * 1664525u + 1013904223u;
+        return lo + (hi - lo) * static_cast<float>(seed >> 8) / 16777216.0f;
+    };
+    const bromath::AABB3 tree{{-2.0f, 0.0f, -1.5f}, {2.5f, 9.0f, 2.0f}};
+    int missed = 0, skipped = 0, empty = 0;
+    for (const size_t count : {size_t(1), size_t(15), size_t(200), size_t(5000)}) {
+        std::vector<float> rows(count * 16, 1.0f);
+        for (size_t i = 0; i < count; ++i) {
+            float* o = rows.data() + i * 16;
+            const float a = rnd(0.0f, 6.28f), s = rnd(0.5f, 2.0f);
+            const float r[12] = {s * std::cos(a), 0.0f, s * std::sin(a), rnd(-900.0f, 900.0f), 0.0f, s, 0.0f, rnd(-5.0f, 40.0f),
+                                 -s * std::sin(a), 0.0f, s * std::cos(a), rnd(-900.0f, 900.0f)};
+            std::copy(r, r + 12, o);
+        }
+        bromath::Mat4 world = bromath::midentity();
+        world.at(0, 0) = world.at(2, 2) = 0.8f;
+        world.at(0, 2) = 0.6f;
+        world.at(2, 0) = -0.6f;
+        world.at(0, 3) = 120.0f;
+        world.at(2, 3) = -3000.0f;
+        InstanceCells cells;
+        for (uint32_t v = 0; v < 400; ++v) {
+            const bromath::Vec3 at{rnd(-1200.0f, 1400.0f), 0.0f, rnd(-4300.0f, -1700.0f)};
+            const float w = rnd(4.0f, 200.0f);
+            bromath::Frustum f;
+            const bromath::Vec3 n[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+            for (int p = 0; p < 6; ++p) {
+                f.planes[p].normal = n[p];
+                f.planes[p].d = (p == 2 || p == 3 ? 100.0f : w) - bromath::vdot(n[p], at);
+            }
+            bool any = false;
+            for (size_t i = 0; i < count && !any; ++i) {
+                bromath::Mat4 local = bromath::midentity();
+                for (int r = 0; r < 3; ++r)
+                    for (int c = 0; c < 4; ++c) local.at(r, c) = rows[i * 16 + static_cast<size_t>(r * 4 + c)];
+                // (By a point of it well inside, so that a box's own looseness is no fault.)
+                const bromath::Mat4 m = bromath::mmul(world, local);
+                const bromath::Vec3 p{m.at(0, 3), m.at(1, 3), m.at(2, 3)};
+                any = true;
+                for (const bromath::Plane& q : f.planes) any = any && bromath::vdot(q.normal, p) + q.d >= 0.0f;
+            }
+            const bool met = cells.meet({rows.data(), count, 1, tree}, world, f, 0.5f, v);
+            missed += any && !met;
+            skipped += !met;
+            empty += !any;
+        }
+        check(cells.made() == 1, "the boxes of rows that stay are made once");
+    }
+    check(missed == 0, "no view that holds an instance is said to hold none");
+    check(skipped > empty / 2, "most views that hold none are known to");
+    // Many rows written anew every render: no boxes, and every view may hold them.
+    std::vector<float> rows(1000 * 16, 0.0f);
+    InstanceCells cells;
+    bromath::Frustum none;
+    for (bromath::Plane& p : none.planes) {
+        p.normal = {1, 0, 0};
+        p.d = -1e6f;
+    }
+    bool all = true;
+    for (uint32_t r = 1; r < 20; ++r) all = all && cells.meet({rows.data(), 1000, r, tree}, bromath::midentity(), none, 0.0f, r);
+    check(all && cells.made() == 0, "many rows written anew every render have no boxes made");
 }
 
 void testSwayingPlants() {
@@ -879,6 +947,7 @@ void testBaseCapped() {
 int main() {
     testAddressingAndSnapping();
     testRequestsWantsAndGrants();
+    testInstanceCells();
     testSwayingPlants();
     testUnits();
     testWindowMoveAndLateRequests();

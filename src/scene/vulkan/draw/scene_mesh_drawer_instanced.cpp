@@ -161,6 +161,7 @@ void SceneMeshDrawer::prepareLods(SceneFrame& frame, InstancedMeshNode& node, st
             draw.cullSpheresSize = autoSpheres->size;
         }
 
+        draw.rowsOf = &node;
         draw.blocks = node.instanceBlocks();
         draw.cullMinDistance = level.cullMin;
         draw.cullMaxDistance = level.cullMax;

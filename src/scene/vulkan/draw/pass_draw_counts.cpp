@@ -270,7 +270,7 @@ void PassDrawCounts::recordCulls(SceneFrame& frame) {
         for (int v = 0; v < plan.viewCount; ++v) {
             const ShadowViewPlan& view = plan.views[v];
             if (!shadowCastsInto(view, d.shadowMotion, d.shadowRange)) continue;
-            if (camera && d.hasBounds && !bromath::fintersects(view.frustum, d.bounds)) continue;
+            if (camera && !d.reaches(view.frustum, frame.view.frameIndex)) continue;
             add(d, 1 + v, &view.frustum, kNone);
         }
     }

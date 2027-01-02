@@ -656,6 +656,7 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, InstancedMeshNode& node, MeshDr
     out.instanceOffset = rows.offset;
     out.instanceCount = static_cast<uint32_t>(rowCount);
     out.dynamicInstances = (written != nullptr || (!batched && node.instanceCountBuffer() != nullptr));
+    if (!batched) out.rowsOf = &node;
     if (frame.temporal && (node.followInstances() || !node.hookStill()) && !batched && written) {
         out.instancesThen = motion_.noteInstanceBuffer(frame, node.id(), node.instanceRowsBuffer(), rowCount);
     } else if (frame.temporal && node.followInstances() && !batched && !vegetation) {
@@ -788,6 +789,10 @@ VkDescriptorSet SceneMeshDrawer::drawSet(SceneVkDevice& device, const SceneDefau
                   VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     w.updateSet(device.device(), set);
     return set;
+}
+
+bool MeshDraw::reaches(const bromath::Frustum& view, uint32_t render) const {
+    return !(hasBounds && !bromath::fintersects(view, bounds)) && (!rowsOf || rowsOf->instancesMeet(view, render));
 }
 
 void SceneMeshDrawer::bindGeometryAndDraw(VkCommandBuffer cmd, const MeshDraw& draw, const ChunkCull* cull) {

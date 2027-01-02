@@ -143,6 +143,7 @@ add_library(bro_scene STATIC
     nodes/skinned_mesh_node.cpp
     nodes/instance_blocks.cpp
     nodes/lod_reach.cpp
+    nodes/instance_cells.cpp
     nodes/instanced_mesh_node.cpp
     nodes/gaussian_splat_node.cpp
     nodes/gaussian_splat_node_proxy.cpp
@@ -271,7 +272,7 @@ if(BRO_BUILD_TESTS)
     # The cached shadow pages' paging policy (addressing, snapping, requests,
     # wants and grants, the pool's reuse, invalidation, composites) and the
     # casters' still and moving states, CPU only: its sources and bromath.
-    add_executable(bro_shadow_pages_test tests/test_shadow_pages.cpp tests/test_shadow_casters.cpp
+    add_executable(bro_shadow_pages_test tests/test_shadow_pages.cpp tests/test_shadow_casters.cpp nodes/instance_cells.cpp
                    world/shadow_pages.cpp world/shadow_pages_plan.cpp)
     target_link_libraries(bro_shadow_pages_test PRIVATE bromath)
     target_include_directories(bro_shadow_pages_test PRIVATE ${bro_SOURCE_DIR}/src)
