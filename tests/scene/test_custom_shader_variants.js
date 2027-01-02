@@ -296,14 +296,16 @@ if (!scn) {
             `undisplaced blocker shadows the rest spot (${baseOrig.toFixed(1)} vs ${baseMoved.toFixed(1)})`);
 
         // Fragment-only shader first: silhouette must be UNCHANGED (the
-        // caster keeps the shared default shadow program).
+        // caster keeps the shared default shadow program). Its blue alone:
+        // the box glows green now, and its bounced light reaches the shadow.
         blocker.setShader({ module: emitFrag(0, 1, 0) });
         const fragOnly = scn.captureFrame();
-        const foOrig = patchBrightness(fragOnly, ox, oy, 2);
-        const foMoved = patchBrightness(fragOnly, mx, my, 2);
-        assert(Math.abs(foOrig - baseOrig) < baseOrig * 0.15 + 4,
-            `fragment-only shader keeps the default shadow (${baseOrig.toFixed(1)} -> ${foOrig.toFixed(1)})`);
-        assert(Math.abs(foMoved - baseMoved) < baseMoved * 0.15 + 4,
+        const blueOrig = patchChannel(base, 2, ox, oy, 2), blueMoved = patchChannel(base, 2, mx, my, 2);
+        const foOrig = patchChannel(fragOnly, 2, ox, oy, 2);
+        const foMoved = patchChannel(fragOnly, 2, mx, my, 2);
+        assert(Math.abs(foOrig - blueOrig) < blueOrig * 0.15 + 4,
+            `fragment-only shader keeps the default shadow (${blueOrig.toFixed(1)} -> ${foOrig.toFixed(1)})`);
+        assert(Math.abs(foMoved - blueMoved) < blueMoved * 0.15 + 4,
             'fragment-only shader leaves the lit spot lit');
 
         // Uniform-driven vertex displacement: the blocker AND its shadow
