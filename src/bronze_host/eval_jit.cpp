@@ -267,6 +267,15 @@ bool awaitPageModules(engine::Engine& engine, const std::string& filename) {
 // in the per-user cache directory unless BRO_CODE_CACHE=0 turns it off;
 // BRO_CODE_CACHE_DIR moves it. It is held to 2 GB.
 void configureCodeCache(bronze::eval::EvalOptions& opts) {
+    [[maybe_unused]] static const bool heard = [] {
+        bronze::eval::onNativeModuleRefused([](const char* path, const char* why) {
+            LOG_WARN("the system would not load compiled code (%s): %s. It, and any more refused, is compiled as the "
+                     "app runs: a slower start and slower frames. Windows does this to unsigned files where code "
+                     "must be signed",
+                     why, path);
+        });
+        return true;
+    }();
     static const std::string dir = [] {
         const char* off = std::getenv("BRO_CODE_CACHE");
         if (off && (std::strcmp(off, "0") == 0 || std::strcmp(off, "false") == 0)) return std::string();
