@@ -22,6 +22,7 @@
 #include "render/layer_image.h"
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -144,8 +145,8 @@ public:
     /// row pitch in bytes; `uvOffset` where NV12's interleaved UV rows start
     /// (NV12 is converted to RGBA here, BT.709 limited range). Returns the
     /// image (SHADER_READ_ONLY_OPTIMAL), or an empty one on failure.
-    LayerImage upload(const uint8_t* data, uint32_t stride, uint32_t uvOffset, RemotePixels format, uint32_t w,
-                      uint32_t h);
+    LayerImage upload(const uint8_t* data, size_t dataSize, uint32_t stride, uint32_t uvOffset, RemotePixels format,
+                      uint32_t w, uint32_t h);
     /// The last uploaded picture's image.
     LayerImage image() const;
 

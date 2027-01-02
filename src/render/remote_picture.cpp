@@ -19,7 +19,7 @@ inline uint8_t clamp8(int v) { return static_cast<uint8_t>(v < 0 ? 0 : (v > 255 
 
 // NV12 (BT.709 limited range, chroma shared by each 2x2 block) to RGBA8 rows
 // of `w * 4` bytes, in 16.16 fixed point.
-void nv12ToRgba(const uint8_t* data, uint32_t stride, uint32_t uvOffset, uint32_t w, uint32_t h, uint8_t* out) {
+void nv12ToRgba(const uint8_t* data, size_t stride, size_t uvOffset, uint32_t w, uint32_t h, uint8_t* out) {
     constexpr int kY = 76309;    // 1.164383 * 65536
     constexpr int kRV = 117489;  // 1.792741
     constexpr int kGU = 13975;   // 0.213249
@@ -28,7 +28,7 @@ void nv12ToRgba(const uint8_t* data, uint32_t stride, uint32_t uvOffset, uint32_
     for (uint32_t y = 0; y < h; ++y) {
         const uint8_t* yrow = data + size_t(y) * stride;
         const uint8_t* uvrow = data + uvOffset + size_t(y / 2) * stride;
-        uint8_t* o = out + size_t(y) * w * 4;
+        uint8_t* o = out + size_t(y) * size_t(w) * 4u;
         for (uint32_t x = 0; x < w; ++x) {
             const int l = kY * (int(yrow[x]) - 16);
             const int u = int(uvrow[x & ~1u]) - 128;
@@ -108,38 +108,49 @@ RemotePictureUploader::RemotePictureUploader(VulkanContext& context) : impl_(std
 
 RemotePictureUploader::~RemotePictureUploader() { impl_->release(); }
 
-LayerImage RemotePictureUploader::upload(const uint8_t* data, uint32_t stride, uint32_t uvOffset, RemotePixels format,
-                                         uint32_t w, uint32_t h) {
-    if (!data || w == 0 || h == 0) return {};
+LayerImage RemotePictureUploader::upload(const uint8_t* data, size_t dataSize, uint32_t stride, uint32_t uvOffset,
+                                         RemotePixels format, uint32_t w, uint32_t h) {
+    constexpr uint32_t kMaxRemoteDim = 16384u;
+    if (!data || dataSize == 0 || w == 0 || h == 0 || w > kMaxRemoteDim || h > kMaxRemoteDim) return {};
     const uint8_t* src = data;
-    uint32_t srcStride = stride;
+    const size_t rowBytes = size_t(w) * 4u;
+    size_t srcStride = stride;
     VkFormat fmt = VK_FORMAT_R8G8B8A8_UNORM;
     if (format == RemotePixels::NV12) {
-        const uint32_t nvStride = stride ? stride : ((w + 1u) & ~1u);
-        const uint32_t nvUvOffset = uvOffset ? uvOffset : (nvStride * h);
-        impl_->converted.resize(size_t(w) * h * 4);
+        const size_t minUvRow = (size_t(w) + 1u) & ~size_t(1u);
+        const size_t nvStride = stride ? size_t(stride) : minUvRow;
+        if (nvStride < minUvRow || nvStride < size_t(w) || size_t(h) > dataSize / nvStride) return {};
+        const size_t lumaBytes = nvStride * size_t(h);
+        const size_t nvUvOffset = uvOffset ? size_t(uvOffset) : lumaBytes;
+        const size_t chromaRows = (size_t(h) + 1u) / 2u;
+        if (nvUvOffset > dataSize || (chromaRows - 1u) > (dataSize - nvUvOffset) / nvStride) return {};
+        const size_t chromaEnd = nvUvOffset + (chromaRows - 1u) * nvStride;
+        if (minUvRow > dataSize - chromaEnd) return {};
+        impl_->converted.resize(rowBytes * size_t(h));
         nv12ToRgba(data, nvStride, nvUvOffset, w, h, impl_->converted.data());
         src = impl_->converted.data();
-        srcStride = w * 4;
-    } else if (format == RemotePixels::BGRA8) {
-        fmt = VK_FORMAT_B8G8R8A8_UNORM;
-        if (srcStride == 0) srcStride = w * 4;
-    } else if (srcStride == 0) {
-        srcStride = w * 4;
+        srcStride = rowBytes;
+    } else if (format == RemotePixels::RGBA8 || format == RemotePixels::BGRA8) {
+        if (format == RemotePixels::BGRA8) fmt = VK_FORMAT_B8G8R8A8_UNORM;
+        if (srcStride == 0) srcStride = rowBytes;
+        if (srcStride < rowBytes || (size_t(h) - 1u) > dataSize / srcStride) return {};
+        const size_t lastRowStart = (size_t(h) - 1u) * srcStride;
+        if (rowBytes > dataSize - lastRowStart) return {};
+    } else {
+        return {};
     }
     if (!impl_->ensure(w, h, fmt)) return {};
 
     VulkanContext& ctx = *impl_->context;
     VulkanFrames& frames = ctx.frames();
     frames.ensureFrame();
-    const VkDeviceSize rowBytes = VkDeviceSize(w) * 4;
-    UploadSlice slice = frames.allocUpload(rowBytes * h, 16);
+    UploadSlice slice = frames.allocUpload(VkDeviceSize(rowBytes) * h, 16);
     if (!slice) return {};
     auto* dst = static_cast<uint8_t*>(slice.mapped);
     if (srcStride == rowBytes) {
-        std::memcpy(dst, src, size_t(rowBytes) * h);
+        std::memcpy(dst, src, rowBytes * size_t(h));
     } else {
-        for (uint32_t y = 0; y < h; ++y) std::memcpy(dst + rowBytes * y, src + size_t(srcStride) * y, rowBytes);
+        for (uint32_t y = 0; y < h; ++y) std::memcpy(dst + rowBytes * size_t(y), src + srcStride * size_t(y), rowBytes);
     }
 
     VkCommandBuffer cmd = frames.beginCommands();

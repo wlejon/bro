@@ -5,7 +5,9 @@
 
 #include "gfx/filter_run.h"
 
+#include <algorithm>
 #include <bit>
+#include <cmath>
 #include <map>
 
 namespace bro::gfx {
@@ -85,9 +87,15 @@ private:
     }
 
     GpuPicture blur(const GpuPicture& in, float dx, float dy, Tile tile) {
+        dx = sanitizeBlurSigma(dx);
+        dy = sanitizeBlurSigma(dy);
         const int rx = int(std::ceil(3 * dx)), ry = int(std::ceil(3 * dy));
-        if ((rx == 0 && ry == 0) || !in.texture) return in;
-        const IRect to = tile == Tile::None ? IRect{in.at.left - rx, in.at.top - ry, in.at.right + rx, in.at.bottom + ry} : all_;
+        if ((rx <= 0 && ry <= 0) || !in.texture) return in;
+        auto clampI = [](int64_t v) { return int(std::clamp<int64_t>(v, INT32_MIN / 4, INT32_MAX / 4)); };
+        const IRect to = tile == Tile::None
+            ? IRect{clampI(int64_t(in.at.left) - rx), clampI(int64_t(in.at.top) - ry),
+                    clampI(int64_t(in.at.right) + rx), clampI(int64_t(in.at.bottom) + ry)}
+            : all_;
         auto one = [&](const GpuPicture& p, const IRect& at, float s, int r, bool down) {
             return step(Step::Blur, at, p, {}, [&] {
                 on_.word(down ? 1 : 0), on_.word(r), on_.word(int(tile));

@@ -118,6 +118,23 @@ void destroyExportedBufferResources(VkDevice dev, VkBuffer buffer, ExportedCompu
 #endif
 }
 
+void scheduleDeferredDrain(VulkanContext* ctx, const std::shared_ptr<ComputeOwner>& owner, uint64_t batch) {
+    const uint64_t fs = ctx->frames().frameSerial();
+    if (owner->scheduledFrame == fs && owner->scheduledUpTo) {
+        *owner->scheduledUpTo = std::max(*owner->scheduledUpTo, batch);
+        return;
+    }
+    auto upTo = std::make_shared<uint64_t>(batch);
+    owner->scheduledFrame = fs;
+    owner->scheduledUpTo = upTo;
+    ctx->frames().defer([owner, upTo] {
+        const uint64_t target = *upTo;
+        if (owner->scheduledUpTo == upTo) { owner->scheduledFrame = UINT64_MAX; owner->scheduledUpTo.reset(); }
+        if (owner->drainDeferred(target, false) && owner->context)
+            scheduleDeferredDrain(owner->context, owner, target);
+    });
+}
+
 void destroyComputeBufferDeferred(VulkanContext* ctx, const std::shared_ptr<ComputeOwner>& owner, VkDeviceSize cap,
                                   VkBuffer buffer, uint64_t alloc,
                                   std::unique_ptr<ExportedComputeBufferInfo> exported = nullptr) {
@@ -125,38 +142,40 @@ void destroyComputeBufferDeferred(VulkanContext* ctx, const std::shared_ptr<Comp
     df.buffer = buffer;
     df.allocId = alloc;
     df.bytes = cap;
+    df.batch = ++owner->deferredBatch;
+    df.bgSerial = owner->backgroundMarked;
+    df.asyncTicket = ctx->asyncComputeQueue() ? ctx->asyncComputeQueue()->lastSubmittedTicket() : 0;
     df.exported = std::move(exported);
     owner->deferred.push_back(std::move(df));
-    if (owner->deferredScheduled) return;
-    owner->deferredScheduled = true;
-    ctx->frames().defer([owner] { owner->drainDeferred(); });
+    scheduleDeferredDrain(ctx, owner, owner->deferredBatch);
 }
 
 } // namespace
 
-void ComputeOwner::drainDeferred() {
-    deferredScheduled = false;
-    if (deferred.empty() || !context) return;
+bool ComputeOwner::drainDeferred(uint64_t upToBatch, bool forceAll) {
+    if (deferred.empty() || !context) return false;
+    VulkanQueue* aq = context->asyncComputeQueue();
+    std::vector<DeferredFree> ready, keep;
+    bool waitForBatch = false;
+    for (DeferredFree& d : deferred) {
+        const bool bgDone = d.bgSerial == 0 || backgroundSerialComplete(d.bgSerial);
+        const bool aqDone = d.asyncTicket == 0 || !aq || aq->isComplete(d.asyncTicket);
+        if (forceAll || (d.batch <= upToBatch && bgDone && aqDone)) ready.push_back(std::move(d));
+        else { waitForBatch |= (d.batch <= upToBatch); keep.push_back(std::move(d)); }
+    }
+    deferred = std::move(keep);
+    if (ready.empty()) return waitForBatch;
 #if defined(__APPLE__)
-    // MoltenVK's MVKDevice::encodeGPUAddressableBuffers binds every live
-    // SHADER_DEVICE_ADDRESS VkBuffer into every BDA compute dispatch until
-    // vkDestroyBuffer. Wait for any in-flight graphics or async-compute
-    // submissions that could still reference its MTLBuffer before destroying it.
+    // MoltenVK binds every live SHADER_DEVICE_ADDRESS VkBuffer into BDA dispatches until vkDestroyBuffer.
     if (const uint64_t gfxTicket = context->queue().lastSubmittedTicket()) context->queue().wait(gfxTicket);
-    if (VulkanQueue* asyncQueue = context->asyncComputeQueue()) {
-        if (const uint64_t compTicket = asyncQueue->lastSubmittedTicket()) asyncQueue->wait(compTicket);
-    }
+    if (aq) { if (const uint64_t compTicket = aq->lastSubmittedTicket()) aq->wait(compTicket); }
 #endif
-    auto items = std::move(deferred);
-    deferred.clear();
-    for (DeferredFree& d : items) {
+    for (DeferredFree& d : ready) {
         deferredBytes = deferredBytes > d.bytes ? deferredBytes - d.bytes : 0;
-        if (d.exported) {
-            destroyExportedBufferResources(context->device(), d.buffer, *d.exported);
-        } else if (d.allocId != 0) {
-            context->destroyBuffer(d.buffer, d.allocId);
-        }
+        if (d.exported) destroyExportedBufferResources(context->device(), d.buffer, *d.exported);
+        else if (d.allocId != 0) context->destroyBuffer(d.buffer, d.allocId);
     }
+    return waitForBatch;
 }
 
 // ---------------------------------------------------------------------------

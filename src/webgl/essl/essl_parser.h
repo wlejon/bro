@@ -124,6 +124,7 @@ private:
     std::deque<FuncSet> funcSets_;
     Func* func_ = nullptr;
     int depth_ = 0;
+    int structDepth_ = 0;
     int loops_ = 0;
     int switches_ = 0;
     int8_t defaultRowMajor_ = 0;

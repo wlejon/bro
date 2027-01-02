@@ -340,7 +340,7 @@ void takePicture(View& v, layout::ElRemoteView& rv) {
             return;
         }
         if (!v.uploader) v.uploader = std::make_unique<render::RemotePictureUploader>(*ctx);
-        const auto img = v.uploader->upload(f.data.data(), f.stride, f.uv_offset,
+        const auto img = v.uploader->upload(f.data.data(), f.data.size(), f.stride, f.uv_offset,
                                             static_cast<render::RemotePixels>(f.format), f.width, f.height);
         if (!img) {
             ++v.unshown;

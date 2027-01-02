@@ -1,5 +1,7 @@
 #include "gfx/filter_run.h"
 
+#include <algorithm>
+#include <cmath>
 #include <limits>
 #include <map>
 
@@ -131,15 +133,21 @@ struct Runner {
     }
 
     Picture blur(const Picture& in, float dx, float dy, Tile tile) const {
+        dx = sanitizeBlurSigma(dx);
+        dy = sanitizeBlurSigma(dy);
         const int rx = int(std::ceil(3 * dx)), ry = int(std::ceil(3 * dy));
-        if (rx == 0 && ry == 0) return in;
+        if (rx <= 0 && ry <= 0) return in;
         if (in.px.empty()) return {};
-        const IRect to = tile == Tile::None ? IRect{in.at.left - rx, in.at.top - ry, in.at.right + rx, in.at.bottom + ry}
-                                            : all;
+        auto clampI = [](int64_t v) { return int(std::clamp<int64_t>(v, INT32_MIN / 4, INT32_MAX / 4)); };
+        const IRect to = tile == Tile::None
+            ? IRect{clampI(int64_t(in.at.left) - rx), clampI(int64_t(in.at.top) - ry),
+                    clampI(int64_t(in.at.right) + rx), clampI(int64_t(in.at.bottom) + ry)}
+            : all;
         auto kernel = [](float s, int r) {
-            std::vector<float> w(size_t(2 * r + 1));
+            std::vector<float> w(size_t(2) * size_t(r) + 1u);
             float total = 0;
-            for (int k = -r; k <= r; ++k) total += w[size_t(k + r)] = r ? std::exp(-0.5f * k * k / (s * s)) : 1;
+            for (int k = -r; k <= r; ++k)
+                total += w[size_t(k + r)] = (r == 0 || k == 0) ? 1.0f : std::exp(-0.5f * k * k / (s * s));
             for (float& v : w) v /= total;
             return w;
         };
@@ -161,7 +169,7 @@ struct Runner {
         const int n = to.width();
         eachRow(mid.at, 2 * rx + 1, [&](int y) {
             const Px* row = in.row(y);
-            std::vector<Px> wide(size_t(n + 2 * rx));
+            std::vector<Px> wide(size_t(n) + 2u * size_t(rx));
             for (int x = 0; x < n + 2 * rx; ++x) {
                 if (const int u = place(to.left - rx + x, in.at.left, in.at.right); u != INT32_MIN) wide[size_t(x)] = row[u - in.at.left];
             }

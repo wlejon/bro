@@ -6,10 +6,10 @@ Rect Filter::reach(const Rect& r) const {
     auto input = [&](size_t k) { return k < in.size() && in[k] ? in[k]->reach(r) : r; };
     Rect out = input(0);
     switch (kind) {
-        case Kind::Blur: out = out.outset(3 * std::fabs(p[0]), 3 * std::fabs(p[1])); break;
+        case Kind::Blur: out = out.outset(3 * sanitizeBlurSigma(p[0]), 3 * sanitizeBlurSigma(p[1])); break;
         case Kind::Offset: out = out.offset(p[0], p[1]); break;
         case Kind::Shadow: {
-            const Rect shadow = out.offset(p[0], p[1]).outset(3 * p[2], 3 * p[3]);
+            const Rect shadow = out.offset(p[0], p[1]).outset(3 * sanitizeBlurSigma(p[2]), 3 * sanitizeBlurSigma(p[3]));
             out = only ? shadow : out.join(shadow);
             break;
         }
@@ -37,10 +37,10 @@ Rect Filter::needs(Rect r, float pixel) const {
     if (r.empty()) return {};
     auto input = [&](size_t k, const Rect& part) { return k < in.size() && in[k] ? in[k]->needs(part, pixel) : part; };
     switch (kind) {
-        case Kind::Blur: return input(0, r.outset(3 * std::fabs(p[0]) + pixel, 3 * std::fabs(p[1]) + pixel));
+        case Kind::Blur: return input(0, r.outset(3 * sanitizeBlurSigma(p[0]) + pixel, 3 * sanitizeBlurSigma(p[1]) + pixel));
         case Kind::Offset: return input(0, r.offset(-p[0], -p[1]).outset(pixel, pixel));
         case Kind::Shadow: {
-            const Rect shade = r.offset(-p[0], -p[1]).outset(3 * p[2] + pixel, 3 * p[3] + pixel);
+            const Rect shade = r.offset(-p[0], -p[1]).outset(3 * sanitizeBlurSigma(p[2]) + pixel, 3 * sanitizeBlurSigma(p[3]) + pixel);
             return input(0, only ? shade : r.join(shade));
         }
         case Kind::Erode: case Kind::Dilate: return input(0, r.outset(p[0] + pixel, p[1] + pixel));

@@ -61,14 +61,19 @@ void VulkanFrames::shutdown() {
     queue().waitIdle();
     queue().drain();
     frameEndHooks_.clear();
-    for (auto& fn : pending_) fn();
-    pending_.clear();
+    {
+        auto local = std::move(pending_);
+        pending_.clear();
+        for (auto& fn : local) fn();
+        pending_.clear();
+    }
     releaseRetired(true);
     for (auto& [pool, buffers] : spareComputePools_) vkDestroyCommandPool(device, pool, nullptr);
     spareComputePools_.clear();
     for (auto& slot : slots_) {
-        for (auto& fn : slot.deferred) fn();
+        auto deferred = std::move(slot.deferred);
         slot.deferred.clear();
+        for (auto& fn : deferred) fn();
         for (auto& chunk : slot.uploads) destroyUploadChunk(chunk);
         slot.uploads.clear();
         for (VkDescriptorPool pool : slot.descriptorPools) vkDestroyDescriptorPool(device, pool, nullptr);

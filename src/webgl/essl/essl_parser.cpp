@@ -316,6 +316,13 @@ Type Parser::typeSpecifier() {
 }
 
 const StructDef* Parser::structDefinition() {
+    Deeper deeper(*this);
+    if (structDepth_ >= kMaxStructNesting) fail(now().line, "", "structures are nested too deeply");
+    struct StructDepthGuard {
+        int& depth;
+        explicit StructDepthGuard(int& d) : depth(d) { ++depth; }
+        ~StructDepthGuard() { --depth; }
+    } structGuard(structDepth_);
     StructDef& def = out_.structs.emplace_back();
     const int line = now().line;
     if (!is("{")) def.name = name("a structure's name");

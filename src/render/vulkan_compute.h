@@ -518,11 +518,16 @@ struct ComputeOwner {
         VkBuffer buffer = VK_NULL_HANDLE;
         uint64_t allocId = 0;
         VkDeviceSize bytes = 0;
+        uint64_t batch = 0;
+        uint64_t bgSerial = 0;
+        uint64_t asyncTicket = 0;
         std::unique_ptr<ExportedComputeBufferInfo> exported;
     };
     std::vector<DeferredFree> deferred;
-    bool deferredScheduled = false;
-    void drainDeferred();
+    uint64_t deferredBatch = 0;
+    uint64_t scheduledFrame = UINT64_MAX;
+    std::shared_ptr<uint64_t> scheduledUpTo;
+    bool drainDeferred(uint64_t upToBatch = UINT64_MAX, bool forceAll = true);
 
     // The background stream's serials (VulkanCompute::beginBackground): a
     // mark of the work recorded up to it, which becomes a queue ticket when

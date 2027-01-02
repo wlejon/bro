@@ -53,8 +53,9 @@ gfx::FilterRef cssFilter(std::span<const CssFilterParams> filters, gfx::FilterRe
             case CssFilterParams::Blur: {
                 // blur()'s length is the Gaussian's deviation (Filter Effects), and
                 // drop-shadow()'s, unlike box-shadow's, which is two of them.
+                const float sigma = gfx::sanitizeBlurSigma(v);
                 Node n(Kind::Blur, {std::move(out)});
-                n->p = {v, v};
+                n->p = {sigma, sigma};
                 out = n;
                 break;
             }
@@ -101,9 +102,11 @@ gfx::FilterRef cssFilter(std::span<const CssFilterParams> filters, gfx::FilterRe
             case CssFilterParams::Opacity:
                 out = colorMatrix({1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, v, 0}, std::move(out));
                 break;
-            case CssFilterParams::DropShadow:
-                out = shadow(f.dx, f.dy, f.blur, f.blur, f.shadowColor, std::move(out));
+            case CssFilterParams::DropShadow: {
+                const float sigma = gfx::sanitizeBlurSigma(f.blur);
+                out = shadow(f.dx, f.dy, sigma, sigma, f.shadowColor, std::move(out));
                 break;
+            }
         }
     }
     return out;
@@ -280,12 +283,15 @@ gfx::FilterRef svgFilter(std::span<const SvgFilterPrimitive> prims, std::span<co
         Node n = of(Kind::Offset);   // by nothing: the input as it is
         const std::span<const float> values = dataOf(p);
         switch (p.kind) {
-            case SvgKind::GaussianBlur:
-                if (p.p[0] > 0 || p.p[1] > 0) {
+            case SvgKind::GaussianBlur: {
+                const float sx = gfx::sanitizeBlurSigma(p.p[0]);
+                const float sy = gfx::sanitizeBlurSigma(p.p[1]);
+                if (sx > 0 || sy > 0) {
                     n = of(Kind::Blur);
-                    n->p = {std::max(0.0f, p.p[0]), std::max(0.0f, p.p[1])};
+                    n->p = {sx, sy};
                 }
                 break;
+            }
             case SvgKind::Offset: n->p = {p.p[0], p.p[1]}; break;
             case SvgKind::ColorMatrix:
                 if (values.size() >= 20) {
@@ -328,7 +334,7 @@ gfx::FilterRef svgFilter(std::span<const SvgFilterPrimitive> prims, std::span<co
                 break;
             }
             case SvgKind::DropShadow:
-                n = shadow(p.p[0], p.p[1], std::max(0.0f, p.p[2]), std::max(0.0f, p.p[3]), p.color, input(p.in, linear));
+                n = shadow(p.p[0], p.p[1], gfx::sanitizeBlurSigma(p.p[2]), gfx::sanitizeBlurSigma(p.p[3]), p.color, input(p.in, linear));
                 colorInSpace(n, linear);
                 break;
             case SvgKind::ComponentTransfer: {

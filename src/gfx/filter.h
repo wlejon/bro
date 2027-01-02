@@ -7,12 +7,20 @@
 
 #include "gfx/paint.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <memory>
 #include <optional>
 #include <vector>
 
 namespace bro::gfx {
+
+constexpr float kMaxBlurSigma = 256.0f;
+
+inline float sanitizeBlurSigma(float s) {
+    return (std::isfinite(s) && s >= 1e-3f) ? std::min(s, kMaxBlurSigma) : 0.0f;
+}
 
 struct Filter;
 using FilterRef = std::shared_ptr<const Filter>;
