@@ -340,6 +340,7 @@ class SceneNode {
   setPosition(x, y, z) {}
 
   /**
+   * Three numbers are turns about x, y and z in DEGREES; four are a quaternion.
    * @param {number} x
    * @param {number} y
    * @param {number} z
