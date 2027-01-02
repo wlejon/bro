@@ -127,6 +127,41 @@ std::shared_ptr<const BridgedPicture> DmabufPictureBridge::importPicture(
         return nullptr;
     }
 
+    // Imported DMA-BUF images already carry decoded pixels from an external
+    // producer; acquire ownership from VK_QUEUE_FAMILY_EXTERNAL out of
+    // VK_IMAGE_LAYOUT_GENERAL (not UNDEFINED, which allows discarding contents)
+    // into SHADER_READ_ONLY_OPTIMAL to match image() and VulkanPresenter.
+    VulkanFrames& frames = impl_->context->frames();
+    frames.ensureFrame();
+    VkCommandBuffer cmd = frames.beginCommands();
+    if (!cmd) {
+        vkDestroyImageView(impl_->context->device(), view, nullptr);
+        if (err) *err = "beginCommands failed for DMA-BUF layout transition";
+        return nullptr;
+    }
+    const uint32_t graphicsFamily = impl_->context->queueFamilies().graphicsFamily >= 0
+        ? static_cast<uint32_t>(impl_->context->queueFamilies().graphicsFamily)
+        : 0u;
+    ImageBarrier acquire;
+    acquire.image = vkImg->handle();
+    acquire.range = colorRange();
+    acquire.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+    acquire.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    acquire.srcStages = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    acquire.srcAccess = 0;
+    acquire.dstStages = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    acquire.dstAccess = VK_ACCESS_SHADER_READ_BIT;
+    acquire.srcQueueFamily = VK_QUEUE_FAMILY_EXTERNAL;
+    acquire.dstQueueFamily = graphicsFamily;
+    cmdImageBarrier(cmd, acquire);
+    const uint64_t ticket = frames.submit(cmd);
+    if (!ticket) {
+        vkDestroyImageView(impl_->context->device(), view, nullptr);
+        if (err) *err = "submit failed for DMA-BUF layout transition";
+        return nullptr;
+    }
+    frames.queue().wait(ticket);
+
     auto slot = std::make_shared<DmabufSlot>();
     slot->device = impl_->context->device();
     slot->format = vkImg->format();

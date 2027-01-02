@@ -122,7 +122,7 @@ private:
     };
 
     static float stepLength(const Step& s);
-    void applyStep(Step& s, SceneGraph& graph);
+    void applyStep(size_t stepIdx, SceneGraph& graph);
     void resetProgress();
     void finish();
 

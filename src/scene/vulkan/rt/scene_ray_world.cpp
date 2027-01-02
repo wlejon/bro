@@ -156,13 +156,6 @@ bool SceneRayWorld::ensureWorldResources(SceneGpu& gpu) {
         return false;
     }
 
-    if (!ensurePersistentRtPool(gpu)) {
-        LOG_WARN("SceneRayWorld: failed to create persistent RT descriptor pool; disabling RT");
-        worldFailed_ = true;
-        available_ = false;
-        return false;
-    }
-
     gpu.device.flushUploads();
     worldReady_ = true;
     LOG_INFO("SceneRayWorld: hardware ray query world initialized (48 MB radiance cache, 2048x2048 proxy atlas)");
@@ -231,6 +224,8 @@ void SceneRayWorld::releaseNodes(SceneGpu& gpu, std::span<const uint32_t> ids) {
 void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
     frame.rtSet = VK_NULL_HANDLE;
     tlasInstanceCount_ = 0;
+    persistentRtReady_ = false;
+    lastRtBindings_ = {};
     if (!available_ || worldFailed_) return;
 
     // Index visible scene nodes by id (sorted, searched) for the MeshNode /
@@ -552,7 +547,7 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
         frame.view.origin[1] + static_cast<double>(frame.view.eye.y),
         frame.view.origin[2] + static_cast<double>(frame.view.eye.z),
     };
-    if (primaryVoxelWorld && instances.size() < kMaxTlasInstances) {
+    if (primaryVoxelWorld && instances.size() + reservedGpuSlots < kMaxTlasInstances) {
         const double (&eye)[3] = eyeWorld;
         std::vector<GpuVoxelRegion> gpuRegs;
         std::vector<VkAabbPositionsKHR> aabbs;
@@ -634,7 +629,7 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
         return;
     }
 
-    // 3. Prepare persistent TLAS instance buffer + RtGeom SSBO (so persistentRtSet_ stays valid across frames).
+    // 3. Prepare persistent TLAS instance buffer + RtGeom SSBO.
     VkDeviceAddress tlasInstAddr = 0;
     VkDescriptorBufferInfo geomInfo{};
     if (!ensureGpuTlasBuffers(frame.gpu, instCount)) return;

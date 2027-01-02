@@ -187,6 +187,11 @@ void WebGLVkContext::drawElementsInstanced(GLenum mode, GLsizei count, GLenum ty
     IndexRange range;
     indexRange(ibo, offset, n, type, range);
     if (range.empty) return;
+    if (range.maxIndex == std::numeric_limits<uint32_t>::max()) {
+        LOG_ERROR("WebGLVkContext: drawElements index 0xFFFFFFFF overflows vertex range");
+        setSyntheticError(GL_INVALID_OPERATION);
+        return;
+    }
     DrawShape shape;
     shape.first = range.minIndex;
     shape.end = range.maxIndex + 1;

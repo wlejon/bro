@@ -21,7 +21,9 @@ SkinnedMeshNode::SkinnedMeshNode(const std::string& name) : MeshNode(name) {
     setClears(false);   // (somebody, not something in the way)
 }
 
-SkinnedMeshNode::~SkinnedMeshNode() = default;
+SkinnedMeshNode::~SkinnedMeshNode() {
+    if (alive_) *alive_ = false;
+}
 
 AnimationPlayer& SkinnedMeshNode::ensurePlayer() {
     if (!player_) player_ = std::make_unique<AnimationPlayer>(*this);
@@ -33,11 +35,13 @@ void SkinnedMeshNode::setCreature(std::unique_ptr<creature::CreatureRig> rig) {
 }
 
 void SkinnedMeshNode::onTick(float dtSec) {
+    const std::shared_ptr<bool> alive = alive_;
     if (creature_) {
         if (creatureAuto_) creature_->step(dtSec);
     } else if (player_) {
         player_->tick(dtSec);
     }
+    if (!*alive) return;
     if (glideOver_ > 0.0f && dtSec > 0.0f) glide(dtSec);
 }
 

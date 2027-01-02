@@ -298,7 +298,6 @@ private:
                                       const MeshNode& node, uint64_t frameIndex, HookBakeFlags& outFlags);
 
     // Helpers implemented in scene_rt_queries.cpp
-    bool ensurePersistentRtPool(SceneGpu& gpu);
     bool ensureQueryPipeline(SceneGpu& gpu);
     bool ensureTensorQueryPipeline(SceneGpu& gpu);
     void cleanupQueryPipelines(SceneGpu& gpu);
@@ -306,6 +305,7 @@ private:
     void updatePersistentRtSet(SceneGpu& gpu, VkBuffer geomBuf, VkDeviceSize geomBytes,
                                VkBuffer voxelRegsBuf, VkDeviceSize voxelRegsBytes,
                                const void* voxelPoolPtr, const double eyeWorld[3], uint32_t voxelNodeId);
+    VkDescriptorSet allocateQueryRtSet(SceneGpu& gpu) const;
     void recordAsyncRays(SceneFrame& frame, VkCommandBuffer cmd, VkDescriptorSet rtSet, const double eyeWorld[3]);
 
     SceneVkDevice* device_ = nullptr;
@@ -422,8 +422,14 @@ private:
     VkDescriptorSetLayout tensorQuerySetLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout tensorQueryPipeLayout_ = VK_NULL_HANDLE;
     VkPipeline tensorQueryPipe_ = VK_NULL_HANDLE;
-    SceneVkDescriptorPool persistentRtPool_;
-    VkDescriptorSet persistentRtSet_ = VK_NULL_HANDLE;
+    struct LastRtBindings {
+        VkAccelerationStructureKHR tlas = VK_NULL_HANDLE;
+        VkBuffer geomBuf = VK_NULL_HANDLE;
+        VkDeviceSize geomBytes = 0;
+        VkBuffer voxelRegsBuf = VK_NULL_HANDLE;
+        VkDeviceSize voxelRegsBytes = 0;
+        VkDescriptorBufferInfo voxelBufs[6]{};
+    } lastRtBindings_{};
     bool persistentRtReady_ = false;
     double lastTlasEye_[3] = {0.0, 0.0, 0.0};
     uint32_t primaryVoxelNodeId_ = 0;

@@ -67,6 +67,7 @@ public:
     static constexpr int kMaxLayers = 8;
 
     explicit AnimationPlayer(SkinnedMeshNode& owner) : owner_(owner) {}
+    ~AnimationPlayer() { if (alive_) *alive_ = false; }
 
     // --- Setup ---
 
@@ -432,6 +433,7 @@ private:
     bool worldMatsDirty_ = true;
 
     FinishedCallback onFinished_;
+    std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 
     // --- State machine (per-frame state is just machineCurrent_) ---
     struct MachineState {

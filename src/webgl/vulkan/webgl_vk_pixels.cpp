@@ -340,8 +340,32 @@ size_t unpackedSize(const UnpackState& state, GLenum format, GLenum type, uint32
     if (state.skipImages < 0 || state.skipRows < 0 || state.skipPixels < 0 ||
         !checkedAddSize(static_cast<size_t>(state.skipImages), depth - 1, imgIdx) ||
         !checkedAddSize(static_cast<size_t>(state.skipRows), height - 1, rowIdx) ||
-        !checkedAddSize(static_cast<size_t>(state.skipPixels), width, pxEnd) ||
-        !checkedMulSize(imgIdx, imageStride, b0) ||
+        !checkedAddSize(static_cast<size_t>(state.skipPixels), width, pxEnd)) {
+        return kOverflow;
+    }
+    if (state.flippedHeight != 0) {
+        if (state.rowLength > 0 && pxEnd > static_cast<size_t>(state.rowLength)) return kOverflow;
+        size_t imgRows = 0, lastLogicalRow = 0;
+        if (!checkedMulSize(imgIdx, imageHeight, imgRows) ||
+            !checkedAddSize(imgRows, rowIdx, lastLogicalRow) ||
+            lastLogicalRow >= state.flippedHeight) {
+            return kOverflow;
+        }
+        size_t minImgRows = 0, firstLogicalRow = 0;
+        if (!checkedMulSize(static_cast<size_t>(state.skipImages), imageHeight, minImgRows) ||
+            !checkedAddSize(minImgRows, static_cast<size_t>(state.skipRows), firstLogicalRow) ||
+            firstLogicalRow >= state.flippedHeight) {
+            return kOverflow;
+        }
+        const size_t maxFlippedRow = state.flippedHeight - 1 - firstLogicalRow;
+        if (!checkedMulSize(maxFlippedRow, rowStride, b1) ||
+            !checkedMulSize(pxEnd, pixel, b2) ||
+            !checkedAddSize(b1, b2, total)) {
+            return kOverflow;
+        }
+        return total;
+    }
+    if (!checkedMulSize(imgIdx, imageStride, b0) ||
         !checkedMulSize(rowIdx, rowStride, b1) ||
         !checkedMulSize(pxEnd, pixel, b2) ||
         !checkedAddSize(b0, b1, total) ||

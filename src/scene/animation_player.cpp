@@ -482,16 +482,22 @@ void AnimationPlayer::tick(float dtSec) {
     // autoAdvance: a machine state whose non-looping clip just ended follows
     // its authored transition (before onFinished, so the callback observes
     // the post-transition state).
+    const std::shared_ptr<bool> alive = alive_;
     if (baseFinished && active_ && machineCurrent_ >= 0) {
         int tr = findAutoTransition(machineCurrent_);
         if (tr >= 0) {
             const MachineTransition& t = machineTransitions_[tr];
             enterState(t.to, t.fade, t.syncPhase, /*fireCallback=*/true);
+            if (!*alive) return;
         }
     }
 
     if (onFinished_) {
-        for (const auto& n : finished) onFinished_(n);
+        auto cb = onFinished_;
+        for (const auto& n : finished) {
+            cb(n);
+            if (!*alive) return;
+        }
     }
 }
 

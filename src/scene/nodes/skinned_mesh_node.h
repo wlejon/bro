@@ -177,6 +177,7 @@ private:
 
     std::unique_ptr<AnimationPlayer> player_;
     std::unique_ptr<creature::CreatureRig> creature_;
+    std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
     bool creatureAuto_ = true;
 };
 

@@ -54,12 +54,6 @@ void deferBuffer(SceneGpu& gpu, SceneVkBuffer& buf) {
     gpu.allocator.destroyBuffer(buf);
 }
 
-void writePoolBufOrDummy(SceneVkDescriptorWriter& w, uint32_t binding, const SceneVkBuffer& buf,
-                         const SceneVkBuffer& dummy) {
-    const SceneVkBuffer& chosen = buf.isValid() ? buf : dummy;
-    w.writeBuffer(binding, chosen.buffer, chosen.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
-}
-
 bool ensureRayBuffers(SceneGpu& gpu, SceneVkBuffer& rayBuf, SceneVkBuffer& hitDevBuf,
                       SceneVkBuffer& hitReadBuf, uint32_t& cap, uint32_t needed) {
     if (needed == 0) return true;
@@ -95,19 +89,6 @@ uint32_t floatBitsToU32(float f) {
 }
 
 }  // namespace
-
-bool SceneRayWorld::ensurePersistentRtPool(SceneGpu& gpu) {
-    if (persistentRtSet_) return true;
-    VkDevice dev = gpu.device.device();
-    const std::vector<VkDescriptorPoolSize> poolSizes = {
-        {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 4},
-        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 48},
-        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4},
-    };
-    if (!persistentRtPool_.init(dev, 4, poolSizes)) return false;
-    persistentRtSet_ = persistentRtPool_.allocate(rtSetLayout_);
-    return persistentRtSet_ != VK_NULL_HANDLE;
-}
 
 bool SceneRayWorld::ensureQueryPipeline(SceneGpu& gpu) {
     if (queryPipe_) return true;
@@ -201,8 +182,7 @@ void SceneRayWorld::cleanupQueryPipelines(SceneGpu& gpu) {
         vkDestroyDescriptorSetLayout(dev, querySetLayout_, nullptr);
         querySetLayout_ = VK_NULL_HANDLE;
     }
-    persistentRtPool_.destroy();
-    persistentRtSet_ = VK_NULL_HANDLE;
+    lastRtBindings_ = {};
     persistentRtReady_ = false;
     primaryVoxelNodeId_ = 0;
 
@@ -238,36 +218,61 @@ bool SceneRayWorld::ensurePersistentVoxelRegs(SceneGpu& gpu, VkDeviceSize bytes)
 void SceneRayWorld::updatePersistentRtSet(SceneGpu& gpu, VkBuffer geomBuf, VkDeviceSize geomBytes,
                                           VkBuffer voxelRegsBuf, VkDeviceSize voxelRegsBytes,
                                           const void* voxelPoolPtr, const double eyeWorld[3], uint32_t voxelNodeId) {
-    if (!persistentRtSet_ || !tlas_ || !geomBuf) {
+    (void)gpu;
+    if (!rtSetLayout_ || !tlas_ || !geomBuf) {
+        lastRtBindings_ = {};
         persistentRtReady_ = false;
         return;
     }
     const auto* voxelPool = static_cast<const PassVoxelDag::GpuPool*>(voxelPoolPtr);
-    SceneVkDescriptorWriter w;
-    w.writeAccelerationStructure(0, tlas_);
-    w.writeBuffer(1, geomBuf, geomBytes, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
-    w.writeBuffer(2, triBuf_.buffer, triBuf_.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
-    w.writeImage(3, atlasImg_.view, gpu.defaults.sampler);
-    w.writeBuffer(4, cacheBuf_.buffer, cacheBuf_.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
-    w.writeBuffer(5, voxelRegsBuf, voxelRegsBytes, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    lastRtBindings_.tlas = tlas_;
+    lastRtBindings_.geomBuf = geomBuf;
+    lastRtBindings_.geomBytes = geomBytes;
+    lastRtBindings_.voxelRegsBuf = voxelRegsBuf;
+    lastRtBindings_.voxelRegsBytes = voxelRegsBytes;
+    auto captureBuf = [&](uint32_t idx, const SceneVkBuffer& b) {
+        const SceneVkBuffer& use = (voxelPool && b.buffer != VK_NULL_HANDLE && b.size > 0) ? b : dummySsbo_;
+        lastRtBindings_.voxelBufs[idx] = {use.buffer, 0, use.size};
+    };
     if (voxelPool) {
-        writePoolBufOrDummy(w, 6, voxelPool->nodes, dummySsbo_);
-        writePoolBufOrDummy(w, 7, voxelPool->children, dummySsbo_);
-        writePoolBufOrDummy(w, 8, voxelPool->bricks, dummySsbo_);
-        writePoolBufOrDummy(w, 9, voxelPool->attrs, dummySsbo_);
-        writePoolBufOrDummy(w, 10, voxelPool->animClips, dummySsbo_);
-        writePoolBufOrDummy(w, 11, voxelPool->animFrames, dummySsbo_);
+        captureBuf(0, voxelPool->nodes);
+        captureBuf(1, voxelPool->children);
+        captureBuf(2, voxelPool->bricks);
+        captureBuf(3, voxelPool->attrs);
+        captureBuf(4, voxelPool->animClips);
+        captureBuf(5, voxelPool->animFrames);
     } else {
-        for (uint32_t b = 6; b <= 11; ++b) {
-            w.writeBuffer(b, dummySsbo_.buffer, dummySsbo_.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+        for (uint32_t i = 0; i < 6; ++i) {
+            lastRtBindings_.voxelBufs[i] = {dummySsbo_.buffer, 0, dummySsbo_.size};
         }
     }
-    w.updateSet(gpu.device.device(), persistentRtSet_);
     lastTlasEye_[0] = eyeWorld[0];
     lastTlasEye_[1] = eyeWorld[1];
     lastTlasEye_[2] = eyeWorld[2];
     primaryVoxelNodeId_ = voxelNodeId;
     persistentRtReady_ = true;
+}
+
+VkDescriptorSet SceneRayWorld::allocateQueryRtSet(SceneGpu& gpu) const {
+    if (!persistentRtReady_ || !rtSetLayout_ || !lastRtBindings_.tlas || !lastRtBindings_.geomBuf) {
+        return VK_NULL_HANDLE;
+    }
+    VkDescriptorSet rtSet = gpu.device.frameSet(rtSetLayout_);
+    if (!rtSet) return VK_NULL_HANDLE;
+    SceneVkDescriptorWriter w;
+    w.writeAccelerationStructure(0, lastRtBindings_.tlas);
+    w.writeBuffer(1, lastRtBindings_.geomBuf, lastRtBindings_.geomBytes, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeBuffer(2, triBuf_.buffer, triBuf_.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeImage(3, atlasImg_.view, gpu.defaults.sampler);
+    w.writeBuffer(4, cacheBuf_.buffer, cacheBuf_.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeBuffer(5, lastRtBindings_.voxelRegsBuf, lastRtBindings_.voxelRegsBytes, 0,
+                  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    for (uint32_t i = 0; i < 6; ++i) {
+        w.writeBuffer(6 + i, lastRtBindings_.voxelBufs[i].buffer, lastRtBindings_.voxelBufs[i].range,
+                      lastRtBindings_.voxelBufs[i].offset, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    }
+    w.updateSet(gpu.device.device(), rtSet);
+    return rtSet;
 }
 
 uint64_t SceneRayWorld::queueAsyncRays(std::span<const RtRayQueryDesc> rays, uint32_t mask) {
@@ -436,14 +441,23 @@ bool SceneRayWorld::raycastBatch(SceneGpu& gpu, const double* origins, const flo
     VkCommandBuffer cmd = gpu.device.frames().beginCommands();
     if (cmd == VK_NULL_HANDLE) return false;
 
+    render::cmdBufferBarrier(cmd, syncRayBuf_.buffer, 0, bytes,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
     VkBufferCopy rc{up.offset, 0, bytes};
     vkCmdCopyBuffer(cmd, up.buffer, syncRayBuf_.buffer, 1, &rc);
     render::cmdBufferBarrier(cmd, syncRayBuf_.buffer, 0, bytes,
                              VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
                              VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+    render::cmdBufferBarrier(cmd, syncHitDevBuf_.buffer, 0, bytes,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
 
+    VkDescriptorSet rtSet = allocateQueryRtSet(gpu);
     VkDescriptorSet set1 = gpu.device.frameSet(querySetLayout_);
-    if (!set1) {
+    if (!rtSet || !set1) {
         gpu.device.frames().submit(cmd);
         return false;
     }
@@ -452,7 +466,7 @@ bool SceneRayWorld::raycastBatch(SceneGpu& gpu, const double* origins, const flo
     w.writeBuffer(1, syncHitDevBuf_.buffer, bytes, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     w.updateSet(gpu.device.device(), set1);
 
-    const VkDescriptorSet sets[2] = {persistentRtSet_, set1};
+    const VkDescriptorSet sets[2] = {rtSet, set1};
     QueryPush push{n, mask, 0, 0};
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, queryPipe_);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, queryPipeLayout_, 0, 2, sets, 0, nullptr);
@@ -544,8 +558,9 @@ bool SceneRayWorld::raycastTensorGpu(SceneGpu& gpu, const render::ComputeBuffer&
                                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
     }
 
+    VkDescriptorSet rtSet = allocateQueryRtSet(gpu);
     VkDescriptorSet set1 = gpu.device.frameSet(tensorQuerySetLayout_);
-    if (!set1) {
+    if (!rtSet || !set1) {
         gpu.device.frames().submit(cmd);
         return false;
     }
@@ -560,7 +575,7 @@ bool SceneRayWorld::raycastTensorGpu(SceneGpu& gpu, const render::ComputeBuffer&
     w.writeBuffer(3, outBuf.buffer(), outBuf.size(), 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     w.updateSet(gpu.device.device(), set1);
 
-    const VkDescriptorSet sets[2] = {persistentRtSet_, set1};
+    const VkDescriptorSet sets[2] = {rtSet, set1};
     TensorQueryPush push{};
     push.count = static_cast<uint32_t>(count);
     push.mask = mask;

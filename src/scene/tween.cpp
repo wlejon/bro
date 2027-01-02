@@ -180,7 +180,11 @@ void Tween::tick(float dtSec, SceneGraph& graph) {
         float newElapsed = stepElapsed_ + remaining;
         bool complete = newElapsed >= len;
         stepElapsed_ = complete ? len : newElapsed;
-        applyStep(s, graph);
+        const size_t idx = stepIndex_;
+        const uint64_t gen = generation_;
+        applyStep(idx, graph);
+        if (!running_ || destroyed_) return;
+        if (generation_ != gen) continue;
         if (!complete) return;
         remaining = newElapsed - len;
         stepIndex_++;
@@ -188,8 +192,10 @@ void Tween::tick(float dtSec, SceneGraph& graph) {
     }
 }
 
-void Tween::applyStep(Step& s, SceneGraph& graph) {
-    for (auto& a : s.anims) {
+void Tween::applyStep(size_t stepIdx, SceneGraph& graph) {
+    const uint64_t gen = generation_;
+    for (size_t i = 0; stepIdx < steps_.size() && i < steps_[stepIdx].anims.size(); ++i) {
+        Anim& a = steps_[stepIdx].anims[i];
         float local = stepElapsed_ - a.delay;
         if (local < 0.0f) continue;
         float t = a.duration > 0.0f
@@ -268,7 +274,11 @@ void Tween::applyStep(Step& s, SceneGraph& graph) {
             }
         }
 
-        if (a.onUpdate) a.onUpdate(e);
+        if (a.onUpdate) {
+            auto cb = a.onUpdate;
+            cb(e);
+            if (!running_ || destroyed_ || generation_ != gen) return;
+        }
     }
 }
 

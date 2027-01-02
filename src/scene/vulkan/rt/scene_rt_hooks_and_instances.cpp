@@ -174,7 +174,7 @@ void SceneRayWorld::cleanupHookAndInstancePipelines(SceneGpu& gpu) {
 }
 
 bool SceneRayWorld::ensureGpuTlasBuffers(SceneGpu& gpu, uint32_t totalInstances) {
-    if (totalInstances == 0) return false;
+    if (totalInstances == 0 || totalInstances > kMaxTlasInstances) return false;
     if (totalInstances > tlasInstCapacity_ || !tlasInstBuf_.isValid()) {
         const uint32_t cap = std::min<uint32_t>(kMaxTlasInstances, std::max<uint32_t>(256u, totalInstances * 2u));
         gpu.allocator.destroyBuffer(tlasInstBuf_);

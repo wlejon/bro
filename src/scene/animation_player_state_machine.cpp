@@ -174,8 +174,10 @@ void AnimationPlayer::enterState(int idx, float fade, bool syncPhase,
 
     if (fireCallback && onStateChanged_) {
         static const std::string kNone;
-        onStateChanged_(fromIdx >= 0 ? machineStates_[fromIdx].name : kNone,
-                        st.name);
+        auto cb = onStateChanged_;
+        const std::string fromName = fromIdx >= 0 ? machineStates_[fromIdx].name : kNone;
+        const std::string toName = st.name;
+        cb(fromName, toName);
     }
 }
 
