@@ -36,9 +36,9 @@ void SceneGraph::setHtmlStyle(const std::string& css) {
 
 void SceneGraph::placeScreenHtml() {
     screenHtml_.clear();
-    for (auto& [id, node] : nodes_) {
-        if (!node || node->type() != SceneNode::Type::Html) continue;
-        auto* hn = static_cast<HtmlNode*>(node.get());
+    for (SceneNode* node : pictures_) {
+        if (node->type() != SceneNode::Type::Html) continue;
+        auto* hn = static_cast<HtmlNode*>(node);
         if (!hn->screen() || !hn->image() || hn->opacity() <= 0.0f || !shownInTree(hn)) continue;
         float px = 0.0f, py = 0.0f, depth = 0.0f;
         if (!projectLocal(hn->anchorPoint(), px, py, depth) || depth <= 0.0f) continue;
@@ -166,9 +166,9 @@ void SceneGraph::pickHtmlNodes(float canvasLocalX, float canvasLocalY,
 
 void SceneGraph::materializeHtmlNodes(render::SurfaceRenderer* renderer, float deviceScale) {
     if (!renderer) return;
-    for (auto& [id, node] : nodes_) {
+    for (SceneNode* node : pictures_) {
         if (node->type() == SceneNode::Type::Html) {
-            auto* hn = static_cast<HtmlNode*>(node.get());
+            auto* hn = static_cast<HtmlNode*>(node);
             hn->materializePending(renderer, deviceScale, htmlSheet_, htmlSheetGeneration_);
             continue;
         }
@@ -176,16 +176,16 @@ void SceneGraph::materializeHtmlNodes(render::SurfaceRenderer* renderer, float d
         // as HtmlNodes, so their image file must be decoded before scene
         // render. 2D-only sprites load lazily on the canvas path instead.
         if (node->type() == SceneNode::Type::Sprite && node->hasWorldAnchor()) {
-            auto* sp = static_cast<SpriteNode*>(node.get());
+            auto* sp = static_cast<SpriteNode*>(node);
             sp->ensureImageLoaded();
         }
     }
 }
 
 bool SceneGraph::hasPendingHtmlWork() const {
-    for (auto& [id, node] : nodes_) {
+    for (SceneNode* node : pictures_) {
         if (node->type() != SceneNode::Type::Html) continue;
-        if (static_cast<HtmlNode*>(node.get())->isHtmlDirty()) return true;
+        if (static_cast<HtmlNode*>(node)->isHtmlDirty()) return true;
     }
     return false;
 }

@@ -64,7 +64,28 @@ SceneGraph::~SceneGraph() {
         ++liveToken_->destroyGeneration;
     }
 
+    pictures_.clear();
+    ticking_.clear();
     nodes_.clear();
+}
+
+void SceneGraph::keep(std::unique_ptr<SceneNode> node) {
+    SceneNode* n = node.get();
+    switch (n->type()) {
+    case SceneNode::Type::Html: pictures_.push_back(n); break;
+    case SceneNode::Type::Sprite:
+        pictures_.push_back(n);
+        ticking_.push_back(n->id());
+        break;
+    case SceneNode::Type::Particles:
+    case SceneNode::Type::Particles3D:
+    case SceneNode::Type::VoxelWorld: ticking_.push_back(n->id()); break;
+    case SceneNode::Type::Mesh:
+        if (static_cast<MeshNode*>(n)->asSkinnedMesh()) ticking_.push_back(n->id());
+        break;
+    default: break;
+    }
+    nodes_[n->id()] = std::move(node);
 }
 
 std::shared_ptr<SceneGraph::OutputTextureSource> SceneGraph::outputTextureSource() {
@@ -79,21 +100,21 @@ std::shared_ptr<SceneGraph::OutputTextureSource> SceneGraph::outputTextureSource
 SceneNode* SceneGraph::createNode(const std::string& name) {
     auto node = std::make_unique<SceneNode>(name);
     auto* ptr = node.get();
-    nodes_[ptr->id()] = std::move(node);
+    keep(std::move(node));
     return ptr;
 }
 
 ShapeNode* SceneGraph::createShape(const std::string& name) {
     auto node = std::make_unique<ShapeNode>(name);
     auto* ptr = node.get();
-    nodes_[ptr->id()] = std::move(node);
+    keep(std::move(node));
     return ptr;
 }
 
 SpriteNode* SceneGraph::createSprite(const std::string& name) {
     auto node = std::make_unique<SpriteNode>(name);
     auto* ptr = node.get();
-    nodes_[ptr->id()] = std::move(node);
+    keep(std::move(node));
     return ptr;
 }
 
@@ -113,91 +134,91 @@ std::shared_ptr<const SharedGeometry> SceneGraph::geometry(uint32_t id) const {
 MeshNode* SceneGraph::createMesh(const std::string& name) {
     auto node = std::make_unique<MeshNode>(name);
     auto* ptr = node.get();
-    nodes_[ptr->id()] = std::move(node);
+    keep(std::move(node));
     return ptr;
 }
 
 SkinnedMeshNode* SceneGraph::createSkinnedMesh(const std::string& name) {
     auto node = std::make_unique<SkinnedMeshNode>(name);
     auto* ptr = node.get();
-    nodes_[ptr->id()] = std::move(node);
+    keep(std::move(node));
     return ptr;
 }
 
 InstancedMeshNode* SceneGraph::createInstancedMesh(const std::string& name) {
     auto node = std::make_unique<InstancedMeshNode>(name);
     auto* ptr = node.get();
-    nodes_[ptr->id()] = std::move(node);
+    keep(std::move(node));
     return ptr;
 }
 
 GaussianSplatNode* SceneGraph::createGaussianSplat(const std::string& name) {
     auto node = std::make_unique<GaussianSplatNode>(name);
     auto* ptr = node.get();
-    nodes_[ptr->id()] = std::move(node);
+    keep(std::move(node));
     return ptr;
 }
 
 HtmlNode* SceneGraph::createHtml(const std::string& name) {
     auto node = std::make_unique<HtmlNode>(name);
     auto* ptr = node.get();
-    nodes_[ptr->id()] = std::move(node);
+    keep(std::move(node));
     return ptr;
 }
 
 LightNode* SceneGraph::createLight(const std::string& name) {
     auto node = std::make_unique<LightNode>(name);
     auto* ptr = node.get();
-    nodes_[ptr->id()] = std::move(node);
+    keep(std::move(node));
     return ptr;
 }
 
 ParticleNode* SceneGraph::createParticles(const std::string& name) {
     auto node = std::make_unique<ParticleNode>(name);
     auto* ptr = node.get();
-    nodes_[ptr->id()] = std::move(node);
+    keep(std::move(node));
     return ptr;
 }
 
 Particles3DNode* SceneGraph::createParticles3D(const std::string& name) {
     auto node = std::make_unique<Particles3DNode>(name);
     auto* ptr = node.get();
-    nodes_[ptr->id()] = std::move(node);
+    keep(std::move(node));
     return ptr;
 }
 
 CameraNode* SceneGraph::createCamera(const std::string& name) {
     auto node = std::make_unique<CameraNode>(name);
     auto* ptr = node.get();
-    nodes_[ptr->id()] = std::move(node);
+    keep(std::move(node));
     return ptr;
 }
 
 DecalNode* SceneGraph::createDecal(const std::string& name) {
     auto node = std::make_unique<DecalNode>(name);
     auto* ptr = node.get();
-    nodes_[ptr->id()] = std::move(node);
+    keep(std::move(node));
     return ptr;
 }
 
 ReflectionProbeNode* SceneGraph::createReflectionProbe(const std::string& name) {
     auto node = std::make_unique<ReflectionProbeNode>(name);
     auto* ptr = node.get();
-    nodes_[ptr->id()] = std::move(node);
+    keep(std::move(node));
     return ptr;
 }
 
 InteriorVolumeNode* SceneGraph::createInteriorVolume(const std::string& name) {
     auto node = std::make_unique<InteriorVolumeNode>(name);
     auto* ptr = node.get();
-    nodes_[ptr->id()] = std::move(node);
+    keep(std::move(node));
     return ptr;
 }
 
 VoxelWorldNode* SceneGraph::createVoxelWorld(const std::string& name) {
     auto node = std::make_unique<VoxelWorldNode>(name);
     auto* ptr = node.get();
-    nodes_[ptr->id()] = std::move(node);
+    keep(std::move(node));
     return ptr;
 }
 
@@ -322,22 +343,9 @@ void SceneGraph::tickAnimations(float dtSec) {
     // parented-but-hidden particles still expire). Iterate an id snapshot —
     // a Particles3D onFinished callback fired below may create or destroy
     // nodes (including its own) mid-pass, invalidating map iterators.
-    // Only snapshot node types with a non-trivial onTick (Particles,
-    // Particles3D, Sprite, SkinnedMesh) to avoid two hash lookups per static
-    // Mesh/Light/Camera/etc. node every frame.
+    // Only the nodes of a type with a non-trivial onTick (keep()).
     auto& nodeIds = nodeIdScratch_;
-    nodeIds.clear();
-    for (const auto& [id, node] : nodes_) {
-        if (!node) continue;
-        const SceneNode::Type t = node->type();
-        if (t == SceneNode::Type::Particles ||
-            t == SceneNode::Type::Particles3D ||
-            t == SceneNode::Type::Sprite ||
-            t == SceneNode::Type::VoxelWorld ||
-            (t == SceneNode::Type::Mesh && static_cast<MeshNode*>(node.get())->asSkinnedMesh() != nullptr)) {
-            nodeIds.push_back(id);
-        }
-    }
+    nodeIds.assign(ticking_.begin(), ticking_.end());
     for (uint32_t id : nodeIds) {
         auto it = nodes_.find(id);
         if (it == nodes_.end() || !it->second) continue;
@@ -494,6 +502,9 @@ void SceneGraph::destroyNode(SceneNode* node) {
     node->removeFromParent();
 
     // Destroy all collected nodes (children first due to ordering)
+    const auto gone = [&ids](uint32_t id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); };
+    std::erase_if(pictures_, [&](const SceneNode* n) { return gone(n->id()); });
+    std::erase_if(ticking_, gone);
     for (auto id : ids) {
         agentBindings_.erase(id);
         nodes_.erase(id);

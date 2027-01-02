@@ -722,6 +722,11 @@ private:
 
     std::unique_ptr<SceneNode> root_;
     std::unordered_map<uint32_t, std::unique_ptr<SceneNode>> nodes_;
+    /// Takes a node just made into nodes_, and into the lists below if it is
+    /// of their types: a frame walks those and not all there is.
+    void keep(std::unique_ptr<SceneNode> node);
+    std::vector<SceneNode*> pictures_;   // the html nodes and sprites, oldest first
+    std::vector<uint32_t> ticking_;      // what has an onTick of its own, oldest first
     std::unordered_map<uint32_t, std::shared_ptr<const SharedGeometry>> geometries_;
     uint32_t nextGeometry_ = 1;
 

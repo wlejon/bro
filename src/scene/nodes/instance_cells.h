@@ -38,7 +38,7 @@ private:
     void make(const Rows& rows);
 
     static constexpr size_t kMany = 256;   // rows
-    static constexpr size_t kMost = 256;   // boxes
+    static constexpr size_t kMost = 64;    // boxes
 
     std::vector<bromath::AABB3> boxes_;   // node space
     bromath::AABB3 bounds_{};
