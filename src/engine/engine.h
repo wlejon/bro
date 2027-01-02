@@ -673,6 +673,10 @@ public:
     /// page's scenes added by name), and its async compute stream's
     /// (`computed`: there was one). The first call turns the passes' stamps
     /// on, so it finds none; false while no render with them has been read.
+    /// The CPU ms of the window's frames since the last call, phase by phase
+    /// (`frame`, a mean), and of the scene renders in them (`scene`).
+    bool cpuPasses(std::vector<std::pair<std::string, double>>& frame,
+                   std::vector<std::pair<std::string, double>>& scene);
     bool gpuPasses(std::vector<std::pair<std::string, double>>& passes,
                    std::vector<std::pair<std::string, double>>& compute, bool& computed);
     /// The last scene render's draws as the camera was sent them, after the

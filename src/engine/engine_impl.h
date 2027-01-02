@@ -197,6 +197,7 @@ struct Engine::Impl {
     std::vector<std::function<void(double)>> frameCallbacks_;
     std::vector<SceneGraphEntry> sceneGraphs_;
     double lastFrameTimeMs_ = 0.0;
+    double cpuPassesFrom_ = 0.0;   // when cpuPasses() last took the frames
     EngineClock clock_;
     std::unique_ptr<SystemPanels> systemPanels_;
     std::unique_ptr<Iframes> iframes_;

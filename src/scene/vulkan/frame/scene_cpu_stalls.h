@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace bro::scene::vk::stalls {
@@ -50,12 +51,46 @@ inline void noteKernelStage(double ms) {
     counts().kernelStageMs += ms;
 }
 
+/// The CPU ms of the renders since they were last taken, step by step
+/// (perf.cpuPasses()): summed by name, in the order first met. The frame's
+/// thread only.
+struct Spent {
+    std::vector<std::pair<const char*, double>> steps;   // (names outlive the render: literals)
+    int renders = 0;
+    void add(const char* name, double ms) {
+        for (auto& [n, sum] : steps)
+            if (n == name || std::strcmp(n, name) == 0) {
+                sum += ms;
+                return;
+            }
+        steps.emplace_back(name, ms);
+    }
+};
+inline Spent& spent() {
+    thread_local Spent s;
+    return s;
+}
+
+/// A scope whose ms go to spent() under `name`.
+class Span {
+public:
+    explicit Span(const char* name) : name_(name), t0_(nowMs()) {}
+    ~Span() { spent().add(name_, nowMs() - t0_); }
+    Span(const Span&) = delete;
+    Span& operator=(const Span&) = delete;
+
+private:
+    const char* name_;
+    double t0_;
+};
+
 /// One render's clock: step(name) closes the step begun at the last call.
 class RenderClock {
 public:
     RenderClock() : start_(nowMs()), last_(start_) { counts() = Counts{}; }
     void step(const char* name) {
         const double t = nowMs();
+        spent().add(name, t - last_);
         if (t - last_ > kStepMs) {
             char buf[96];
             std::snprintf(buf, sizeof buf, "%s%s %.0f ms", steps_.empty() ? "" : ", ", name, t - last_);
@@ -76,6 +111,7 @@ public:
     /// The render is over: logged when it was slow.
     void finish() const {
         const double total = nowMs() - start_;
+        ++spent().renders;
         if (total < kSlowRenderMs) return;
         const Counts& c = counts();
         std::string parts;

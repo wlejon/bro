@@ -9,6 +9,7 @@
 #include "scene/depth_policy.h"
 #include "scene/scene_graph.h"
 #include "scene/nodes/skinned_mesh_node.h"
+#include "scene/vulkan/frame/scene_cpu_stalls.h"
 #include "scene/vulkan/frame/scene_vk_bridge.h"
 #include "scene/vulkan/draw/scene_vk_custom_shader.h"
 #include "scene/vulkan/draw/scene_vk_kernel_hook.h"
@@ -26,6 +27,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <vector>
 
@@ -422,6 +424,16 @@ bool SceneRenderer::useShaderSet(int set) { return vk::useShaderSet(set); }
 int SceneRenderer::shaderSet() { return vk::activeShaderSet(); }
 SceneRenderer::ShaderSetSummary SceneRenderer::shaderSetSummary() { return summaryOf(vk::shaderSetInfo()); }
 
+bool SceneRenderer::cpuPasses(std::vector<std::pair<std::string, double>>& steps) {
+    vk::stalls::Spent& s = vk::stalls::spent();
+    steps.clear();
+    const int renders = s.renders;
+    if (renders > 0)
+        for (const auto& [name, ms] : s.steps) steps.emplace_back(name, ms / renders);
+    s = {};
+    return renders > 0;
+}
+
 bool SceneRenderer::gpuPasses(std::vector<std::pair<std::string, double>>& passes,
                               std::vector<std::pair<std::string, double>>& compute, bool& computed) {
     vk::SceneGpuTimer::Passes p, c;
@@ -461,6 +473,8 @@ void SceneRenderer::render3D() {
         }
     }
 
+    std::optional<vk::stalls::Span> span;
+    span.emplace("lights");
     graph_.rebaseOrigins();
     cullStats_ = CullStats{};
     cullingActive_ = frustumCullingEnabled_;
@@ -478,7 +492,9 @@ void SceneRenderer::render3D() {
     pendingExposureDt_ = 0.0f;
     // The camera's motion this frame, for the viewer's motion comfort.
     comfortTracker_.note(graph_.viewMatrix(), graph_.cameraEye(), exposureDt_);
+    span.emplace("shadow plan");
     prepareShadows(frameLights_);
+    span.reset();
 
     vkBridge_->setInspect(inspect_);
     hasMeshContent_ = vkBridge_->render3D(graph_, *this, cullStats_);

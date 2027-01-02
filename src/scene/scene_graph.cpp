@@ -21,6 +21,7 @@
 #include "dom/document.h"
 #include "util/log.h"
 #include "scene/depth_policy.h"
+#include "scene/vulkan/frame/scene_cpu_stalls.h"
 #include "scene/vulkan/frame/scene_vk_target_format.h"
 #include "brogameagent/world.h"
 
@@ -666,8 +667,11 @@ void SceneGraph::render() {
     // Re-derive the view from the active camera node (a JS transform write
     // between tick and render must land this frame), then run the per-frame
     // camera-distance pass that drives visibility-range gates + LOD chains.
-    applyActiveCamera();
-    updateVisibilityGates();
+    {
+        const vk::stalls::Span span("gates");
+        applyActiveCamera();
+        updateVisibilityGates();
+    }
 
     // The 3D passes live in SceneRenderer; it walks this graph's nodes.
     renderer_.render3D();

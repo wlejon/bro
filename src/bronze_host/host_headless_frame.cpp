@@ -621,6 +621,20 @@ void installHeadlessFrame(engine::Engine& engine) {
             o.set("picture", t.pictureMs);
             return o.get();
         });
+    setPerfFn("cpuPasses", 0,
+        [&engine](Value, std::span<const Value>) -> Value {
+            // The mean CPU ms of the frames since the last call: { frame:
+            // {phase: ms}, scene: {step: ms} }, the steps of a scene render.
+            std::vector<std::pair<std::string, double>> frame, scene;
+            engine.cpuPasses(frame, scene);
+            ev::Persistent o(ev::createObject());
+            for (const auto& [key, list] : {std::pair{"frame", &frame}, std::pair{"scene", &scene}}) {
+                ev::Persistent p(ev::createObject());
+                for (const auto& [name, ms] : *list) p.set(ev::setProperty(p.get(), name.c_str(), ev::fromDouble(ms)));
+                o.set(ev::setProperty(o.get(), key, p.get()));
+            }
+            return o.get();
+        });
     setPerfFn("gpuPasses", 0,
         [&engine](Value, std::span<const Value>) -> Value {
             // The last timed scene render's GPU ms pass by pass, {name: ms},

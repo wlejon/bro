@@ -337,6 +337,24 @@ void Engine::Impl::startFramePipeline() {
 // A modal frame (modalFrame) runs from inside the poll of the frame that
 // started the modal loop: it neither waits for the window system nor polls,
 // and is never held idle.
+namespace {
+
+// Nothing of it is on the page: it or something it is in is display:none. Its
+// scene keeps its time and its state, and is not drawn.
+bool undisplayed(const dom::Element* el) {
+    for (const dom::Node* n = el; n; ) {
+        if (n->nodeType() == dom::NodeType::Element) {
+            const auto& style = static_cast<const dom::Element*>(n)->computedStyle();
+            if (auto it = style.find("display"); it != style.end() && it->second == "none") return true;
+        }
+        const auto* root = n->nodeType() == dom::NodeType::DocumentFragment ? dynamic_cast<const dom::ShadowRoot*>(n) : nullptr;
+        n = root ? root->host() : n->parentNode();
+    }
+    return false;
+}
+
+}  // namespace
+
 void Engine::Impl::windowedFrame(bool modal) {
     // Stepped headless frames: the clock moves a fixed step per frame and
     // nothing waits on the wall clock.
@@ -556,6 +574,7 @@ void Engine::Impl::windowedFrame(bool modal) {
                 }
             }
             sg.graph->setDeviceScale(deviceScale_.render);
+            if (sg.element && undisplayed(sg.element)) continue;
             phase.set(util::FramePhase::Scene);
             sg.graph->render();
             phase.set(util::FramePhase::Tick);

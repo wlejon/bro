@@ -210,6 +210,10 @@ public:
     bool gpuPasses(std::vector<std::pair<std::string, double>>& passes,
                    std::vector<std::pair<std::string, double>>& compute, bool& computed);
 
+    /// The CPU milliseconds a render took, step by step, the mean of those on
+    /// this thread since the last call (every scene's); false when none was.
+    static bool cpuPasses(std::vector<std::pair<std::string, double>>& steps);
+
     /// One draw of the last counted render, as the camera was sent it: the
     /// instances left after the GPU's culling, of so many triangles each.
     struct DrawCount {

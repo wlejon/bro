@@ -585,6 +585,33 @@ double Engine::refineBudgetMs() {
     return budget;
 }
 
+bool Engine::cpuPasses(std::vector<std::pair<std::string, double>>& frame,
+                       std::vector<std::pair<std::string, double>>& scene) {
+    frame.clear();
+    const auto& trace = impl_->trace_.frameTrace;
+    const double now = util::currentTimeMs();
+    const std::vector<FrameRecord> all = trace ? trace->range(impl_->cpuPassesFrom_, now) : std::vector<FrameRecord>{};
+    impl_->cpuPassesFrom_ = now;
+    static constexpr std::pair<const char*, double FrameRecord::*> kPhases[] = {
+        {"events", &FrameRecord::eventsMs},   {"control", &FrameRecord::controlMs},  {"misc", &FrameRecord::miscMs},
+        {"input", &FrameRecord::inputMs},     {"tick", &FrameRecord::tickMs},        {"script", &FrameRecord::jsMs},
+        {"layout", &FrameRecord::layoutWaitMs}, {"record", &FrameRecord::recordMs},  {"composite", &FrameRecord::compositeMs},
+        {"present", &FrameRecord::presentMs}, {"pacing", &FrameRecord::pacingWaitMs}, {"gc", &FrameRecord::gcMs}};
+    if (!all.empty()) {
+        const double n = static_cast<double>(all.size());
+        double whole = 0.0;
+        for (const FrameRecord& r : all) whole += r.endMs - r.startMs;
+        frame.emplace_back("whole", whole / n);
+        for (const auto& [name, field] : kPhases) {
+            double sum = 0.0;
+            for (const FrameRecord& r : all) sum += r.*field;
+            frame.emplace_back(name, sum / n);
+        }
+    }
+    const bool drawn = scene::SceneRenderer::cpuPasses(scene);
+    return drawn || !all.empty();
+}
+
 bool Engine::gpuPasses(std::vector<std::pair<std::string, double>>& passes,
                        std::vector<std::pair<std::string, double>>& compute, bool& computed) {
     passes.clear();
