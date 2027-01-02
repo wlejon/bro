@@ -3,6 +3,7 @@
 #include "util/log.h"
 
 #include <algorithm>
+#include <atomic>
 #include <mutex>
 #include <unordered_map>
 #include <unordered_set>
@@ -15,7 +16,7 @@ struct Registry {
     std::mutex mutex;
     std::unordered_map<VkBuffer, VkDeviceSize> sizes;
     std::unordered_set<VkBuffer> warned;
-    VkDeviceSize maxStorage = 0, maxUniform = 0;
+    std::atomic<VkDeviceSize> maxStorage{0}, maxUniform{0};   // (read without the lock)
 };
 
 Registry& registry() {
@@ -68,7 +69,9 @@ void updateDescriptorSetsChecked(VkDevice device, uint32_t count, const VkWriteD
     std::vector<std::vector<VkDescriptorBufferInfo>> infos;
     {
         auto& r = registry();
-        std::lock_guard<std::mutex> lock(r.mutex);
+        // Taken at the first write whose buffer must be looked up: one that states its range, within
+        // the limit, needs none, and nearly all of a frame's do.
+        std::unique_lock<std::mutex> lock(r.mutex, std::defer_lock);
         for (uint32_t i = 0; i < count; ++i) {
             const VkWriteDescriptorSet& w = writes[i];
             const bool storage = isStorage(w.descriptorType), uniform = isUniform(w.descriptorType);
@@ -78,6 +81,8 @@ void updateDescriptorSetsChecked(VkDevice device, uint32_t count, const VkWriteD
             for (uint32_t e = 0; e < w.descriptorCount; ++e) {
                 const VkDescriptorBufferInfo& b = w.pBufferInfo[e];
                 VkDeviceSize range = b.range;
+                if (range != VK_WHOLE_SIZE && range <= limit) continue;
+                if (!lock.owns_lock()) lock.lock();
                 VkDeviceSize size = 0;
                 if (const auto it = r.sizes.find(b.buffer); it != r.sizes.end()) size = it->second;
                 if (range == VK_WHOLE_SIZE) {

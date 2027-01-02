@@ -121,15 +121,15 @@ void PassVolume::resize(SceneGpu& gpu, uint32_t width, uint32_t height) {
 void PassVolume::cleanup(SceneGpu& gpu) {
     VkDevice dev = gpu.device.device();
     for (SceneVkImage* img : images()) gpu.allocator.destroyImage(*img);
-    gpu.device.defer([dev, p = resolve_, l = latest_] {
+    gpu.device.defer([dev, p = resolve_, l = latest_, lay = layout_, set = setLayout_] {
         if (p) destroyScenePipeline(dev, p, nullptr);
         if (l) destroyScenePipeline(dev, l, nullptr);
+        if (lay) vkDestroyPipelineLayout(dev, lay, nullptr);
+        if (set) vkDestroyDescriptorSetLayout(dev, set, nullptr);
     });
     sampler_ = VK_NULL_HANDLE;
     resolve_ = VK_NULL_HANDLE;
     latest_ = VK_NULL_HANDLE;
-    if (layout_) vkDestroyPipelineLayout(dev, layout_, nullptr);
-    if (setLayout_) vkDestroyDescriptorSetLayout(dev, setLayout_, nullptr);
     layout_ = VK_NULL_HANDLE;
     setLayout_ = VK_NULL_HANDLE;
 }
@@ -472,8 +472,12 @@ void PassVolumeComposite::cleanup(SceneGpu& gpu) {
     SceneVkShaderModule::destroy(dev, fs_);
     SceneVkShaderModule::destroy(dev, fsSky_);
     vs_ = fs_ = fsSky_ = VK_NULL_HANDLE;
-    if (layout_) vkDestroyPipelineLayout(dev, layout_, nullptr);
-    if (setLayout_) vkDestroyDescriptorSetLayout(dev, setLayout_, nullptr);
+    if (layout_ || setLayout_) {
+        gpu.device.defer([dev, lay = layout_, set = setLayout_] {
+            if (lay) vkDestroyPipelineLayout(dev, lay, nullptr);
+            if (set) vkDestroyDescriptorSetLayout(dev, set, nullptr);
+        });
+    }
     layout_ = VK_NULL_HANDLE;
     setLayout_ = VK_NULL_HANDLE;
 }

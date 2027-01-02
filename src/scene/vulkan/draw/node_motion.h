@@ -47,10 +47,13 @@ public:
     VkBuffer noteGpuVertices(SceneFrame& frame, uint32_t nodeId, VkBuffer currentVb, VkDeviceSize bytes,
                              const bromath::Mat4& world, std::vector<float>& then);
 
-    /// Note an instanced node's `count` rows (16 floats each) this render.
+    /// Note an instanced node's `count` rows (16 floats each) this render,
+    /// `generation` being how often they have been written: rows of the same
+    /// one have not moved, and are not read.
     /// True when as many were drawn last render and any has changed since:
     /// `then` is given them as they were.
-    bool note(const SceneFrame& frame, uint32_t nodeId, const float* rows, size_t count, std::vector<float>& then);
+    bool note(const SceneFrame& frame, uint32_t nodeId, const float* rows, size_t count, uint64_t generation,
+              std::vector<float>& then);
 
     /// The same where a kernel wrote the rows: returns the previous-frame
     /// `VkBuffer` (either a swapped double-buffer or a GPU snapshot when the
@@ -86,6 +89,7 @@ private:
     struct Record {
         uint32_t render = 0;
         bool moved = false;
+        uint64_t generation = 0;   // of an instanced node's rows, as of `render`
         std::array<double, 3> origin{};
         std::vector<float> now;    // absolute world, 3 rows a matrix, as of `render`
         std::vector<float> then;   // the same the render before, about the same origin

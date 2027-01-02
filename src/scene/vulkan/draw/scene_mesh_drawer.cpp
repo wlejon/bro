@@ -170,10 +170,16 @@ void SceneMeshDrawer::cleanup(SceneGpu& gpu) {
         for (auto& i : f)
             for (VkShaderModule& m : i) SceneVkShaderModule::destroy(device_, std::exchange(m, VK_NULL_HANDLE));
     SceneVkShaderModule::destroy(device_, std::exchange(vsVolume_, VK_NULL_HANDLE));
-    if (layout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, std::exchange(layout_, VK_NULL_HANDLE), nullptr);
-    if (nearLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, std::exchange(nearLayout_, VK_NULL_HANDLE), nullptr);
-    if (nearSetLayout_ != VK_NULL_HANDLE)
-        vkDestroyDescriptorSetLayout(device_, std::exchange(nearSetLayout_, VK_NULL_HANDLE), nullptr);
+    const VkPipelineLayout lay = std::exchange(layout_, VK_NULL_HANDLE);
+    const VkPipelineLayout nearLay = std::exchange(nearLayout_, VK_NULL_HANDLE);
+    const VkDescriptorSetLayout nearSet = std::exchange(nearSetLayout_, VK_NULL_HANDLE);
+    if (lay || nearLay || nearSet) {
+        gpu.device.defer([dev = device_, lay, nearLay, nearSet] {
+            if (lay) vkDestroyPipelineLayout(dev, lay, nullptr);
+            if (nearLay) vkDestroyPipelineLayout(dev, nearLay, nullptr);
+            if (nearSet) vkDestroyDescriptorSetLayout(dev, nearSet, nullptr);
+        });
+    }
 }
 
 VkDescriptorSet SceneMeshDrawer::boneSet(SceneFrame& frame, const SkinnedMeshNode& node) {
@@ -650,11 +656,12 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, InstancedMeshNode& node, MeshDr
     out.instanceOffset = rows.offset;
     out.instanceCount = static_cast<uint32_t>(rowCount);
     out.dynamicInstances = (written != nullptr || (!batched && node.instanceCountBuffer() != nullptr));
+    if (!batched) out.rowsOf = &node;
     if (frame.temporal && (node.followInstances() || !node.hookStill()) && !batched && written) {
         out.instancesThen = motion_.noteInstanceBuffer(frame, node.id(), node.instanceRowsBuffer(), rowCount);
     } else if (frame.temporal && node.followInstances() && !batched && !vegetation) {
         const size_t bytes = rowCount * 16 * sizeof(float);
-        if (motion_.note(frame, node.id(), node.instanceData().data(), rowCount, then_)) {
+        if (motion_.note(frame, node.id(), node.instanceData().data(), rowCount, node.instanceGeneration(), then_)) {
             if (const render::UploadSlice then = frame.gpu.device.frameUpload(bytes)) {
                 std::memcpy(then.mapped, then_.data(), bytes);
                 out.instancesThen = then.buffer;
@@ -782,6 +789,10 @@ VkDescriptorSet SceneMeshDrawer::drawSet(SceneVkDevice& device, const SceneDefau
                   VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     w.updateSet(device.device(), set);
     return set;
+}
+
+bool MeshDraw::reaches(const bromath::Frustum& view, uint32_t render) const {
+    return !(hasBounds && !bromath::fintersects(view, bounds)) && (!rowsOf || rowsOf->instancesMeet(view, render));
 }
 
 void SceneMeshDrawer::bindGeometryAndDraw(VkCommandBuffer cmd, const MeshDraw& draw, const ChunkCull* cull) {

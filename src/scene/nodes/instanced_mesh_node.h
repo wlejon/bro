@@ -2,6 +2,7 @@
 
 #include "scene/custom_shader.h"
 #include "scene/nodes/instance_blocks.h"
+#include "scene/nodes/instance_cells.h"
 #include "scene/nodes/lod_reach.h"
 #include "scene/nodes/mesh_node.h"
 #include "scene/scene_node.h"
@@ -656,6 +657,11 @@ public:
     /// than `most` and the instances' transforms say where they are (no cull
     /// bounds, no rows on the GPU, no segments); else `out` is left empty.
     void worldInstanceBoxes(float pad, size_t most, std::vector<bromath::AABB3>& out) const;
+    /// Whether `view` (of the world's space) may hold any instance, each where
+    /// its own transform says; true where that does not say where it draws
+    /// (rows on the GPU, cull bounds, segments, sway, a vertex hook not said to
+    /// be still). `render`: which render asks (InstanceCells::meet).
+    bool instancesMeet(const bromath::Frustum& view, uint32_t render) const;
 
     bool hasVertexColors() const { return hasVertexColors_; }
 
@@ -698,6 +704,7 @@ private:
     std::shared_ptr<render::ComputeBuffer> cullSpheres_;   // setInstanceCullSpheres
     std::unique_ptr<const InstanceBlocks> blocks_;          // setInstanceBlocks
     LodReach lodReach_;
+    mutable InstanceCells cells_;                           // instancesMeet
     float cullMaxDistance_ = 0.0f;                          // its maxDistance (0: none)
     float cullFade_ = 0.0f;                                 // and fade
     float thinPixels_ = 0.0f;                               // setThinPixels

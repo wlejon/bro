@@ -66,11 +66,11 @@ void PassDoF::cleanup(SceneGpu& gpu) {
     for (SceneVkImage* img : {&half_, &blur_}) gpu.allocator.destroyImage(*img);
     sampler_ = VK_NULL_HANDLE;
     for (Stage* stage : {&halve_, &gather_, &composite_}) {
-        gpu.device.defer([dev, p = stage->pipeline] {
+        gpu.device.defer([dev, p = stage->pipeline, lay = stage->layout, set = stage->set] {
             if (p) destroyScenePipeline(dev, p, nullptr);
+            if (lay) vkDestroyPipelineLayout(dev, lay, nullptr);
+            if (set) vkDestroyDescriptorSetLayout(dev, set, nullptr);
         });
-        if (stage->layout) vkDestroyPipelineLayout(dev, stage->layout, nullptr);
-        if (stage->set) vkDestroyDescriptorSetLayout(dev, stage->set, nullptr);
         *stage = {};
     }
 }

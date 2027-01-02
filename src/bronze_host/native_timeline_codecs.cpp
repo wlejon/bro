@@ -586,30 +586,30 @@ bool restoreEntities(const TrackRecord& tr, const std::vector<uint8_t>& bytes, b
     if (!decodeEntities(bytes, target)) { err = "timeline track '" + tr.name + "': corrupt entities blob"; return false; }
 
     ev::Persistent hooks(tr.entHooksJs->get());
-    Value listFn = ev::getProperty(hooks.get(), "list");
-    Value destroyFn = ev::getProperty(hooks.get(), "destroy");
-    Value spawnFn = ev::getProperty(hooks.get(), "spawn");
-    Value restoreFn = ev::getProperty(hooks.get(), "restore");
+    ev::Persistent listFn(ev::getProperty(hooks.get(), "list"));
+    ev::Persistent destroyFn(ev::getProperty(hooks.get(), "destroy"));
+    ev::Persistent spawnFn(ev::getProperty(hooks.get(), "spawn"));
+    ev::Persistent restoreFn(ev::getProperty(hooks.get(), "restore"));
 
-    auto rList = ev::call(listFn, hooks.get(), {});
+    auto rList = ev::call(listFn.get(), hooks.get(), {});
     if (rList.thrown) { threw = true; exc = rList.value; return false; }
     ev::Persistent curArr(rList.value);
     const uint32_t curN = jsArrayLen(curArr.get());
-    std::map<std::string, Value> liveMap;
+    std::map<std::string, size_t> liveMap;
     std::vector<ev::Persistent> liveRoots;
     liveRoots.reserve(curN);
     for (uint32_t i = 0; i < curN; ++i) {
         liveRoots.emplace_back(ev::getElement(curArr.get(), i));
         Value v = liveRoots.back().get();
         std::string k = ev::isString(v) ? ev::toUtf8(v) : std::to_string(static_cast<int64_t>(ev::toDouble(v)));
-        liveMap[k] = v;
+        liveMap[k] = liveRoots.size() - 1;
     }
 
     // 1. Destroy entities not present in target snapshot
-    for (const auto& [k, origId] : liveMap) {
+    for (const auto& [k, rootIdx] : liveMap) {
         if (!target.count(k)) {
-            Value arg[1] = {origId};
-            auto r = ev::call(destroyFn, hooks.get(), std::span<const Value>(arg, 1));
+            Value arg[1] = {liveRoots[rootIdx].get()};
+            auto r = ev::call(destroyFn.get(), hooks.get(), std::span<const Value>(arg, 1));
             if (r.thrown) { threw = true; exc = r.value; return false; }
         }
     }
@@ -619,13 +619,14 @@ bool restoreEntities(const TrackRecord& tr, const std::vector<uint8_t>& bytes, b
         if (threw) return false;
         ev::Persistent stRoot(parsed);
         ev::Persistent keyVal(ev::fromUtf8(k));
-        if (!liveMap.count(k)) {
+        auto it = liveMap.find(k);
+        if (it == liveMap.end()) {
             Value argv[2] = {keyVal.get(), stRoot.get()};
-            auto r = ev::call(spawnFn, hooks.get(), std::span<const Value>(argv, 2));
+            auto r = ev::call(spawnFn.get(), hooks.get(), std::span<const Value>(argv, 2));
             if (r.thrown) { threw = true; exc = r.value; return false; }
-        } else if (ev::isFunction(restoreFn)) {
-            Value argv[2] = {liveMap[k], stRoot.get()};
-            auto r = ev::call(restoreFn, hooks.get(), std::span<const Value>(argv, 2));
+        } else if (ev::isFunction(restoreFn.get())) {
+            Value argv[2] = {liveRoots[it->second].get(), stRoot.get()};
+            auto r = ev::call(restoreFn.get(), hooks.get(), std::span<const Value>(argv, 2));
             if (r.thrown) { threw = true; exc = r.value; return false; }
         }
     }

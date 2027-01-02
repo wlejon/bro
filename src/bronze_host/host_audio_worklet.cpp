@@ -14,6 +14,7 @@
 #include "bronze_host/host_worker_internal.h"
 #include "bronze_host/host_worker_msg.h"
 #include "embed/embed_access.h"
+#include "engine/app_permissions.h"
 #include "engine/engine.h"
 #include "eval/eval.h"
 #include "util/asset_mounts.h"
@@ -47,8 +48,25 @@ struct WorkletPage {
     std::string basePath;
     std::string appDir;
     util::AssetMounts mounts;
-    bool confined = false;  // an <appview>'s: it reads its own folder only
+    std::shared_ptr<engine::AppPermissions> grants;
+    bool confined = false;  // an <appview>'s (or a frame inside one): confined to its own app
 };
+
+const Compartment* owningAppView(const Compartment* comp) {
+    while (comp && comp->kind != CompartmentKind::AppView) comp = comp->parent;
+    return comp;
+}
+
+util::AssetMounts filterHostPrivateMounts(const util::AssetMounts& src, const std::string& hostAppDir) {
+    util::AssetMounts filtered;
+    const std::string hostCanon = hostAppDir.empty() ? std::string() : engine::canonicalPath(hostAppDir);
+    for (const auto& [prefix, target] : src.mounts()) {
+        const std::string targetCanon = engine::canonicalPath(target);
+        const bool inHost = !hostCanon.empty() && engine::pathWithin(targetCanon, hostCanon);
+        if (!inHost) filtered.addMount(prefix, target);
+    }
+    return filtered;
+}
 
 // The calling worklet thread's page.
 thread_local std::shared_ptr<WorkletPage> t_page;
@@ -106,8 +124,17 @@ public:
         if (!workerScriptPath(url, script, error)) return false;
         std::filesystem::path full;
         const engine::Engine* engine = hostEngine();
-        if (engine && engine->assetMounts().isMountedPath(script)) full = pathOf(engine->assetMounts().resolve(script));
-        else full = pathOf(script).is_absolute() ? pathOf(script) : pathOf(base) / pathOf(script);
+        const Compartment* ownerView = owningAppView(currentCompartment());
+        const bool confined = ownerView != nullptr;
+        if (engine && !confined && engine->assetMounts().isMountedPath(script)) {
+            full = pathOf(engine->assetMounts().resolve(script));
+        } else if (engine && confined) {
+            const util::AssetMounts filtered = filterHostPrivateMounts(engine->assetMounts(), engine->appDir());
+            if (filtered.isMountedPath(script)) full = pathOf(filtered.resolve(script));
+            else full = pathOf(script).is_absolute() ? pathOf(script) : pathOf(base) / pathOf(script);
+        } else {
+            full = pathOf(script).is_absolute() ? pathOf(script) : pathOf(base) / pathOf(script);
+        }
         const ev::ResolvedAccessPath resolved = ev::resolveAccessPath(utf8Of(full));
         if (resolved.loop) {
             error = "too many levels of symbolic links";
@@ -127,20 +154,24 @@ public:
     std::shared_ptr<void> page() override {
         auto page = std::make_shared<WorkletPage>();
         page->basePath = pageBase();
+        page->grants = currentOwnGrants();
         const engine::Engine* engine = hostEngine();
+        const std::string hostAppDir = engine ? engine->appDir() : std::string();
         if (engine) {
-            page->appDir = engine->appDir();
+            page->appDir = hostAppDir;
             page->mounts = engine->assetMounts();
         }
-        if (const Compartment* comp = currentCompartment(); comp && comp->kind == CompartmentKind::AppView) {
-            page->appDir = comp->appDir;
+        if (const Compartment* ownerView = owningAppView(currentCompartment())) {
+            page->appDir = ownerView->appDir;
             page->confined = true;
+            if (engine) page->mounts = filterHostPrivateMounts(engine->assetMounts(), hostAppDir);
         }
         return page;
     }
 
     void enterRealm(const std::shared_ptr<void>& page) override {
         t_page = std::static_pointer_cast<WorkletPage>(page);
+        setThreadGrants(&t_page->grants);
         namespace bk = brokit::api;
         bk::installModuleRegistry();
         bk::installConsole();
@@ -170,6 +201,7 @@ public:
 
     void leaveRealm() override {
         ev::setDynamicImportHook(nullptr);
+        setThreadGrants(nullptr);
         t_page = nullptr;
         bronze::eval::endThreadPrograms();
     }

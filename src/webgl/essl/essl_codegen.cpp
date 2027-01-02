@@ -7,24 +7,41 @@
 namespace bro::webgl::essl {
 
 namespace {
-uint32_t roundUp(uint32_t v, uint32_t to) { return (v + to - 1) / to * to; }
+uint64_t roundUp64(uint64_t v, uint64_t to) { return to > 1 ? ((v + to - 1) / to * to) : v; }
+uint32_t clampU32(uint64_t v, bool& overflow) {
+    if (v > UINT32_MAX) {
+        overflow = true;
+        return UINT32_MAX;
+    }
+    return static_cast<uint32_t>(v);
+}
 }
 
 Layout std140(const Type& t, bool rowMajor) {
     Layout l;
     if (t.isArray()) {
         const Layout e = std140(t.element(), rowMajor);
-        l.align = roundUp(e.align, 16);
-        l.stride = roundUp(e.size, l.align);
-        l.size = l.stride * static_cast<uint32_t>(t.array);
+        l.overflow = e.overflow;
+        const uint64_t align = roundUp64(e.align, 16);
+        const uint64_t stride = roundUp64(e.size, align);
+        const uint64_t size = t.array > 0 ? stride * static_cast<uint64_t>(t.array) : 0;
+        l.align = clampU32(align, l.overflow);
+        l.stride = clampU32(stride, l.overflow);
+        l.size = clampU32(size, l.overflow);
     } else if (t.basic == Basic::Struct) {
+        uint64_t align = 16;
+        uint64_t size = 0;
         for (const Field& f : t.def->fields) {
             if (isOpaque(f.type)) continue;
             const Layout e = std140(f.type, f.rowMajor >= 0 ? f.rowMajor != 0 : rowMajor);
-            l.align = std::max(l.align, e.align);
-            l.size = roundUp(l.size, e.align) + e.size;
+            if (e.overflow) l.overflow = true;
+            align = std::max<uint64_t>(align, e.align);
+            size = roundUp64(size, e.align) + e.size;
+            if (size > UINT32_MAX) l.overflow = true;
         }
-        l.size = roundUp(l.size, l.align);
+        size = roundUp64(size, align);
+        l.align = clampU32(align, l.overflow);
+        l.size = clampU32(size, l.overflow);
     } else if (t.isMatrix()) {
         l.size = 16u * (rowMajor ? t.rows : t.cols);
     } else {
@@ -84,7 +101,7 @@ Id Generator::structType(const StructDef& def, Form form) {
         if (isOpaque(f.type)) continue;
         const bool rows = formOf(f, form) == Form::Rows;
         const Layout l = std140(f.type, rows);
-        offset = roundUp(offset, l.align);
+        offset = static_cast<uint32_t>(roundUp64(offset, l.align));
         m_.member_decorate(id, k, spv::DecorationOffset, {offset});
         if (f.type.cols > 1) {
             m_.member_decorate(id, k, rows ? spv::DecorationRowMajor : spv::DecorationColMajor);

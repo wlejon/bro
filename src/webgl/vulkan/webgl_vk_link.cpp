@@ -237,22 +237,32 @@ void Linker::leaves(const Var* inVertex, const Var* inFragment, const Type& t, c
     const bool byVertex = inVertex && vsUses_.part(inVertex, path), byFragment = inFragment && fsUses_.part(inFragment, path);
     if (!byVertex && !byFragment) return;
     if (t.basic == Basic::Struct) {
-        const auto fields = [&](const std::string& prefix, uint32_t at) {
+        const auto fields = [&](const std::string& prefix, uint64_t at) {
             for (size_t k = 0; k < t.def->fields.size(); ++k) {
                 const essl::Field& f = t.def->fields[k];
                 const essl::Layout l = essl::std140(f.type, false);
-                if (!essl::isOpaque(f.type)) at = (at + l.align - 1) / l.align * l.align;
+                if (!essl::isOpaque(f.type)) {
+                    if (l.overflow) { fail("default uniform block exceeds maximum size"); return; }
+                    at = (at + l.align - 1) / l.align * l.align;
+                    if (at > UINT32_MAX) { fail("default uniform block exceeds maximum size"); return; }
+                }
                 path.push_back(static_cast<int>(k));
-                leaves(inVertex, inFragment, f.type, prefix + "." + f.name, path, at);
+                leaves(inVertex, inFragment, f.type, prefix + "." + f.name, path, static_cast<uint32_t>(at));
                 path.pop_back();
-                if (!essl::isOpaque(f.type)) at += l.size;
+                if (!essl::isOpaque(f.type)) {
+                    at += l.size;
+                    if (at > UINT32_MAX) { fail("default uniform block exceeds maximum size"); return; }
+                }
             }
         };
         if (!t.isArray()) return fields(name, offset);
-        const uint32_t stride = essl::std140(t, false).stride;
+        const essl::Layout al = essl::std140(t, false);
+        if (al.overflow) { fail("default uniform block exceeds maximum size"); return; }
         for (int e = 0; e < t.array; ++e) {
+            const uint64_t elemOff = uint64_t{offset} + uint64_t{al.stride} * static_cast<uint64_t>(e);
+            if (elemOff > UINT32_MAX) { fail("default uniform block exceeds maximum size"); return; }
             path.push_back(e);
-            fields(name + "[" + std::to_string(e) + "]", offset + stride * static_cast<uint32_t>(e));
+            fields(name + "[" + std::to_string(e) + "]", elemOff);
             path.pop_back();
         }
         return;
@@ -292,21 +302,29 @@ void Linker::leaves(const Var* inVertex, const Var* inFragment, const Type& t, c
 }
 
 void Linker::defaultUniforms() {
-    uint32_t end = 0;
+    uint64_t end = 0;
     const auto add = [&](const Var* v, const Var* f) {
         const Type& t = v ? v->type : f->type;
         const std::string& name = v ? v->name : f->name;
         if (v && f && !essl::sameType(v->type, f->type))
             fail("uniform '" + name + "' is " + essl::typeName(v->type) + " in the vertex shader and " + essl::typeName(f->type) + " in the fragment shader");
-        uint32_t offset = 0;
+        uint64_t offset = 0;
         if (!essl::isOpaque(t)) {
             const essl::Layout l = essl::std140(t, false);
+            if (l.overflow) {
+                fail("default uniform block exceeds maximum size");
+                return;
+            }
             offset = (end + l.align - 1) / l.align * l.align;
             end = offset + l.size;
-            vsPlan_.uniforms.push_back({name, t, offset});
+            if (end > UINT32_MAX || ((end + 15ull) & ~15ull) > UINT32_MAX) {
+                fail("default uniform block exceeds maximum size");
+                return;
+            }
+            vsPlan_.uniforms.push_back({name, t, static_cast<uint32_t>(offset)});
         }
         Path path;
-        leaves(v, f, t, name, path, offset);
+        leaves(v, f, t, name, path, static_cast<uint32_t>(offset));
     };
     const auto used = [](const Shader& s, const Uses& uses, const std::string& name) {
         const Var* v = find(s, Storage::Uniform, name);
@@ -317,25 +335,38 @@ void Linker::defaultUniforms() {
     for (const Var* f : fs_.globals)
         if (f->storage == Storage::Uniform && fsUses_.any(f) && !used(vs_, vsUses_, f->name)) add(nullptr, f);
     if (end) {
+        const uint64_t rounded = (end + 15ull) & ~15ull;
+        if (rounded > UINT32_MAX) {
+            fail("default uniform block exceeds maximum size");
+            return;
+        }
         out_.defaultBlockBinding = static_cast<int32_t>(kDefaultBlockBinding);
-        out_.defaultBlockSize = (end + 15u) & ~15u;
+        out_.defaultBlockSize = static_cast<uint32_t>(rounded);
     }
 }
 
 void Linker::blockLeaves(const Type& t, const std::string& name, uint32_t offset, bool rowMajor, GLint block, std::vector<GLuint>& indices) {
     if (t.basic == Basic::Struct) {
-        const auto fields = [&](const std::string& prefix, uint32_t at) {
+        const auto fields = [&](const std::string& prefix, uint64_t at) {
             for (const essl::Field& f : t.def->fields) {
                 const bool rows = f.rowMajor >= 0 ? f.rowMajor != 0 : rowMajor;
                 const essl::Layout l = essl::std140(f.type, rows);
+                if (l.overflow) { fail("uniform block exceeds maximum size"); return; }
                 at = (at + l.align - 1) / l.align * l.align;
-                blockLeaves(f.type, prefix.empty() ? f.name : prefix + "." + f.name, at, rows, block, indices);
+                if (at > UINT32_MAX) { fail("uniform block exceeds maximum size"); return; }
+                blockLeaves(f.type, prefix.empty() ? f.name : prefix + "." + f.name, static_cast<uint32_t>(at), rows, block, indices);
                 at += l.size;
+                if (at > UINT32_MAX) { fail("uniform block exceeds maximum size"); return; }
             }
         };
         if (!t.isArray()) return fields(name, offset);
-        const uint32_t stride = essl::std140(t, rowMajor).stride;
-        for (int e = 0; e < t.array; ++e) fields(name + "[" + std::to_string(e) + "]", offset + stride * static_cast<uint32_t>(e));
+        const essl::Layout al = essl::std140(t, rowMajor);
+        if (al.overflow) { fail("uniform block exceeds maximum size"); return; }
+        for (int e = 0; e < t.array; ++e) {
+            const uint64_t elemOff = uint64_t{offset} + uint64_t{al.stride} * static_cast<uint64_t>(e);
+            if (elemOff > UINT32_MAX) { fail("uniform block exceeds maximum size"); return; }
+            fields(name + "[" + std::to_string(e) + "]", elemOff);
+        }
         return;
     }
     VkUniformInfo u;
@@ -365,7 +396,12 @@ void Linker::blocks() {
         const auto index = static_cast<GLint>(out_.uniformBlocks.size());
         VkUniformBlockInfo info;
         blockLeaves(body, b.instance.empty() ? "" : b.name, 0, b.rowMajor, index, info.activeUniformIndices);
-        info.dataSize = essl::std140(body, b.rowMajor).size;
+        const essl::Layout bl = essl::std140(body, b.rowMajor);
+        if (bl.overflow) {
+            fail("uniform block '" + b.name + "' exceeds maximum size");
+            return;
+        }
+        info.dataSize = bl.size;
         info.referencedByVertex = byVertex;
         info.referencedByFragment = byFragment;
         info.descriptorBinding = binding++;

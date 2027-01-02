@@ -187,11 +187,12 @@ bool PassBounce::setup(SceneGpu& gpu) {
 
 void PassBounce::cleanup(SceneGpu& gpu) {
     VkDevice dev = gpu.device.device();
-    for (VkPipeline p : {gather_, relight_, probes_}) {
-        if (p) gpu.device.defer([dev, p] { destroyScenePipeline(dev, p, nullptr); });
-    }
-    if (layout_) vkDestroyPipelineLayout(dev, layout_, nullptr);
-    if (setLayout_) vkDestroyDescriptorSetLayout(dev, setLayout_, nullptr);
+    gpu.device.defer([dev, p0 = gather_, p1 = relight_, p2 = probes_, lay = layout_, set = setLayout_] {
+        for (VkPipeline p : {p0, p1, p2})
+            if (p) destroyScenePipeline(dev, p, nullptr);
+        if (lay) vkDestroyPipelineLayout(dev, lay, nullptr);
+        if (set) vkDestroyDescriptorSetLayout(dev, set, nullptr);
+    });
     gather_ = relight_ = probes_ = VK_NULL_HANDLE;
     layout_ = VK_NULL_HANDLE;
     setLayout_ = VK_NULL_HANDLE;

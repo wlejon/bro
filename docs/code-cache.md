@@ -21,7 +21,7 @@ An installed app's unit on its first run (no ahead-of-time module yet; [apps.md]
 
 ## Code that comes with an app
 
-An app's folder may hold `.code/`: entries of a code cache with their native modules (`<key>.bzc`, `<key>.mod.dll`), which are looked at first and never written. They match where the engine is the same build and the app lies at the path it was compiled at, so they are made with the app in the folder it will be installed to (`bro.app.sharedDir` is the same on every Windows computer). Any other entry, or one without its module, is passed over and the app compiles as it would without.
+An app's folder may hold `.code/`: entries of a code cache with their native modules (`<key>.bzc`, `<key>.mod.dll`), which are looked at first and never written. They match where the engine is the same build and the app lies at the path it was compiled at, so they are made with the app in the folder it will be installed to (`bro.app.sharedDir` is the same on every Windows computer). Any other entry, or one without its module, is passed over and the app compiles as it would without. Where the system refuses the modules themselves (Windows, unsigned files on a computer that wants them signed), the app compiles as it runs and its log has one warning naming the first of them: sign `.code/*.mod.dll` before giving an app away.
 
 To populate `.code/` without running the app, opening a window, or initializing the GPU:
 

@@ -303,7 +303,9 @@ Value js_tapeCompile(Value self, std::span<const Value> args) {
         return ev::throwTypeError("DiffTape.compile: expects (stepFn, opts?)");
     }
 
-    std::vector<Value> exampleVals;
+    ev::Persistent selfP(self);
+    ev::Persistent stepFnP(args[0]);
+    std::vector<ev::Persistent> exampleVals;
     std::vector<brotensor::Tensor*> examplePtrs;
     std::string optimizer = "adam";
     float lr = 1e-3f, beta1 = 0.9f, beta2 = 0.999f, eps = 1e-8f, momentum = 0.0f;
@@ -312,14 +314,14 @@ Value js_tapeCompile(Value self, std::span<const Value> args) {
     if (args.size() >= 2 && ev::isObject(args[1])) {
         const ev::Options o(args[1], "DiffTape.compile",
                             {"exampleInputs", "optimizer", "lr", "beta1", "beta2", "eps", "momentum", "fuse"});
-        Value exV = o.get("exampleInputs");
-        if (ev::isArray(exV)) {
-            const uint32_t n = static_cast<uint32_t>(ev::toDouble(ev::getProperty(exV, "length")));
+        ev::Persistent exP(o.get("exampleInputs"));
+        if (ev::isArray(exP.get())) {
+            const uint32_t n = static_cast<uint32_t>(ev::toDouble(ev::getProperty(exP.get(), "length")));
             for (uint32_t i = 0; i < n; ++i) {
-                Value item = ev::getElement(exV, i);
+                Value item = ev::getElement(exP.get(), i);
                 auto* t = brotensor::api::getTensorFromHandle(item);
                 if (!t) return ev::throwTypeError("DiffTape.compile: exampleInputs elements must be GpuTensors");
-                exampleVals.push_back(item);
+                exampleVals.emplace_back(item);
                 examplePtrs.push_back(t);
             }
         }
@@ -343,19 +345,19 @@ Value js_tapeCompile(Value self, std::span<const Value> args) {
 
     std::vector<Value> callArgs;
     callArgs.reserve(1 + exampleVals.size());
-    callArgs.push_back(self);
-    for (Value v : exampleVals) callArgs.push_back(v);
-    auto r = ev::call(args[0], self, std::span<const Value>(callArgs.data(), callArgs.size()));
+    callArgs.push_back(selfP.get());
+    for (const auto& pv : exampleVals) callArgs.push_back(pv.get());
+    auto r = ev::call(stepFnP.get(), selfP.get(), std::span<const Value>(callArgs.data(), callArgs.size()));
     if (r.thrown) return ev::throwValue(r.value);
 
     std::unordered_map<brotensor::Tensor*, int> inputIdxByPtr;
     for (size_t i = 0; i < examplePtrs.size(); ++i) {
         inputIdxByPtr[examplePtrs[i]] = static_cast<int>(i);
-        st->ensureSlot(exampleVals[i], examplePtrs[i], false);
+        st->ensureSlot(exampleVals[i].get(), examplePtrs[i], false);
     }
 
     auto plan = std::make_unique<CompiledTapePlan>();
-    plan->tapeJs.set(self);
+    plan->tapeJs.set(selfP.get());
     plan->tape = st;
     plan->optimizer = optimizer;
     plan->lr = lr;

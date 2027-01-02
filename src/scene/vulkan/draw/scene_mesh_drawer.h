@@ -198,6 +198,7 @@ struct MeshDraw {
     const render::ComputeBuffer* cullSpheres = nullptr;
     VkBuffer cullSpheresBuffer = VK_NULL_HANDLE;
     VkDeviceSize cullSpheresSize = 0;
+    const InstancedMeshNode* rowsOf = nullptr;   // whose CPU rows it draws one by one (InstancedMeshNode::instancesMeet)
     const InstanceBlocks* blocks = nullptr;   // where its rows lie (setInstanceBlocks), null: anywhere
     float cullMaxDistance = 0.0f;   // and their maxDistance (0: none) and fade
     float cullFade = 0.0f;
@@ -235,6 +236,8 @@ struct MeshDraw {
     bool culledIn(int view) const {
         return cullViews && view >= 0 && view < InstanceCullViews::kViews && cullViews->has[view];
     }
+    /// Whether any of it may be in a shadow view of this frustum.
+    bool reaches(const bromath::Frustum& view, uint32_t render) const;
     /// The view reaches none of the draw's blocks: there is nothing to draw.
     bool emptyIn(int view) const {
         return cullViews && view >= 0 && view < InstanceCullViews::kViews && cullViews->empty[view];

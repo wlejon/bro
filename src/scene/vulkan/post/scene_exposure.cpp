@@ -91,11 +91,15 @@ void SceneExposure::cleanup(SceneGpu& gpu) {
     for (Readback& r : readbacks_) gpu.allocator.destroyBuffer(r.buffer);
     gpu.allocator.destroyBuffer(histogram_);
     gpu.allocator.destroyBuffer(state_);
-    if (pipeline_) gpu.device.defer([dev, pipeline = pipeline_] { destroyScenePipeline(dev, pipeline, nullptr); });
+    if (pipeline_ || layout_ || setLayout_) {
+        gpu.device.defer([dev, pipeline = pipeline_, lay = layout_, set = setLayout_] {
+            if (pipeline) destroyScenePipeline(dev, pipeline, nullptr);
+            if (lay) vkDestroyPipelineLayout(dev, lay, nullptr);
+            if (set) vkDestroyDescriptorSetLayout(dev, set, nullptr);
+        });
+    }
     pipeline_ = VK_NULL_HANDLE;
-    if (layout_) vkDestroyPipelineLayout(dev, layout_, nullptr);
     layout_ = VK_NULL_HANDLE;
-    if (setLayout_) vkDestroyDescriptorSetLayout(dev, setLayout_, nullptr);
     setLayout_ = VK_NULL_HANDLE;
     sampler_ = VK_NULL_HANDLE;
     tableSampler_ = VK_NULL_HANDLE;

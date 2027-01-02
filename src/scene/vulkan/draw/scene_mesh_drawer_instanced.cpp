@@ -69,7 +69,7 @@ void SceneMeshDrawer::prepareLods(SceneFrame& frame, InstancedMeshNode& node, st
     if (frame.temporal && (node.followInstances() || !node.hookStill()) && written) {
         instThenBuf = motion_.noteInstanceBuffer(frame, node.id(), node.instanceRowsBuffer(), count);
     } else if (frame.temporal && node.followInstances() &&
-               motion_.note(frame, node.id(), node.instanceData().data(), count, then_)) {
+               motion_.note(frame, node.id(), node.instanceData().data(), count, node.instanceGeneration(), then_)) {
         const size_t bytes = count * 16 * sizeof(float);
         if (const render::UploadSlice then = frame.gpu.device.frameUpload(bytes)) {
             std::memcpy(then.mapped, then_.data(), bytes);
@@ -161,6 +161,7 @@ void SceneMeshDrawer::prepareLods(SceneFrame& frame, InstancedMeshNode& node, st
             draw.cullSpheresSize = autoSpheres->size;
         }
 
+        draw.rowsOf = &node;
         draw.blocks = node.instanceBlocks();
         draw.cullMinDistance = level.cullMin;
         draw.cullMaxDistance = level.cullMax;

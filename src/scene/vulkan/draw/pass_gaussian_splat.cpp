@@ -130,19 +130,30 @@ void PassGaussianSplat::cleanup(SceneGpu& gpu) {
     for (auto& [id, s] : splats_) destroy(s);
     splats_.clear();
     pyramid_.cleanup(gpu);
-    const auto drop = [&](VkPipeline& p) {
-        if (VkPipeline old = p) gpu.device.defer([dev, old] { destroyScenePipeline(dev, old, nullptr); });
+    std::vector<VkPipeline> pipes;
+    if (projectPipe_) pipes.push_back(projectPipe_);
+    for (VkPipeline& p : sortPipes_) {
+        if (p) pipes.push_back(p);
         p = VK_NULL_HANDLE;
-    };
-    drop(projectPipe_);
-    for (VkPipeline& p : sortPipes_) drop(p);
+    }
+    projectPipe_ = VK_NULL_HANDLE;
+    std::vector<VkPipelineLayout> layouts;
     for (VkPipelineLayout* l : {&layout_, &compLayout_, &projectLayout_, &sortLayout_}) {
-        if (*l) vkDestroyPipelineLayout(dev, *l, nullptr);
+        if (*l) layouts.push_back(*l);
         *l = VK_NULL_HANDLE;
     }
+    std::vector<VkDescriptorSetLayout> setLayouts;
     for (VkDescriptorSetLayout* l : {&setLayout_, &compSetLayout_, &projectSetLayout_, &sortSetLayout_}) {
-        if (*l) vkDestroyDescriptorSetLayout(dev, *l, nullptr);
+        if (*l) setLayouts.push_back(*l);
         *l = VK_NULL_HANDLE;
+    }
+    if (!pipes.empty() || !layouts.empty() || !setLayouts.empty()) {
+        gpu.device.defer([dev, pipes = std::move(pipes), layouts = std::move(layouts),
+                          setLayouts = std::move(setLayouts)] {
+            for (VkPipeline old : pipes) destroyScenePipeline(dev, old, nullptr);
+            for (VkPipelineLayout l : layouts) vkDestroyPipelineLayout(dev, l, nullptr);
+            for (VkDescriptorSetLayout l : setLayouts) vkDestroyDescriptorSetLayout(dev, l, nullptr);
+        });
     }
     SceneVkShaderModule::destroy(dev, vs_);
     SceneVkShaderModule::destroy(dev, fs_);

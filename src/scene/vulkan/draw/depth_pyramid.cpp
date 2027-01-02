@@ -44,10 +44,12 @@ bool DepthPyramid::setup(SceneGpu& gpu) {
 
 void DepthPyramid::cleanup(SceneGpu& gpu) {
     VkDevice dev = gpu.device.device();
-    for (VkPipeline p : {first_, next_})
-        if (p) gpu.device.defer([dev, p] { destroyScenePipeline(dev, p, nullptr); });
-    if (layout_) vkDestroyPipelineLayout(dev, layout_, nullptr);
-    if (setLayout_) vkDestroyDescriptorSetLayout(dev, setLayout_, nullptr);
+    gpu.device.defer([dev, p0 = first_, p1 = next_, lay = layout_, set = setLayout_] {
+        if (p0) destroyScenePipeline(dev, p0, nullptr);
+        if (p1) destroyScenePipeline(dev, p1, nullptr);
+        if (lay) vkDestroyPipelineLayout(dev, lay, nullptr);
+        if (set) vkDestroyDescriptorSetLayout(dev, set, nullptr);
+    });
     gpu.allocator.destroyBuffer(buffer_);
     first_ = next_ = VK_NULL_HANDLE;
     layout_ = VK_NULL_HANDLE;

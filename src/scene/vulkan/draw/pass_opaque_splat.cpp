@@ -73,15 +73,24 @@ void PassOpaqueSplat::cleanup(SceneGpu& gpu) {
     splats_.clear();
     draws_.clear();
     gpu.allocator.destroyBuffer(seen_);
-    if (VkPipeline old = rasterPipe_) gpu.device.defer([dev, old] { destroyScenePipeline(dev, old, nullptr); });
+    VkPipeline oldPipe = rasterPipe_;
     rasterPipe_ = VK_NULL_HANDLE;
+    std::vector<VkPipelineLayout> layouts;
     for (VkPipelineLayout* l : {&layout_, &rasterLayout_}) {
-        if (*l) vkDestroyPipelineLayout(dev, *l, nullptr);
+        if (*l) layouts.push_back(*l);
         *l = VK_NULL_HANDLE;
     }
+    std::vector<VkDescriptorSetLayout> setLayouts;
     for (VkDescriptorSetLayout* l : {&setLayout_, &rasterSetLayout_}) {
-        if (*l) vkDestroyDescriptorSetLayout(dev, *l, nullptr);
+        if (*l) setLayouts.push_back(*l);
         *l = VK_NULL_HANDLE;
+    }
+    if (oldPipe || !layouts.empty() || !setLayouts.empty()) {
+        gpu.device.defer([dev, oldPipe, layouts = std::move(layouts), setLayouts = std::move(setLayouts)] {
+            if (oldPipe) destroyScenePipeline(dev, oldPipe, nullptr);
+            for (VkPipelineLayout l : layouts) vkDestroyPipelineLayout(dev, l, nullptr);
+            for (VkDescriptorSetLayout l : setLayouts) vkDestroyDescriptorSetLayout(dev, l, nullptr);
+        });
     }
     for (VkShaderModule* m : {&vs_, &fs_, &wideVs_, &wideFs_}) {
         SceneVkShaderModule::destroy(dev, *m);

@@ -152,9 +152,11 @@ void SceneEnvironment::cleanup(SceneVkDevice& device, SceneVkAllocator& allocato
         SceneVkShaderModule::destroy(dev_, *m);
         *m = VK_NULL_HANDLE;
     }
-    for (VkPipelineLayout* l : {&bakeLayout_, &skyLayout_}) {
-        if (*l) vkDestroyPipelineLayout(dev_, *l, nullptr);
-        *l = VK_NULL_HANDLE;
+    if (bakeLayout_) vkDestroyPipelineLayout(dev_, bakeLayout_, nullptr);
+    bakeLayout_ = VK_NULL_HANDLE;
+    if (skyLayout_) {
+        device.defer([dev = dev_, lay = skyLayout_] { vkDestroyPipelineLayout(dev, lay, nullptr); });
+        skyLayout_ = VK_NULL_HANDLE;
     }
     if (bakeSetLayout_) vkDestroyDescriptorSetLayout(dev_, bakeSetLayout_, nullptr);
     bakeSetLayout_ = VK_NULL_HANDLE;

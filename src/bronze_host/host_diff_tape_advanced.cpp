@@ -28,9 +28,9 @@ struct RecordingGuard {
     ~RecordingGuard() { st.recording = prev; }
 };
 
-std::vector<Value> readValueArray(Value arrVal, const char* fnName, bool& ok) {
+std::vector<ev::Persistent> readValueArray(Value arrVal, const char* fnName, bool& ok) {
     ok = false;
-    std::vector<Value> out;
+    std::vector<ev::Persistent> out;
     if (!ev::isObject(arrVal)) {
         ev::throwTypeError(std::string(fnName) + ": expected an array");
         return out;
@@ -43,9 +43,16 @@ std::vector<Value> readValueArray(Value arrVal, const char* fnName, bool& ok) {
     }
     const uint32_t n = static_cast<uint32_t>(ev::toDouble(lenV));
     out.reserve(n);
-    for (uint32_t i = 0; i < n; ++i) out.push_back(ev::getElement(arr.get(), i));
+    for (uint32_t i = 0; i < n; ++i) out.emplace_back(ev::getElement(arr.get(), i));
     ok = true;
     return out;
+}
+
+std::vector<Value> snapshotPersistents(const std::vector<ev::Persistent>& ps) {
+    std::vector<Value> vals;
+    vals.reserve(ps.size());
+    for (const auto& p : ps) vals.push_back(p.get());
+    return vals;
 }
 
 // ---- customVjp(inputs, fwdFn, bwdFn) ---------------------------------------
@@ -54,42 +61,44 @@ Value js_tapeCustomVjp(Value self, std::span<const Value> args) {
     if (args.size() < 3 || !ev::isFunction(args[1]) || !ev::isFunction(args[2])) {
         return ev::throwTypeError("DiffTape.customVjp: expects (inputsArray, fwdFn, bwdFn)");
     }
+    ev::Persistent fwdFn(args[1]);
+    ev::Persistent bwdFn(args[2]);
     bool ok = false;
-    std::vector<Value> inVals = readValueArray(args[0], "DiffTape.customVjp", ok);
+    std::vector<ev::Persistent> inVals = readValueArray(args[0], "DiffTape.customVjp", ok);
     if (!ok) return ev::undefined();
 
     std::vector<int> inSlots;
     inSlots.reserve(inVals.size());
     bool anyReq = false;
-    for (Value v : inVals) {
+    for (const auto& pv : inVals) {
+        Value v = pv.get();
         brotensor::Tensor* t = requireTapeTensor(v, "DiffTape.customVjp");
         int sl = st->ensureSlot(v, t);
         if (st->slots[sl].requiresGrad) anyReq = true;
         inSlots.push_back(sl);
     }
 
-    ev::Persistent fwdFn(args[1]);
-    ev::Persistent bwdFn(args[2]);
     ev::CallResult fwdRes;
     {
         RecordingGuard guard(*st, false);
-        fwdRes = ev::call(fwdFn.get(), ev::undefined(), std::span<const Value>(inVals));
+        std::vector<Value> callArgs = snapshotPersistents(inVals);
+        fwdRes = ev::call(fwdFn.get(), ev::undefined(), std::span<const Value>(callArgs));
     }
     if (fwdRes.thrown) return ev::throwValue(fwdRes.value);
 
-    Value outVal = fwdRes.value;
+    ev::Persistent outVal(fwdRes.value);
     Value savedVal = ev::undefined();
-    brotensor::Tensor* outPtr = brotensor::api::getTensorFromHandle(outVal);
-    if (!outPtr && ev::isObject(outVal)) {
-        ev::Persistent obj(outVal);
-        outVal = ev::getProperty(obj.get(), "out");
+    brotensor::Tensor* outPtr = brotensor::api::getTensorFromHandle(outVal.get());
+    if (!outPtr && ev::isObject(outVal.get())) {
+        ev::Persistent obj(outVal.get());
+        outVal.set(ev::getProperty(obj.get(), "out"));
         savedVal = ev::getProperty(obj.get(), "saved");
-        outPtr = requireTapeTensor(outVal, "DiffTape.customVjp");
+        outPtr = requireTapeTensor(outVal.get(), "DiffTape.customVjp");
     } else if (!outPtr) {
         return ev::throwTypeError("DiffTape.customVjp: fwdFn must return a GpuTensor or { out, saved }");
     }
 
-    const int outSlot = st->ensureSlot(outVal, outPtr, anyReq);
+    const int outSlot = st->ensureSlot(outVal.get(), outPtr, anyReq);
     if (st->recording && anyReq) {
         auto bwdHold = std::make_shared<ev::Persistent>(bwdFn.get());
         auto savedHold = std::make_shared<ev::Persistent>(savedVal);
@@ -124,7 +133,7 @@ Value js_tapeCustomVjp(Value self, std::span<const Value> args) {
         };
         st->ops.push_back(std::move(op));
     }
-    return outVal;
+    return outVal.get();
 }
 
 // ---- checkpoint(inputs, fn) ------------------------------------------------
@@ -133,8 +142,9 @@ Value js_tapeCheckpoint(Value self, std::span<const Value> args) {
     if (args.size() < 2 || !ev::isFunction(args[1])) {
         return ev::throwTypeError("DiffTape.checkpoint: expects (inputsArray, fn)");
     }
+    ev::Persistent fnP(args[1]);
     bool ok = false;
-    std::vector<Value> inVals = readValueArray(args[0], "DiffTape.checkpoint", ok);
+    std::vector<ev::Persistent> inVals = readValueArray(args[0], "DiffTape.checkpoint", ok);
     if (!ok) return ev::undefined();
 
     std::vector<int> inSlots;
@@ -142,7 +152,8 @@ Value js_tapeCheckpoint(Value self, std::span<const Value> args) {
     inSlots.reserve(inVals.size());
     savedInputClones.reserve(inVals.size());
     bool anyReq = false;
-    for (Value v : inVals) {
+    for (const auto& pv : inVals) {
+        Value v = pv.get();
         brotensor::Tensor* t = requireTapeTensor(v, "DiffTape.checkpoint");
         int sl = st->ensureSlot(v, t);
         if (st->slots[sl].requiresGrad) anyReq = true;
@@ -152,12 +163,12 @@ Value js_tapeCheckpoint(Value self, std::span<const Value> args) {
     // Even if inputs don't requireGrad, params/knobs used inside fn might.
     const bool trackOutput = anyReq || !st->params.empty() || !st->knobGroups.empty();
 
-    ev::Persistent fnP(args[1]);
     const size_t savedArena = st->arenaCursor;
     ev::CallResult fwdRes;
     {
         RecordingGuard guard(*st, false);
-        fwdRes = ev::call(fnP.get(), ev::undefined(), std::span<const Value>(inVals));
+        std::vector<Value> callArgs = snapshotPersistents(inVals);
+        fwdRes = ev::call(fnP.get(), ev::undefined(), std::span<const Value>(callArgs));
     }
     if (fwdRes.thrown) return ev::throwValue(fwdRes.value);
     brotensor::Tensor* rawOut = requireTapeTensor(fwdRes.value, "DiffTape.checkpoint");
@@ -187,18 +198,17 @@ Value js_tapeCheckpoint(Value self, std::span<const Value> args) {
             s.arenaCursor = s.arena.size(); // fresh arena slots so replay never aliases outer forward slots
 
             std::vector<ev::Persistent> replayHold;
-            std::vector<Value> replayArgs;
             std::vector<int> replayInSlots;
             replayHold.reserve(ck->savedInputs.size());
-            replayArgs.reserve(ck->savedInputs.size());
             replayInSlots.reserve(ck->savedInputs.size());
             for (size_t i = 0; i < ck->savedInputs.size(); ++i) {
                 Value rv = brotensor::api::createGpuTensorValue(ck->savedInputs[i].clone());
                 replayHold.emplace_back(rv);
-                replayArgs.push_back(rv);
-                brotensor::Tensor* rt = brotensor::api::getTensorFromHandle(rv);
-                replayInSlots.push_back(s.ensureSlot(rv, rt, s.slots[ck->inSlots[i]].requiresGrad));
+                Value held = replayHold.back().get();
+                brotensor::Tensor* rt = brotensor::api::getTensorFromHandle(held);
+                replayInSlots.push_back(s.ensureSlot(held, rt, s.slots[ck->inSlots[i]].requiresGrad));
             }
+            std::vector<Value> replayArgs = snapshotPersistents(replayHold);
 
             ev::CallResult rr;
             {
@@ -397,16 +407,18 @@ Value js_tapeTrace(Value self, std::span<const Value> args) {
     DiffTapeState* st = tapeOf(self, "DiffTape.trace");
     if (args.size() < 2) return ev::throwTypeError("DiffTape.trace: expects (inputsArray, opsArray)");
     bool okIn = false, okOps = false;
-    std::vector<Value> inVals = readValueArray(args[0], "DiffTape.trace", okIn);
+    ev::Persistent opsArg(args[1]);
+    std::vector<ev::Persistent> inVals = readValueArray(args[0], "DiffTape.trace", okIn);
     if (!okIn || inVals.empty()) return ev::throwRangeError("DiffTape.trace: inputsArray must be non-empty");
-    std::vector<Value> opVals = readValueArray(args[1], "DiffTape.trace", okOps);
+    std::vector<ev::Persistent> opVals = readValueArray(opsArg.get(), "DiffTape.trace", okOps);
     if (!okOps || opVals.empty()) return ev::throwRangeError("DiffTape.trace: opsArray must be non-empty");
 
     std::vector<int> inSlots;
     std::vector<brotensor::Tensor> exampleInputs;
     bool anyReq = false;
     std::ostringstream keySs;
-    for (Value iv : inVals) {
+    for (const auto& pv : inVals) {
+        Value iv = pv.get();
         brotensor::Tensor* t = requireTapeTensor(iv, "DiffTape.trace");
         int sl = st->ensureSlot(iv, t);
         if (st->slots[sl].requiresGrad) anyReq = true;
@@ -418,27 +430,27 @@ Value js_tapeTrace(Value self, std::span<const Value> args) {
     std::vector<TraceStepDesc> steps;
     steps.reserve(opVals.size());
     keySs << "|";
-    for (Value ov : opVals) {
+    for (const auto& pov : opVals) {
         bool okS = false;
-        std::vector<Value> elems = readValueArray(ov, "DiffTape.trace(op)", okS);
-        if (!okS || elems.size() < 2 || !ev::isString(elems[0])) {
+        std::vector<ev::Persistent> elems = readValueArray(pov.get(), "DiffTape.trace(op)", okS);
+        if (!okS || elems.size() < 2 || !ev::isString(elems[0].get())) {
             return ev::throwTypeError("DiffTape.trace: each op must be [opName, ...args]");
         }
         TraceStepDesc d;
-        d.op = ev::toUtf8(elems[0]);
+        d.op = ev::toUtf8(elems[0].get());
         if (d.op == "addScalar" || d.op == "mulScalar" || d.op == "subScalar") {
-            d.a = static_cast<int>(ev::toDouble(elems[1]));
-            d.s0 = elems.size() >= 3 ? static_cast<float>(ev::toDouble(elems[2])) : 0.0f;
+            d.a = static_cast<int>(ev::toDouble(elems[1].get()));
+            d.s0 = elems.size() >= 3 ? static_cast<float>(ev::toDouble(elems[2].get())) : 0.0f;
             keySs << d.op << "(" << d.a << "," << d.s0 << ");";
         } else if (d.op == "clamp") {
-            d.a = static_cast<int>(ev::toDouble(elems[1]));
-            d.s0 = elems.size() >= 3 ? static_cast<float>(ev::toDouble(elems[2])) : -1.0f;
-            d.s1 = elems.size() >= 4 ? static_cast<float>(ev::toDouble(elems[3])) : 1.0f;
+            d.a = static_cast<int>(ev::toDouble(elems[1].get()));
+            d.s0 = elems.size() >= 3 ? static_cast<float>(ev::toDouble(elems[2].get())) : -1.0f;
+            d.s1 = elems.size() >= 4 ? static_cast<float>(ev::toDouble(elems[3].get())) : 1.0f;
             keySs << d.op << "(" << d.a << "," << d.s0 << "," << d.s1 << ");";
         } else {
-            d.a = static_cast<int>(ev::toDouble(elems[1]));
-            if (elems.size() >= 3) d.b = static_cast<int>(ev::toDouble(elems[2]));
-            if (elems.size() >= 4) d.c = static_cast<int>(ev::toDouble(elems[3]));
+            d.a = static_cast<int>(ev::toDouble(elems[1].get()));
+            if (elems.size() >= 3) d.b = static_cast<int>(ev::toDouble(elems[2].get()));
+            if (elems.size() >= 4) d.c = static_cast<int>(ev::toDouble(elems[3].get()));
             keySs << d.op << "(" << d.a << "," << d.b << "," << d.c << ");";
         }
         steps.push_back(std::move(d));
@@ -548,22 +560,25 @@ Value js_tapeHvp(Value self, std::span<const Value> args) {
     if (args.size() < 3 || !ev::isFunction(args[1])) {
         return ev::throwTypeError("DiffTape.hvp: expects (paramsArray, lossFn, tangentsArray, opts?)");
     }
+    ev::Persistent selfP(self);
+    ev::Persistent lossFn(args[1]);
+    ev::Persistent tangentsArg(args[2]);
+    ev::Persistent optsArg(args.size() >= 4 ? args[3] : ev::undefined());
     bool okP = false, okV = false;
-    std::vector<Value> pVals = readValueArray(args[0], "DiffTape.hvp", okP);
-    std::vector<Value> vVals = readValueArray(args[2], "DiffTape.hvp", okV);
+    std::vector<ev::Persistent> pVals = readValueArray(args[0], "DiffTape.hvp", okP);
+    std::vector<ev::Persistent> vVals = readValueArray(tangentsArg.get(), "DiffTape.hvp", okV);
     if (!okP || !okV || pVals.size() != vVals.size() || pVals.empty()) {
         return ev::throwRangeError("DiffTape.hvp: paramsArray and tangentsArray must be equal non-empty arrays");
     }
-    const ev::Options opts(args.size() >= 4 ? args[3] : ev::undefined(), "DiffTape.hvp", {"eps"});
+    const ev::Options opts(optsArg.get(), "DiffTape.hvp", {"eps"});
     const float eps = static_cast<float>(readOptDouble(opts, "eps", 1e-3));
-    ev::Persistent lossFn(args[1]);
 
     std::vector<brotensor::Tensor*> pPtrs;
     std::vector<brotensor::Tensor> origParams;
     std::vector<brotensor::Tensor> tangents;
     for (size_t i = 0; i < pVals.size(); ++i) {
-        brotensor::Tensor* p = requireTapeTensor(pVals[i], "DiffTape.hvp");
-        brotensor::Tensor* v = requireTapeTensor(vVals[i], "DiffTape.hvp");
+        brotensor::Tensor* p = requireTapeTensor(pVals[i].get(), "DiffTape.hvp");
+        brotensor::Tensor* v = requireTapeTensor(vVals[i].get(), "DiffTape.hvp");
         pPtrs.push_back(p);
         origParams.push_back(p->clone());
         tangents.push_back(v->clone());
@@ -575,7 +590,8 @@ Value js_tapeHvp(Value self, std::span<const Value> args) {
             brotensor::axpby_inplace(*pPtrs[i], tangents[i], 1.0f, sign * eps);
         }
         st->resetForward();
-        ev::CallResult r = ev::call(lossFn.get(), ev::undefined(), std::span<const Value>(&self, 1));
+        Value selfVal = selfP.get();
+        ev::CallResult r = ev::call(lossFn.get(), ev::undefined(), std::span<const Value>(&selfVal, 1));
         if (r.thrown) { ev::throwValue(r.value); return false; }
         st->zeroGrads();
         for (auto& sl : st->slots) sl.hasGrad = false;
@@ -623,14 +639,16 @@ Value js_tapeVmap(Value self, std::span<const Value> args) {
     if (args.size() < 2 || !ev::isFunction(args[0])) {
         return ev::throwTypeError("DiffTape.vmap: expects (fn, batchedInputsArray)");
     }
+    ev::Persistent fnP(args[0]);
     bool ok = false;
-    std::vector<Value> inVals = readValueArray(args[1], "DiffTape.vmap", ok);
+    std::vector<ev::Persistent> inVals = readValueArray(args[1], "DiffTape.vmap", ok);
     if (!ok || inVals.empty()) return ev::throwRangeError("DiffTape.vmap: batchedInputsArray must be non-empty");
 
     std::vector<int> inSlots;
     std::vector<brotensor::Tensor*> inPtrs;
     int batchSize = -1;
-    for (Value iv : inVals) {
+    for (const auto& pv : inVals) {
+        Value iv = pv.get();
         brotensor::Tensor* t = requireTapeTensor(iv, "DiffTape.vmap");
         if (batchSize < 0) batchSize = t->rows;
         else if (t->rows != batchSize) return ev::throwRangeError("DiffTape.vmap: all batched inputs must share rows (batchSize)");
@@ -638,7 +656,6 @@ Value js_tapeVmap(Value self, std::span<const Value> args) {
         inPtrs.push_back(t);
     }
 
-    ev::Persistent fnP(args[0]);
     std::vector<ev::Persistent> outRowHold;
     std::vector<const brotensor::Tensor*> outRowPtrs;
     std::vector<int> outRowSlots;
@@ -646,13 +663,13 @@ Value js_tapeVmap(Value self, std::span<const Value> args) {
 
     for (int r = 0; r < batchSize; ++r) {
         std::vector<ev::Persistent> sliceHold;
-        std::vector<Value> sliceArgs;
         for (size_t i = 0; i < inPtrs.size(); ++i) {
             brotensor::Tensor* t = inPtrs[i];
             brotensor::Tensor* sPtr = nullptr;
             Value sv = st->allocArenaOutput(t->device, 1, t->cols, t->dtype, sPtr);
+            sliceHold.emplace_back(sv);
             brotensor::copy_d2d(*t, r * t->cols, *sPtr, 0, t->cols);
-            const int sSlot = st->ensureSlot(sv, sPtr, st->slots[inSlots[i]].requiresGrad);
+            const int sSlot = st->ensureSlot(sliceHold.back().get(), sPtr, st->slots[inSlots[i]].requiresGrad);
             if (st->recording && st->slots[inSlots[i]].requiresGrad) {
                 const int parentSlot = inSlots[i];
                 const int cols = t->cols;
@@ -670,9 +687,8 @@ Value js_tapeVmap(Value self, std::span<const Value> args) {
                 };
                 st->ops.push_back(std::move(sliceOp));
             }
-            sliceHold.emplace_back(sv);
-            sliceArgs.push_back(sv);
         }
+        std::vector<Value> sliceArgs = snapshotPersistents(sliceHold);
         ev::CallResult rr = ev::call(fnP.get(), ev::undefined(), std::span<const Value>(sliceArgs));
         if (rr.thrown) return ev::throwValue(rr.value);
         brotensor::Tensor* rOut = requireTapeTensor(rr.value, "DiffTape.vmap");

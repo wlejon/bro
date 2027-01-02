@@ -68,7 +68,7 @@ void PassShadow::drawView(SceneFrame& frame, int index) {
     for (const MeshDraw& draw : frame.lists.meshes) {
         if (!draw.castsShadow || !shadowCastsInto(view, draw.shadowMotion, draw.shadowRange)) continue;
         if (draw.emptyIn(1 + index) ||
-            (culling && draw.hasBounds && !bromath::fintersects(view.frustum, draw.bounds))) {
+            (culling && !draw.reaches(view.frustum, frame.view.frameIndex))) {
             frame.stats.shadowCulled++;
             continue;
         }

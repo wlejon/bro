@@ -132,20 +132,19 @@ void PassSSAO::cleanup(SceneGpu& gpu) {
     VkDevice dev = gpu.device.device();
     for (SceneVkImage& img : ao_) gpu.allocator.destroyImage(img);
     gpu.allocator.destroyImage(noise_);
-    gpu.device.defer([dev, p0 = ssaoPipeline_, p1 = blurPipeline_] {
+    gpu.device.defer([dev, p0 = ssaoPipeline_, p1 = blurPipeline_, l0 = ssaoLayout_, l1 = blurLayout_,
+                      s0 = ssaoSetLayout_, s1 = blurSetLayout_] {
         if (p0) destroyScenePipeline(dev, p0, nullptr);
         if (p1) destroyScenePipeline(dev, p1, nullptr);
+        if (l0) vkDestroyPipelineLayout(dev, l0, nullptr);
+        if (l1) vkDestroyPipelineLayout(dev, l1, nullptr);
+        if (s0) vkDestroyDescriptorSetLayout(dev, s0, nullptr);
+        if (s1) vkDestroyDescriptorSetLayout(dev, s1, nullptr);
     });
     clampSampler_ = VK_NULL_HANDLE;
     ssaoPipeline_ = blurPipeline_ = VK_NULL_HANDLE;
-    for (VkPipelineLayout* l : {&ssaoLayout_, &blurLayout_}) {
-        if (*l) vkDestroyPipelineLayout(dev, *l, nullptr);
-        *l = VK_NULL_HANDLE;
-    }
-    for (VkDescriptorSetLayout* l : {&ssaoSetLayout_, &blurSetLayout_}) {
-        if (*l) vkDestroyDescriptorSetLayout(dev, *l, nullptr);
-        *l = VK_NULL_HANDLE;
-    }
+    ssaoLayout_ = blurLayout_ = VK_NULL_HANDLE;
+    ssaoSetLayout_ = blurSetLayout_ = VK_NULL_HANDLE;
 }
 
 bool PassSSAO::active(const SceneFrame& frame) const {

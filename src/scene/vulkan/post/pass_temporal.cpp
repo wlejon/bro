@@ -77,13 +77,13 @@ void PassTemporal::resize(SceneGpu& gpu, uint32_t, uint32_t) {
 void PassTemporal::cleanup(SceneGpu& gpu) {
     VkDevice dev = gpu.device.device();
     for (SceneVkImage* img : {&color_[0], &color_[1], &held_[0], &held_[1]}) gpu.allocator.destroyImage(*img);
-    gpu.device.defer([dev, p = pipeline_] {
+    gpu.device.defer([dev, p = pipeline_, lay = layout_, set = setLayout_] {
         if (p) destroyScenePipeline(dev, p, nullptr);
+        if (lay) vkDestroyPipelineLayout(dev, lay, nullptr);
+        if (set) vkDestroyDescriptorSetLayout(dev, set, nullptr);
     });
     pipeline_ = VK_NULL_HANDLE;
     sampler_ = VK_NULL_HANDLE;
-    if (layout_) vkDestroyPipelineLayout(dev, layout_, nullptr);
-    if (setLayout_) vkDestroyDescriptorSetLayout(dev, setLayout_, nullptr);
     layout_ = VK_NULL_HANDLE;
     setLayout_ = VK_NULL_HANDLE;
 }

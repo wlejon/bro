@@ -69,7 +69,9 @@ void SceneLayers::cleanup() {
     SceneVkShaderModule::destroy(dev, lightFs_);
     SceneVkShaderModule::destroy(dev, compositeFs_);
     vs_ = lightFs_ = compositeFs_ = VK_NULL_HANDLE;
-    if (layout_) vkDestroyPipelineLayout(dev, layout_, nullptr);
+    if (layout_) {
+        device_->defer([dev, lay = layout_] { vkDestroyPipelineLayout(dev, lay, nullptr); });
+    }
     layout_ = VK_NULL_HANDLE;
     allocator_->destroyBuffer(heads_);
     allocator_->destroyBuffer(nodes_);

@@ -45,7 +45,9 @@ void PassBillboard::cleanup(SceneGpu& gpu) {
     SceneVkShaderModule::destroy(dev, vs_);
     SceneVkShaderModule::destroy(dev, fs_);
     vs_ = fs_ = VK_NULL_HANDLE;
-    if (layout_) vkDestroyPipelineLayout(dev, layout_, nullptr);
+    if (layout_) {
+        gpu.device.defer([dev, lay = layout_] { vkDestroyPipelineLayout(dev, lay, nullptr); });
+    }
     layout_ = VK_NULL_HANDLE;
 }
 

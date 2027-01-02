@@ -510,14 +510,31 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
         if (many(draw)) gather(draw, {});
     const size_t room = kMaxTlasInstances - std::min<size_t>(kMaxTlasInstances, instances.size() + reservedGpuSlots);
     if (picks.size() > room) {
-        std::nth_element(picks.begin(), picks.begin() + static_cast<std::ptrdiff_t>(room), picks.end(),
-                         [](const InstancePick& a, const InstancePick& b) { return a.far < b.far; });
+        // The nearest are kept in the order they were gathered in (by set, then row), which is the
+        // order they go in below: how far the last of them is is found beside them.
         leftOut += picks.size() - room;
-        picks.resize(room);
+        auto& fars = framePickFars_;
+        fars.clear();
+        for (const InstancePick& p : picks) fars.push_back(p.far);
+        float last = -1.0f;
+        if (room > 0) {
+            std::nth_element(fars.begin(), fars.begin() + static_cast<std::ptrdiff_t>(room - 1), fars.end());
+            last = fars[room - 1];
+        }
+        size_t nearer = 0;
+        for (const InstancePick& p : picks) nearer += p.far < last ? 1 : 0;
+        size_t asFar = room - std::min(room, nearer);   // of those just as far as the last, as many as fit
+        size_t kept = 0;
+        for (const InstancePick& p : picks) {
+            if (p.far > last || room == 0) continue;
+            if (p.far == last) {
+                if (asFar == 0) continue;
+                --asFar;
+            }
+            picks[kept++] = p;
+        }
+        picks.resize(kept);
     }
-    std::sort(picks.begin(), picks.end(), [](const InstancePick& a, const InstancePick& b) {
-        return a.set != b.set ? a.set < b.set : a.row < b.row;
-    });
     for (size_t from = 0; from < picks.size();) {
         size_t to = from;
         while (to < picks.size() && picks[to].set == picks[from].set) ++to;

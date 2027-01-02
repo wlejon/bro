@@ -165,12 +165,18 @@ void SceneAtmosphere::cleanup(SceneGpu& gpu) {
     for (Slot& s : slots_)
         for (SceneVkImage* img : {&s.skyView, &s.inscatter, &s.transmittance}) a.destroyImage(*img);
     slots_.clear();
+    std::vector<VkPipeline> pipes;
     for (VkPipeline& p : pipelines_) {
-        if (p) gpu.device.defer([dev, pipeline = p] { destroyScenePipeline(dev, pipeline, nullptr); });
+        if (p) pipes.push_back(p);
         p = VK_NULL_HANDLE;
     }
-    if (layout_) vkDestroyPipelineLayout(dev, layout_, nullptr);
-    if (setLayout_) vkDestroyDescriptorSetLayout(dev, setLayout_, nullptr);
+    if (!pipes.empty() || layout_ || setLayout_) {
+        gpu.device.defer([dev, pipes = std::move(pipes), lay = layout_, set = setLayout_] {
+            for (VkPipeline pipeline : pipes) destroyScenePipeline(dev, pipeline, nullptr);
+            if (lay) vkDestroyPipelineLayout(dev, lay, nullptr);
+            if (set) vkDestroyDescriptorSetLayout(dev, set, nullptr);
+        });
+    }
     layout_ = VK_NULL_HANDLE;
     setLayout_ = VK_NULL_HANDLE;
     sampler_ = VK_NULL_HANDLE;

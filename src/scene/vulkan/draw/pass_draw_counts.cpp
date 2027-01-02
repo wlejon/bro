@@ -97,12 +97,15 @@ bool PassDrawCounts::setup(SceneGpu& gpu) {
 
 void PassDrawCounts::cleanup(SceneGpu& gpu) {
     VkDevice dev = gpu.device.device();
-    for (VkPipeline p : {pipeline_, batchPipeline_, cullPipeline_, latePipeline_})
-        if (p) gpu.device.defer([dev, p] { destroyScenePipeline(dev, p, nullptr); });
-    for (VkPipelineLayout l : {layout_, cullLayout_})
-        if (l) vkDestroyPipelineLayout(dev, l, nullptr);
-    for (VkDescriptorSetLayout l : {setLayout_, cullSetLayout_})
-        if (l) vkDestroyDescriptorSetLayout(dev, l, nullptr);
+    gpu.device.defer([dev, p0 = pipeline_, p1 = batchPipeline_, p2 = cullPipeline_, p3 = latePipeline_,
+                      l0 = layout_, l1 = cullLayout_, s0 = setLayout_, s1 = cullSetLayout_] {
+        for (VkPipeline p : {p0, p1, p2, p3})
+            if (p) destroyScenePipeline(dev, p, nullptr);
+        for (VkPipelineLayout l : {l0, l1})
+            if (l) vkDestroyPipelineLayout(dev, l, nullptr);
+        for (VkDescriptorSetLayout l : {s0, s1})
+            if (l) vkDestroyDescriptorSetLayout(dev, l, nullptr);
+    });
     gpu.allocator.destroyBuffer(commands_);
     gpu.allocator.destroyBuffer(cullCommands_);
     gpu.allocator.destroyBuffer(cullOut_);
@@ -267,7 +270,7 @@ void PassDrawCounts::recordCulls(SceneFrame& frame) {
         for (int v = 0; v < plan.viewCount; ++v) {
             const ShadowViewPlan& view = plan.views[v];
             if (!shadowCastsInto(view, d.shadowMotion, d.shadowRange)) continue;
-            if (camera && d.hasBounds && !bromath::fintersects(view.frustum, d.bounds)) continue;
+            if (camera && !d.reaches(view.frustum, frame.view.frameIndex)) continue;
             add(d, 1 + v, &view.frustum, kNone);
         }
     }
